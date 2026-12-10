@@ -44,6 +44,7 @@
 
   async function crops(file) {
     const url = URL.createObjectURL(file);
+    let canvas;
     try {
       const image = await new Promise((resolve, reject) => {
         const photo = new Image();
@@ -55,7 +56,7 @@
       const tiles = regions(width, image.naturalHeight);
       if (!tiles.length) throw new Error("This screenshot could not be opened.");
       const scale = Math.min(1, 1440 / width);
-      const canvas = document.createElement("canvas");
+      canvas = document.createElement("canvas");
       const images = [];
       canvas.width = 9;
       canvas.height = 8;
@@ -81,7 +82,10 @@
         images.push({section:images.length + 1, encoded});
       }
       return images;
-    } finally { URL.revokeObjectURL(url); }
+    } finally {
+      if (canvas) canvas.width = canvas.height = 0;
+      URL.revokeObjectURL(url);
+    }
   }
 
   const normalized = value => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -215,7 +219,9 @@
         let section = sections.find(part => part?.section === tile.section && Array.isArray(part.workouts));
         if (!section || section.unreadable === true || !section.workouts.length) {
           const retry = (await read([tile])).find(part => part?.section === tile.section && Array.isArray(part.workouts));
-          if (retry && (!section || !retry.unreadable || retry.workouts.length > section.workouts.length)) section = retry;
+          // An empty retry cannot erase visible partial results or clear their unreadable warning.
+          if (retry && (!section || (retry.workouts.length > 0 &&
+              (retry.unreadable !== true || retry.workouts.length > section.workouts.length)))) section = retry;
         }
         if (!section || section.unreadable === true) unreadable.push(tile.section);
         if (!section) continue;
