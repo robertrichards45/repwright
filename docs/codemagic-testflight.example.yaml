@@ -1,0 +1,134 @@
+# Staged example only. Not automatically loaded by Codemagic.
+# Follow docs/testflight-distribution-activation.md before enabling.
+workflows:
+  # Intentionally manual until owner activates the Apple account, signing,
+  # release gate and webhook. Preserve the existing unsigned workflow.
+  beyondrep-ios-internal-testflight:
+    name: BeyondRep internal TestFlight (staged)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    integrations:
+      app_store_connect: beyondrep-testflight
+    environment:
+      xcode: '27.1'
+      node: '24.22.0'
+      cocoapods: '1.17.0'
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.robert.repwright
+      groups:
+        - beyondrep_testflight
+      vars:
+        CI: '1'
+        CM_CLONE_DEPTH: 50
+    # Enable only after the manual signed build and device smoke test pass.
+    # triggering:
+    #   events: [push]
+    #   branch_patterns:
+    #     - pattern: main
+    #       include: true
+    #   cancel_previous_builds: false # do not cancel an in-flight upload
+    # when:
+    #   changeset:
+    #     includes:
+    #       - 'mobile/'
+    #       - 'scripts/testflight-build-number.cjs'
+    #       - 'scripts/testflight-build-number.test.cjs'
+    #       - 'scripts/check-ios-bridge.cjs'
+    #       - 'scripts/testflight-verify.py'
+    #       - 'scripts/testflight-verify-test.py'
+    #       - 'scripts/testflight-release-gate.cjs'
+    #       - 'scripts/testflight-release-gate.test.cjs'
+    scripts:
+      - name: Enforce owner opt-in and main-only distribution
+        script: |
+          set -euo pipefail
+          node scripts/testflight-build-number.cjs --gate
+          node scripts/testflight-release-gate.cjs config
+          test ! -e build/testflight
+          test ! -e build/testflight-quarantine
+      - name: Validate shared app and distribution checks
+        script: |
+          set -euo pipefail
+          npm ci
+          npm test
+          node scripts/check-ios-bridge.cjs
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs
+          python3 scripts/testflight-verify-test.py
+          cd mobile
+          npm ci
+          npx tsc --noEmit
+      - name: Assign unique build number and generate Expo iOS project
+        script: |
+          set -euo pipefail
+          latest="$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --all-versions --platform IOS)"
+          node scripts/testflight-build-number.cjs mobile/app.json "$latest" "$PROJECT_BUILD_NUMBER" "$BEYONDREP_TESTFLIGHT_BUILD_OFFSET"
+          cd mobile
+          npx expo prebuild --platform ios --clean
+      - name: Sign and archive the existing native shell
+        script: |
+          set -euo pipefail
+          cd mobile/ios
+          workspace=$(find . -maxdepth 1 -name '*.xcworkspace' -print -quit)
+          test -n "$workspace"
+          scheme=$(basename "$workspace" .xcworkspace)
+          xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true,"manageAppVersionAndBuildNumber": false}'
+          xcode-project build-ipa --workspace "$workspace" --scheme "$scheme" \
+            --export-options-plist "$HOME/export_options.plist" \
+            --config Release --ipa-directory "$CM_BUILD_DIR/build/testflight-quarantine"
+      - name: Verify signed IPA identity, version and HealthKit
+        script: |
+          set -euo pipefail
+          shopt -s nullglob
+          ipas=("$CM_BUILD_DIR"/build/testflight-quarantine/*.ipa)
+          test "${#ipas[@]}" -eq 1
+          ipa="${ipas[0]}"
+          python3 scripts/testflight-verify.py ipa "$ipa" mobile/app.json
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          unzip -q "$ipa" -d "$tmp"
+          app=$(find "$tmp/Payload" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements :- "$app" > "$tmp/entitlements.plist"
+          security cms -D -i "$app/embedded.mobileprovision" > "$tmp/profile.plist"
+          python3 scripts/testflight-verify.py signing "$tmp/profile.plist" "$tmp/entitlements.plist" "$HOME/export_options.plist"
+          python3 scripts/testflight-verify.py manifest "$ipa" mobile/app.json "$(git rev-parse HEAD)" build/testflight-quarantine/manifest.json
+      - name: Generate internal What to Test notes
+        script: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json, subprocess
+          from pathlib import Path
+          sha = subprocess.check_output(["git","rev-parse","--short","HEAD"], text=True).strip()
+          files = subprocess.check_output(["git","log","-8","--format=","--name-only","--","mobile/"], text=True).splitlines()
+          categories = set()
+          for file in files:
+              if not file.strip(): continue
+              if file.startswith("mobile/assets/"): categories.add("Native assets and branding")
+              elif file.endswith(("app.json", "package.json", "package-lock.json")): categories.add("Native configuration or dependencies")
+              elif "guided" in file.lower() or "coach" in file.lower(): categories.add("Native coaching integration")
+              else: categories.add("Native shell or supporting files")
+          lines = ["BeyondRep internal build " + sha + ".",
+                   "Recent native change categories (not an exact diff from your last installed build):"]
+          lines += ["- " + label for label in sorted(categories)] or ["- No native changes identified in this checkout."]
+          lines += ["Test sign-in, saved workout and nutrition history, guided Coach, warm-up, voice logging, rest chimes, Bluetooth audio, interruptions, and screen-lock behavior."]
+          Path("release_notes.json").write_text(json.dumps([{"language":"en-US","text":"\n".join(lines)}]))
+          PYTHON
+      - name: Recheck owner gate and promote verified artifact before upload
+        script: |
+          set -euo pipefail
+          node scripts/testflight-build-number.cjs --gate
+          node scripts/testflight-release-gate.cjs promote . "$(git rev-parse HEAD)"
+    artifacts:
+      - build/testflight/*.ipa
+      - build/testflight/manifest.json
+      - /tmp/xcodebuild_logs/*.log
+      - release_notes.json
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
