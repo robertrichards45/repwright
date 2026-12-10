@@ -4152,7 +4152,7 @@ function tickFn() {
     const inApp=foregroundTimerDeadline(deadline);
     if(inApp)haptic("success");
     if (ACTIVE) { ACTIVE.restEnd = 0; delete ACTIVE.restSource; saveActive(); }
-    restDone(inApp);
+    restDone(inApp,true);
     return;
   }
   if (!t && route() === "train") $("#thumbbar")?.insertAdjacentHTML("afterbegin", timerHtml());
@@ -4178,7 +4178,7 @@ function releaseIdleWorkoutAudio(){
   actx=null;
   try{void Promise.resolve(context.close?.()).catch(()=>{});}catch{}
 }
-function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal){
+function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal,onComplete){
   if(!context||context.state!=="running"||signal?.aborted)return false;
   try{
     const o=context.createOscillator(),g=context.createGain(),now=context.currentTime;
@@ -4187,15 +4187,20 @@ function playLocalTimerTone(context,frequency,volume=.3,duration=.7,signal){
     g.gain.exponentialRampToValueAtTime(.001,now+duration);
     o.connect(g);g.connect(context.destination);
     const abort=()=>{try{o.stop();}catch{}try{o.disconnect();g.disconnect();}catch{}};
-    o.onended=()=>{signal?.removeEventListener("abort",abort);try{o.disconnect();g.disconnect();}catch{}};
+    o.onended=()=>{
+      signal?.removeEventListener("abort",abort);
+      try{o.disconnect();g.disconnect();}catch{}
+      if(!signal?.aborted)onComplete?.();
+    };
     o.start(now);o.stop(now+duration);
     signal?.addEventListener("abort",abort,{once:true});
     return true;
   }catch{return false;}
 }
-async function playWorkoutPrompt(blob, signal) {
+async function playWorkoutPrompt(blob, signal, stillValid=()=>true) {
   const context=actx;
-  if(!context||signal.aborted)return false;
+  const valid=()=>!signal.aborted&&stillValid();
+  if(!context||!valid())return false;
   let buffer;
   try{
     // Safari can stall on audio resume/decode. Keep this separate from the duration of a valid clip.
@@ -4209,12 +4214,12 @@ async function playWorkoutPrompt(blob, signal) {
       signal.addEventListener("abort",abort,{once:true});
       void Promise.resolve().then(async()=>{
         await context.resume();
-        if(signal.aborted)return null;
+        if(!valid())return null;
         return context.decodeAudioData(await blob.arrayBuffer());
       }).then(value=>finish(value),error=>finish(null,error));
     });
   }catch{return false;}
-  if(signal.aborted||!Number.isFinite(buffer?.duration)||buffer.duration<=0||buffer.duration>60)return false;
+  if(!valid()||!Number.isFinite(buffer?.duration)||buffer.duration<=0||buffer.duration>60)return false;
   return new Promise(resolve=>{
     let source,timer,finished=false;
     const finish=played=>{
@@ -4232,12 +4237,42 @@ async function playWorkoutPrompt(blob, signal) {
       source=context.createBufferSource();
       source.buffer=buffer;
       source.connect(context.destination);
-      source.onended=()=>finish(!signal.aborted);
+      source.onended=()=>finish(valid());
       signal.addEventListener("abort",abort,{once:true});
-      if(signal.aborted){abort();return;}
+      if(!valid()){abort();return;}
       timer=setTimeout(abort,Math.ceil(buffer.duration*1000)+2500);
       source.start();
     }catch{finish(false);}
+  });
+}
+// Select one local playback surface before issuing the first sound.
+// Never replay a partly completed WebAudio clip through another player.
+function playRestWorkoutClip(blob,signal,stillValid) {
+  if(actx?.state==="running")return playWorkoutPrompt(blob,signal,stillValid);
+  const valid=()=>!signal.aborted&&stillValid();
+  if(!valid()||typeof window.Audio!=="function"||!URL.createObjectURL)return false;
+  return new Promise(resolve=>{
+    let player,url,timeout,finished=false;
+    const finish=played=>{
+      if(finished)return;
+      finished=true;
+      clearTimeout(timeout);
+      signal.removeEventListener("abort",abort);
+      try{player?.pause();if(player)player.src="";}catch{}
+      if(url)URL.revokeObjectURL(url);
+      resolve(played);
+    };
+    const abort=()=>finish(false);
+    try {
+      url=URL.createObjectURL(blob);
+      player=new window.Audio(url);
+      player.addEventListener("ended",()=>finish(valid()),{once:true});
+      player.addEventListener("error",abort,{once:true});
+      signal.addEventListener("abort",abort,{once:true});
+      timeout=setTimeout(abort,16000);
+      if(!valid()){abort();return;}
+      void Promise.resolve(player.play()).then(()=>{if(!valid())abort();},abort);
+    } catch {abort();}
   });
 }
 // Automatic timer/recap cues never spend money to synthesize speech.
@@ -4298,7 +4333,7 @@ function localTimerWave(frequency,shortTick=false) {
   return new Blob([bytes],{type:"audio/wav"});
 }
 let timerMedia=null;
-function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false) {
+function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
   // The abortable Help check must never steal the fallback player from
@@ -4325,7 +4360,11 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
       url=URL.createObjectURL(localTimerWave(frequency,shortTick));
       player=new window.Audio(url);
       timerMedia={diagnostic,dispose};
-      player.addEventListener("ended",cancel,{once:true});
+      player.addEventListener("ended",()=>{
+        const completed=!disposed&&!signal?.aborted&&stillOwned?.()!==false&&S.settings.sound&&!document.hidden;
+        cancel();
+        if(completed)onComplete?.();
+      },{once:true});
       player.addEventListener("error",cancel,{once:true});
       document.addEventListener("visibilitychange",visibility);
       signal?.addEventListener("abort",cancel,{once:true});
@@ -4341,10 +4380,10 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
   });
 }
 let timerAudioVisit=0;
-async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned) {
+async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwned,onComplete) {
   if(!S.settings.sound)return "disabled";
   if(signal?.aborted||stillOwned?.()===false||document.hidden)return "hidden";
-  if(playLocalTimerTone(actx,frequency,undefined,undefined,signal))return "started";
+  if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
   const issued=performance.now(), visit=timerAudioVisit;
   const away=()=>signal?.aborted||stillOwned?.()===false||document.hidden||visit!==timerAudioVisit;
   // A suspended audio engine can leave resume() pending. Give it a short
@@ -4356,15 +4395,15 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(!S.settings.sound)return "disabled";
     if(away())return "hidden";
     if(performance.now()-issued>1250)return "unavailable";
-    if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal))return "started";
+    if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
-  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned);
+  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete);
   if(result==="busy")return "busy";
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
-function timerSignal(frequency,signal,diagnostic=false,stillOwned) {
-  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned);
+function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete) {
+  const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete);
   if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
   return chime;
 }
@@ -4411,16 +4450,24 @@ function drawRestCompletion() {
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
 }
-function restDone(inApp=true) {
+function restDone(inApp=true,natural=false) {
   invalidateRestCompletion();
   const controller=inApp?new AbortController():null;
   const receipt = restCompletion = {workout:ACTIVE,outcome:inApp?null:"hidden",controller};
   drawRestCompletion();
-  if (guide.enabled()) void guide.nextCue(true);
-  if(controller)void timerSignal(880,controller.signal).then(outcome=>{
-    if (restCompletion !== receipt || ACTIVE !== receipt.workout) return;
+  const owns=()=>restCompletion===receipt&&ACTIVE===receipt.workout;
+  let afterSound;
+  if (guide.enabled()) {
+    if(natural&&inApp)afterSound=guide.captureNaturalRestHandoff?.(owns);
+    // Natural expiry updates the current target immediately. Spoken next-set
+    // cues must wait for the chime to finish (not just promise that it started).
+    void guide.nextCue(true,natural);
+  }
+  if(controller)void timerSignal(880,controller.signal,false,owns,afterSound).then(outcome=>{
+    if (!owns()) return;
     receipt.outcome = outcome;
     drawRestCompletion();
+    if(outcome==="disabled")afterSound?.();
   });
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") {
     navigator.serviceWorker?.ready.then(r=>{
@@ -16307,7 +16354,7 @@ const guide = RWGuidedSession.install({
       || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
-  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt,
+  dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip,
   savePromptAnswer:saveGuidedPromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits,presentPainReadOnly,
 });
 

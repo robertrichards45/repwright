@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, captureBrowserGpsShortcut, startCompletedRecapVoice, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, offerGuidedExactSkipUndo, namedSetCorrectionIntent, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
@@ -37,7 +37,7 @@ window.RWGuidedSession = (() => {
     const exerciseRecoveryNoWrite="Nothing was saved. Review the unsaved answer in Train or start a fresh voice review.";
     const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type)||scopedCardioWrite(type)||exerciseRecoveryWrite(type);
     const resting=()=>state().restPaused||state().restEnd>0;
-    let steadyHandoffAudio = null;
+    let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -225,6 +225,7 @@ window.RWGuidedSession = (() => {
     };
     function silence() {
       steadyHandoffAudio?.abort();
+      naturalRestHandoffAudio?.abort();
       request?.abort();
       request = null;
       if (audio) {
@@ -309,7 +310,7 @@ window.RWGuidedSession = (() => {
         delete scope.cardioHandoff;
         if (document.hidden) { scope.restCueDue = false; return; }
         if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken});
-        else if (scope.restCueDue && !resting()) void nextCue(true,quietHandoff);
+        else if (scope.restCueDue && !resting()) void nextCue(true,quietHandoff||scope.restCueDue==="written");
         else {
           const handoff=cardioHandoff?.message();
           if(handoff)status(handoff);
@@ -1370,12 +1371,61 @@ window.RWGuidedSession = (() => {
     }
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
+    function captureNaturalRestHandoff(stillOwned){
+      const scope=session, visit=routeEpoch, epoch=privateReviewEpoch, workout=state().ACTIVE;
+      const n=currentSet(), row=n?.e.sets[n.si], synth=window.speechSynthesis;
+      const phase=phaseCue(n), phaseMessage=phase?.message;
+      if(!phase&&row?.t==="w")return null;
+      const line=phaseMessage||describe(n), key=clipKey(line,scope);
+      // Same exact selected cue allowed before this change, now issued only
+      // after the owned chime. Reuse exact bytes if present; at most one
+      // previously permitted generation, and never fail over to the phone.
+      const selected=selectedEffortCacheAllowed(scope)&&(audioReady()||clipCache.has(key));
+      const phoneCue=phase?.phase==="cooldown"?"Your optional cool-down is ready.":
+        !phase&&row?(n.e.kind==="cardio"?"Your next exercise is ready.":"Your next set is ready."):null;
+      const voiceAllowed=()=>selected
+        ? selectedEffortCacheAllowed(scope)&&clipKey(line,scope)===key
+        : !!phoneCue&&!!synth&&restPhoneReadbackEnabled();
+      const current=()=>{
+        const live=currentSet();
+        return !!line&&enabled()&&scope===session&&workout===state().ACTIVE&&stillOwned()&&
+          visit===routeEpoch&&epoch===privateReviewEpoch&&window.location?.hash==="#train"&&!document.hidden&&
+          !state().restEnd&&!state().restPaused&&!workout?.phaseTimer&&!workout?.interval&&!workout?.outdoorRun&&
+          !scope.quiet&&scope.spoken&&state().S.settings.guideSpoken===true&&voiceAllowed()&&!micMuted()&&
+          !scope.pending&&!scope.applying&&!scope.listening&&!scope.conversation&&!scope.localTurn&&!currentPrompt()&&
+          !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+          (!audio||audio.paused)&&optionalWorkoutCueAudioReady?.()===true&&
+          live?.e===n?.e&&live?.e?.sets[live.si]===row&&phaseCue(live)?.message===phaseMessage;
+      };
+      if(synth?.speaking||synth?.pending||!current())return null;
+      let used=false;
+      return ()=>{
+        if(used)return;
+        used=true;
+        if(naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending||!current())return;
+        const controller=naturalRestHandoffAudio=new AbortController();
+        const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+        void (async()=>{
+          try {
+            if(!selected)await speakOnDevice(phoneCue,controller.signal,scope.style,true);
+            else {
+              const cached=clipCache.get(key);
+              if(!cached&&!audioReady())return;
+              const clip=cached||await voiceBlob(line,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]));
+              if(current()&&!controller.signal.aborted)
+                await (playRestWorkoutClip||playWorkoutPrompt)(clip,controller.signal,current);
+            }
+          } catch { /* Keep the existing written target on a failed audio cue. */ }
+          finally {clearInterval(watchdog);if(naturalRestHandoffAudio===controller)naturalRestHandoffAudio=null;}
+        })();
+      };
+    }
     function nextCue(rest = false, textOnly = false) {
       if (!enabled() || session.quiet) return;
       if(state().restPaused){status("The rest timer is paused. Resume or skip it when you’re ready.");return;}
       if (session.conversation) {
         if (rest) {
-          session.restCueDue = true;
+          session.restCueDue = textOnly?"written":true;
           // RW-05.03: the next-set cue shows in the open Coach panel instead of waiting for it to close.
           const n = currentSet(), phase = phaseCue(n);
           session.restNotice = n || phase ? {set:targetKey(n), kind:restNoticeKind(phase), phaseMessage:phase?.message} : null;
@@ -3635,7 +3685,7 @@ window.RWGuidedSession = (() => {
     }
     // RW-10.01: a Coach mode change applies to a running session at once.
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) { privateReviewEpoch++; silence(); } } }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton:trusted=>session?.pending?.kind==="assisted"?confirm(trusted===true):scopedWrite(session?.pending?.command?.type)?trusted===true&&confirm(true):submit("confirm"), nextCue, captureNaturalRestHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

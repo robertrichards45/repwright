@@ -45,6 +45,156 @@ SEED = """async mode=>{
   await RWDB.put('kv','active',workout);
 }"""
 
+REST_AUDIO = """
+window.__restAudio=[];
+window.__tones=[];
+window.__restMedia=null;
+window.__restCase='';
+window.__heldRestDecode=null;
+window.__useRestMedia=false;
+const mediaKinds=new Map(), makeURL=URL.createObjectURL.bind(URL);
+URL.createObjectURL=blob=>{const url=makeURL(blob);mediaKinds.set(url,blob.type);return url;};
+const f=window.fetch;
+window.fetch=(url,opts)=>{if(typeof url==='string'&&url==='/api/guided-voice'){
+  const payload=JSON.parse(opts.body);
+  if(!payload.cacheOnly){
+    window.__restAudio.push(['attempt',payload.text,payload.voice]);
+    if(['selected','selected-fallback','held-change'].includes(window.__restCase)&&
+       payload.text==='Next up, Barbell bench press, set 2. Aim for 8 reps.'&&payload.voice==='coral')
+      return Promise.resolve({ok:true,status:200,blob:async()=>new Blob([Uint8Array.of(67)],{type:'audio/mpeg'})});
+  }
+  return Promise.resolve(new Response('',{status:404}));
+}return f(url,opts);};
+window.AudioContext=class {
+  constructor(){this.currentTime=0;this.destination={}}
+  get state(){return __useRestMedia?'suspended':'running';}
+  resume(){return Promise.resolve();}
+  decodeAudioData(data){
+    const buffer={duration:.2,voice:new Uint8Array(data)[0]===67?'coral':'unexpected'};
+    if(window.__restCase==='held-change')return new Promise(resolve=>window.__heldRestDecode=()=>resolve(buffer));
+    return Promise.resolve(buffer);
+  }
+  createBufferSource(){
+    return {connect(){},disconnect(){},stop(){},start(){__restAudio.push(['selected',this.buffer.voice]);setTimeout(()=>this.onended?.(),0);}};
+  }
+  createOscillator(){
+    if(window.__useRestMedia)throw new Error("Fixture fallback");
+    const tone={frequency:{value:0},connect(){},disconnect(){},start(){if(this.frequency.value===880){__tones.push(this);__restAudio.push(['start']);}},stop(){}};
+    return tone;
+  }
+  createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}}}
+};
+const speak=speechSynthesis.speak;
+speechSynthesis.speak=u=>{__restAudio.push(['speech',u.text]);speak(u);};
+window.Audio=class extends EventTarget {
+  constructor(src){super();this.src=src;this.paused=true;}
+  play(){
+    this.paused=false;
+    if(mediaKinds.get(this.src)==='audio/mpeg'){
+      __restAudio.push(['selected','coral']);
+      setTimeout(()=>this.dispatchEvent(new Event('ended')),0);
+    }else{__restMedia=this;__restAudio.push(['start']);}
+    return Promise.resolve();
+  }
+  pause(){this.paused=true;}
+};
+window.finishTone=()=>{
+  __restAudio.push(['end']);
+  if(__useRestMedia)__restMedia?.dispatchEvent(new Event('ended'));
+  else __tones.at(-1)?.onended?.();
+};
+"""
+async def natural_rest(browser, scenario='normal'):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    posts=[]
+    selected=scenario in ("selected","selected-fallback","cold","changed","style","consent","held-change","failed")
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"): return await r.abort()
+        if r.request.url.endswith("/api/health"): return await r.fulfill(json={"ok":True,"ai":selected,"provider":"openai","passcode":False})
+        if r.request.method!="GET": posts.append(r.request.url);return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script(SPEECH + REST_AUDIO)
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+'/#train')
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate(SEED,"rest")
+    await page.evaluate("""async ([kind,selected])=>{
+      const s=await RWDB.get('kv','state');const w=await RWDB.get('kv','active');
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:true,
+        deviceRoutineReadback:!selected&&kind!=='optout',sound:kind!=='disabled',guideQuiet:false});
+      if(selected){s.settings.deviceVoiceFallback=false;s.voiceEngine='coral';s.voiceStyle='calm';}
+      await RWDB.put('kv','state',s);w.restEnd=Date.now()+25000;await RWDB.put('kv','active',w);
+    }""",[scenario,selected])
+    await page.reload()
+    await page.evaluate("kind=>window.__restCase=kind",scenario)
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideConfirmationMic").uncheck()
+    await page.locator("#guideStart").click()
+    await expect(page.locator("#guidedStatus")).to_be_visible()
+    await page.evaluate("kind=>{fixtureInstalled=true;__useRestMedia=['fallback','selected-fallback'].includes(kind);__restAudio.length=0;fixtureNative.length=0;}",scenario)
+    if scenario=="hidden":
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));}""")
+    trace=lambda:page.evaluate("()=>__restAudio")
+    if scenario=="cold":
+        await ctx.set_offline(True)
+        await page.evaluate("()=>dispatchEvent(new Event('offline'))")
+    # Avoid leaping over the bounded media fallback while still advancing the
+    # real timer loop rather than calling either production cue directly.
+    await page.clock.run_for(25000)
+    for _ in range(15):
+        if await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd===0"):
+            break
+        await page.clock.run_for(100)
+    await page.clock.run_for(50)
+    actual=await trace()
+    assert not [x for x in actual if x[0]=='attempt'],actual
+    if scenario not in ("disabled","hidden"):
+        assert actual==[['start']],actual
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2")
+        if scenario=="left":
+            await page.goto(BASE+'/#today')
+        if scenario in ("changed","style","consent"):
+            await page.evaluate("""mode=>{
+              const {S}=window.__rw.state;
+              if(mode==='changed')S.voiceEngine='ash';
+              if(mode==='style')S.voiceStyle='intense';
+              if(mode==='consent')S.settings.aiConsent=false;
+            }""",scenario)
+        await page.evaluate("()=>finishTone()")
+        if scenario=="held-change":
+            await page.wait_for_function("()=>!!window.__heldRestDecode")
+            await page.evaluate("()=>{window.__rw.state.S.voiceEngine='ash';__heldRestDecode();}")
+        await page.clock.run_for(200)
+    actual=await trace()
+    if scenario in ("normal","fallback"):
+        assert actual==[['start'],['end'],['speech','Your next set is ready.']],actual
+    elif scenario in ("selected","selected-fallback"):
+        await page.wait_for_function("()=>__restAudio.some(x=>x[0]==='selected')")
+        actual=await trace()
+        assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral'],['selected','coral']],actual
+    elif scenario in ("held-change","failed"):
+        assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral']],actual
+    elif scenario=="disabled":
+        assert actual==[['speech','Your next set is ready.']],actual
+    elif scenario=="hidden":
+        assert actual==[],actual
+    else:
+        assert actual==[['start'],['end']],actual
+    assert not await page.evaluate("()=>fixtureNative.some(x=>x.type==='guidedListen')")
+    saved=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert saved.get("restEnd")==0 and saved['exercises'][0]['sets'][0]['done'] and not saved['exercises'][0]['sets'][1]['done']
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS natural-rest chime sequencing: {scenario}")
+
+
 async def main(combined_only=False, voice_pair=None):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -496,6 +646,10 @@ async def main(combined_only=False, voice_pair=None):
 
         assert not blocked and not errors, (blocked, errors)
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
+        await context.close()
+        if not combined_only and voice_pair is None:
+            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed"):
+                await natural_rest(browser,scenario)
         await browser.close()
 
 asyncio.run(main())
