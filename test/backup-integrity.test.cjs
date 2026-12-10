@@ -23,3 +23,37 @@ test('export seals a snapshot rather than a mutable workout reference',async()=>
   assert.equal(saved.sessions[0].id,'a');
   assert.equal(await verify(saved,digest),'checked');
 });
+test('browser Web Crypto and Node agree on Unicode and nested workout data',async()=>{
+  const vm=require('node:vm'),fs=require('node:fs');
+  const browser={crypto:require('node:crypto').webcrypto};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../public/backup-integrity'),'utf8'),{window:browser,TextEncoder});
+  const data=record();
+  data.sessions[0].exercises=[{name:'Échauffement 💪',sets:[{reps:6,weight:25.5},{reps:8,weight:20}]}];
+  const nodeSaved=await add(data,digest),browserSaved=await browser.RWBackupIntegrity.add(data);
+  assert.equal(browserSaved.integrity.value,nodeSaved.integrity.value);
+  assert.equal(await browser.RWBackupIntegrity.verify(nodeSaved),'checked');
+  assert.equal(await verify(browserSaved,digest),'checked');
+  browserSaved.sessions[0].exercises[0].sets.reverse();
+  await assert.rejects(verify(browserSaved,digest),/did not match/);
+});
+test('invalid checksum metadata fails before hashing and never changes the supplied record',async()=>{
+  const valid=await add(record(),digest);
+  for(const integrity of [null,{},[],{...valid.integrity,schema:2},{...valid.integrity,value:'0'.repeat(63)},{...valid.integrity,value:'A'.repeat(64)}]){
+    const input={...valid,integrity};
+    const before=JSON.stringify(input);
+    await assert.rejects(verify(input,()=>assert.fail('Malformed checksum must not be hashed')),/unsupported checksum/);
+    assert.equal(JSON.stringify(input),before);
+  }
+  for(const input of [null,[],42,'backup'])await assert.rejects(verify(input,digest),/not a BeyondRep backup/);
+});
+test('unavailable or failing browser digest cannot claim a checked or newly sealed backup',async()=>{
+  const vm=require('node:vm'),fs=require('node:fs');
+  const browser={};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../public/backup-integrity'),'utf8'),{window:browser,TextEncoder});
+  const valid=await add(record(),digest);
+  await assert.rejects(browser.RWBackupIntegrity.add(record()),/not available/);
+  await assert.rejects(browser.RWBackupIntegrity.verify(valid),/not available/);
+  assert.equal(await browser.RWBackupIntegrity.verify(record()),'legacy');
+  await assert.rejects(add(record(),async()=>''),/create a backup checksum/);
+  await assert.rejects(verify(valid,async()=>{throw Error('digest unavailable');}),/digest unavailable/);
+});
