@@ -613,6 +613,123 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
     await ctx.close()
 
 
+async def plate_calculator_both_modes(browser,*,train_below_only=False):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    unexpected=[]; errors=[]
+    async def route(r):
+        url=r.request.url.split("?")[0]
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            unexpected.append(url)
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.on("pageerror",lambda err:errors.append(str(err)))
+    await page.goto(BASE+"/#tools")
+    await expect(page.get_by_role("heading",name="Plates & warm-ups")).to_be_visible()
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,now=Date.now();
+      Object.assign(s.settings,{units:'lb',bar:45,plates:[45,35,25,1.25],
+        aiConsent:false,guideAutoStart:false,guideEffort:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'plate-workout',name:'Keep workout',start:now-30000,swaps:[],exercises:[
+        {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8',rest:90},
+        sets:[{id:'work1',t:'n',done:false,w:'165',u:'lb'},{id:'work2',t:'n',done:false,w:'165',u:'lb'}]},
+        {uid:'lighter',exId:'barbell-bench-press',name:'Below-bar bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'light',t:'n',done:false,w:'40',u:'lb'}]},
+        {uid:'metric',exId:'barbell-bench-press',name:'Metric bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]}]});
+    }""")
+    await page.reload()
+    await expect(page.get_by_text("Bar: 45 lb",exact=False)).to_contain_text("45, 35, 25, 1.25")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions'),RWDB.all('programs')])")
+    before=await read()
+    async def check_train_below():
+        await page.goto(BASE+"/#train")
+        await page.locator('[data-act="platesFor"][data-ei="1"]').click()
+        dialog=page.get_by_role("dialog")
+        await expect(dialog).to_contain_text("lighter than your 45 lb bar")
+        await expect(dialog.locator(".kpi")).to_have_count(0)
+    if train_below_only:
+        await check_train_below()
+        return
+    # Public Settings uses known sizes; a malformed legacy custom size may
+    # not be rounded down into a technically overweight real plate.
+    solved=await page.evaluate("""()=>{
+      const invalid=platesFor(47.5,45,[1.251]);
+      const valid=platesFor(47.5,45,[0,-1,Infinity,1.25]);
+      const bounded=platesFor(20000,45,[45]);
+      return [invalid,valid,bounded.out.length,45+2*bounded.out.reduce((s,w)=>s+w,0)];
+    }""")
+    assert solved[0]=={"out":[],"left":1.25} and solved[1]=={"out":[1.25],"left":0},solved
+    assert solved[2]==64 and solved[3]==5805,solved
+    body=page.locator("#calcBody")
+    target=body.get_by_role("textbox",name="Target weight (lb)",exact=True)
+    await target.fill("165")
+    await expect(body.locator(".kpi")).to_contain_text("35 + 25")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 165 lb")
+    await target.fill("164")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 162.5 lb")
+    await expect(body).to_contain_text("0.75 lb short per side")
+    await target.fill("47.5")
+    await expect(body.locator(".kpi")).to_contain_text("total loaded 47.5 lb")
+    await expect(body.get_by_role("img",name="Plates on one side: 1.25")).to_be_visible()
+    for invalid in ("Infinity","1e999"):
+        await target.fill(invalid)
+        await expect(body).to_contain_text("Enter a valid target weight")
+        await expect(body.locator(".kpi")).to_have_count(0)
+    await target.fill("44")
+    await expect(body).to_contain_text("lighter than the bar")
+    await expect(body.locator(".kpi")).to_have_count(0)
+    await target.fill("165")
+    await expect(body.locator(".kpi")).to_contain_text("35 + 25")
+
+    loaded=page.get_by_role("button",name="Loaded plates",exact=True)
+    await loaded.click()
+    left=body.get_by_role("textbox",name="Left side (lb)",exact=True)
+    right=body.get_by_role("textbox",name="Right side (lb)",exact=True)
+    await expect(body.locator(".kpi")).to_contain_text("45 lb")
+    await left.fill("45, 25")
+    await expect(body.locator(".kpi")).to_contain_text("115 lb")
+    await expect(body).to_contain_text("The sides have different weights")
+    await right.fill("45, 25")
+    await expect(body.locator(".kpi")).to_contain_text("185 lb")
+    await expect(body).not_to_contain_text("different weights")
+    await right.fill("25 + 1.25")
+    await expect(body.locator(".kpi")).to_contain_text("141.25 lb")
+    await expect(body).to_contain_text("right 26.25 lb")
+    await left.fill("45, -5")
+    await expect(body).to_contain_text("Enter positive plate weights")
+    await expect(body.locator(".kpi")).to_have_count(0)
+    await left.fill("45")
+    await expect(body.locator(".kpi")).to_contain_text("116.25 lb")
+    await page.get_by_role("button",name="Target weight",exact=True).click()
+    await expect(target).to_have_value("165")
+    await loaded.click()
+    await expect(left).to_have_value("45")
+    await expect(right).to_have_value("25 + 1.25")
+    await page.get_by_role("button",name="Warm-ups",exact=True).click()
+    await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("35 + 25 per side")
+    await body.get_by_role("textbox",name="Today's working weight (lb)",exact=True).fill("164")
+    await expect(body.locator(".li").filter(has_text="Work")).to_contain_text("162.5 lb loaded, below target")
+    await page.goto(BASE+"/#train")
+    await page.locator('[data-act="platesFor"][data-ei="0"]').click()
+    await expect(page.get_by_role("dialog")).to_contain_text("35 + 25")
+    await expect(page.get_by_role("dialog")).not_to_contain_text("Not exact")
+    await page.get_by_role("dialog").get_by_role("button",name="Close",exact=True).click()
+    await check_train_below()
+    await page.get_by_role("dialog").get_by_role("button",name="Close",exact=True).click()
+    await page.locator('[data-act="platesFor"][data-ei="2"]').click()
+    metric=page.get_by_role("dialog",name="Metric bench practice · 165.35 lb",exact=True)
+    await expect(metric).to_contain_text("total loaded 165 lb")
+    await expect(metric).to_contain_text("Not exact")
+    assert await read()==before and not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+    print("PASS exact target and reverse plate loading across Tools, Warm-ups, and Train")
+
+
 async def warmup_ramp_shortcut(browser, *, mode="saved"):
     """An explicit numbered ramp report saves only after fresh exact spoken approval."""
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
@@ -1622,6 +1739,13 @@ async def wake_ordinary_set_receipt(browser,mode):
       const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
       if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
         workout.restSource={exercise:'lift',set:'left',at:previous.at};}
+      if(mode==='shortcut-food'){
+        const yesterday=new Date(now-86400000);
+        const key=new Date(+yesterday-yesterday.getTimezoneOffset()*60000).toISOString().slice(0,10);
+        const plan={...RW.makeStarterProgram(),id:'unselected-wake-food-plan'};
+        await RWDB.put('programs',plan.id,plan);
+        await RWDB.put('meals',key,[{id:'wake-food-source',name:'Mock Turkey wrap',cal:360,protein:24,src:'manual'}]);
+      }
       if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
       await RWDB.put('kv','active',workout);
     }""",mode)
@@ -1797,7 +1921,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert await token()!=ident
         await reply(await token(),"yes" if mode=="bare" else "Confirm" if mode=="legacy" else "Confirm this set")
         n=2
-    if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort"):
+    if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort","shortcut-food"):
         await expect(status).to_contain_text("Saved Barbell bench press, set "+("2" if mode=="natural-prefix" else "1")+": 8 reps at 135 lb")
         after=await read()
         set1,set2=after["exercises"][0]["sets"]
@@ -1813,6 +1937,51 @@ async def wake_ordinary_set_receipt(browser,mode):
         else:
             await expect(status).to_contain_text("Nothing is saved yet" if mode=="bare" else "verify that the set saved")
         assert await read()==before and "Set saved." not in await words()
+    if mode=="shortcut-food":
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        workout=await read()
+        records=lambda:page.evaluate("()=>Promise.all([RWDB.all('meals'),RWDB.all('sessions'),RWDB.all('programs'),RWDB.get('kv','active')])")
+        baseline=await records()
+        day=await page.evaluate("()=>{const d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}")
+        intent="I ate 1 saved portion of Mock Turkey wrap for lunch today"
+        for cancel in (True,False):
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            check=page.get_by_role("dialog",name="Coach check-in")
+            await check.locator("#guideInput").fill(intent)
+            await check.get_by_role("button",name="Send",exact=True).click()
+            review=check.get_by_role("region",name="Review saved food portion",exact=True)
+            await expect(review).to_contain_text("Mock Turkey wrap")
+            assert await records()==baseline
+            if cancel:
+                await review.get_by_role("button",name="Cancel food review",exact=True).click()
+                assert await records()==baseline
+            else:
+                await review.get_by_role("button",name="Log this portion",exact=True).click()
+                await expect(check.get_by_text("Logged 1 saved portion of Mock Turkey wrap",exact=False)).to_be_visible()
+            await page.keyboard.press("Escape")
+        meal=await page.evaluate("k=>RWDB.get('meals',k)",day)
+        assert len(meal)==1 and meal[0]["coachIntake"]=={"version":1,"meal":"lunch","quantity":1},meal
+        unchanged=await records()
+        assert unchanged[1:]==baseline[1:]
+        assert await count()==n
+        await page.reload()
+        assert await read()==workout
+        await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+        assert await read()==workout and await page.evaluate("()=>window.__rw.restEnd()")==workout["restEnd"]
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
+        await page.get_by_role("link",name="View session",exact=True).click()
+        await page.reload()
+        await page.get_by_role("button",name="Share workout",exact=True).click()
+        share=await page.locator("#shareText").input_value()
+        assert "Set 1: 135 lb" in share and "8 reps" in share and "Mock Turkey wrap" not in share
+        saved=await page.evaluate("()=>RWDB.all('sessions')")
+        assert len(saved)==1 and saved[0][1]["exercises"][0]["sets"]==[workout["exercises"][0]["sets"][0]]
+        assert await page.evaluate("k=>RWDB.get('meals',k)",day)==meal
+        assert await page.evaluate("()=>RWDB.all('programs')")==baseline[2]
+        assert await page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")==0
+        n=0
     assert await count()==n and not posts and not errors,(posts,errors)
     await ctx.close()
     print(f"PASS wake-origin ordinary set receipt: {mode}")
@@ -1856,10 +2025,18 @@ async def talk_feedback_shortcut(browser,mode):
       const lift={uid:'lift',exId:realSide?'half-kneeling-single-arm-cable-row':'barbell-bench-press',
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
         sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
+      if(mode.startsWith('passive-final-')){
+        lift.sets=[previous];
+        lift.target.sets=1;
+        if(mode==='passive-final-short-rest')lift.target.rest=5;
+        if(mode==='passive-final-overall')lift.feedback={note:'Already reviewed',effort:'right'};
+      }
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
       const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
+      if(mode.startsWith('passive-final-'))workout.exercises.push({uid:'next-lift',exId:'dumbbell-curl',
+        name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:30},sets:[row('next','n')]});
       if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
         workout.restSource={exercise:'lift',set:'left',at:previous.at};}
       if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
@@ -1925,11 +2102,12 @@ async def talk_feedback_shortcut(browser,mode):
         set_token=await token()
         await reply(set_token,"Confirm this set")
         await expect(status).to_contain_text("Saved Barbell bench press")
-        if mode=="passive-optout":
+        if mode in ("passive-optout","passive-final-short-rest","passive-final-overall"):
+            baseline=await read()
             assert not await panel.get_by_role("button",name="Tap to answer",exact=True).is_visible()
             await shortcut()
             await page.clock.run_for(300)
-            assert await count()==2 and not posts and not errors
+            assert await count()==2 and await read()==baseline and not posts and not errors
             await ctx.close()
             print(f"PASS exact Talk feedback Shortcut: {mode}")
             return
@@ -1939,13 +2117,20 @@ async def talk_feedback_shortcut(browser,mode):
         exact=await read()
         assert await count()==2 and not exact['exercises'][0]['sets'][0].get('feedback')
         assert sum(t.startswith("Set saved.") for t in await words())==1
-        if mode=="passive-close":
+        if mode in ("passive-close","passive-final-close"):
             lines=await words()
             await panel.get_by_role("button",name="Close",exact=True).click()
             await expect(panel).to_have_count(0)
             await page.clock.run_for(250)
             assert await words()==lines and await count()==2 and await read()==exact
-        elif mode=="passive-timer":
+        elif mode=="passive-final-rest-changed":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.restSource={...w.restSource,set:'other-owner'};await RWDB.put('kv','active',w);}""")
+            changed=await read()
+            await shortcut()
+            await page.clock.run_for(300)
+            assert await count()==2 and await read()==changed and not changed["exercises"][0]["sets"][0].get("feedback")
+        elif mode in ("passive-timer","passive-final-timer"):
             length=await page.evaluate("()=>window.__rw.restEnd()-Date.now()")
             assert length>0
             await page.clock.run_for(length+350)
@@ -1960,12 +2145,62 @@ async def talk_feedback_shortcut(browser,mode):
             await reply(set_token,"Too hard")
             await shortcut()
             assert await count()==3 and await read()==exact
-            await reply(feedback_token,"This set felt about right")
+            negatives={"passive-negated-rating":"That didn’t feel easy",
+                        "passive-symptom-rating":"That felt easy, but my knee hurts",
+                        "passive-bare-rating":"Heavy",
+                        "passive-rest-command-rating":"That felt easy, extend rest 10 seconds",
+                        "passive-rest-changed-rating":"That felt easy",
+                        "passive-lift-changed-rating":"That felt easy",
+                        "passive-rir-uncertain":"That felt easy, I had about two reps in reserve",
+                        "passive-rir-pain":"That felt easy, I had two reps in reserve, but my knee hurts",
+                        "passive-rir-rest-changed":"That felt easy, I had two reps in reserve",
+                        "passive-rir-existing":"That felt easy, I had two reps in reserve"}
+            if mode in negatives:
+                if mode in ("passive-rest-changed-rating","passive-lift-changed-rating","passive-rir-rest-changed","passive-rir-existing"):
+                    await page.evaluate("""async mode=>{const w=await RWDB.get('kv','active');
+                      if(mode==='passive-lift-changed-rating')w.exercises[0].exId='dumbbell-bench-press';
+                      else if(mode==='passive-rir-existing')w.exercises[0].sets[0].rir=4;
+                      else w.restEnd+=1000;
+                      await RWDB.put('kv','active',w);}""",mode)
+                baseline=await read()
+                await reply(feedback_token,negatives[mode])
+                await expect(status).to_contain_text("Nothing was saved")
+                await reply(feedback_token,"This set felt about right")
+                await page.clock.run_for(300)
+                assert await count()==3 and await read()==baseline
+                assert "Feedback saved." not in await words()
+                assert not posts and not errors,(posts,errors)
+                await ctx.close()
+                print(f"PASS exact Talk feedback Shortcut: {mode}")
+                return
+            natural={"passive-natural-answer":("That felt easy","easy","Too easy"),
+                     "passive-final-natural-answer":("A little too heavy","hard","Too hard")}
+            text,effort,note=natural.get(mode,("This set felt about right","right","About right"))
+            rir={"passive-rir-two":2,"passive-rir-zero":0}.get(mode)
+            if rir is not None:
+                text="That felt easy, I had two reps in reserve" if rir==2 else "This set felt hard, and I had zero reps left"
+                effort,note=("easy" if rir==2 else "hard"),""
+            await reply(feedback_token,text)
             await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+            if rir is not None:
+                await expect(status).to_contain_text(f"{rir} reps in reserve saved.")
             after=await read()
-            assert after['exercises'][0]['sets'][0]['feedback']=={'effort':'right','note':'About right','stoppedEarly':False}
+            assert after['exercises'][0]['sets'][0]['feedback']=={'effort':effort,'note':note,'stoppedEarly':False}
+            restored=copy.deepcopy(after)
+            del restored['exercises'][0]['sets'][0]['feedback']
+            if rir is not None:
+                assert restored['exercises'][0]['sets'][0].pop('rir')==rir
+            assert restored==exact
+            await reply(feedback_token,"Too hard")
+            await page.clock.run_for(300)
+            assert await read()==after
             assert after['restEnd']==exact['restEnd'] and after['restSource']==exact['restSource']
             assert after['exercises'][0]['sets'][1:]==exact['exercises'][0]['sets'][1:]
+            if mode in ("passive-final-answer","passive-final-natural-answer"):
+                assert after["exercises"][1]==exact["exercises"][1] and not after["exercises"][0].get("feedback")
+                assert after["restSource"]=={"exercise":"lift","set":"left","at":after["exercises"][0]["sets"][0]["at"]}
+                await expect(panel.locator("#liveCoachFeedbackQuestion")).not_to_contain_text("overall")
+                assert not any("overall" in t.lower() for t in await words())
             await page.wait_for_function("()=>sameWords.includes('Feedback saved.')")
             assert await count()==3
         assert not posts and not errors,(posts,errors)
@@ -2187,7 +2422,15 @@ async def spoken_future_cardio_split(browser,mode):
         sets:[{id:id+'-row',t:'n',done:false,min:'',dist:''}]});
       const exercises=[item('elliptical','elliptical-steady','Elliptical — steady',20),
         item('bike','spin-bike-steady','Spin bike — steady',2),item('row','rowing-machine-steady','Rowing machine — steady',2)];
-      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises});
+      const warmup=[{id:'spin-bike-steady',minutes:2},{id:'elliptical-steady',minutes:2}];
+      if(mode.startsWith('cool-')){
+        const p=await RWDB.get('programs','plan');
+        p.blocks[0].days[0].phaseRoutines={version:1,warmup};
+        await RWDB.put('programs','plan',p);
+        exercises[0].sets[0]={...exercises[0].sets[0],done:true,min:'20',at:now-10000};
+      }
+      await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises,
+        ...(mode.startsWith('cool-')?{phaseRoutines:{version:1,warmup}}:{})});
     }""",mode)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -2214,6 +2457,80 @@ async def spoken_future_cardio_split(browser,mode):
     plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
     history=lambda:page.evaluate("()=>RWDB.all('sessions')")
     active,prior,logs=await read(),await plan(),await history()
+    if mode.startswith("cool-"):
+        future=mode not in ("cool-current","cool-generic","cool-active-stale","cool-timer-stale","cool-no-audio")
+        body="cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
+        phrase=f"Change Monday’s {body} going forward" if future else f"Change my {body} this workout only"
+        if mode=="cool-no-audio":
+            await page.evaluate("()=>{speechSynthesis.getVoices=()=>[];}")
+        requested=await wake()
+        await reply(requested,phrase)
+        scope="Future Mondays only" if future else "This workout only"
+        if mode=="cool-no-audio":
+            await expect(status).to_contain_text(scope)
+            await expect(status).to_contain_text("reopen this change in written Coach")
+            assert await words()==[] and await count()==1
+            await reply(await wake(),"Confirm this workout’s cool-down change")
+            await expect(status).to_contain_text("Nothing changed")
+            assert await count()==2 and await read()==active and await plan()==prior and await history()==logs and not posts and not errors
+            await ctx.close()
+            print(f"PASS exact scoped Shortcut cool-down: {mode}")
+            return
+        try:
+            await expect(status).to_contain_text(scope)
+        except AssertionError as failure:
+            raise AssertionError((errors,str(failure))) from failure
+        await page.wait_for_function("scope=>sameWords.some(w=>w.includes(scope)&&w.includes('cool-down change'))",arg=scope)
+        assert await count()==1 and await read()==active and await plan()==prior and await history()==logs
+        if mode=="cool-plan-stale":
+            await page.evaluate("""async()=>{const p=await RWDB.get('programs','plan');
+              p.name='Newly edited';await RWDB.put('programs','plan',p);}""")
+            prior=await plan()
+        if mode=="cool-timer-stale":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.phaseTimer={version:1,phase:'cooldown',target:120,elapsed:0,status:'running',startedAt:Date.now()-120000};
+              await RWDB.put('kv','active',w);}""")
+            active=await read()
+        if mode=="cool-active-stale":
+            await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+              w.exercises[1].target.reps='3 min';await RWDB.put('kv','active',w);}""")
+            active=await read()
+        if mode=="cool-hidden":
+            await page.evaluate("""()=>Object.defineProperty(document,'hidden',{configurable:true,value:true})""")
+        confirm="Confirm this Monday cool-down change" if future else "Confirm this workout’s cool-down change"
+        if mode=="cool-hidden":
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.clock.run_for(300)
+            assert await count()==1
+        else:
+            token=await wake()
+            await reply(requested,confirm)
+            assert await read()==active and await plan()==prior
+            approval="yes" if mode=="cool-generic" else "Confirm this workout’s cool-down change" if mode=="cool-wrong" else confirm+" and extend rest 30 seconds" if mode=="cool-compound" else confirm
+            await reply(token,approval)
+            if mode in ("cool-current","cool-future"):
+                await expect(status).to_contain_text("The exact cool-down change was saved")
+                routine=[{"id":"rowing-machine-steady","minutes":3},{"id":"spin-bike-steady","minutes":2}]
+                if not future:
+                    assert await read()=={**active,"phaseRoutines":{**active["phaseRoutines"],"cooldown":routine}} and await plan()==prior
+                else:
+                    after=await plan()
+                    week1=next(b for b in after["blocks"] if b["weeks"]==[1])
+                    later=next(b for b in after["blocks"] if b["weeks"]==[2,3])
+                    assert week1["days"]==prior["blocks"][0]["days"] and later["days"][1]==week1["days"][1]
+                    assert later["days"][0]=={**week1["days"][0],"phaseRoutines":{**week1["days"][0]["phaseRoutines"],"cooldown":routine}}
+                    assert await read()==active and len(after["revisions"])==len(prior["revisions"])+1
+            else:
+                await expect(status).to_contain_text("Nothing changed")
+                assert await read()==active and await plan()==prior
+            post=await read(),await plan()
+            await reply(token,confirm)
+            await page.clock.run_for(300)
+            assert await count()==2 and post==(await read(),await plan())
+        assert await history()==logs and not posts and not errors,(posts,errors)
+        await ctx.close()
+        print(f"PASS exact scoped Shortcut cool-down: {mode}")
+        return
     await reply(await wake(),"Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward")
     if mode=="optout":
         await expect(status).to_contain_text("Nothing changed")
@@ -4173,6 +4490,7 @@ async def main():
             await named_earlier_set_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","pain","phase","custom","unverified"):
             await spoken_occupied_substitute(browser,mode=mode)
+        await plate_calculator_both_modes(browser)
         for mode in ("saved","final","music","ordinal","rest","bare","stale","hidden","pain","phase","missing","extra","typed"):
             await warmup_ramp_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",
@@ -4190,16 +4508,21 @@ async def main():
             await spoken_exact_cardio_split(browser,mode)
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
             await spoken_future_cardio_split(browser,mode)
+        for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):
+            await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
         for mode in ("voice","legacy","button","optout","bare","stale","hidden","shortcut","shortcut-bare",
-                     "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort"):
+                     "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
                      "natural-question","natural-same","natural-compound","natural-previous",
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
             await wake_ordinary_set_receipt(browser,mode)
-        for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout"):
+        for mode in ("confirmed","compound","stale","muted","mic-off","closed","hidden-cas","delay","passive-answer","passive-close","passive-timer","passive-optout",
+                     "passive-natural-answer","passive-final-natural-answer","passive-negated-rating","passive-symptom-rating","passive-bare-rating","passive-rest-command-rating","passive-rest-changed-rating","passive-lift-changed-rating",
+                     "passive-rir-two","passive-rir-zero","passive-rir-uncertain","passive-rir-pain","passive-rir-rest-changed","passive-rir-existing",
+                     "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
             await spoken_next_lift_identity(browser,mode)

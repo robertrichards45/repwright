@@ -222,14 +222,51 @@ function redrawAfterConnectionChange(){
   render();
 }
 // Last successful health policy is for already-cached, on-device voice cues only.
-let lastCueHealth=null;
+let lastCueHealth=null, healthFlight=null;
+function readServerHealth(signal){
+  if(signal?.aborted)return Promise.reject(signal.reason);
+  if(!healthFlight){
+    const controller=new AbortController();
+    const flight=healthFlight={controller,readers:0};
+    flight.pending=fetch("/api/health",{cache:"no-store",
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6000)])}).then(response=>{
+      if(!response.ok)throw Error("BeyondRep is unavailable");
+      return response.json();
+    });
+    const done=()=>{if(healthFlight===flight)healthFlight=null;};
+    void flight.pending.then(done,done);
+  }
+  const flight=healthFlight;
+  flight.readers++;
+  return new Promise((resolve,reject)=>{
+    let finished=false;
+    const finish=(settle,value)=>{
+      if(finished)return;
+      finished=true;
+      signal?.removeEventListener("abort",cancel);
+      if(--flight.readers===0&&healthFlight===flight){
+        healthFlight=null;
+        flight.controller.abort();
+      }
+      settle(value);
+    };
+    const cancel=()=>finish(reject,signal.reason);
+    signal?.addEventListener("abort",cancel,{once:true});
+    void flight.pending.then(value=>finish(resolve,value),error=>finish(reject,error));
+  });
+}
+const emergencyLivePolicy=health=>health?.ok===true&&health.aiPaused===true;
+async function refreshActiveCoachPause(signal){
+  const health=await readServerHealth(signal);
+  if(signal.aborted||!emergencyLivePolicy(health))return false;
+  SERVER={...SERVER,checked:true,online:true,ai:false,paused:true};
+  return true;
+}
 async function checkServer() {
   try {
-    const r = await fetch("/api/health", {cache:"no-store"});
-    if (!r.ok) throw new Error("BeyondRep is unavailable");
-    const j = await r.json();
+    const j = await readServerHealth();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:j.aiPaused===true, guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
     lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
@@ -698,7 +735,12 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
   // The sheet defers normal refresh. Do not keep a step lease or alarm on a
   // possibly replaced workout; the other-window event identifies only its store.
-  if(event?.store==="kv")phaseGuideController?.invalidate?.();
+  if(event?.store==="kv"){
+    phaseGuideController?.invalidate?.();
+    privatePhysicalReadbackRevision++;
+    closePrivatePhysicalReadback();
+    window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
+  }
   queueOtherWindowRefresh();
 });
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
@@ -1945,8 +1987,8 @@ function shareRowOrder(set,order){
 }
 let workoutPhaseWrite = false;
 const phaseCategory=workout=>sessionCategory(workout)||"general";
-function plannedPhaseActivityFits(id,program=prog()){
-  const profile=trainingProfile(program), item=EXI.get(id);
+function plannedPhaseActivityFits(id,program=prog(),userProfile=S.profile){
+  const profile=trainingProfile(program,userProfile), item=EXI.get(id);
   return !!item&&!profile.limits?.length&&allowed(item,profile);
 }
 function phaseActivityFits(workout,id){
@@ -1959,7 +2001,7 @@ function mayAdjustPhaseSetting(workout,phase) {
   return !!engine&&!!workout&&ACTIVE===workout&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
     !engine.records(workout)[phase]&&(phase==="cooldown"||!engine.hasWork(workout));
 }
-async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligible){
+async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligible,guard){
   await waitForLocalActiveWrites();
   if(guidedWrite||workoutPhaseWrite||finishingWorkout||equipmentTodayWrite)
     return {ok:false,message:"Another workout update is saving. Try again."};
@@ -1967,13 +2009,13 @@ async function commitActivePhaseSetting(workout,expected,draft,phaseField,eligib
   if(!eligible()||guidedWorkoutKey(workout)!==expected)return changed;
   workoutPhaseWrite=true;
   try {
-    if(!await RWDB.compareAndPutActive(expected,draft)){queueOtherWindowRefresh();return changed;}
+    if(!await RWDB.compareAndPutActive(expected,draft,guard)){queueOtherWindowRefresh();return changed;}
     if(guidedWorkoutKey(workout)===expected&&ACTIVE===workout){
       if(draft[phaseField])workout[phaseField]=draft[phaseField];
       else delete workout[phaseField];
     }else queueOtherWindowRefresh();
-    const saved=JSON.stringify(await RWDB.get("kv","active"));
-    if(saved!==JSON.stringify(draft))return {ok:false,message:"I couldn’t verify the change. Check Train before trying again."};
+    const saved=JSON.stringify(await RWDB.get("kv","active").catch(()=>null));
+    if(saved!==JSON.stringify(draft))return {ok:false,reason:"unverified",message:"I couldn’t verify the change. Check Train before trying again."};
     return {ok:true,undo:{type:"active",before:expected,after:saved}};
   }catch(error){warnSave(error);return {ok:false,message:"The change couldn’t be saved. Try again."};}
   finally{workoutPhaseWrite=false;}
@@ -2143,8 +2185,9 @@ function coachPhaseGuideTurn(words){
     "Open the exact phase steps before controlling a step timer. Nothing was changed.":null;
   return phaseGuideController.advance(action);
 }
-const warmupStepBookmarkKey="beyondrep.warmup-step.v1", warmupStepBookmarkAge=30*60000;
-function warmupStepFingerprint(info){
+const warmupStepBookmarkKey="beyondrep.warmup-step.v1", cooldownStepBookmarkKey="beyondrep.cooldown-step.v1",
+  phaseStepBookmarkAge=30*60000;
+function phaseStepFingerprint(info){
   // Local change detector only. Persist no authored instructions or notes.
   const source=JSON.stringify([info.authoredWarmup===true,info.routine??null,info.stepKeys,info.steps]);
   let left=2166136261,right=0x9e3779b9;
@@ -2181,13 +2224,16 @@ function phaseWalkthrough(workout,phase,lift=null){
     (!lift||JSON.stringify(info.routine)===approvedRoutineKey);
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!lift&&!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=!lift&&workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
-  const bookmark=!lift&&phase==="warmup"&&ownerPath==="#train"&&(authored||initial.routine)&&
+  // Legacy authored written steps are supported for warm-up only; the
+  // cool-down slot is reserved for an explicit saved session routine.
+  const bookmarkKey=phase==="warmup"?warmupStepBookmarkKey:cooldownStepBookmarkKey;
+  const bookmark=!lift&&ownerPath==="#train"&&(initial.routine||phase==="warmup"&&authored)&&
     typeof workout.id==="string"&&workout.id.length>0&&workout.id.length<=128&&Number.isSafeInteger(workout.start)&&workout.start>0
-      ?{version:1,id:workout.id,start:workout.start,phase,fingerprint:warmupStepFingerprint(initial)}:null;
-  const readBookmark=()=>{try{return sessionStorage.getItem(warmupStepBookmarkKey);}catch{return null;}};
+      ?{version:1,id:workout.id,start:workout.start,phase,fingerprint:phaseStepFingerprint(initial)}:null;
+  const readBookmark=()=>{try{return sessionStorage.getItem(bookmarkKey);}catch{return null;}};
   const clearBookmark=only=>{
     if(!bookmark||(only!==undefined&&readBookmark()!==only))return;
-    try{sessionStorage.removeItem(warmupStepBookmarkKey);}catch{}
+    try{sessionStorage.removeItem(bookmarkKey);}catch{}
   };
   let bookmarkVisit=0;
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
@@ -2344,7 +2390,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(bookmark){
         if(cursor<0||cursor>=order.length)clearBookmark();
         else if(!document.hidden)try{
-          sessionStorage.setItem(warmupStepBookmarkKey,JSON.stringify({...bookmark,index:cursor,at:Date.now()}));
+          sessionStorage.setItem(bookmarkKey,JSON.stringify({...bookmark,index:cursor,at:Date.now()}));
         }catch{}
       }
     }
@@ -2442,7 +2488,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       let entry;
       try{entry=JSON.parse(savedBookmark);}catch{clearBookmark(savedBookmark);return;}
       const valid=()=>entry&&Object.keys(entry).length===7&&Object.entries(bookmark).every(([key,value])=>entry[key]===value)&&
-        Number.isSafeInteger(entry.at)&&Date.now()>=entry.at&&Date.now()-entry.at<warmupStepBookmarkAge&&
+        Number.isSafeInteger(entry.at)&&Date.now()>=entry.at&&Date.now()-entry.at<phaseStepBookmarkAge&&
         Number.isInteger(entry.index)&&entry.index>=0&&entry.index<order.length&&
         order.every((value,index)=>value===canonical[index]);
       if(!valid()){clearBookmark(savedBookmark);return;}
@@ -5615,9 +5661,11 @@ function platesFor(target, bar, avail) {
   if (!Number.isFinite(side) || side < 0) return {out, left:side};
 
   // Work in hundredths of a pound to avoid floating-point plate combinations.
-  const sizes = [...new Set(avail.map(Number).filter(size => Number.isFinite(size) && size >= 0.01 && size <= 100)
+  const sizes = [...new Set((Array.isArray(avail) ? avail : []).map(Number)
+    .filter(size => Number.isFinite(size) && size >= 0.01 && size <= 100 &&
+      Math.abs(size * 100 - Math.round(size * 100)) < 1e-7)
     .map(size => Math.round(size * 100)))].sort((a, b) => b - a);
-  if (!sizes.length) return {out, left:Math.round(side * 100) / 100};
+  if (!sizes.length || sizes.length > 64) return {out, left:side};
   const limit = Math.min(500000, Math.floor(side * 100 + 1e-7));
   const counts = new Int32Array(limit + 1).fill(-1);
   const lastPlate = new Int32Array(limit + 1);
@@ -5636,7 +5684,7 @@ function platesFor(target, bar, avail) {
   for (let remaining = loaded; remaining > 0; remaining -= lastPlate[remaining]) {
     out.push(lastPlate[remaining] / 100);
   }
-  return {out, left:Math.round(side * 100 - loaded) / 100};
+  return {out, left:Math.max(0,side-loaded/100)};
 }
 function guidedExerciseRamp(workout){
   if(!workout||workout!==ACTIVE||route()!=="train"||!guide.canOfferExerciseRamp?.()||
@@ -5860,9 +5908,13 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
   const updated = draft.exercises[index], updatedSet = updated.sets[setIndex];
   const automaticRir=options.automaticSetRir===true;
-  if(automaticRir){
-    const pair=/^this set (?:felt|was) /i.test(value)?RWGuided.parseSetEffortRir(value):null;
-    if(type!=="effort"||typeof options.lease!=="function"||!options.lease()||
+  const exactTalkRir=options.exactTalkRir !== undefined;
+  const setRirPair=automaticRir||exactTalkRir;
+  const rirLease=exactTalkRir?options.exactTalkFeedbackLease:options.lease;
+  if(setRirPair){
+    const pair=exactTalkRir?options.exactTalkRir:
+      /^this set (?:felt|was) /i.test(value)?RWGuided.parseSetEffortRir(value):null;
+    if(type!=="effort"||typeof rirLease!=="function"||!rirLease()||
        !updatedSet?.done||updatedSet.feedback||updatedSet.rir!=null||updatedSet.t!=="n"||updatedSet.side||
        updated.kind!=="strength"||updated.assisted||updated.timed||updated.sides||updated.group||
        !pair||!validActualRir(pair.rir)||!Object.hasOwn(pairedRirLabels,pair.effort))
@@ -5882,11 +5934,11 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       return {ok:false,reason:"changed"};
     }
     updatedSet.hr = value; delete updatedSet.hrSource;
-  } else if (!automaticRir && (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()}))) {
+  } else if (!setRirPair && (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()}))) {
     return {ok:false,reason:"invalid"};
   }
   async function verifyReviewedFeedback(row){
-    if(!automaticRir&&options.verifyReviewedSet!==true)return true;
+    if(!setRirPair&&options.verifyReviewedSet!==true)return true;
     const saved=await RWDB.get("kv","active").catch(()=>null), savedExercise=saved?.exercises?.[index];
     return type==="effort"&&!!set&&saved?.id===workout.id&&saved.start===workout.start&&
       savedExercise?.uid===exercise.uid&&row?.id===set.id&&!!row.feedback&&
@@ -5899,7 +5951,7 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
     const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true):undefined;
     if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease}:undefined)) {
       if(scopedAnswer)return {ok:false,reason:"changed"};
-      if(automaticRir)return {ok:false,reason:"changed"};
+      if(setRirPair)return {ok:false,reason:"changed"};
       // A concurrent workout-wide edit (for example, a workout note) need
       // not lose a recognized set answer. Retry once, against the saved
       // workout, only while the original exercise and last set are exact.
@@ -5924,7 +5976,7 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       queueOtherWindowRefresh();
       return {ok:true};
     }
-    if((automaticRir||options.verifyReviewedSet===true)&&!await verifyReviewedFeedback(updatedSet)){
+    if((setRirPair||options.verifyReviewedSet===true)&&!await verifyReviewedFeedback(updatedSet)){
       queueOtherWindowRefresh();return {ok:false,reason:"unverified"};
     }
     if(type==="effort"&&!set){
@@ -7764,28 +7816,69 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5"};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:""};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
-  const modes = [["plates","Plate loader"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
+  const modes = [["plates","Target weight"],["loaded","Loaded plates"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
   return `<div class="stack"><div><h1>Plates & warm-ups</h1><p class="mute" style="margin:4px 0 0">Bar: ${S.settings.bar} lb · plates you own: ${S.settings.plates.join(", ")} · smallest jump: ${smallestStep("lb")} lb. <a href="#settings">Change</a></p></div>
   <div class="seg">${modes.map(([k, l]) => `<button class="${calc.mode === k ? "on" : ""}" data-act="calcMode" data-m="${k}">${l}</button>`).join("")}</div>
   <div class="card stack" id="calcBody">${calcBody()}</div></div>`;
 };
+const plateTargetValue = raw => /^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw.trim()) && Number(raw) > 0 ? Number(raw) : null;
+const plateBarValue = value => (typeof value==="number" || typeof value==="string"&&value.trim()) &&
+  Number.isFinite(Number(value)) && Number(value)>=0 ? Number(value) : null;
+const plateShownLoad = (bar,out) => +(bar + 2 * out.reduce((sum,weight)=>sum+weight,0)).toFixed(6);
+const plateShortfall = left => left>=0.001 ? Number(left.toFixed(3)) : "<0.001";
+function plateApproximation(weight, bar, plateSizes) {
+  if(bar==null)return "Check the bar weight in Settings.";
+  if(weight<bar)return `Lighter than your ${bar} lb bar; no plate load.`;
+  const {out,left}=platesFor(weight,bar,plateSizes);
+  return `${out.length ? out.join(" + ")+" per side" : "Empty bar"}${left>1e-7 ? " · "+plateShownLoad(bar,out)+" lb loaded, below target" : ""}`;
+}
+function loadedPlateWeight(input) {
+  if(input.length>256)return null;
+  if (!input.trim()) return 0;
+  const entries = input.split(/[, +]+/).filter(Boolean);
+  if (!/^\s*\d+(?:\.\d{1,2})?(?:\s*[, +]\s*\d+(?:\.\d{1,2})?)*\s*$/.test(input)) return null;
+  const weights = entries.map(Number);
+  if (weights.some(weight => !Number.isFinite(weight) || weight <= 0)) return null;
+  const total = weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0);
+  return Number.isSafeInteger(total) ? total / 100 : null;
+}
 function calcBody() {
   const bar = S.settings.bar, pl = S.settings.plates;
+  if (calc.mode === "loaded") {
+    const left = loadedPlateWeight(calc.leftPlates), right = loadedPlateWeight(calc.rightPlates);
+    const barWeight = plateBarValue(bar);
+    const cents = Math.round((barWeight + left + right) * 100);
+    const valid = left !== null && right !== null && barWeight !== null && Number.isSafeInteger(cents);
+    const total = cents / 100;
+    return `<p class="small mute">Enter each plate’s weight in lb, separated by commas. Leave a side blank if it’s empty.</p>
+      <label class="f">Left side (lb)<input id="cLeftPlates" type="text" maxlength="256" value="${esc(calc.leftPlates)}" placeholder="e.g. 45, 25"></label>
+      <label class="f">Right side (lb)<input id="cRightPlates" type="text" maxlength="256" value="${esc(calc.rightPlates)}" placeholder="e.g. 45, 25"></label>
+      <div aria-live="polite">${valid ? `<div class="kpi"><span class="v">${total} lb</span><span class="l">Total loaded weight</span></div><p class="small mute">Bar ${barWeight} lb · left ${left} lb · right ${right} lb</p>${left !== right ? `<p class="small" style="color:var(--warn)">The sides have different weights.</p>` : ""}` : `<p class="small" style="color:var(--warn)">Enter positive plate weights and check your bar weight in Settings.</p>`}</div>`;
+  }
   if (calc.mode === "plates") {
-    const t = +calc.target || 0; const {out, left} = platesFor(t, bar, pl);
+    const t=plateTargetValue(calc.target), barWeight=plateBarValue(bar);
+    let result;
+    if(t===null)result=calc.target.trim() ? '<p class="small mute">Enter a valid target weight in pounds.</p>' : '<p class="small mute">Enter a weight.</p>';
+    else if(barWeight===null)result='<p class="small mute">Check the bar weight in Settings.</p>';
+    else if(t<barWeight)result=`<p class="small" style="color:var(--warn)">That's lighter than the bar (${barWeight} lb). No plate load can reach it.</p>`;
+    else{
+      const {out,left}=platesFor(t,barWeight,pl), loaded=plateShownLoad(barWeight,out);
+      result=`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${loaded} lb</span></div>${platesSvg(out)}
+        ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}`;
+    }
     return `<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
-    ${t ? `<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${bar + 2 * out.reduce((a, b) => a + b, 0)} lb</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${bar + 2 * out.reduce((sum, weight) => sum + weight, 0)} lb (${left} lb short per side).</p>` : left < 0 ? `<p class="small" style="color:var(--warn);margin:0">That's lighter than the bar.</p>` : ""}` : `<p class="mute small">Enter a weight.</p>`}
+    ${result}
     <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>
     <p class="small mute" style="margin:0">Leg press: set your bar weight to 0 in Settings, or just read the plates per side. The sled's own weight isn't included.</p>`;
   }
   if (calc.mode === "warm") {
-    const w = +calc.target || 0; const ws = warmupSets(w, "lb");
+    const w = plateTargetValue(calc.target), barWeight=plateBarValue(bar); const ws = warmupSets(w, "lb");
     return `<label class="f">Today's working weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
-    ${w ? `<div class="list">${ws.map(s => `<div class="li"><span class="tag warn">W</span><span class="grow"><b>${s.w} × ${s.r}</b><span class="small mute">${platesFor(s.w, bar, pl).out.join(" + ") || "bar only"} per side</span></span></div>`).join("")}<div class="li"><span class="tag ok">Work</span><span class="grow"><b>${w}</b><span class="small mute">${platesFor(w, bar, pl).out.join(" + ") || "bar only"} per side</span></span></div></div><p class="small mute" style="margin:0">Warm-up sets are logged as W sets: they never count toward volume or personal records.</p>` : `<p class="mute small">Enter your working weight.</p>`}`;
+    ${w ? `<div class="list">${ws.map(s => `<div class="li"><span class="tag warn">W</span><span class="grow"><b>${s.w} × ${s.r}</b><span class="small mute">${plateApproximation(s.w,barWeight,pl)}</span></span></div>`).join("")}<div class="li"><span class="tag ok">Work</span><span class="grow"><b>${w}</b><span class="small mute">${plateApproximation(w,barWeight,pl)}</span></span></div></div><p class="small mute" style="margin:0">Warm-up sets are logged as W sets: they never count toward volume or personal records.</p>` : `<p class="mute small">Enter your working weight.</p>`}`;
   }
   if (calc.mode === "max") {
     const w = +calc.w, r = +calc.r; const est = w && r ? (r === 1 ? w : (w * (1 + r / 30) + w * 36 / (37 - Math.min(r, 36))) / 2) : 0;
@@ -7799,6 +7892,8 @@ VIEWS.tools.after = () => {
   b.addEventListener("input", e => { const t = e.target;
     if (t.id === "cLb") { calc.w = t.value; $("#cKg").value = t.value ? (+t.value * KG).toFixed(1) : ""; return; }
     if (t.id === "cKg") { calc.w = t.value ? (+t.value / KG).toFixed(1) : ""; $("#cLb").value = calc.w; return; }
+    if (t.id === "cLeftPlates") calc.leftPlates = t.value;
+    if (t.id === "cRightPlates") calc.rightPlates = t.value;
     if (t.id === "cTarget") calc.target = t.value; if (t.id === "cW") calc.w = t.value; if (t.id === "cR") calc.r = t.value;
     clearTimeout(b._t); b._t = setTimeout(() => { const id = t.id, pos = t.selectionStart; b.innerHTML = calcBody(); const n = $("#" + id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }, 400);
   });
@@ -8060,7 +8155,7 @@ function shareReport(id) {
   else navigator.clipboard?.writeText(text).then(() => toast("Report copied."), () => toast("Couldn’t copy the report."));
 }
 async function refreshHealth() {
-  try { const r = await fetch("/api/health", {cache:"no-store", signal:AbortSignal.timeout(6000)}); SERVER.health = r.ok ? await r.json() : null; SERVER.healthAt = Date.now(); }
+  try { const health=await readServerHealth(); SERVER.health=health; SERVER.healthAt=Date.now(); }
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
@@ -8363,7 +8458,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true && coachWakeSupported() ? "checked" : ""} ${coachWakeSupported() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeSupported() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
   ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
@@ -8503,7 +8598,9 @@ VIEWS.settings.after = () => {
     const epoch = ++coachWakePermissionEpoch;
     if (!e.target.checked) { try{localStorage.removeItem("br-wake-consent-v1");}catch{} browserWakeLease(false); browserWakeRecoveryUsed(true); browserWakeReady=false; S.settings.coachWakeEnabled=false; syncCoachWake(); void saveState(); return; }
     if (!window.RW_NATIVE?.coachWake) { void enableBrowserCoachWake(e.target,epoch); return; }
-    if (!native({type:"coachWakePermission",epoch})) { e.target.checked=false; toast("Wake phrase needs the supported native app."); }
+    if (!native({type:"coachWakePermission",epoch})) { e.target.checked=S.settings.coachWakeEnabled===true; toast("Hey Coach is waiting for the iPhone connection. Try again in a moment."); return; }
+    S.settings.coachWakeEnabled=true;
+    void saveState();
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
@@ -10531,6 +10628,8 @@ function liveCoach(previewOnly = false, wakeStart = false) {
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
+    emergencyPaused:!previewOnly?()=>SERVER.online&&SERVER.checked&&SERVER.paused===true:null,
+    refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
     previewOnly, previewAvailable, replyAudioAvailable:previewAvailable && (canAsk || previewOnly),
     deviceRoutineReadback:S.settings.deviceRoutineReadback===true, allowDeviceFallback:S.settings.deviceVoiceFallback!==false, speechTurn,
@@ -10619,10 +10718,21 @@ function liveCoach(previewOnly = false, wakeStart = false) {
         releaseGuidance.revokeUnrelatedReview?.();
         scopedReadOnlyAt=Date.now();
         const text=await coachPrivateProfileReadback(localIntent,ACTIVE);
-        return signal.aborted?null:{text,quiet:true};
+        return signal.aborted?null:{text,quiet:true,privateProfileReadback:localIntent.type==="get_saved_physical_field"};
       }
       const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
-      const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words)??gymRead;
+      const wakeRecap=()=>wakeStart&&options?.wakeCaptureCurrent?.()===true&&!signal.aborted&&
+        route()==="today"&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&!openedWorkout&&!ACTIVE&&
+        !document.hidden&&!timerMedia&&!nativeGuidedCaptureId&&!privateWorkoutDictation&&!completedRecapSpeech&&
+        S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&!S.settings.coachMicMuted;
+      const recap=coachLocalWorkoutRecap(words,{wakeSpeech:/^how did i do[?.!]?$/i.test(words.trim())&&wakeRecap()?wakeRecap:null});
+      if(recap){
+        const answer=await recap;
+        if(signal.aborted)return null;
+        return typeof answer==="string"?{text:answer,quiet:true}:
+          {text:answer.text,quiet:true,privateWakeRecap:answer.speech,recapCurrent:answer.speechCurrent};
+      }
+      const localReadback=coachLocalFoodLog(words)??gymRead;
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       // The same exact conversions, glossary and clocks as typed Coach.
       // They are read-only local answers, not a reason to open AI or audio.
@@ -10887,8 +10997,8 @@ function coachActivePhaseRequest(words) {
   const wordsToMinutes=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen"];
   return {phase:m[2].startsWith("warm")?"warmup":"cooldown",minutes:Number.isFinite(Number(m[3]))?Number(m[3]):wordsToMinutes.indexOf(m[3])};
 }
-async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
-  const reject=message=>routines!==undefined?pairedPhaseNoWrite(q,message):coachPost(q,message);
+async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid},shortcut=null){
+  const reject=message=>shortcut?{error:message}:routines!==undefined?pairedPhaseNoWrite(q,message):coachPost(q,message);
   if(invalid)return reject("Give both activity sequences and the exact whole minutes for each activity, for this workout only. Nothing changed.");
   const workout=ACTIVE,engine=window.RWWorkoutPhases;
   if(!workout||!engine)return reject("Start a workout in Train before changing its activity sequence. Nothing changed.");
@@ -10927,9 +11037,26 @@ async function coachActivePhaseRoutine(q,{phase,routine,routines,invalid}){
   const title=both?"Warm-up and cool-down activity sequences":`${labels[phase]} activity sequence`;
   const confirm=both?`Set this workout’s warm-up to ${rows[0].after} and cool-down to ${rows[1].after}? The timer, log and saved plan won’t change.`:
     `Set this workout’s ${labels[phase].toLowerCase()} activity sequence to ${rows[0].after}? The timer, log and saved plan won’t change.`;
+  const eligible=()=>!unavailable()&&phases.every(key=>selected[key].every(({id})=>fits(id)));
+  if(shortcut){
+    const {owns,visible,expiry}=shortcut;
+    if(workout.phaseRoutines!=null&&workout.phaseRoutines.version!==1)
+      return reject("That saved phase format can’t be changed by Shortcut. Nothing changed.");
+    draft.phaseRoutines={...workout.phaseRoutines,version:1,cooldown:selected.cooldown};
+    const programId=workout.programId||S.activeProgramId||null;
+    const profile=JSON.stringify({profile:S.profile??null,programId:S.activeProgramId??null});
+    const preferences=JSON.stringify(PROGS[programId]?.preferences??null);
+    const current=()=>owns()&&eligible()&&guidedWorkoutKey(workout)===expected&&
+      JSON.stringify({profile:S.profile??null,programId:S.activeProgramId??null})===profile&&
+      JSON.stringify(PROGS[programId]?.preferences??null)===preferences;
+    if(!visible()||!current()||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
+       !visible()||!current())return reject("The workout or cool-down changed. Nothing changed.");
+    return {detail:`This workout only: cool-down sequence, ${rows[0].after}. The timer, workout log and saved plan stay unchanged.`,
+      expiry,apply:lease=>commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",()=>lease()&&current(),
+        {lease:()=>lease()&&current(),expectedRankedSwapContext:{profile,programId,preferences}})};
+  }
   return offerCoachChange(q,{title,scopeLabel:"This workout only",phaseTarget:true,rows},async()=>{
-    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",
-      ()=>!unavailable()&&phases.every(key=>selected[key].every(({id})=>fits(id))));
+    const result=await commitActivePhaseSetting(workout,expected,draft,"phaseRoutines",eligible);
     if(!result.ok)return result;
     return {...result,message:`${title} saved for this workout only. No timer started and nothing was logged.`,
       after:()=>{if(route()==="train"){render();guide.nextCue(false,true);}}};
@@ -11112,20 +11239,21 @@ async function coachFuturePhaseBundle(q,request){
     reason:"Today’s workout, other weekdays and completed logs stay unchanged. This won’t start timers or log activity.",
     confirm:`Set both activity sequences in ${plan.count} future ${weekday} ${plan.count===1?"workout":"workouts"}? Nothing changes until you confirm.`});
 }
-async function coachFuturePhaseTarget(q,request){
+async function coachFuturePhaseTarget(q,request,shortcut=null){
   if(Object.hasOwn(request,"routines"))return coachFuturePhaseBundle(q,request);
+  const reject=message=>shortcut?{error:message}:coachPost(q,message);
   const program=prog(), start=S.startDate, movement=request.activity!==undefined, steps=request.routine!==undefined;
   const engine=window.RWWorkoutPhases, activityLabel=engine?.activityLabel;
   let routine;
   if(steps)try{
     if(request.routine.some(row=>!row))throw Error("Give exact whole minutes for each activity.");
     routine=engine.readRoutine(request.phase,request.routine);
-  }catch(error){return coachPost(q,error.message+" Nothing changed.");}
-  if(request.invalid)return coachPost(q,movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
+  }catch(error){return reject(error.message+" Nothing changed.");}
+  if(request.invalid)return reject(movement?"Use stationary bike, elliptical, or rowing machine. Nothing changed.":"Use 1 to 15 whole minutes. Nothing changed.");
   if(!program||!start||S.pause)
-    return coachPost(q,"An active scheduled plan is needed to make that future change. Nothing changed.");
-  const fits=()=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,program)):!movement||plannedPhaseActivityFits(request.activity,program);
-  if(!fits())return coachPost(q,"That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
+    return reject("An active scheduled plan is needed to make that future change. Nothing changed.");
+  const fits=(p=program,profile=S.profile)=>steps?routine?.every(({id})=>plannedPhaseActivityFits(id,p,profile)):!movement||plannedPhaseActivityFits(request.activity,p,profile);
+  if(!fits())return reject("That activity doesn’t fit your saved plan’s equipment or activity rules. Nothing changed.");
   const mondayOrder=dow=>(dow+6)%7;
   const firstFor=now=>{
     const day=trainingDate(now);
@@ -11134,9 +11262,42 @@ async function coachFuturePhaseTarget(q,request){
   const now=new Date(),firstWeek=firstFor(now);
   const scheduleGuard=coachCardioScheduleGuard(now);
   const plan=RWCoachActions.planFuturePhaseTarget(program,{...request,firstWeek,activityLabel,readRoutine:engine?.readRoutine,routineText:engine?.routineText});
-  if(plan.invalid)return coachPost(q,plan.invalid);
+  if(plan.invalid)return reject(plan.invalid);
   const phase=request.phase==="warmup"?"Warm-up":"Cool-down", weekday=DOWL[request.weekday];
   const detail=steps?"activity sequence":movement?"opening activity":"target", value=steps?engine.routineText(routine):movement?activityLabel(request.activity):`${request.minutes} minutes`;
+  if(shortcut){
+    const {owns,visible,expiry,workout}=shortcut, expected=JSON.stringify(program), active=guidedWorkoutKey(workout);
+    const profileKey=JSON.stringify(S.profile??null), dow=request.weekday, starts=parseYmd(start);
+    if(!Number.isFinite(+starts)||ymd(starts)!==start)return reject("Your saved schedule isn’t exact. Nothing changed.");
+    const occurrences=[];
+    for(let week=firstWeek;week<=program.weeksTotal;week++){
+      const before=dayFor(program,week,dow), after=dayFor(plan.next,week,dow);
+      if(!sameJson(before?.phaseRoutines,after?.phaseRoutines)){
+        if(before?.phaseRoutines!=null&&before.phaseRoutines.version!==1)
+          return reject("A future workout uses an unsupported phase format. Nothing changed.");
+        occurrences.push({week,date:addDays(mondayOf(starts),(week-1)*7+mondayOrder(dow))});
+      }
+    }
+    if(occurrences.length!==plan.count)return reject("The future workout scope isn’t exact. Nothing changed.");
+    const available=(p,settings,history,run)=>{
+      return guidedWorkoutKey(run)===active&&JSON.stringify(settings.profile??null)===profileKey&&fits(p,settings.profile)&&
+        occurrences.every(({week,date})=>{
+          const resolved=coachCardioDay(p,date,settings,history,run);
+          return calendarDay(date)>calendarDay(trainingDate(now,settings))&&!settings.dayOverrides?.[ymd(date)]&&
+            !Object.values(settings.dayOverrides||{}).some(x=>x?.type==="moved"&&x.wk===week&&x.dow===dow)&&
+            resolved?.week===week&&resolved.dow===dow;
+        });
+    };
+    const current=()=>owns()&&guidedWorkoutKey(workout)===active&&prog()===program&&
+      JSON.stringify(program)===expected&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&available(program,S,SESS,workout);
+    const [disk,p,savedState,history]=await Promise.all([RWDB.get("kv","active"),RWDB.get("programs",program.id),
+      RWDB.get("kv","state"),RWDB.all("sessions")]).catch(()=>[]);
+    if(!visible()||!current()||JSON.stringify(p)!==expected||!savedState||
+       !available(p,savedState,history?.map(([,entry])=>entry)||[],disk))return reject("The saved workout or plan changed. Nothing changed.");
+    return {detail:`Future ${weekday}s only: cool-down sequence, ${value}, in ${plan.count} ${plan.count===1?"workout":"workouts"}. Today, other days and the workout log stay unchanged.`,
+      expiry,apply:lease=>coachProgramWrite(program.id,expected,plan.next.blocks,`Coach: cool-down sequence on future ${weekday}s`,
+        {...scheduleGuard,lease:()=>lease()&&current(),matchesOccurrence:available})};
+  }
   return offerProgramPlan(q,plan,{title:`${phase} ${detail} on future ${weekday}s`,
     label:`Future ${weekday} workouts only`,phaseTarget:true,scheduleGuard,
     revalidate:()=>prog()?.id===program.id&&!S.pause&&S.startDate===start&&firstFor(new Date())===firstWeek&&fits(),
@@ -11579,9 +11740,49 @@ async function coachExactDatedWorkoutRecap(request){
       ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
   }catch{return "I couldn’t check that saved workout on this device. Open History to choose it.";}
 }
-function coachLocalWorkoutRecap(words) {
+function exactWakeRecapSpeech(session){
+  if(session.completionOnly)return null;
+  const counts=workoutEntryCounts(session);
+  if(!counts.breakdown||counts.strength+counts.cardio+counts.other===0||
+     [counts.strength,counts.cardio,counts.other].some(n=>!Number.isSafeInteger(n)||n<0||n>100))return null;
+  const bounded=value=>/^\d{1,4}(?:\.\d{1,4})?$/.test(String(value??""))&&Number(value)>0;
+  if(session.exercises.some(e=>e.sets.some(z=>z.done===true&&countsAsSet(z)&&
+     (z.excludeFromWorkout||!(e.kind==="strength"?bounded(e.timed?z.sec:z.r):
+       e.kind==="cardio"?[z.min,z.hr,z.dist,z.interval?.work,z.run?.meters].some(bounded):
+       e.kind==="time"?bounded(z.sec):[z.dist,z.sec].some(bounded))))))return null;
+  const facts=[];
+  if(counts.strength)facts.push(`${counts.strength} working ${counts.strength===1?"set":"sets"}`);
+  if(counts.cardio)facts.push(`${counts.cardio} cardio ${counts.cardio===1?"entry":"entries"}`);
+  if(counts.other)facts.push(`${counts.other} other workout ${counts.other===1?"entry":"entries"}`);
+  const words=[`In your last saved workout, you logged ${facts.join(", ")}.`];
+  const duration=seconds=>{
+    const minutes=Math.floor(seconds/60), rest=seconds%60;
+    return [minutes?`${minutes} ${minutes===1?"minute":"minutes"}`:"",rest?`${rest} ${rest===1?"second":"seconds"}`:""].filter(Boolean).join(" and ");
+  };
+  const warmup=window.RWWorkoutPhases?.records(session).warmup;
+  if(warmup?.status==="performed"&&Math.round(warmup.minutes*60)>0)
+    words.push(`You reported ${duration(Math.round(warmup.minutes*60))} of warm-up.`);
+  const cardio=session.exercises.filter(e=>e.kind==="cardio"&&!e.skipped);
+  if(cardio.length===1){
+    const e=cardio[0], rows=e.sets.filter(z=>z.done===true&&!z.excludeFromWorkout&&z.t==="n");
+    const raw=String(rows[0]?.min??"");
+    if(rows.length===1&&!rows[0].interval&&!rows[0].run&&/^\d{1,4}(?:\.\d{1,4})?$/.test(raw)&&+raw>0&&+raw<=360){
+      const actual=Math.round(+raw*60), target=Number(e.target?.sets)===1&&!cardioInterval(e.target)?cardioSeconds(e.target?.reps):0;
+      if(actual>0){
+        words.push(`You logged ${duration(actual)} of cardio.`);
+        if(Number.isSafeInteger(target)&&target>=60&&target<=21600){
+          words.push(`Your saved target was ${duration(target)}.`);
+          if(actual<target)words.push(`That's ${duration(target-actual)} short.`);
+        }
+      }
+    }
+  }
+  return words.join(" ");
+}
+function coachLocalWorkoutRecap(words,{wakeSpeech=null}={}) {
   const scope=coachWorkoutRecapRequest(words);
   if(!scope)return null;
+  const started=Date.now();
   return (async()=>{
     try{
       if(scope!=="last"){
@@ -11603,8 +11804,18 @@ function coachLocalWorkoutRecap(words) {
       if(tied)return "Two workouts share the latest finish time. Choose the one you mean in History.";
       if(!latest)return "I couldn’t find a completed workout on this device.";
       const {summary,unfinished,bullets}=workoutLogRecapFacts(latest,history);
-      return [`Last saved workout: ${workoutRecapName(latest.name,"Workout")} (${fmtDate(displayTime)}). ${summary}`,
+      const text=[`Last saved workout: ${workoutRecapName(latest.name,"Workout")} (${fmtDate(displayTime)}). ${summary}`,
         ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
+      const speechCurrent=()=>wakeSpeech?.()===true&&Date.now()>=started&&Date.now()-started<2500;
+      const speech=speechCurrent()&&scope==="auto"&&!latest.completionOnly&&
+        Number.isFinite(latest.end)&&latest.end>=latest.start&&latest.dateOnly!==true?exactWakeRecapSpeech(latest):null;
+      if(!speech)return text;
+      // Verify the latest completed record and absence of a newer workout
+      // immediately before handing bounded facts to the current local turn.
+      const [active,records]=await Promise.all([RWDB.get("kv","active"),RWDB.all("sessions")]).catch(()=>[true,[]]);
+      const verified=latestCompletedWorkout(records.map(([,row])=>row),Date.now(),{includeMarked:true,allowRecordedDate:true});
+      return !active&&!verified.tied&&!verified.uncertainDate&&speechCurrent()&&
+        verified.latest?.id===latest.id&&sameJson(verified.latest,latest)?{text,speech,speechCurrent}:text;
     }catch{return "I couldn’t check the saved workout log on this device. Open History to choose a workout.";}
   })();
 }
@@ -13081,12 +13292,12 @@ async function coachSavedPortionIntake(question, request) {
     return result.ok?{...result,message:result.message+" You can undo this entry here."}:result;
   },`Log ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}? Nothing is logged until you confirm.`);
 }
-async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false}) {
+async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false,restScope=null}) {
   const detached="The workout or check-in changed. Nothing was logged.";
   const id=workout?.id,start=workout?.start;
   const sameWorkout=record=>typeof id==="string"&&!!id&&Number.isFinite(start)&&record?.id===id&&record?.start===start;
   const visible=()=>route()==="train"&&!document.hidden&&view?.isConnected&&$("#sheet")===view;
-  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid();
+  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid()&&(!restScope||restScope.valid());
   const status=view?.querySelector("[data-guide-portion-status]");
   const note=message=>{if(visible()&&status){status.hidden=false;status.textContent=message;}};
   if(!current()||!status){release();note(detached);return true;}
@@ -13124,8 +13335,8 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
   const log=panel.querySelector("[data-guided-portion-log]"), cancel=panel.querySelector("[data-guided-portion-cancel]");
   let writing=false;
   cancel.onclick=()=>{if(!writing){release();panel.remove();snapshot?.remove();note("Food review canceled. Nothing was logged.");}};
-  log.onclick=async()=>{
-    if(writing)return;
+  log.onclick=async event=>{
+    if(writing||restScope&&event?.isTrusted!==true)return;
     if(!current()){release();panel.remove();snapshot?.remove();note(detached);return;}
     writing=true;log.disabled=cancel.disabled=true;
     let result;
@@ -13133,9 +13344,9 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
       // Another tab can replace the workout before our in-memory Train view
       // refreshes. Check that durable identity before taking the guide lease.
       const stored=await RWDB.get("kv","active");
-      result=sameWorkout(stored)?
+      result=sameWorkout(stored)&&(!restScope||guidedWorkoutKey(stored)===restScope.expected)?
         await saveReviewedFoodPortion(review,{claim:()=>current()&&take(),
-          workoutOwner:{id,start,stillCurrent:current}}):{ok:false,message:detached};
+          workoutOwner:{id,start,stillCurrent:current,...(restScope?{expected:restScope.expected,deadline:restScope.deadline}:{})}}):{ok:false,message:detached};
     } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
     if(!current()){panel.remove();snapshot?.remove();release();return;}
     panel.remove();
@@ -14231,6 +14442,15 @@ function activeCardioSplitPlan(active,index,parts,title){
   const note=cardioSplitLabel(parts), before=coachCardioTimingText(active.exercises[index].target);
   return {title,after,diff:[`${original.name}: ${before} → ${note}`],expectedWorkout:guidedWorkoutKey(active)};
 }
+async function prepareGuidedCooldownRoutine(request,workout,visible){
+  const expiry=Date.now()+30000, day=trainingDay();
+  const owns=()=>Date.now()<expiry&&trainingDay()===day&&visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&
+    (!request.calendarToday||coachCardioActiveIsToday(workout,new Date()));
+  if(request?.phase!=="cooldown"||!Array.isArray(request.routine)||!visible()||!owns())
+    return {error:"Name one exact cool-down sequence and its scope. Nothing changed."};
+  const shortcut={owns,visible,expiry,workout};
+  return Number.isInteger(request.weekday)?coachFuturePhaseTarget(null,request,shortcut):coachActivePhaseRoutine(null,request,shortcut);
+}
 async function prepareGuidedCardioSplit(request,workout,visible){
   const denied={error:"I can only review one exact unstarted elliptical block in this workout. Nothing changed."};
   if(request.scope!=="current"||request.splitScope!=="once"||request.split?.error||
@@ -15032,10 +15252,12 @@ async function ask(q,{typedHere=false}={}) {
     if(privateCoachProfileRead(profileRead)){
       const path=location.hash, visit=exactSidedHistoryVisit, foreground=timerAudioVisit;
       const answer=await coachPrivateProfileReadback(profileRead,ACTIVE);
-      if(location.hash===path&&route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit)
-        sheet(`<div class="stack"><h2>Private profile readback</h2>
+      if(location.hash===path&&route()==="coach"&&!document.hidden&&visit===exactSidedHistoryVisit&&foreground===timerAudioVisit){
+        const panel=sheet(`<div class="stack"><h2>Private profile readback</h2>
           <p role="status">${esc(answer)}</p><p class="small mute">Shown on this device. This readback isn’t saved to chat.</p>
           <button type="button" class="btn" data-act="close">Done</button></div>`);
+        if(profileRead.type==="get_saved_physical_field")panel.dataset.privatePhysicalRead="true";
+      }
       return;
     }
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
@@ -15418,9 +15640,48 @@ function proposeShort(mins) {
 function confirmedEquipment(list){
   return [...new Set((Array.isArray(list)?list:[]).filter(key=>typeof key==="string"&&key!=="bw"&&Object.hasOwn(RW.EQUIP,key)))].sort();
 }
-const privateCoachProfileRead=action=>action?.type==="get_saved_training_restrictions"||
+const privateCoachProfileRead=action=>action?.type==="get_saved_physical_field"||action?.type==="get_saved_training_restrictions"||
   action?.type==="get_workout_equipment"&&action.scope==="workout"&&action.privateRead===true;
+let privatePhysicalReadbackRevision=0;
+const savedCoachPhysicalFields=Object.freeze({
+  age:["age",1,120],heightIn:["height",12,110],weightLb:["body weight",20,1500],
+  goalWeightLb:["goal weight",20,1500],bodyFatPct:["body fat",0,100]
+});
+function savedCoachPhysicalNumber(profile,field){
+  const raw=profile?.[field], [,min,max]=savedCoachPhysicalFields[field];
+  if(typeof raw!=="number"&&(typeof raw!=="string"||!/^\d+(?:\.\d+)?$/.test(raw.trim())))return null;
+  const n=Number(raw);
+  return Number.isFinite(n)&&n>=min&&n<=max&&(field!=="age"||Number.isInteger(n))?n:null;
+}
+async function coachSavedPhysicalReadback(field){
+  const unavailable="I couldn’t verify that saved profile value. Open Profile to check.";
+  if(!Object.hasOwn(savedCoachPhysicalFields,field))return unavailable;
+  const owner=S.profile, revision=privatePhysicalReadbackRevision;
+  // Compare the bounded, named field and save stamp, not anything from notes,
+  // logs/history, a birth date or another source. Do not display across a
+  // late profile load/replacement even when the original read succeeded.
+  const proof=profile=>JSON.stringify([profile?.profileUpdatedAt??null,savedCoachPhysicalNumber(profile,field)]);
+  const basis=proof(owner);
+  try{
+    const first=await RWDB.get("kv","state"), latest=await RWDB.get("kv","state");
+    if(privatePhysicalReadbackRevision!==revision||S.profile!==owner||proof(S.profile)!==basis||proof(first?.profile)!==basis||proof(latest?.profile)!==basis||
+       latest?.settings?.units!==first?.settings?.units)return unavailable;
+    const value=savedCoachPhysicalNumber(latest?.profile,field), label=savedCoachPhysicalFields[field][0];
+    if(value===null)return `No valid ${label} is saved in your fitness profile.`;
+    const metric=latest?.settings?.units==="kg", one=n=>Math.round(n*10)/10;
+    const amount=field==="age"?value+" years":field==="heightIn"?(metric?one(value*2.54)+" cm":one(value)+" inches"):
+      field==="bodyFatPct"?one(value)+"%":metric?one(value*KG)+" kg":one(value)+" lb";
+    return `Saved ${label}: ${amount}.`;
+  }catch{return unavailable;}
+}
+function closePrivatePhysicalReadback(){
+  if($("#sheet")?.dataset.privatePhysicalRead==="true")closeSheet();
+}
+window.addEventListener("hashchange",closePrivatePhysicalReadback);
+window.addEventListener("pagehide",closePrivatePhysicalReadback);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closePrivatePhysicalReadback();});
 async function coachPrivateProfileReadback(action,workout){
+  if(action.type==="get_saved_physical_field")return coachSavedPhysicalReadback(action.field);
   if(action.type==="get_saved_training_restrictions"){
     try{
       const profile=(await RWDB.get("kv","state"))?.profile;
@@ -16386,7 +16647,21 @@ document.addEventListener("click", async e => {
       else toast("The workout changed. Review the current lift in Train.");
       break;
     }
-    case "platesFor": { const e2 = A.exercises[ei]; const z = e2.sets.find(s => !s.done && s.w !== "") || e2.sets.find(s => s.w !== ""); const w = z ? toLb(+z.w, z.u) : 0; if (!w) { toast("Enter a weight first"); break; } const {out, left} = platesFor(w, S.settings.bar, S.settings.plates); sheet(`<h3>${esc(e2.name)} · ${rnd(w, .5)} lb</h3><div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${S.settings.bar} lb bar</span></div>${platesSvg(out)}${left > 0 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${left} lb short per side.</p>` : ""}<button class="btn" data-act="close">Close</button>`); break; }
+    case "platesFor": {
+      const exercise=A.exercises[ei], z=exercise.sets.find(s=>!s.done&&s.w!=="")||exercise.sets.find(s=>s.w!=="");
+      const weight=z?toLb(+z.w,z.u):0, bar=plateBarValue(S.settings.bar);
+      if(!Number.isFinite(weight)||weight<=0){toast("Enter a valid weight first.");break;}
+      const title=`<h3>${esc(exercise.name)} · ${Number(weight.toFixed(2))} lb</h3>`;
+      const close='<button class="btn" data-act="close">Close</button>';
+      if(bar==null||weight<bar){
+        sheet(title+`<p class="small" style="color:var(--warn)">${bar==null?"Check the bar weight in Settings.":`That weight is lighter than your ${bar} lb bar. No plate load can reach it.`}</p>`+close);
+        break;
+      }
+      const {out,left}=platesFor(weight,bar,S.settings.plates);
+      sheet(title+`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${bar} lb bar · total loaded ${plateShownLoad(bar,out)} lb</span></div>${platesSvg(out)}
+        ${left>1e-7 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${esc(String(plateShortfall(left)))} lb short per side.</p>` : ""}`+close);
+      break;
+    }
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
     case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
     case "busySkip": case "skip": A.exercises[ei].skipped = "busy"; await saveActive(); closeSheet(); render(); break;
@@ -16844,7 +17119,10 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
-window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
+window.addEventListener("rw-native", () => {
+  if (["settings","help","connect"].includes(route())) render();
+  if (appLoaded && window.RW_NATIVE?.coachWake) { startCoachWakePolling(); syncCoachWake(); }
+});
 
 window.addEventListener("rw-guided-result",event=>{
   if(!quickBodyListen||event.detail?.id!==quickBodyListen)return;
@@ -16884,6 +17162,7 @@ function coachWakeName(name=cnameOf()){
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
+let coachWakeBackendId=null,nativeCoachWakeSeen=false,coachWakePollTimer=null,guidedReadyPosted=false;
 let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null, browserWakeStartTimer=null, coachWakeOpening=false;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
 // Tab-scoped, no transcript or personal data. A renderer crash may leave
@@ -16907,9 +17186,20 @@ function browserMusicPriority(){
   if(window.RW_NATIVE?.coachWake)return false;
   try{return localStorage.getItem("br-browser-music-priority-v1")==="1";}catch{return false;}
 }
-function coachWakeSupported(){
-  const C=browserWakeClass();
-  return !!window.RW_NATIVE?.coachWake||!!C;
+function coachWakeBackend(){
+  if(window.RW_NATIVE?.coachWake){nativeCoachWakeSeen=true;return "native";}
+  // A partially attached or temporarily disconnected iPhone shell must
+  // not opt into a second, browser-owned microphone.
+  if(nativeCoachWakeSeen||window.ReactNativeWebView)return null;
+  return browserWakeClass()?"browser":null;
+}
+function coachWakeSupported(){return coachWakeBackend()!==null;}
+function postGuidedReady(){
+  if(!guidedReadyPosted)guidedReadyPosted=native({type:"guidedReady"});
+  return guidedReadyPosted;
+}
+function startCoachWakePolling(){
+  if(coachWakePollTimer===null&&coachWakeSupported())coachWakePollTimer=setInterval(syncCoachWake,1000);
 }
 async function enableBrowserCoachWake(toggle,epoch){
   const C=browserWakeClass();
@@ -16977,11 +17267,12 @@ function browserWakeFailed(message,permanent=false){
 }
 function openCoachAfterWake(){
   if(coachWakeOpening||!coachWakeAllowed())return;
-  const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash;
+  const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
   coachWakeOpening=true;
   // Never abort an iOS Web Speech session inside its own result callback.
   // First leave that callback, then release the recognizer, then open the UI.
-  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&coachWakeAllowed();
+  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&
+    backend===coachWakeBackend()&&coachWakeAllowed();
   setTimeout(()=>{
     if(!valid()){coachWakeOpening=false;return;}
     const hadBrowserWake=!!browserWake;
@@ -17055,23 +17346,30 @@ function stopCoachWakeBridge(){
   if(coachWakeArmed!==null){coachWakeArmed=null;++coachWakeEpoch;native({type:"coachWakeStop"});}
 }
 function syncCoachWake(){
+  const backend=coachWakeBackend();
+  if(backend!==coachWakeBackendId){
+    stopBrowserWake();
+    if(coachWakeBackendId==="native"&&coachWakeArmed!==null)native({type:"coachWakeStop"});
+    coachWakeArmed=null;
+    ++coachWakeEpoch;
+    coachWakeBackendId=backend;
+  }
   if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
-  if(coachWakeOpening)return;
+  if(coachWakeOpening||backend==="native"&&!postGuidedReady())return;
   const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
-  if(window.RW_NATIVE?.coachWake)native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+  if(backend==="native")native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
   else pollBrowserWake(name,coachWakeEpoch);
 }
 window.addEventListener("rw-coach-wake-permission",event=>{
   if(event.detail?.epoch!==coachWakePermissionEpoch||!window.RW_NATIVE?.coachWake)return;
-  S.settings.coachWakeEnabled=event.detail.granted===true;
-  void saveState();
+  if (!S.settings.coachWakeEnabled) return;
   if(route()==="settings")render();
-  if(!S.settings.coachWakeEnabled)toast("Wake phrase needs microphone and on-device speech permission.");
+  if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
   syncCoachWake();
 });
 window.addEventListener("rw-coach-wake",event=>{
-  if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
+  if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   openCoachAfterWake();
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});
@@ -17086,7 +17384,7 @@ const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
-  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
@@ -17122,11 +17420,9 @@ const premiumBridge=RWPremium.install({
   render(); tick = setInterval(tickFn, 250);
   dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
   setTimeout(reportLaunchProblems, 3000);
-  native({type:"guidedReady"});
-  if(coachWakeSupported()){
-    if(!window.RW_NATIVE?.coachWake&&S.settings.coachWakeEnabled)void restoreBrowserWake();
-    setInterval(syncCoachWake,1000);
-  }
+  postGuidedReady();
+  if(coachWakeBackend()==="browser"&&S.settings.coachWakeEnabled)void restoreBrowserWake();
+  startCoachWakePolling();
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();

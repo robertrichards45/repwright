@@ -331,7 +331,22 @@
       return rest(first.type)&&set(second,right)||set(first,left)&&rest(second.type);
     });
   }
+  // Exact self-directed readback only; no birthday, family member, or forecast.
+  function savedPhysicalQuestion(words){
+    if(typeof words!=="string"||words.length>160||/[\r\n]/.test(words))return null;
+    const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[?!.]+$/,"").replace(/ +/g," ")
+      .replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?/,"");
+    return [
+      ["age",/^(?:how old am i|what(?:'s| is) my (?:saved )?age|(?:can you )?tell me (?:how old i am|my age)|do you know (?:how old i am|my age))$/],
+      ["heightIn",/^(?:how tall am i|what(?:'s| is) my (?:saved )?height)$/],
+      ["weightLb",/^(?:how much do i weigh|what(?:'s| is) my (?:saved |current |body )?weight)$/],
+      ["goalWeightLb",/^what(?:'s| is) my (?:goal|target) weight$/],
+      ["bodyFatPct",/^what(?:'s| is) my (?:saved )?body fat(?: percentage)?$/]
+    ].find(([,pattern])=>pattern.test(q))?.[0]||null;
+  }
   function parse(input, checkCompound=true) {
+    const physicalField=savedPhysicalQuestion(input);
+    if(physicalField)return {type:"get_saved_physical_field",field:physicalField};
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");
     // RW-08.03: a stray wake word, filler or empty transcript is ignored: no paid AI call, nothing changes.
     if (/^(?:(?:hey|ok|okay) coach|coach|u+m+|u+h+|h+m+|e+rm|a+h+|huh)?$/.test(text)) return {type:"ignore"};
@@ -871,8 +886,13 @@
     "There’s nothing current to confirm. Check in again.",
     "The next set or rest timer changed. Check in again."
   ]);
-  const isRecurringCue = text => recurringCues.includes(String(text || "").trim());
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  // This fixed foreground prompt may be cached, but is never preloaded.
+  const heartRateCue = "What was your average heart rate? Say the number, or say skip.";
+  const isRecurringCue = value => {
+    const text=String(value || "").trim();
+    return text===heartRateCue || recurringCues.includes(text);
+  };
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

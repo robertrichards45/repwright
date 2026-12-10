@@ -11,6 +11,12 @@ async def main():
         b=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        await ctx.add_init_script("""(() => {
+            window.__reminderReadyAt = null;
+            window.addEventListener('br-app-ready', () => {
+                window.__reminderReadyAt = Date.now();
+            }, {once: true});
+        })()""")
         page=await ctx.new_page()
         errors=[]
         page.on("pageerror",lambda e: errors.append(str(e)))
@@ -92,8 +98,32 @@ async def main():
         await page.wait_for_function("async()=>(await RWDB.get('kv','workoutReminders'))?.settings?.pauseThrough==='2026-12-10'")
         await page.goto(BASE+"/#today")
         for day,hour,visible in [(10,22,False),(11,1,False),(13,22,True)]:
-            await page.clock.set_fixed_time(datetime(2026,12,day,hour,15,tzinfo=timezone.utc))
+            frozen=datetime(2026,12,day,hour,15,tzinfo=timezone.utc)
+            await page.clock.set_fixed_time(frozen)
             await page.reload()
+            # A zero count before Today renders proves nothing. Check the same
+            # document's actual boot time, durable input, and first stable card.
+            await page.wait_for_function("()=>Number.isFinite(window.__reminderReadyAt)")
+            snapshot=await page.evaluate("""async()=>{
+                const host=document.querySelector('#workoutReminderHost');
+                const saved=await RWDB.get('kv','workoutReminders');
+                return {
+                    boot:window.__reminderReadyAt, now:Date.now(), hasHost:!!host,
+                    settings:saved?.settings, due:RWWorkoutReminders.decide(saved,new Date()),
+                    rendered:[...(host?.querySelectorAll('[data-act="skipWorkoutReminder"]')||[])]
+                        .map(b=>b.dataset.reminderDate)
+                };
+            }""")
+            stamp=int(frozen.timestamp()*1000)
+            assert snapshot['boot']==snapshot['now']==stamp and snapshot['hasHost'], snapshot
+            settings=snapshot['settings']
+            assert (settings['enabled'],settings['mode'],settings['pauseThrough'],settings['start'],settings['end'])==(
+                True,'rotation','2026-12-10','22:00','02:00'),snapshot
+            assert (settings['rotation']['anchor'],settings['rotation']['pattern'])==(
+                '2026-12-08','train, rest, train, rest, rest'),snapshot
+            expected_date='2026-12-13' if visible else None
+            assert (snapshot['due'] or {}).get('scheduled')==expected_date,snapshot
+            assert snapshot['rendered']==([expected_date] if visible else []),snapshot
             if visible:
                 await expect(card).to_be_visible()
             else:

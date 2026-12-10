@@ -281,10 +281,116 @@ async def apple_music_stays_in_train(browser):
     print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
 
 
+async def delayed_native_wake_handoff(browser):
+    """Late native readiness takes exclusive ownership of one saved wake."""
+    for mode in ("native","late-both","late-capability","late-no-backend"):
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+        blocked=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/") or r.request.method not in ("GET","HEAD"):
+                blocked.append(r.request.url)
+                return await r.abort()
+            if r.request.url==BASE+"/api/health":
+                return await r.fulfill(json={"ok":True,"ai":False})
+            await r.continue_()
+        await ctx.route("**/*",route)
+        await ctx.add_init_script("""window.wakeTrace=[];
+          window.installTransport=()=>{
+            window.ReactNativeWebView={postMessage:raw=>{
+              const m=JSON.parse(raw);
+              if(m.type==='coachWakePoll'&&!wakeTrace.some(x=>x.type==='guidedReady'))
+                wakeTrace.push({type:'rejected-not-ready'});
+              wakeTrace.push(m);
+            }};
+          };
+          window.installNative=()=>{
+            window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+            if(!window.ReactNativeWebView)installTransport();
+            dispatchEvent(new Event('rw-native'));
+          };
+          window.installBrowser=()=>{
+            class Recognition {
+              static async available(){return 'available';}
+              get processLocally(){return this.local;}
+              set processLocally(v){this.local=v;}
+              start(){wakeTrace.push({type:'browser-start'});window.oldRecognitionResult=this.onresult;queueMicrotask(()=>this.onstart?.());}
+              abort(){wakeTrace.push({type:'browser-abort'});}
+            }
+            Object.defineProperty(window,'SpeechRecognition',{value:Recognition,configurable:true});
+            Object.defineProperty(window,'webkitSpeechRecognition',{value:Recognition,configurable:true});
+          };
+          window.deliverOldBrowser=()=>{
+            const row=[{transcript:'Hey Coach',confidence:1}];row.isFinal=true;
+            window.oldRecognitionResult?.({resultIndex:0,results:[row]});
+          };
+        """ + {
+          "native":"installBrowser();installNative();",
+          "late-both":"installBrowser();",
+          "late-capability":"installBrowser();installTransport();",
+          "late-no-backend":"Object.defineProperty(window,'SpeechRecognition',{value:undefined,configurable:true});Object.defineProperty(window,'webkitSpeechRecognition',{value:undefined,configurable:true});"
+        }[mode])
+        page=await ctx.new_page()
+        await page.goto(BASE+"/#settings/coach")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        wake=page.locator("#coachWakeSetting")
+        if mode=="native":
+            await wake.check()
+            await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===true")
+            epoch=await page.evaluate("()=>wakeTrace.find(m=>m.type==='coachWakePermission').epoch")
+            await page.evaluate("""epoch=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:false}}))""",epoch)
+            await expect(wake).to_be_checked()
+            await page.reload()
+            await expect(wake).to_be_checked()
+        elif mode=="late-both":
+            await wake.check()
+            await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='browser-start')")
+            # Queue an old result immediately before announcing native. Both
+            # that queued handoff and a late callback below must be retired.
+            await page.evaluate("()=>{deliverOldBrowser();installNative();}")
+        else:
+            await page.evaluate("""async()=>{
+              const state=window.__rw.state.S; state.settings.coachWakeEnabled=true;
+              await RWDB.put('kv','state',state);
+              localStorage.setItem('br-wake-consent-v1','local');
+            }""")
+            await page.reload()
+            await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+            await expect(wake).to_be_checked()
+            await page.evaluate("()=>installNative()")
+        await page.wait_for_function("()=>wakeTrace.filter(m=>m.type==='coachWakePoll').length>=2")
+        order=await page.evaluate("()=>wakeTrace.map(m=>m.type)")
+        assert order.count("guidedReady")==1 and order.index("guidedReady")<order.index("coachWakePoll"),(mode,order)
+        assert "rejected-not-ready" not in order,(mode,order)
+        if mode=="late-both":
+            assert order.index("browser-start")<order.index("browser-abort")<order.index("coachWakePoll"),order
+            await page.evaluate("()=>deliverOldBrowser()")
+            await page.wait_for_timeout(1000)
+            await page.evaluate("""()=>{
+              delete window.RW_NATIVE; delete window.ReactNativeWebView;
+              dispatchEvent(new Event('rw-native'));
+            }""")
+            await page.wait_for_timeout(1150)
+            assert await page.evaluate("()=>wakeTrace.filter(m=>m.type==='browser-start').length===1")
+        else:
+            assert "browser-start" not in order,(mode,order)
+        await expect(page.get_by_role("dialog",name="Talk to Coach",exact=True)).to_have_count(0)
+        assert "guidedListen" not in await page.evaluate("()=>wakeTrace.map(m=>m.type)")
+        assert not blocked,(mode,blocked)
+        assert await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled")
+        if mode=="native":
+            await wake.uncheck()
+            await page.evaluate("""epoch=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:true}}))""",epoch)
+            await expect(wake).not_to_be_checked()
+            await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===false")
+        await ctx.close()
+    print("PASS delayed native wake readiness, exclusive mic handoff, and preserved preference")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
+        await delayed_native_wake_handoff(browser)
         await wake_local_music_handoff(browser)
         await apple_music_stays_in_train(browser)
         for width in (320, 390):

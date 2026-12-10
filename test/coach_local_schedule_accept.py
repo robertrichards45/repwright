@@ -79,6 +79,153 @@ async def local_profile_context(browser, mode="configured"):
     await ctx.close()
 
 
+async def local_physical_profile(browser, mode="configured"):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    traffic=[]
+    async def no_provider(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append(r.request.url);return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:"ios",coachWake:true};window.profileBridge=[];window.profileSpeech=[];
+      window.ReactNativeWebView={postMessage:raw=>profileBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{localService:true,lang:'en-US'}],
+        cancel(){},speak(u){profileSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}}});""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S, n=Date.now();
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideEffort:false,
+        guidedWarmupOffer:false,guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,
+        coachWakeEnabled:mode.startsWith('home'),coachMicMuted:false,coachName:'Coach'});
+      s.profile={...s.profile,equipment:['bb'],limitNotes:'Private note Alpha-413',avoid:'Private advice Beta-547'};
+      Object.assign(s.profile,{age:44,heightIn:70,weightLb:173.2,goalWeightLb:160,bodyFatPct:14.8,dob:'SECRET-DOB'});
+      if(mode==='unset')delete s.profile.age;
+      if(mode==='invalid')s.profile.age='44.8';
+      await RWDB.put('kv','state',s);
+      const w={id:'local-profile-active',name:'Workout',start:n-120000,swaps:[],exercises:[
+        {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'one',t:'n',done:false,r:'',w:'',u:'lb'}]}]};
+      if(mode!=='unset')w.equipmentToday={version:1,available:mode==='empty'?[]:['db'],
+        gym:{id:'PRIVATE-GYM-ID',label:'Private named gym'}};
+      if(!mode.startsWith('home'))await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+
+    async def replace_profile_in_another_window():
+        writer=await ctx.new_page()
+        await writer.route("**/profile-local-writer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+        await writer.goto(BASE+"/profile-local-writer")
+        await writer.wait_for_function("()=>!!window.RWDB")
+        await writer.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state');
+          await RWDB.put('kv','state',{...state,profile:{age:51,profileUpdatedAt:Date.now()}});
+        }""")
+        await writer.close()
+
+    if mode in ("home","home-replaced"):
+        await page.goto(BASE+"/#today")
+        await page.wait_for_function("()=>profileBridge.some(m=>m.type==='coachWakePoll'&&m.name==='Coach')")
+        await page.evaluate("""()=>{
+          const arm=profileBridge.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:arm.name,epoch:arm.epoch}}));
+        }""")
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        await expect(panel).to_be_visible()
+        await page.wait_for_function("()=>profileBridge.filter(m=>m.type==='guidedListen'&&m.source==='wake').length===1")
+        await page.evaluate("""()=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
+          id:profileBridge.findLast(m=>m.type==='guidedListen').id,text:'How old am I?'}}))""")
+        status=panel.locator("#liveCoachStatus")
+        await expect(status).to_have_text("Saved age: 44 years.")
+        assert not await page.evaluate("()=>profileSpeech.length")
+        if mode=="home-replaced":
+            await replace_profile_in_another_window()
+            await expect(status).to_have_text("Private profile readback closed.")
+            await expect(status).not_to_contain_text("51 years")
+        else:
+            await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+              document.dispatchEvent(new Event('visibilitychange'));}""")
+            await expect(status).not_to_contain_text("44 years")
+        assert await page.evaluate("()=>profileBridge.filter(m=>m.type==='guidedListen').length") == 1
+        assert await page.evaluate("async age=>!(await RWDB.get('kv','chat'))?.length && (await RWDB.get('kv','state')).profile.age===age",51 if mode=="home-replaced" else 44)
+        assert not traffic,traffic
+        await ctx.close()
+        print("PASS exact native Home wake age answer stays written, private, and clears on background")
+        return
+
+    async def ask(question):
+        await field.fill(question);await field.press("Enter")
+    dialog=page.get_by_role("dialog",name="Private profile readback")
+    if mode in ("changed","hidden"):
+        await page.evaluate("""()=>{const get=RWDB.get;
+          RWDB.get=async (store,key)=>{
+            const result=await get(store,key);
+            if(store==='kv'&&key==='state'){
+              RWDB.get=get;
+              await new Promise(resolve=>window.releaseProfile=resolve);
+            }
+            return result;
+          };
+        }""")
+    await ask("How old am I?")
+    if mode in ("changed","hidden"):
+        await page.wait_for_function("()=>!!window.releaseProfile")
+        await page.evaluate("""async mode=>{
+          if(mode==='changed'){
+            const state=await RWDB.get("kv","state");
+            state.profile={age:49,profileUpdatedAt:Date.now()};
+            await RWDB.put("kv","state",state);
+          }else {
+            Object.defineProperty(document,"hidden",{value:true,configurable:true});
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+          window.releaseProfile();
+        }""",mode)
+        if mode=="changed":
+            await expect(dialog).to_contain_text("couldn’t verify")
+            await expect(dialog).not_to_contain_text("44 years")
+            await expect(dialog).not_to_contain_text("49 years")
+        else:
+            await expect(dialog).to_have_count(0)
+    else:
+        await expect(dialog).to_contain_text("44 years" if mode!="unset" and mode!="invalid" else "No valid age is saved")
+        await expect(dialog).not_to_contain_text("SECRET-DOB")
+        await expect(dialog).not_to_contain_text("Alpha-413")
+        await expect(dialog).not_to_contain_text("173.2")
+        await dialog.get_by_role("button",name="Done").click()
+    if mode=="saved":
+        for question,value in (("How tall am I?","70 inches"),("How much do I weigh?","173.2 lb"),
+            ("What is my goal weight?","160 lb"),("What is my body fat percentage?","14.8%")):
+            await ask(question)
+            await expect(dialog).to_contain_text(value)
+            await dialog.get_by_role("button",name="Done").click()
+    if mode in ("guided","guided-replaced"):
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("()=>profileBridge.filter(m=>m.type==='guidedListen').length===1")
+        await page.evaluate("""()=>dispatchEvent(new CustomEvent("rw-guided-result",
+          {detail:{id:profileBridge.find(m=>m.type==='guidedListen').id,text:"How old am I?"}}))""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("44 years")
+        assert not await page.evaluate("()=>profileSpeech.some(t=>t.includes('44 years'))")
+        assert await page.evaluate("()=>profileBridge.filter(m=>m.type==='guidedListen').length===1")
+        if mode=="guided-replaced":
+            await replace_profile_in_another_window()
+            await expect(page.locator("#guidedStatus")).to_have_text("Private profile readback closed.")
+            await expect(page.locator("#guidedStatus")).not_to_contain_text("51 years")
+            assert not await page.evaluate("()=>profileSpeech.some(t=>t.includes('51 years'))")
+    assert await page.evaluate("async()=>!(await RWDB.get('kv','chat'))?.length")
+    assert not traffic,traffic
+    await ctx.close()
+
+
 async def next_saved_movement_readback(browser):
     """Read the following saved block without advancing, skipping, or calling a provider."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -980,6 +1127,8 @@ async def main():
         assert not second.get("prePost") and not second.get("phaseTimer"),second
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
+        for mode in ("saved","unset","invalid","changed","hidden","guided","home","guided-replaced","home-replaced"):
+            await local_physical_profile(browser,mode)
         for mode in ("configured","unset","empty","guided","stale"):
             await local_profile_context(browser,mode)
         await next_saved_movement_readback(browser)

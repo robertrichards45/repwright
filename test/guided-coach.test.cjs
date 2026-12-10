@@ -65,6 +65,14 @@ test("private profile readback is explicit and does not reinterpret advice or ch
   }
 });
 
+test("saved physical readback only recognizes explicit self questions",()=>{
+  assert.deepEqual(RWGuided.parse("Hey Coach, how old am I?"),{type:"get_saved_physical_field",field:"age"});
+  assert.deepEqual(RWGuided.parse("What’s my body fat percentage?"),{type:"get_saved_physical_field",field:"bodyFatPct"});
+  for(const text of ["What is my birthday?", "How old is my son?", "How old will I be?",
+    "What is my age and height?", "Update my weight", "How much do I weigh? Tell my Coach."])
+    assert.notEqual(RWGuided.parse(text).type,"get_saved_physical_field",text);
+});
+
 test("literal check-ins recognize a finished set without treating gym chatter as a log", () => {
   assert.deepEqual(RWGuided.parse("OK Coach, I finished my set. I did six"), {
     type:"set", reps:6, load:null, unit:null, bodyweight:false,
@@ -256,7 +264,7 @@ test("cardio prompts play before dictation and a reading only updates the prompt
   const window = {
     RW_NATIVE:{guidedCoach:true}, addEventListener:(event, fn) => listeners.set(event, fn),
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
-    speechSynthesis:{speak(cue) { played.push(cue.text); cue.onend(); }},
+    speechSynthesis:{getVoices:()=>[{name:"Installed",lang:"en-US",localService:true}],speak(cue) { played.push(cue.text); cue.onend(); }},
   };
   const document = {hidden:false, addEventListener() {}, querySelector:selector => selector.startsWith('input') ? input : null};
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {
@@ -431,7 +439,7 @@ test("opt-in confirmation opens one local mic window after speech and accepts on
     RW_NATIVE:{guidedCoach:true},
     addEventListener:(key,handler) => listeners.set(key,handler),
     SpeechSynthesisUtterance:class {constructor(text){ this.text = text; }},
-    speechSynthesis:{speak(cue){ readOut = cue; },cancel(){}}
+    speechSynthesis:{getVoices:()=>[{name:"Installed",lang:"en-US",localService:true}],speak(cue){ readOut = cue; },cancel(){}}
   };
   const document = {hidden:false,addEventListener(){},querySelector:()=>null};
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"), {
@@ -474,14 +482,14 @@ test("opt-in confirmation opens one local mic window after speech and accepts on
   assert.equal(messages.filter(m=>m.type === "guidedListen").length,count+1);
 });
 
-test("check-in questions keep the chosen AI voice and disclose or skip the phone-voice fallback", async () => {
-  async function run({voiceOk, fallback, consent=true}) {
+test("BPM check-ins reuse matching cached voice or explicitly allowed installed voice", async () => {
+  async function run({voiceOk, fallback, consent=true, readback=false}) {
     const played = [], devices = [], toasts = [], requests = [], messages = [];
     const listeners = new Map(), controls = new Map();
     const window = {
       RW_NATIVE:{guidedCoach:true}, addEventListener:(event, fn) => listeners.set(event, fn),
       SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
-      speechSynthesis:{speak(cue) { devices.push(cue.text); cue.onend(); }},
+      speechSynthesis:{getVoices:()=>[{name:"Installed",lang:"en-US",localService:true}],speak(cue) { devices.push(cue.text); cue.onend(); }},
     };
     const document = {hidden:false, addEventListener() {}, querySelector:() => null};
     const fetch = async (url, init) => { requests.push(JSON.parse(init.body)); if (!voiceOk) throw new Error("offline"); return {ok:true, blob:async () => ({size:10, type:"audio/mpeg"})}; };
@@ -490,9 +498,9 @@ test("check-in questions keep the chosen AI voice and disclose or skip the phone
     });
     const set = {id:"s1"}, exercise = {kind:"cardio", sets:[set]};
     const ACTIVE = {id:"w", exercises:[exercise]};
-    const S = {voiceStyle:"drill", voiceEngine:"ash", settings:{aiPass:"fixture", aiConsent:consent, aiConsentProvider:consent?"openai":null, coachIntensity:"high", ...(fallback === false ? {deviceVoiceFallback:false} : {})}};
+    const S = {voiceStyle:"drill", voiceEngine:"ash", settings:{aiPass:"fixture", aiConsent:consent, aiConsentProvider:consent?"openai":null, coachIntensity:"high", deviceRoutineReadback:readback, ...(fallback === false ? {deviceVoiceFallback:false} : {})}};
     const guide = window.RWGuidedSession.install({
-      state:() => ({S, ACTIVE, SERVER:{online:true, ai:true, provider:"openai"}}), currentSet:() => ({e:exercise, si:0}),
+      state:() => ({S, ACTIVE, SERVER:{online:true, ai:true, provider:"openai", guidedCueLookup:true}}), currentSet:() => ({e:exercise, si:0}),
       sheet:() => ({querySelector(selector) { if (!controls.has(selector)) controls.set(selector, {checked:selector !== "#guideConfirmationMic"}); return controls.get(selector); }}),
       closeSheet() {}, render() {}, saveState() {}, esc:x=>x, toast:t => toasts.push(t),
       native:m => messages.push(m), playWorkoutPrompt:async () => { played.push("ai"); return true; },
@@ -511,11 +519,15 @@ test("check-in questions keep the chosen AI voice and disclose or skip the phone
   const question = ok.requests.filter(r => /heart rate/.test(r.text));
   assert.equal(question.length, 1, "the same question reuses its audio");
   assert.deepEqual([question[0].style, question[0].voice, question[0].intensity], ["drill", "ash", "high"]);
+  assert.equal(question[0].cacheOnly,undefined,"the eligible foreground request is the only cold attempt");
+  assert.ok(!RWGuided.recurringCues.includes(RWGuided.heartRateCue),"BPM never adds a background lookup");
   const down = await run({voiceOk:false});
-  assert.equal(down.devices.length, 2);
-  assert.equal(down.toasts.length, 1, "fallback is announced once");
-  assert.match(down.toasts[0], /phone’s voice/);
-  assert.equal(down.listened, 2);
+  assert.deepEqual(down.devices, []);
+  assert.equal(down.listened, 0);
+  assert.equal(down.requests.filter(r=>r.text===RWGuided.heartRateCue).length,1,"repeated failure is cooled down");
+  const opted = await run({voiceOk:false,readback:true});
+  assert.equal(opted.devices.length, 2);
+  assert.equal(opted.listened, 2);
   const off = await run({voiceOk:false, fallback:false});
   assert.deepEqual(off.devices, []);
   assert.equal(off.listened, 0, "no listening window without a spoken question");
