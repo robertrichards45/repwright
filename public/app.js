@@ -10067,13 +10067,34 @@ function liveCoach(previewOnly = false) {
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
   const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach && (ACTIVE || commandEnabled || canAsk);
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
-    const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
+    const q=messages.filter(m=>m.role==="user").at(-1)?.content;
+    if(typeof q!=="string"||!q.trim())throw new Error("No question was recognized.");
+    // Reopen from the same durable chat as text Coach. Never forward local-only
+    // check-ins, notes or set corrections through the cloud conversation history.
+    await chatSaving;
+    const owner=CHAT, raw=await RWDB.get("kv","chat"), stored=Array.isArray(raw)?raw:[];
+    if(signal?.aborted||CHAT!==owner)throw new Error("Conversation closed.");
+    const outgoing=RWMemory.outboundChat([...stored,{role:"user",content:q}]);
+    const response = await aiCall({task:"coach", system:coachSystem(q) + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages:outgoing},
       "Coach questions", {interactive:false,signal});
-    // A structured proposal in a spoken reply becomes a change card; only the plain words are spoken.
+    if(signal?.aborted||CHAT!==owner)throw new Error("Conversation closed.");
+    // Preserve both sides of every completed general conversation, not just
+    // proposals. A chat cleared or changed during a reply wins over this turn.
     const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
-    if (offered.change) await chatAppend({role:"assistant",content:offered.content,local:true,change:offered.change});
     const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
     if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    const next=[...stored,{role:"user",content:q,mid:coachChangeId()},
+      {role:"assistant",content:offered.content,mid:coachChangeId(),...(offered.change?{change:offered.change}:{})}].slice(-200);
+    let saved;
+    try { saved=await RWDB.compareAndPutCoachChat(JSON.stringify(stored),next); }
+    catch(error){ if(offered.change)coachChangeHandlers.delete(offered.change.id); throw error; }
+    if(!saved.saved||CHAT!==owner){
+      if(offered.change)coachChangeHandlers.delete(offered.change.id);
+      throw new Error("Your Coach chat changed. This reply wasn’t saved. Ask again.");
+    }
+    // Keep the shared reference used by queued local chat writes.
+    CHAT.splice(0,CHAT.length,...next);
+    if(route()==="coach")render();
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const releaseGuidance = guide.holdConversation();
@@ -10084,7 +10105,7 @@ function liveCoach(previewOnly = false) {
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   window.RWLiveCoach.open({
     coachName: cnameOf(),
-    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
+    sheet, closeSheet, context:previewOnly ? undefined : coachSystem, initialHistory:previewOnly ? [] : RWMemory.outboundChat(CHAT), onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
     unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
