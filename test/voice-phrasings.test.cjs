@@ -50,3 +50,53 @@ test("out-of-range values are rejected rather than guessed", () => {
   assert.notStrictEqual(G.parse("did 500 at 135").type, "set");
   assert.notStrictEqual(G.parse("did 8 at 5000").type, "set");
 });
+
+
+test("native wake detection uses the exact renamed Coach phrase, final high-confidence recognition only", async () => {
+  const {coachWakeMatches:match} = await import("../mobile/coach-wake.ts");
+  const examples = [
+    ["Coach","Hey Coach",true,.99,true],["Steve","hey steve!",true,.92,true],
+    ["Jerome","Hey Jerome",true,.85,true],["Jaquan","hey jaquan",true,.91,true],
+    ["Steve","Hey Coach",true,.95,false],["Coach","coach",true,.98,false],
+    ["Coach","hey coach what is my workout",true,.99,false],
+    ["Coach","I said hey coach",true,.99,false],["Coach","Hey coach",false,.98,false],
+    ["Coach","hey coach",true,.60,false],["Coach","hey coach",true,-1,false],
+    ["Coach","hey coach",true,NaN,false],["Coach","hey coach",true,1.1,false],
+    ["Coach","hey coat",true,.99,false],["","hey coach",true,.99,true],
+    ["Coach!","hey coach",true,.99,false]
+  ];
+  for (const [name,words,final,confidence,want] of examples)
+    assert.strictEqual(match(name,words,final,confidence),want,JSON.stringify([name,words,final,confidence]));
+});
+
+test("app-wide wake bridge rejects stale events and yields to microphone, guide and modal ownership", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname,"../public/app.js"),"utf8");
+  const start=source.indexOf("let coachWakeLease=");
+  const end=source.indexOf('window.addEventListener("rw-health-resume",()=>{coachWakeLease=null;coachWakeBlocked=null;syncCoachWake();});',start);
+  assert.ok(start>=0&&end>start);
+  const make = new Function("name", `
+    let appLoaded=true,nativeGuidedCaptureId=null,now=1000000,opens=0,modal=false,busy=false;
+    const events={},calls=[];
+    const window={RW_NATIVE:{coachWake:true},addEventListener:(n,cb)=>events[n]=cb};
+    const document={hidden:false,querySelector:()=>modal?{}:null,addEventListener:(n,cb)=>events[n]=cb};
+    const S={settings:{coachName:name,coachWakeEnabled:true,coachMicMuted:false}};
+    const cnameOf=()=>S.settings.coachName;
+    const Date={now:()=>now},guide={wakeAvailable:()=>!busy};
+    const native=m=>{calls.push(m);return true;},toast=()=>{},liveCoach=()=>{opens++;modal=true;};
+    ${source.slice(start,end)}
+    return {calls,S,window,document,sync:syncCoachWake,ev:detail=>events["rw-coach-wake-result"]({detail}),
+      modal:v=>modal=v,busy:v=>busy=v,advance:()=>now+=3000,opens:()=>opens};
+  `);
+  const x=make("Steve");x.sync();
+  const first=x.calls.at(-1);
+  assert.strictEqual(first.name,"Steve");assert.strictEqual(first.enabled,true);
+  x.sync();assert.strictEqual(x.calls.length,1);
+  x.ev({id:"stale"});assert.strictEqual(x.opens(),0);
+  x.ev({id:first.id});assert.strictEqual(x.opens(),1);
+  x.ev({id:first.id});assert.strictEqual(x.opens(),1);
+  x.advance();x.modal(false);x.S.settings.coachName="Jerome";x.sync();
+  assert.strictEqual(x.calls.at(-1).name,"Jerome");
+  x.S.settings.coachMicMuted=true;x.sync();assert.strictEqual(x.calls.at(-1).enabled,false);
+  x.S.settings.coachMicMuted=false;x.busy(true);x.sync();assert.strictEqual(x.calls.at(-1).enabled,false);
+  x.busy(false);x.sync();x.document.hidden=true;x.sync();assert.strictEqual(x.calls.at(-1).enabled,false);
+});

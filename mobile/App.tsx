@@ -13,7 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
-import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback } from './guided-native';
+import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, configureCoachWake, disableCoachWake } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
@@ -41,7 +41,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -81,15 +81,23 @@ export default function App() {
       if (state === 'active') {
         checkIn();
         if (ready.current) emitGuided('rw-health-resume');
-      } else stopGuidedNative();
+      } else { disableCoachWake(); stopGuidedNative(); }
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); disableCoachWake(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      if (m.type === 'coachWakeConfig') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current) return;
+        if (m.enabled !== true) { disableCoachWake(); return; }
+        await configureCoachWake(m.name, m.id, m.requestPermission === true, result => {
+          if (ready.current && AppState.currentState === 'active') emitGuided('rw-coach-wake-result', result);
+        });
+        return;
+      }
       if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
@@ -221,7 +229,7 @@ export default function App() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         setSupportMultipleWindows={false}
-        onLoadStart={() => { ready.current = false; stopGuidedNative(); }}
+        onLoadStart={() => { ready.current = false; disableCoachWake(); stopGuidedNative(); }}
         onLoadEnd={() => setLoading(false)}
         onError={(e: any) => setFailed(e.nativeEvent.description || 'Network error')}
         onHttpError={(e: any) => { if (e.nativeEvent.statusCode >= 500) setFailed(`Server error ${e.nativeEvent.statusCode}`); }}
