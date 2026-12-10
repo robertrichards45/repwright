@@ -757,6 +757,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
+  if(appLoaded)syncWorkoutPhoneAlerts();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
@@ -789,6 +790,37 @@ function render() {
 window.addEventListener("hashchange", render);
 
 let workoutReminderSaving=false;
+let workoutPhoneAlertKey=null,workoutPhoneAlertStatus="",workoutPhoneAlertRequest="",workoutPhoneAlertSerial=0;
+function workoutPhoneAlertsSupported(){
+  return NATIVE()&&window.RW_NATIVE?.workoutReminders===true&&typeof window.RWWorkoutReminders?.phoneAlertPlan==="function";
+}
+function workoutReminderTimeZone(){
+  try{return Intl.DateTimeFormat().resolvedOptions().timeZone||"device local time";}catch{return "device local time";}
+}
+function syncWorkoutPhoneAlerts(requestPermission=false,force=false){
+  if(!appLoaded||document.hidden||!workoutPhoneAlertsSupported())return;
+  const now=new Date();
+  const alerts=RWWorkoutReminders.phoneAlertPlan(workoutReminders,now,{active:!!ACTIVE,paused:!!S.pause,
+    isRest:d=>S.dayOverrides?.[d]?.type==="rest",isPlanned:plannedReminderDate,
+    starts:SESS.filter(s=>!s.completionOnly).map(s=>s.start)});
+  const tag=JSON.stringify([workoutReminderTimeZone(),alerts]);
+  if(!force&&!requestPermission&&tag===workoutPhoneAlertKey)return;
+  const id="reminder-"+Date.now()+"-"+(++workoutPhoneAlertSerial);
+  const allowRequest=requestPermission&&workoutReminders?.settings?.enabled===true&&workoutReminders?.settings?.phoneAlerts===true;
+  if(native({type:"workoutReminderSync",id,alerts,requestPermission:allowRequest})){
+    workoutPhoneAlertKey=tag;workoutPhoneAlertRequest=id;
+  }
+}
+window.addEventListener("rw-workout-reminders",event=>{
+  const d=event.detail;
+  if(!d||d.id!==workoutPhoneAlertRequest)return;
+  if(d.status==="permission-required")workoutPhoneAlertStatus="Phone notifications are not allowed. Check BeyondRep in iPhone Settings → Notifications.";
+  else if(d.status==="scheduled"&&Number.isInteger(d.count)&&d.count>=0&&d.count<=14)
+    workoutPhoneAlertStatus=d.count?d.count+" upcoming workout alerts scheduled on this iPhone.":"No upcoming phone alerts are due in the next 14 days.";
+  else {workoutPhoneAlertKey=null;workoutPhoneAlertStatus="Could not verify scheduled phone alerts. Reopen BeyondRep to retry.";}
+  const status=$("#workoutPhoneAlertStatus");
+  if(status)status.textContent=workoutReminders?.settings?.phoneAlerts?workoutPhoneAlertStatus:"Phone alerts are off.";
+});
 function plannedReminderDate(d){
   const p=prog();if(!p||ymd(d)<S.startDate)return false;
   const override=S.dayOverrides?.[ymd(d)];
@@ -823,8 +855,12 @@ function workoutReminderSettings(){
   try{if(workoutReminders?.settings)c=RWWorkoutReminders.normalize(workoutReminders.settings);}catch{}
   const opt=(v,n,sel)=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(n)}</option>`;
   return `<section class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
-    <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
+    <p class="small mute">Uses your device’s local time (${esc(workoutReminderTimeZone())}). A cutoff earlier than the start runs into the next morning. Reminders do not make up missed workouts.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
+    ${workoutPhoneAlertsSupported()? `<label class="switch"><input type="checkbox" id="workoutPhoneAlerts"${c.phoneAlerts?" checked":""}> Send workout notifications to this iPhone</label>
+    <p class="small mute">Local iPhone alerts are scheduled for up to 14 days, follow your saved reminder windows, and refresh when you reopen BeyondRep. Allow notifications in iPhone Settings. Reopen after travel or time-zone changes.</p>
+    <p class="small mute" id="workoutPhoneAlertStatus" aria-live="polite">${esc(c.phoneAlerts?(workoutPhoneAlertStatus||"Checking phone notification schedule…"):"Phone alerts are off.")}</p>` :
+    `<p class="small mute">Reminders appear on Today. Lock-screen workout alerts require a compatible updated installed iPhone app.</p>`}
     ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
     <p class="small mute" id="workoutReminderTonePreview" aria-live="polite">${esc(RWWorkoutReminders.message(c.tone,S.voiceStyle))}</p>` : ""}
     <label class="f">Schedule<select id="workoutReminderMode">${opt("program","Planned workout days",c.mode)}${opt("custom","Selected weekdays",c.mode)}${opt("rotation","Repeating rotation",c.mode)}</select></label>
@@ -920,6 +956,7 @@ async function changeWorkoutReminder(action,expectedDate){
       const value=id=>$(id)?.value;
       const settings=RWWorkoutReminders.normalize({...readReminderScheduleForm(),enabled:!!$("#workoutReminderEnabled")?.checked,
         tone:value("#workoutReminderTone"),pauseThrough:value("#workoutReminderPauseThrough"),
+        phoneAlerts:$("#workoutPhoneAlerts")?$("#workoutPhoneAlerts").checked:before?.settings?.phoneAlerts===true,
         snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
       next=RWWorkoutReminders.updateSettings?.(before,settings)??{settings,action:null};
     }else{
@@ -939,6 +976,7 @@ async function changeWorkoutReminder(action,expectedDate){
       render();return toast("Workout reminders changed in another tab. Review and try again.");
     }
     workoutReminders=next;
+    syncWorkoutPhoneAlerts(action==="save"&&next.settings.phoneAlerts===true,true);
     if(route()==="today")refreshWorkoutReminder();
     toast(action==="save"?"Workout reminder settings saved.":action==="skip"?"Skipped this workout reminder window.":"Workout reminder snoozed.");
   }catch(e){toast(e.message||"Could not update the workout reminder.");}
@@ -3958,7 +3996,7 @@ function tickFn() {
   cancelOutdatedPhaseAlarm();
   if(workoutPhaseWrite||finishingWorkout)return;
   const minute=Math.floor(Date.now()/60000);
-  if(minute!==reminderMinute&&!document.hidden){reminderMinute=minute;refreshWorkoutReminder();}
+  if(minute!==reminderMinute&&!document.hidden){reminderMinute=minute;refreshWorkoutReminder();syncWorkoutPhoneAlerts();}
   if(window.RWWorkoutPhases&&ACTIVE?.phaseTimer){
     const phaseClock=$("#phaseClock"),view=RWWorkoutPhases.timerView(ACTIVE),clockText=RWWorkoutPhases.timerText(view);
     if(phaseClock&&phaseClock.textContent!==clockText)phaseClock.textContent=clockText;
@@ -11493,7 +11531,7 @@ function coachLocalSchedule(question,options) {
     let setting;
     try { setting=window.RWWorkoutReminders?.normalize(workoutReminders?.settings); } catch {}
     if(!setting?.enabled) return "Workout reminders are off on this device. To turn them on, open Settings and look for Workout reminders.";
-    const delivery="Reminders appear on Today only. They don't send phone notifications.";
+    const delivery=workoutPhoneAlertsSupported()&&setting.phoneAlerts?"Phone alerts are enabled in reminder settings. "+(workoutPhoneAlertStatus||"Check Settings for notification permission and schedule status."):"Reminders appear on Today. Phone alerts need an enabled, compatible installed iPhone app.";
     if(S.pause) return "Workout reminders are on, but your program is paused. "+delivery;
     if(setting.pauseThrough&&setting.pauseThrough>=ymd(window.RWWorkoutReminders.scheduleDate(setting,new Date()))) {
       const end=new Date(setting.pauseThrough+"T12:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
@@ -15691,8 +15729,8 @@ document.addEventListener("visibilitychange", () => {
   else resumeWorkoutTimers();
 });
 window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
-window.addEventListener("rw-health-resume",resumeWorkoutTimers);
-window.addEventListener("rw-native", () => { if (["settings","help","connect"].includes(route())) render(); });
+window.addEventListener("rw-health-resume",()=>{resumeWorkoutTimers();syncWorkoutPhoneAlerts(false,true);});
+window.addEventListener("rw-native", () => { if(appLoaded)syncWorkoutPhoneAlerts(false,true); if (["settings","help","connect"].includes(route())) render(); });
 
 window.addEventListener("rw-guided-result",event=>{
   if(!quickBodyListen||event.detail?.id!==quickBodyListen)return;
