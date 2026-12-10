@@ -47,7 +47,8 @@ window.RWGuidedSession = (() => {
     const resting=()=>state().restPaused||state().restEnd>0;
     let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
-    let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0;
+    const {remainingWorkRequested,readRemainingWork}=api;
+    let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
     const scopedReviewPlaybackProof=Symbol("completed private workout review summary");
     function revokeTypedPortionLease() {
@@ -2392,6 +2393,10 @@ window.RWGuidedSession = (() => {
       delete session.physicalReadback;
     }
     window.addEventListener("rw-private-physical-readback-revoke",clearPhysicalReadback);
+    window.addEventListener("rw-private-physical-readback-revoke",()=>{
+      remainingPeerEpoch++;
+      remainingVoice?.abort();
+    });
     window.addEventListener("hashchange",event=>{
       clearPhysicalReadback();
       routeEpoch++;
@@ -3840,6 +3845,39 @@ window.RWGuidedSession = (() => {
         const hint=deliberatePhaseOpen&&captureAuthoredPhaseStep?.()
           ?walkthrough+" Use your Guided Shortcut and say start, followed by the word steps.":walkthrough;
         return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true,hint):status(walkthrough);
+      }
+      if(remainingWorkRequested?.(text)&&readRemainingWork){
+        const scope=session,workout=state().ACTIVE,origin=scopedReviewOrigin,visit=routeEpoch,id=listenId,peer=remainingPeerEpoch;
+        const path=window.location?.hash, exact=workoutTarget(workout);
+        const visible=()=>scope===session&&available()&&state().ACTIVE===workout&&visit===routeEpoch&&
+          window.location?.hash===path&&!document.hidden&&!scope.localTurn?.signal.aborted;
+        const current=()=>visible()&&peer===remainingPeerEpoch&&nativeReview&&origin?.shortcut===true&&
+          listenId===id&&origin.workoutKey===exact&&workoutTarget(state().ACTIVE)===exact&&!scope.pending&&
+          !expectedPrompt&&!currentPrompt()&&canSpeakPrivateGuidedReadback(origin)&&optionalWorkoutCueAudioReady?.()===true&&
+          !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&
+          !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&!state().restPaused&&
+          (!state().restEnd||state().restEnd-Date.now()>8000)&&
+          Date.now()>=origin.started&&Date.now()-origin.started<18000;
+        scope.movementReadAt=Date.now();
+        const result=await readRemainingWork({audible:current()});
+        if(!visible())return;
+        status(typeof result==="string"?result:result?.text||"Check Train for what’s left.");
+        if(!result?.speech||!current())return;
+        const verified=await result.verifyVoice();
+        if(verified==="changed"&&visible()&&listenId===id)
+          return status("The workout changed before I could verify what’s left. Check Train.");
+        if(verified!=="allowed"||!current()||!result.locallyCurrent())return;
+        const synth=window.speechSynthesis;
+        if(!synth||synth.speaking||synth.pending||request&&!request.signal.aborted)return;
+        const controller=remainingVoice=request=new AbortController();
+        const watchdog=setInterval(()=>{if(!current()||!result.locallyCurrent())controller.abort();},120);
+        try {await speakOnDevice(result.speech,controller.signal,scope.style,true);}
+        finally{
+          clearInterval(watchdog);
+          if(request===controller)request=null;
+          if(remainingVoice===controller)remainingVoice=null;
+        }
+        return;
       }
       const brief=briefTurn?.(text);
       if(brief){
