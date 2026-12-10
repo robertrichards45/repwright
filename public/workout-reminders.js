@@ -119,6 +119,7 @@
   function mergePresetBackup(local,backup){
     const incoming=presets(backup),next=presets(local);
     if(!Array.isArray(backup?.presets)||incoming.length!==backup.presets.length)throw Error("Invalid reminder presets in the backup.");
+    if(local!=null&&(!Array.isArray(local.presets)||next.length!==local.presets.length))throw Error("Existing reminder presets need review before restoring. No presets changed.");
     let added=0,kept=0,full=0;
     for(const item of incoming){
       if(next.some(x=>x.name.toLowerCase()===item.name.toLowerCase())){kept++;continue;}
