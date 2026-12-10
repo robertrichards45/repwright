@@ -317,7 +317,7 @@ window.RWGuidedSession = (() => {
         const cardioHandoff = scope.cardioHandoff;
         delete scope.cardioHandoff;
         if (document.hidden) { scope.restCueDue = false; return; }
-        if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken});
+        if (validPromptTarget(deferred)) void askPrompt({...deferred,quietHandoff,textOnly:quietHandoff || !!deferred.panelSpoken || !!deferred.textOnly});
         else if (scope.restCueDue && !resting()) void nextCue(true,quietHandoff||scope.restCueDue==="written");
         else {
           const handoff=cardioHandoff?.message();
@@ -366,7 +366,7 @@ window.RWGuidedSession = (() => {
             const command=RWGuided.parse(text).type;
             return command === "effort" || (command === "question" && isEffortReply(text));
           },
-          handsFree:scope.spoken && canListen() && !micMuted()} : null;
+          handsFree:!target.passiveShortcut && scope.spoken && canListen() && !micMuted()} : null;
       };
       release.speakFeedback = (key,signal) => {
         const target = feedback();
@@ -381,6 +381,25 @@ window.RWGuidedSession = (() => {
         const stable=routineEffortVoice(target);
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
+      };
+      release.offerPassiveSetFeedback = (workout,exercise,set,visible) => {
+        const deadline=state().restEnd, exact=workoutTarget(workout), visit=routeEpoch;
+        const consent=()=>scope.spoken&&scope.askEffort&&!scope.quiet&&!micMuted()&&
+          state().S.settings.guideConfirmationMic===true&&restPhoneReadbackEnabled();
+        const valid=()=>session===scope&&enabled()&&state().ACTIVE===workout&&routeEpoch===visit&&
+          window.location?.hash==="#train"&&!document.hidden&&consent()&&workoutTarget(workout)===exact&&
+          workout.restEnd===deadline&&state().restEnd===deadline&&deadline>Date.now()&&!state().restPaused&&
+          workout.restSource?.exercise===exercise.uid&&workout.restSource?.set===set.id&&workout.restSource?.at===set.at&&
+          base.valid();
+        if(!workout||!exercise||!set||!visible()||!ownsPanel()||scope.pending||scope.deferredPrompt||
+           !exercise.sets.some(row=>row.done===false)||deadline-Date.now()<10000)return null;
+        const base=setEffortPrompt(exercise,set,true);
+        if(!valid())return null;
+        // This is the existing exact feedback card, not afterSet() or a
+        // prompt-to-mic chain. Closing Talk can hand it back only as text.
+        const target=scope.deferredPrompt={...base,workout,valid,passiveShortcut:true,textOnly:true};
+        token.refreshFeedback?.();
+        return target;
       };
       release.prepareFeedbackShortcut = (key, visible) => {
         const target=feedback(), workout=state().ACTIVE, set=target?.set, exercise=target?.exercise;

@@ -10235,18 +10235,32 @@ function liveCoachTypedAssistanceDraft(workout,words,{authorized,blocked}){
     return {text:"Logged "+summary,saved:true};
   }};
 }
-function liveCoachSetDraft(workout,words,wakeReview=false) {
+function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
   const parsed=RWGuided.parse(words), explicitKind=parsed.type;
   if(setWithRestIntent(explicitKind))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint};
   if(repeatSameLoadIntent(explicitKind))
     return {text:"Use the Guided or typed Coach check-in to review the previous load locally. Nothing was logged."};
-  if(wakeReview&&(explicitKind!=="set"||!Number.isInteger(parsed.ordinal)||parsed.setEffort||
+  const needsOrdinal=wakeReview&&!Number.isInteger(parsed.ordinal);
+  const unnumbered=needsOrdinal?RWGuided.parseExactUnnumberedWakeSet?.(words):null;
+  const unnumberedRefusal={text:"Nothing was logged. For the next lifting set, give actual reps and weight with a unit, or name the set number in Train."};
+  if(needsOrdinal&&!unnumbered){
+    // Complete alternate forms retain the existing trusted-tap Guided path,
+    // without the newer wake-origin Shortcut approval.
+    const legacyComplete=explicitKind==="set"&&typeof words==="string"&&!/[?\r\n]/.test(words)&&
+      Number.isInteger(parsed.reps)&&!parsed.setEffort&&!Object.hasOwn(parsed,"setRir")&&!parsed.nextStationBusy&&
+      (parsed.bodyweight===true||Number.isFinite(parsed.load)&&["lb","kg"].includes(parsed.unit));
+    if(legacyComplete)return null;
+    if(explicitKind==="set"||
+       /^(?:i did |i got |did |got |finished |log )?(?:\d+|[a-z]+) reps? (?:at|with|same)\b/i.test(words.trim()))
+      return unnumberedRefusal;
+  }
+  if(wakeReview&&!unnumbered&&(explicitKind!=="set"||parsed.setEffort||
      Object.hasOwn(parsed,"setRir")||parsed.nextStationBusy))return null;
   if(explicitKind==="incomplete_numbered_set")return {text:incompleteNumberedSetHelp};
   const label=/^(?:(first|second|third|fourth|fifth|sixth) set|set (\d{1,2})) (?:done|complete|finished)\s*[:.,-]?\s*(.+)$/i.exec(words.trim());
   const ordinals={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6};
   const plain=words.replace(/^log\s+(?:(?:my|the|this)\s+)?set\s*[:.,-]?\s*/i,"log ");
-  const command=RWGuided.parse(label?"I did "+label[3]:plain);
+  const command=unnumbered||RWGuided.parse(label?"I did "+label[3]:plain);
   if(command.type==="invalid_set_effort_rir")return {text:completeSetRirHelp};
   if(command.type==="invalid_set_effort")return {text:"Give the exact reps and weight with units and one short rating, or take each step separately. Nothing was logged."};
   if(command.type!=="set")return null;
@@ -10257,6 +10271,19 @@ function liveCoachSetDraft(workout,words,wakeReview=false) {
   if(!z||e.kind!=="strength"||e.assisted||e.timed||e.sides||e.group||z.t!=="n")
     return {text:"Use Train to log this set. Live Coach can review regular strength working sets."};
   const number=setLabelSeq(e)[next.si], requested=command.ordinal??(label?(label[2]?Number(label[2]):ordinals[label[1].toLowerCase()]):null);
+  if(unnumbered){
+    const known=EXI.get(e.exId), ids=workout.exercises.flatMap(item=>item.sets.map(row=>row.id));
+    const current=guidedNextOpenSet(), now=Date.now();
+    const validPrefix=e.sets.every((row,i)=>row?.t==="n"&&!row.side&&!row.excludeFromWorkout&&
+      typeof row.id==="string"&&row.id&&ids.filter(id=>id===row.id).length===1&&
+      (i<next.si?row.done===true&&Number.isFinite(row.at)&&row.at>=workout.start&&row.at<=now&&
+        (!i||row.at>e.sets[i-1].at):row.done===false&&row.at==null));
+    if(!known||known.custom||String(e.exId).startsWith("c-")||known.n!==e.name||e.skipped||
+       builtInTimedHold(e,z)||!e.uid||workout.exercises.filter(item=>item.uid===e.uid).length!==1||
+       workout.exercises.filter(item=>!item.skipped&&item.exId===e.exId).length!==1||current?.e!==e||current.si!==next.si||
+       !validPrefix||String(next.si+1)!==String(number))
+      return {text:"I couldn’t verify one exact next regular set. Check Train. Nothing was logged."};
+  }
   if(requested!=null&&String(requested)!==String(number))return {text:"That set number doesn’t match the next unfinished set. Nothing was logged."};
   const basis=e.loadBasis??loadBasisFor(exOf(e.exId));
   if(!command.bodyweight&&(command.load==null||!command.unit))return {text:"Say the reps and actual weight with units, or say bodyweight. Nothing was logged."};
@@ -10295,6 +10322,7 @@ function liveCoachSetDraft(workout,words,wakeReview=false) {
            z.at!==actual.at||actual.r!==values.r||actual.w!==values.w||actual.u!==values.u)
           return {text:"I couldn’t verify that the set saved. Check Train."};
         return {text:"Saved "+reviewed,saved:true,
+          offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
           receiptAllowed:()=>foreground()&&!timerMedia&&!nativeGuidedCaptureId&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&
             (!restEnd||restEnd-Date.now()>=8000)};
@@ -10426,7 +10454,7 @@ function liveCoach(previewOnly = false, wakeStart = false) {
       !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&!deviceMicCheck&&ACTIVE===openedWorkout&&
       location.hash===talkRoute&&timerAudioVisit===talkForeground&&!S.settings.coachMicMuted,
     wakeOrdinarySet:openedWorkout&&wakeStart&&talkRoute==="#train"?
-      words=>liveCoachSetDraft(openedWorkout,words,true):null,
+      words=>liveCoachSetDraft(openedWorkout,words,true,releaseGuidance.offerPassiveSetFeedback):null,
 
     autoStart:!previewOnly && !wakeStart && !unavailable && S.settings.liveVoiceConsent===true && !releaseGuidance.feedback?.(),
     setCapture:openedWorkout?{review:words=>liveCoachSetDraft(openedWorkout,words),feedback:words=>liveCoachFeedbackDraft(openedWorkout,words),
