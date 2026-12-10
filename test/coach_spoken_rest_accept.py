@@ -151,6 +151,18 @@ async def natural_rest(browser, scenario='normal'):
     await page.evaluate("kind=>{fixtureInstalled=true;__useRestMedia=['fallback','selected-fallback'].includes(kind);__restAudio.length=0;fixtureNative.length=0;}",scenario)
     peer=scenario.startswith("peer-")
     before_peer=await page.evaluate("()=>RWDB.get('kv','active')") if peer else None
+    if peer:
+        # The cross-window refresh may replace the natural completion receipt
+        # with the already-elapsed receipt after the local chime decision.
+        # Observe the actual local receipt instead of racing that redraw.
+        await page.evaluate("""()=>{
+          window.fixtureRestReceipts=[];
+          const mapped=()=>{
+            const text=document.querySelector('#restCompletion')?.textContent;
+            if(text&&fixtureRestReceipts.at(-1)!==text)fixtureRestReceipts.push(text);
+          };
+          new MutationObserver(mapped).observe(document.body,{childList:true,subtree:true,characterData:true});
+        }""")
     async def change_from_peer():
         second=await ctx.new_page()
         # A Settings tab cannot itself expire this fixture's timer.
@@ -266,7 +278,9 @@ async def natural_rest(browser, scenario='normal'):
         assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral']],actual
     elif scenario in ("disabled","peer-off","peer-held"):
         assert actual==[['speech','Your next set is ready.']],actual
-        if peer:await expect(page.locator("#restCompletion")).to_contain_text("Timer chimes were turned off in another window.")
+        if peer:
+            seen=await page.evaluate("()=>fixtureRestReceipts")
+            assert any("Timer chimes were turned off in another window." in text for text in seen),seen
     elif scenario=="hidden":
         assert actual==[],actual
     else:
