@@ -24,6 +24,8 @@ async def main():
         errors = []
         page.on("pageerror",lambda e:errors.append(str(e)))
         await page.goto(BASE+"/#today")
+        # Use the installed app shell, not a network fixture masquerading as an offline reload.
+        await page.wait_for_function("()=>!!navigator.serviceWorker.controller")
         await page.get_by_role("button",name="Start blank workout",exact=True).click()
         await page.get_by_role("button",name="Add exercise",exact=True).click()
         await page.locator("#pickSafe").uncheck()
@@ -42,6 +44,10 @@ async def main():
         assert await page.evaluate("() => !__feedbackNative.some(x=>x.type==='guidedListen')")
         await page.get_by_role("button",name="How the set felt",exact=True).click()
         await page.get_by_role("button",name="Answer by voice",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+        # Network loss while the exact on-device turn is listening must not discard it.
+        await ctx.set_offline(True)
+        await page.wait_for_function("()=>navigator.onLine===false")
         await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
         await page.evaluate("""() => {
           window.__saveActive=RWDB.compareAndPutActive;
@@ -96,8 +102,15 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 2.")
         receipt=await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets[1].feedback")
         assert receipt["effort"]=="right" and receipt["note"]=="About right"
+        saved=await page.evaluate("()=>RWDB.get('kv','active')")
+        await ctx.set_offline(False)
+        await page.wait_for_function("()=>navigator.onLine===true")
+        await page.reload()
+        await expect(page.locator("#guidedStatus")).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==saved, "reconnect must not retry a confirmed local write"
+        assert await page.evaluate("()=>!__feedbackNative.some(x=>x.type==='guidedListen')"), "reconnect must not reopen capture"
         assert not posts and not errors, (posts,errors)
         await browser.close()
-    print("PASS: explicit local voice retry after reopening; no unsolicited listening or provider call; saved note persists.")
+    print("PASS: local feedback survives losing network mid-capture, offline reload/retry and reconnect; no unsolicited listening or provider call.")
 
 asyncio.run(main())

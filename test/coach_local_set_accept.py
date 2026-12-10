@@ -1277,6 +1277,121 @@ async def spoken_numbered_side(browser,mode):
     print(f"PASS isolated spoken numbered side: {mode}")
 
 
+async def spoken_amrap(browser,mode):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/"):return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mode=="online","provider":"openai","passcode":False})
+        if r.request.method!="GET":
+            posts.append((r.request.url,r.request.post_data_json));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.sameMic=[];window.sameWords=[];
+      window.ReactNativeWebView={postMessage:raw=>sameMic.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
+        cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async ([duplicated,online])=>{const S=window.__rw.state.S,now=Date.now();
+      S.voiceEngine='coral';S.voiceStyle='calm';
+      Object.assign(S.settings,{aiConsent:online,aiConsentProvider:"openai",guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
+        guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:true,deviceVoiceFallback:true,sound:false});
+      await RWDB.put('kv','state',S);
+      const old={id:'prior',t:'n',done:true,at:now-30000,r:'8',w:'135',u:'lb'};
+      const row=(id,t)=>({id,t,done:false,r:'',w:'',u:'lb'});
+      await RWDB.put('kv','active',{id:'spoken-amrap',name:'Workout',start:now-90000,swaps:[],restEnd:0,
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:online?2:3,reps:'8',rest:30},sets:[old,row('amrap','a'),...(online?[]:[row('next',duplicated?'a':'n')])]}]});
+    }""",[mode=="duplicate",mode=="online"])
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    status=page.locator("#guidedStatus")
+    await page.locator("#guideSpoken").check()
+    await page.locator("#guideEffort").set_checked(mode=="online")
+    await page.locator("#guideConfirmationMic").check()
+    await page.locator("#guideStart").click()
+    await expect(status).to_be_visible()
+    await page.clock.run_for(250)
+    assert all(mode=="online" and u.endswith("/api/guided-voice") and
+               x.get("text","").startswith("Next up, Barbell bench press") for u,x in posts),posts
+    # The app's existing general start cue is blocked; the action below
+    # must not attempt any paid call even when cloud and effort are enabled.
+    posts.clear()
+    await page.evaluate("()=>{sameWords.length=0;sameMic.length=0;}")
+    count=lambda:page.evaluate("()=>sameMic.filter(x=>x.type==='guidedListen').length")
+    words=lambda:page.evaluate("()=>sameWords")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    async def wake():
+        n=await count()
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>sameMic.filter(x=>x.type==='guidedListen').length===n+1",arg=n,timeout=3000)
+        return await page.evaluate("()=>sameMic.findLast(x=>x.type==='guidedListen').id")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    before=await read()
+    old=await wake()
+    await reply(old,"AMRAP set 3 done: 12 reps at 135 pounds")
+    await expect(status).to_contain_text("not the next unfinished AMRAP strength set")
+    assert await read()==before
+    captured=await wake()
+    await reply(captured,"AMRAP set done: twelve reps at one hundred and thirty-five pounds" if mode in ("saved","online","duplicate")
+                else "AMRAP set two done: twelve reps at one hundred and thirty-five pounds")
+    if mode=="duplicate":
+        await expect(status).to_contain_text("not the next unfinished AMRAP strength set")
+        assert await count()==2 and not await words() and await read()==before and not posts and not errors
+        await ctx.close()
+        print("PASS exact spoken AMRAP: duplicate")
+        return
+    await expect(status).to_contain_text("Review Barbell bench press, AMRAP set 2: 12 reps at 135 pounds")
+    await page.clock.run_for(200)
+    assert any(x.startswith("AMRAP set 2: 12 reps at 135 pounds") for x in await words())
+    assert await read()==before and await count()==2
+    await reply(old,"Confirm this AMRAP set")
+    await reply(captured,"Confirm this AMRAP set")
+    assert await read()==before
+    if mode=="hidden":
+        await page.evaluate("""()=>{const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(expected,draft,opts)=>opts?.lease?new Promise(resolve=>{
+            window.releaseAmrap=()=>resolve(write(expected,draft,opts));
+          }):write(expected,draft,opts);
+        }""")
+    confirm=await wake()
+    await reply(confirm,"confirm" if mode=="bare" else "Confirm this AMRAP set")
+    if mode=="hidden":
+        await page.wait_for_function("()=>!!window.releaseAmrap")
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          document.dispatchEvent(new Event('visibilitychange'));releaseAmrap();}""")
+    if mode in ("saved","online"):
+        await expect(status).to_contain_text("Logged Barbell bench press, AMRAP set 2: 12 reps at 135 pounds")
+        after=await read()
+        assert after["exercises"][0]["sets"][:1]==before["exercises"][0]["sets"][:1]
+        assert after["exercises"][0]["sets"][2:]==before["exercises"][0]["sets"][2:]
+        row=after["exercises"][0]["sets"][1]
+        assert (row["t"],row["r"],row["w"],row["done"])==("a","12","135",True)
+        assert after["restSource"]["set"]=="amrap" and after["restEnd"]-row["at"]==30000
+        assert len([w for w in await words() if w=="Set logged."])==1
+        await reply(confirm,"Confirm this AMRAP set")
+        assert await read()==after
+        await page.reload()
+        assert await read()==after
+    else:
+        await page.clock.run_for(400)
+        assert await read()==before and "Set logged." not in await words()
+        assert await count()==3
+    assert not posts and not errors,(posts,errors)
+    await ctx.close()
+    print(f"PASS exact spoken AMRAP: {mode}")
+
+
 async def same_weight_shortcut_receipt(browser,mode):
     ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844})
     posts=[]
@@ -3200,6 +3315,8 @@ async def main():
         await paired_cardio_metrics(browser,voice_cue="failure")
         for mode in ("saved","cross","hidden","handoff"):
             await spoken_numbered_side(browser,mode)
+        for mode in ("saved","online","bare","hidden","duplicate"):
+            await spoken_amrap(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)

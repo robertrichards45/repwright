@@ -1763,3 +1763,15 @@ test("spoken numbered unilateral set accepts explicit side, actual data and unit
     assert.ok(!parsed||parsed.invalid,text);
   }
 });
+
+
+test("exact spoken AMRAP accepts an optional ordinal but requires measured reps and units",()=>{
+  assert.deepEqual(RWGuided.parseSpokenAmrap("AMRAP set two done: twelve reps at one hundred and thirty-five pounds"),
+    {number:2,reps:12,weight:135,unit:"lb",basis:null});
+  assert.deepEqual(RWGuided.parseSpokenAmrap("AMRAP set done: 12 reps at 135 pounds"),
+    {number:null,reps:12,weight:135,unit:"lb",basis:null});
+  for(const text of ["AMRAP set two done twelve reps at 135", "AMRAP set 2 done: 0 reps at 135 pounds",
+    "AMRAP set 2 done: 12 reps at 15.555 kilograms","AMRAP set 2 done: 12 reps at 135 pounds and finish"]){
+    assert.equal(RWGuided.parseSpokenAmrap(text)?.invalid,true,text);
+  }
+});
