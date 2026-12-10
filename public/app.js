@@ -3637,6 +3637,7 @@ function logInterval(set, work, recovery, end, effort, naturalClock=null) {
   set.interval = effort ? {work, recovery, effort} : {work, recovery};
   delete set.intervalClockId;
   delete set.intervalClockRound;
+  delete set.finishedIntervalClock;
   // Only a naturally finished recovery grants this proof. The stable timer
   // identity is unchanged by pause/resume, but a new run gets a new identity.
   if(naturalClock?.phase==="recovery"&&typeof naturalClock.clockId==="string"&&/^[a-z0-9]{8,64}$/.test(naturalClock.clockId)&&
@@ -3884,6 +3885,7 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
     // The boundary cue marks elapsed time, not a successful database write.
     const terminalRow=!stop&&!draft.interval&&boundary!==null&&clock.index===clock.sets.length&&
       completed.at(-1)?.id===clock.sets.at(-1)?completed.at(-1):null;
+    if(terminalRow)attachFinishedIntervalClock(draft,exercise,clock,terminalRow);
     const terminal=terminalRow?cardioTerminalSignal(workout,timer,boundary,now,retry):null;
     if(!terminal&&boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
       haptic("success");
@@ -4551,7 +4553,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       row.querySelectorAll("input[data-in]").forEach(inp => { if (!inp.value && inp.placeholder) z[inp.dataset.in] = inp.placeholder; });
     }
     if (e.kind === "strength" && z.w !== "" && z.u !== S.settings.units) z.u = S.settings.units;
-    if(e.kind==="cardio"){delete z.intervalClockId;delete z.intervalClockRound;}
+    if(e.kind==="cardio"){delete z.intervalClockId;delete z.intervalClockRound;delete z.finishedIntervalClock;}
     z.done = true; z.at = Date.now();
     if (!strict) haptic("light");
     if(restSeconds===undefined){if(!skipRest)startRest(e,z,!strict);}
@@ -4565,7 +4567,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
       delete workout.restPausedMs;
       delete workout.restSource;
     }
-    if (e.kind === "cardio") {z.excludeFromWorkout = true;delete z.intervalClockId;delete z.intervalClockRound;}
+    if (e.kind === "cardio") {z.excludeFromWorkout = true;delete z.intervalClockId;delete z.intervalClockRound;delete z.finishedIntervalClock;}
   }
   if (strict) {
     try {
@@ -5077,6 +5079,43 @@ const visibleTrainWorkout=workout=>ACTIVE===workout&&route()==="train"&&!documen
 // A missed reading belongs only to a naturally completed row of the same
 // still-running clock, not the current prompt or last logged set.
 const priorBpmRefusal="No interval heart rate was logged. Use Train or request an earlier completed interval with no reading.";
+const exactIntervalClockId=id=>typeof id==="string"&&/^[a-z0-9]{8,64}$/.test(id);
+function exactFinishedClockRows(exercise,proof) {
+  if(!Array.isArray(proof.rows)||proof.rows.length<2||proof.rows.length>48||
+     new Set(proof.rows).size!==proof.rows.length||!exactIntervalClockId(proof.clockId)||
+     !Number.isSafeInteger(proof.work)||proof.work<1||!Number.isSafeInteger(proof.recovery)||proof.recovery<1||
+     !Number.isFinite(proof.end)||!Array.isArray(exercise.sets)||
+     exercise.sets.length!==proof.rows.length||Number(exercise.target?.sets)!==proof.rows.length)return null;
+  const match=(z,i)=>z?.id===proof.rows[i]&&typeof z.id==="string"&&!!z.id&&z.t==="n"&&!z.side&&
+    z.done===true&&!z.excludeFromWorkout&&z.intervalClockId===proof.clockId&&z.intervalClockRound===i&&
+    z.interval?.work===proof.work&&z.interval?.recovery===proof.recovery&&Number.isFinite(z.at)&&
+    (i===0||z.at>exercise.sets[i-1].at)&&(!z.finishedIntervalClock||i===proof.rows.length-1);
+  return exercise.sets.every(match)&&exercise.sets.at(-1).at===proof.end?exercise.sets:null;
+}
+function attachFinishedIntervalClock(workout,exercise,clock,row) {
+  if(typeof workout.id!=="string"||!workout.id||!Number.isFinite(workout.start)||
+     !exercise?.uid||!exercise.exId||exercise.skipped||exercise.sets.at(-1)!==row)return;
+  const proof={version:1,workout:workout.id,start:workout.start,exercise:exercise.uid,exId:exercise.exId,
+    clockId:clock.clockId,rows:[...clock.sets],work:clock.work,recovery:clock.recovery,end:row.at};
+  if(exactFinishedClockRows(exercise,proof))row.finishedIntervalClock=proof;
+}
+function exactCompletedNamedIntervalBpm(workout,round,name) {
+  if(!visibleTrainWorkout(workout)||!name||workout.interval||workout.outdoorRun||workout.phaseTimer||
+     restEnd>Date.now()||workout.restEnd>Date.now()||pausedLiftingRestMs(workout)||finishingWorkout||
+     !Number.isSafeInteger(round)||round<1||round>48)return null;
+  const exact=text=>RWCoachActions.normalize(typeof text==="string"?text:"").replace(/[–—]/g,"-").replace(/\s*-\s*/g,"-");
+  const value=exact(name);
+  const matches=workout.exercises.filter(e=>e.kind==="cardio"&&[e.name,EXI.get(e.exId)?.n].map(exact)
+    .some(label=>label&&(label===value||label.replace(/-intervals$/,"")===value)));
+  if(matches.length!==1)return null;
+  const exercise=matches[0], label=EXI.get(exercise.exId)?.n, proof=exercise.sets?.at(-1)?.finishedIntervalClock;
+  if(!label||exercise.skipped||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1||
+     proof?.version!==1||proof.workout!==workout.id||proof.start!==workout.start||
+     proof.exercise!==exercise.uid||proof.exId!==exercise.exId||proof.end>Date.now())return null;
+  const set=exactFinishedClockRows(exercise,proof)?.[round-1];
+  if(!set||set.hr||set.hrSource||guide.unsavedIntervalHeartRate?.(workout,exercise,set))return null;
+  return {exercise,set,label};
+}
 function exactPriorIntervalBpm(workout,round) {
   const t=workout?.interval, index=round-1;
   if(!visibleTrainWorkout(workout)||!Number.isInteger(round)||index<0||index>=48||
@@ -5096,21 +5135,22 @@ function exactPriorIntervalBpm(workout,round) {
   return {exercise,set};
 }
 async function dispatchPriorIntervalBpm(workout,action) {
-  const {round,bpm,workoutTarget:expected,guidedReviewVisible}=action;
+  const {round,bpm,name,workoutTarget:expected,guidedReviewVisible}=action;
   const visible=()=>typeof guidedReviewVisible==="function"&&guidedReviewVisible()===true&&visibleTrainWorkout(workout);
   const noWrite=()=>({ok:false,message:priorBpmRefusal});
   if(!visible()||typeof expected!=="string"||guidedWorkoutKey(workout)!==expected||
      !Number.isInteger(bpm)||bpm<1||bpm>300)return noWrite();
-  const target=exactPriorIntervalBpm(workout,round);
+  const targetFor=()=>name?exactCompletedNamedIntervalBpm(workout,round,name):exactPriorIntervalBpm(workout,round);
+  const target=targetFor();
   if(!target)return noWrite();
   const valid=()=>{
-    const same=exactPriorIntervalBpm(workout,round);
+    const same=targetFor();
     return visible()&&guidedWorkoutKey(workout)===expected&&same?.exercise===target.exercise&&same?.set===target.set;
   };
   if(action.type==="review_prior_interval_bpm"){
     const saved=await RWDB.get("kv","active").catch(()=>null);
     if(!valid()||guidedWorkoutKey(saved)!==expected)return noWrite();
-    return {ok:true,round,bpm};
+    return {ok:true,round,bpm,label:target.label};
   }
   const result=await saveGuidedPromptAnswer({type:"heartRate",workout,...target,valid,priorIntervalBpmLease:valid},String(bpm));
   if(!result?.ok)return result?.reason==="changed"?noWrite():{ok:false,message:"I couldn’t verify that heart rate. Check Train before retrying."};
@@ -5120,7 +5160,7 @@ async function dispatchPriorIntervalBpm(workout,action) {
      !sameJson(saved.exercises[ei].sets[si],target.set))
     return {ok:false,message:"I couldn’t verify that heart rate. Check Train before retrying."};
   render();
-  return {ok:true,round,bpm,message:`Saved ${bpm} BPM for interval ${round}.`};
+  return {ok:true,round,bpm,message:`Saved ${bpm} BPM for interval ${round}${target.label?" of "+target.label:""}.`};
 }
 async function dispatchGuidedAction(action) {
   const workout=ACTIVE, ordinaryNext=nextOpenSet();

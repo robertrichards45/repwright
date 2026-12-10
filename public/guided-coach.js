@@ -580,12 +580,14 @@
   function parseEarlierIntervalBpm(input) {
     if(typeof input!=="string"||input.length>150||/[\r\n?]/.test(input))return null;
     const text=input.trim().toLowerCase().replace(/[.!]$/,"");
-    const a=/^(?:log|record) ([a-z0-9 -]+?) as (?:my |the )?(?:heart rate|pulse) for (?:interval|round) ([a-z0-9 -]+)$/.exec(text);
-    const b=/^(?:log|record) (?:my |the )?(?:heart rate|pulse) (?:at |as )?([a-z0-9 -]+?) for (?:interval|round) ([a-z0-9 -]+)$/.exec(text);
+    const named=/^(.+) of ([a-z0-9][a-z0-9 '’–—-]{0,69})$/.exec(text);
+    const head=named?named[1]:text;
+    const a=/^(?:log|record) ([a-z0-9 -]+?) as (?:my |the )?(?:heart rate|pulse) for (?:interval|round) ([a-z0-9 -]+)$/.exec(head);
+    const b=/^(?:log|record) (?:my |the )?(?:heart rate|pulse) (?:at |as )?([a-z0-9 -]+?) for (?:interval|round) ([a-z0-9 -]+)$/.exec(head);
     const hit=a||b;
     if(!hit)return null;
     const bpm=parseHeartRate(hit[1]), round=readWorkoutNumber(hit[2]);
-    return {bpm:bpm||null,round:Number.isInteger(round)&&round>=1&&round<=48?round:null};
+    return {bpm:bpm||null,round:Number.isInteger(round)&&round>=1&&round<=48?round:null,...(named?{name:named[2].trim()}:null)};
   }
 
   function parseHeartRate(input) {

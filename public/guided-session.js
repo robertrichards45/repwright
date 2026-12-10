@@ -2429,7 +2429,7 @@ window.RWGuidedSession = (() => {
       render();
       if(earlierBpm(change.command?.type)&&canSpeakSameLoadReview(change.spokenOrigin)){
         return askPrompt({type:"confirmation",privateRead:true,question:text,
-          spokenQuestion:`Interval ${change.command.round}: ${change.command.bpm} beats per minute. Run Workout Coach Check-in again. Say confirm, followed by the words this interval heart rate.`,
+          spokenQuestion:`Interval ${change.command.round}${change.intervalLabel?" of "+change.intervalLabel:""}: ${change.command.bpm} beats per minute. Run Workout Coach Check-in again. Say confirm, followed by the words this interval heart rate.`,
           scopedWorkoutReview:pending,shortcutOnly:true,
           valid:()=>session?.pending===pending&&Date.now()<pending.expiry&&canSpeakSameLoadReview(change.spokenOrigin)&&
             workoutTarget(state().ACTIVE)===pending.command.workoutTarget});
@@ -2782,9 +2782,9 @@ window.RWGuidedSession = (() => {
         finally{scope.applying=false;}
         if(!eligible())return;
         if(!review?.ok)return status(review?.message||earlierBpmNoWrite);
-        return propose({kind:"action",privateRead:true,spokenOrigin:origin,
+        return propose({kind:"action",privateRead:true,spokenOrigin:origin,intervalLabel:review.label,
           command:{type:"save_prior_interval_bpm",...previousBpm,workoutTarget:exact}},
-          `Review interval ${previousBpm.round}: ${previousBpm.bpm} BPM. Run Workout Coach Check-in again and say “confirm this interval heart rate” or “cancel this interval heart rate.”`);
+          `Review interval ${previousBpm.round}${review.label?" of "+review.label:""}: ${previousBpm.bpm} BPM. Run Workout Coach Check-in again and say “confirm this interval heart rate” or “cancel this interval heart rate.”`);
       }
       delete session.restFollowingLease;
       const lastAdjustment=session.privateSetUndo;
