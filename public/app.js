@@ -13404,7 +13404,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
   coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline});
   coachChangeQuestion = null;
-  const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
+  const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, proposal.showAllRows ? undefined : 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
@@ -13686,11 +13686,11 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, showAllRows = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,showAllRows,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
@@ -15208,7 +15208,7 @@ function coachBulkCardioRequest(words){
   if(!/\b(?:split|break(?: it| them)? up|shorter|smaller|divide|spread out)\b/.test(t)||
      !/\bcardio\b/.test(t)||
      !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(t)||
-     /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down)\b/.test(t))return null;
+     /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/.test(t))return null;
   const durations=[...t.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\b/g)];
   const chunk=/\b(?:into|in)\s+(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\s+(?:chunks?|blocks?|segments?|parts?|pieces?)\b/.exec(t);
   const chunkIndex=chunk ? chunk.index+chunk[0].indexOf(chunk[1]) : -1;
@@ -15219,6 +15219,7 @@ function coachBulkCardioRequest(words){
   const sourceMachine=RWCoachActions.cardioMachine(t);
   return {maxSeconds,sourceSeconds,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
     invalid:/\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
+      (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
       durations.length>Number(!!chunk)+Number(!!source)||
       [maxSeconds,sourceSeconds].some(x=>x!==null&&(!Number.isSafeInteger(x)||x<60||x>10800))};
 }
@@ -15299,7 +15300,7 @@ async function coachBulkCardioSplit(q,request){
   }};
   return offerProgramPlan(q,{next:{blocks:next.map(entry=>entry.value)},rows},{
     title:"Split "+rows.length+" future cardio "+(rows.length===1?"block":"blocks"),
-    label:"Upcoming workouts in this plan",cardioSection:true,scheduleGuard,
+    label:"Upcoming workouts in this plan",cardioSection:true,showAllRows:true,scheduleGuard,
     reason:"The reviewed splits keep each block’s total time. Today, completed workouts and intervals are excluded.",
     revalidate:()=>prog()?.id===program.id
   });
