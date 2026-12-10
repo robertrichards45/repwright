@@ -221,18 +221,26 @@ window.RWDB = (() => {
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
-    putStatePreservingBody: (next, {profileWeightEdited=false}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+    putStatePreservingBody: (next, {profileWeightEdited=false,expectedProfileVersion}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("state");
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         try {
           const latest=read.result, updated={...next};
+          const storedVersion=Number(latest?.profile?.profileUpdatedAt)||0,nextVersion=Number(next.profile?.profileUpdatedAt)||0;
+          if(expectedProfileVersion!==undefined){
+            if(storedVersion!==expectedProfileVersion){reject(Error("Your fitness profile changed in another window. Reopen it and try again."));return;}
+            updated.profile={...next.profile,profileUpdatedAt:Math.max(Date.now(),storedVersion+1,nextVersion)};
+          }else if(latest?.profile&&storedVersion>nextVersion){
+            // Never let unrelated stale settings or workout saves undo a newer profile edit.
+            updated.profile=latest.profile;
+          }
           if (latest && Array.isArray(latest.body)) {
             const stale=JSON.stringify(next.body||[])!==JSON.stringify(latest.body);
             updated.body=latest.body;
             updated.settings={...next.settings};
             for(const key of ["bodyWeightUnit","bodyLengthUnit"]) if(Object.hasOwn(latest.settings||{},key)) updated.settings[key]=latest.settings[key];
-            if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...next.profile,weightLb:latest.profile.weightLb};
+            if(stale&&!profileWeightEdited&&Object.hasOwn(latest.profile||{},"weightLb")) updated.profile={...updated.profile,weightLb:latest.profile.weightLb};
           }
           // Ordinary saves cannot undo a newer explicit workout-day or wake setting.
           // Backup restore and the narrow settings methods have their own write paths.
@@ -292,6 +300,24 @@ window.RWDB = (() => {
           const updated={...latest,settings:{...latest.settings,[key]:value}};
           const write=store.put(updated,"state");
           write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true,value});
+        }catch(error){reject(error);store.transaction.abort();}
+      };
+    })),
+    // Update exactly one explicitly reviewed physical-profile value.
+    compareAndPutCoachProfileField: (key,expected,value,fallback) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
+      const limits={age:[18,120],heightIn:[35,100],weightLb:[55,1000],goalWeightLb:[55,1000],bodyFatPct:[1,80]};
+      const range=Object.hasOwn(limits,key)?limits[key]:null;
+      if(!range||typeof value!=="number"||!Number.isFinite(value)||value<range[0]||value>range[1]||(key==="age"&&!Number.isInteger(value)))return resolve({saved:false,reason:"invalid"});
+      const read=store.get("state");
+      read.onerror=()=>reject(read.error);
+      read.onsuccess=()=>{
+        try{
+          const latest=read.result||fallback;
+          if(!latest||typeof latest.profile!=="object"||!latest.profile)return resolve({saved:false,reason:"missing"});
+          if((latest.profile[key]??null)!==expected)return resolve({saved:false,reason:"stale"});
+          const profile={...latest.profile,[key]:value,profileUpdatedAt:Math.max(Date.now(),(Number(latest.profile.profileUpdatedAt)||0)+1)};
+          const write=store.put({...latest,profile},"state");
+          write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true,profile});
         }catch(error){reject(error);store.transaction.abort();}
       };
     })),

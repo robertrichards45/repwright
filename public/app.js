@@ -8070,12 +8070,14 @@ function profileFromForm(form, metric, previous, display=profileEntryUnits(null,
 }
 VIEWS.profile.after = () => {
   const form = $("#fitnessProfile");
+  let baseline=S.profile, expectedProfileVersion=Number(baseline.profileUpdatedAt)||0;
   form.onsubmit = async event => {
     event.preventDefault();
-    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",S.profile,profileEntryUnits(S.settings,S.settings.units === "kg"));
-    try { await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== S.profile.weightLb}); }
-    catch (error) { warnSave(error); return; }
-    S.profile = profile;
+    const profile = profileFromForm(new FormData(form),S.settings.units === "kg",baseline,profileEntryUnits(S.settings,S.settings.units === "kg"));
+    try {
+      const saved=await RWDB.putStatePreservingBody({...S,profile},{profileWeightEdited:profile.weightLb !== baseline.weightLb,expectedProfileVersion});
+      S.profile=saved.profile;baseline=saved.profile;expectedProfileVersion=Number(baseline.profileUpdatedAt)||0;
+    } catch (error) { warnSave(error); toast("Fitness profile could not be saved. Reopen your profile and try again."); return; }
     toast("Fitness profile saved");
   };
 };
@@ -8698,7 +8700,11 @@ VIEWS.settings.after = () => {
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
-  $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
+  $("#firstNameSetting").onchange = async e => {
+    const firstName=e.target.value.trim().slice(0,40),expectedProfileVersion=Number(S.profile.profileUpdatedAt)||0;
+    try { const saved=await RWDB.putStatePreservingBody({...S,profile:{...S.profile,firstName}},{expectedProfileVersion}); S.profile=saved.profile; }
+    catch(error){warnSave(error);toast("Your profile changed. Reopen Settings and try again.");}
+  };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
   $("#guidedWarmupOffer").onchange = e => { S.settings.guidedWarmupOffer = e.target.checked; void saveState(); };
   $("#guideAutoStartSetting").onchange = e => { S.settings.guideAutoStart = e.target.checked; void saveState(); };
@@ -13130,10 +13136,10 @@ const COACH_UNDO = {
   async nutrition(u) {
     if (JSON.stringify(S.profile.foodPreferences || {}) !== u.after) return {ok:false, message:"Your nutrition targets changed after that. Edit them in your fitness profile."};
     const profile = {...S.profile, foodPreferences:JSON.parse(u.before), profileUpdatedAt:Date.now()};
-    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false,expectedProfileVersion:Number(S.profile.profileUpdatedAt)||0});
     const stored = await RWDB.get("kv", "state");
     if (JSON.stringify(stored?.profile?.foodPreferences) !== u.before) return {ok:false, message:"I couldn’t confirm the undo saved."};
-    S.profile = profile;
+    S.profile = {...S.profile,...stored.profile};
     return {ok:true, message:"Your previous nutrition targets are back."};
   },
   async gym(u) {
@@ -13970,7 +13976,57 @@ const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact 
 // Low-risk preferences use the same validated writer from Settings and Coach.
 // No arbitrary property writes: account, consent, privacy, persona and billing
 // controls are intentionally outside this registry.
+// Explicit, single-field edits only. Never interpret a workout load as body weight.
+function parseCoachPhysicalEdit(words){
+  if(typeof words!=="string"||words.length>160)return null;
+  const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?/,"").replace(/^(?:can|could|would|will) you (?:please )?/,"");
+  const m=/^(?:change|update|set|correct) my (?:saved |profile )?(age|height|body weight|current weight|weight|goal weight|target weight|body fat(?: percentage)?) to (.+)$/.exec(q);
+  if(!m)return null;
+  const k=m[1],raw=m[2],key=k==="age"?"age":k==="height"?"heightIn":/^(?:goal|target) weight$/.test(k)?"goalWeightLb":k.startsWith("body fat")?"bodyFatPct":"weightLb";
+  let value;
+  if(key==="age"){
+    const a=/^(\d{1,3})(?: years?(?: old)?)?$/.exec(raw);if(a)value=Number(a[1]);
+  }else if(key==="bodyFatPct"){
+    const a=/^(\d{1,3}(?:\.\d{1,2})?)\s*(?:%|percent)?$/.exec(raw);if(a)value=Number(a[1]);
+  }else if(key==="heightIn"){
+    const a=/^(\d{1,3}(?:\.\d{1,2})?)\s*(cm|centimeters?|in|inches|inch)$/.exec(raw),b=/^(\d)\s*(?:feet|foot|ft|')\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:inches|inch|in|")?$/.exec(raw);
+    if(a)value=Number(a[1])/(a[2]==="cm"||a[2].startsWith("centimeter")?2.54:1);
+    else if(b&&Number(b[2])<12)value=Number(b[1])*12+Number(b[2]);
+  }else{
+    const a=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|lbs|pounds?|kg|kilograms?)$/.exec(raw);
+    if(a)value=Number(a[1])/(a[2]==="kg"||a[2].startsWith("kilogram")?KG:1);
+  }
+  const range={age:[18,120],heightIn:[35,100],weightLb:[55,1000],goalWeightLb:[55,1000],bodyFatPct:[1,80]}[key];
+  if(!Number.isFinite(value)||value<range[0]||value>range[1])return {profileField:key,invalid:true};
+  return {profileField:key,value:Number(value.toFixed(3))};
+}
+async function coachPhysicalEditTurn(q,request){
+  const key=request.profileField, value=request.value;
+  const labels={age:"Age",heightIn:"Height",weightLb:"Body weight",goalWeightLb:"Goal weight",bodyFatPct:"Body fat"};
+  if(!Object.hasOwn(labels,key))return false;
+  const label=labels[key],format=v=>v===null||v===""?"not saved":Number.isFinite(Number(v))?Number(Number(v).toFixed(2))+" "+({age:"years",heightIn:"in",weightLb:"lb",goalWeightLb:"lb",bodyFatPct:"%"}[key]):"not saved";
+  if(request.invalid){await coachPost(q,"Tell me one valid "+label.toLowerCase()+" value, including units for height or weight. Nothing changed.");return true;}
+  const fresh=await RWDB.get("kv","state");
+  const expected=(fresh?.profile||S.profile)?.[key]??null;
+  if(expected===value){await coachPost(q,"That value is already saved: "+format(value)+".");return true;}
+  for(const {change} of CHAT)if(change?.status==="pending"){change.status="cancelled";coachChangeHandlers.delete(change.id);}
+  const expires=Date.now()+120000;
+  await offerCoachChange(q,{title:"Update saved "+label.toLowerCase(),scopeLabel:"Fitness profile",rows:[{label,before:format(expected),after:format(value)}],coachSetting:true},
+    async()=>{
+      if(Date.now()>expires)return {ok:false,reason:"review-invalid",message:"That profile review expired. Ask again."};
+      const result=await RWDB.compareAndPutCoachProfileField(key,expected,value,S);
+      if(!result.saved)return {ok:false,reason:"review-invalid",message:"Your saved profile changed or the value was invalid. Nothing was changed; ask again."};
+      const stored=await RWDB.get("kv","state");
+      if(stored?.profile?.[key]!==value)return {ok:false,reason:"unverified",message:"I couldn't verify the save. Check your fitness profile."};
+      S.profile={...S.profile,...stored.profile};
+      if(route()==="profile"&&!$("#sheet"))render();
+      return {ok:true,message:"Saved "+label.toLowerCase()+": "+format(value)+". Your workout records and plan are unchanged."};
+    },"Change your saved "+label.toLowerCase()+" to "+format(value)+"? This updates your fitness profile only.");
+  return true;
+}
+
 function parseCoachSettingRequest(words){
+  const physicalEdit=parseCoachPhysicalEdit(words);if(physicalEdit)return physicalEdit;
   if(typeof words!=="string"||words.length>160)return null;
   const q=words.trim().toLowerCase().replace(/[’‘]/g,"'").replace(/[.!?]+$/,"").replace(/\s+/g," ").replace(/^(?:hey coach[, ]+|coach[, ]+)?(?:please )?/,"")
     .replace(/^(?:can|could|would|will) you (?:please )?/,"")
@@ -14023,6 +14079,7 @@ async function writeCoachSetting(key,expected,value){
   return {ok:true,message:key==="workoutDayStart"?"Saved. Your workout day now starts at "+coachSettingLabel(key,value)+". Existing workout timestamps and nutrition dates are unchanged.":"Saved. "+coachSettingLabel(key,value)+"."};
 }
 async function coachSettingTurn(q,request){
+  if(request.profileField)return coachPhysicalEditTurn(q,request);
   if(request.manual){await coachPost(q,"Choose from the available Coach styles and voices in Settings → Coach settings. You can preview them there.");return true;}
   if(request.invalid){await coachPost(q,"Tell me one exact workout-day start time, including AM or PM, for example 4 AM or 04:00. Nothing changed.");return true;}
   const {key,value,read}=request,expected=coachSettingValue(key);
@@ -15227,10 +15284,10 @@ async function coachNutrition(q, request) {
     async () => {
       if (JSON.stringify(S.profile.foodPreferences || {}) !== expected) return {ok:false, stale:true, message:"Your fitness profile changed. Ask me again."};
       const profile = {...S.profile, foodPreferences:next, profileUpdatedAt:Date.now()}, old = S.profile;
-      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false,expectedProfileVersion:Number(S.profile.profileUpdatedAt)||0});
       const stored = await RWDB.get("kv", "state");
       if (JSON.stringify(stored?.profile?.foodPreferences) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
-      S.profile = profile;
+      S.profile = {...S.profile,...stored.profile};
       if (route() === "fuel") render();
       return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} ${r.after}`).join(", ")}.`,
         undo:{type:"nutrition", before:JSON.stringify(old.foodPreferences || {}), after:JSON.stringify(next)}};
