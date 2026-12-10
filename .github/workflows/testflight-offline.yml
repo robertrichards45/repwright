@@ -5,7 +5,9 @@ on:
       - 'scripts/testflight-*'
       - 'docs/codemagic-testflight.example.yaml'
       - 'docs/testflight-*'
-      - 'mobile/app.json'
+      - 'mobile/**'
+      - 'scripts/check-ios-bridge.cjs'
+      - 'docs/capacitor-sidecar.example.json'
       - 'codemagic.yaml'
       - '.github/workflows/testflight-offline.yml'
   workflow_dispatch:
@@ -24,7 +26,7 @@ jobs:
         run: node scripts/check-ios-bridge.cjs
       - name: Exercise release gates without Apple credentials
         run: |
-          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs scripts/testflight-acceptance-evidence.test.cjs
+          node --test scripts/testflight-build-number.test.cjs scripts/testflight-release-gate.test.cjs scripts/testflight-change-review.test.cjs scripts/testflight-acceptance-evidence.test.cjs scripts/testflight-native-preflight.test.cjs
           python3 scripts/testflight-verify-test.py
           node scripts/testflight-release-gate.cjs config
       - name: Exercise review-only activation preview
@@ -39,3 +41,20 @@ jobs:
         run: |
           npm ci
           npm test
+      - name: Install locked native dependencies and typecheck iPhone shell
+        working-directory: mobile
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          npm ci
+          ./node_modules/.bin/tsc --noEmit
+      - name: Evaluate iOS Expo configuration without signing
+        working-directory: mobile
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          ./node_modules/.bin/expo config --type introspect --json > "$RUNNER_TEMP/beyondrep-introspect.json"
+          node ../scripts/testflight-native-preflight.cjs app.json "$RUNNER_TEMP/beyondrep-introspect.json"
+          git diff --exit-code -- app.json package.json package-lock.json
