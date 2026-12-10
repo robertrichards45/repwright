@@ -49,6 +49,8 @@
   }
   function normalizeReadings(spec,values){
     if(!values||typeof values!=='object'||Array.isArray(values))throw Error('Readings required');
+    const eventIds=new Set(spec.events.map(e=>e.id));
+    if(Object.keys(values).some(key=>!eventIds.has(key)))throw Error('A recorded event does not belong to these test rules. Review the original rules version.');
     const readings={};
     for(const e of spec.events){
       if(!own(values,e.id)||values[e.id]==null)continue;

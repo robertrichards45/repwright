@@ -95,3 +95,20 @@ test('Today only shows explicitly opted-in upcoming test dates bound to the curr
  state=M.saveGoal(state,state.tests[1],opted);
  assert.equal(M.upcomingTodayGoal(state,asOf).fingerprint,state.tests[1].fingerprint);
 });
+
+test('fitness test history rejects unmatched readings rather than silently dropping measurements',async()=>{
+  const state=await M.addVersion(null,spec(),digest),t=state.tests[0];
+  const valid={push:{unit:'rep',value:30}};
+  const args={id:'mismatch',date:'2026-12-07',today:'2026-12-07',confirmed:true};
+  const unmatched={...valid,unknownEvent:{unit:'rep',value:20}};
+  const before=JSON.stringify(unmatched);
+  assert.throws(()=>M.addResult(state,t,{...args,readings:unmatched}),/does not belong/);
+  assert.equal(JSON.stringify(unmatched),before);
+  const stored=M.addResult(state,t,{...args,readings:valid});
+  const corrupt=structuredClone(stored);
+  corrupt.results[0].readings.unknownEvent=unmatched.unknownEvent;
+  await assert.rejects(M.validateState(corrupt,digest),/does not belong/);
+  await assert.rejects(M.prepareBackupMerge(stored,corrupt,digest),/does not belong/);
+  assert.deepEqual(await M.validateState(stored,digest),stored);
+  assert.deepEqual(M.normalizeReadings(t.spec,{...valid,run:null}),valid);
+});
