@@ -10062,15 +10062,30 @@ async function coachFeedbackPick(kind) {
   toast(`Encouragement: ${RWPersonalities.frequencyLabels[next]}`, async () => { S.settings.coachFrequency = before; await saveState(); render(); });
 }
 function coachMusicTurn(words,signal) {
-  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[.!]+$/,"");
-  if(/^(?:workout music status|is (?:my |the )?workout music playing)$/.test(text))
+  if(typeof words!=="string"||words.length>180||/[\r\n\u0000-\u001f]/.test(words))return null;
+  const raw=words.normalize("NFKC").trim().replace(/[.!]+$/,"").replace(/\s+/g," ")
+    .replace(/^(?:(?:hey|ok|okay),? )?coach[:,]? /i,"").replace(/^please /i,"");
+  const text=RWCoachActions.normalize(raw);
+  if(/^(?:workout music status|is (?:my |the )?workout music playing|what(?:'s| is) (?:currently |now )?playing|now playing)$/.test(text))
     return premiumBridge.musicCommand("status",signal);
+  if(/^(?:play (?:the )?next (?:song|track)|next (?:song|track)|skip (?:this |the )?(?:song|track))$/.test(text))
+    return premiumBridge.musicCommand("next",signal);
+  if(/^(?:play (?:the )?previous (?:song|track)|previous (?:song|track))$/.test(text))
+    return premiumBridge.musicCommand("previous",signal);
   const command=/^(play|start|resume|pause|stop) (?:my |the )?(?:workout )?music$/.exec(text);
   if(command)return premiumBridge.musicCommand(command[1]==="start"?"play":command[1],signal);
-  if(/^(?:play (?:the )?next (?:song|track)|next (?:song|track))$/.test(text))
-    return premiumBridge.musicCommand("next",signal);
-  if(/^(?:play|start|resume|pause|stop) (?:my )?(?:spotify|apple music)(?: playlist)?$/.test(text))
+  const apple=/^(play|start|resume|pause|stop) (?:my )?apple music$/.exec(text);
+  if(apple)return premiumBridge.musicCommand("apple",signal,{action:apple[1]==="start"?"play":apple[1]});
+  if(/^(?:play|start|resume|pause|stop) (?:my )?spotify(?: playlist)?$/.test(text))
     return premiumBridge.musicCommand("external",signal);
+  // Explicit music markers only; never hijack "play a workout video",
+  // exercise instructions or a compound set-logging request.
+  const named=/^(?:play|start) (?:my |the )?(song|artist|album|playlist) (.+?)(?: on apple music)?$/i.exec(raw);
+  const by=/^(?:play|start) (?:some )?music by (.+?)(?: on apple music)?$/i.exec(raw);
+  const onApple=/^(?:play|start) (.+?) on apple music$/i.exec(raw);
+  const term=(named?.[2]||by?.[1]||onApple?.[1]||"").trim();
+  if(term&&term.length<=120&&!/[;!?]|\b(?:and then|then log|and log|then start|and start)\b/i.test(term))
+    return premiumBridge.musicCommand("apple",signal,{action:"search",kind:named?.[1]?.toLowerCase()||(by?"artist":"any"),term});
   return null;
 }
 function legacyCoachVoice() {
