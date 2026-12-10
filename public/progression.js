@@ -9,31 +9,45 @@
     if (!match || !Number.isInteger(required) || required < 2 || required > 10) return null;
     const ceiling = Number(match[2]);
     if (ceiling < Number(match[1]) || ceiling > 30) return null;
-    const evidence = [];
-    for (const session of sessions) {
+    const cutoff=Number(now);
+    if (!Array.isArray(sessions) || !Number.isFinite(cutoff)) return null;
+    // Imported history is not necessarily ordered. Future or completion-only rows are not measured evidence.
+    const recent=sessions.filter(s=>s && !s.completionOnly && Number.isFinite(s.start) && s.start<=cutoff)
+      .sort((a,b)=>b.start-a.start);
+    const evidence = [], contexts = [], sessionIds = [];
+    for (const session of recent) {
       if (programId && session.programId !== programId) continue;
-      const exercise = session.exercises?.find(e => e.exId === exerciseId);
-      if (!exercise) continue;
+      const matches = Array.isArray(session.exercises) ? session.exercises.filter(e => e?.exId === exerciseId) : [];
+      if (!matches.length) continue;
+      // Do not pick one of several same-exercise entries or bypass a later unsafe effort.
+      if (matches.length !== 1) return null;
+      const exercise = matches[0];
       if (session.readiness?.applied && session.readiness.level !== "keep") return null;
       // RW-P54.01 set types: assisted (less assistance = progress) and timed sets never suggest a heavier load.
       if (exercise.assisted || exercise.timed) return null;
       if (exercise.skipped || exercise.kind !== "strength" || blockedByFeedback(exercise.feedback) ||
-          exercise.sets?.some(set => blockedByFeedback(set.feedback))) return null;
+          !Array.isArray(exercise.sets) || exercise.sets.some(set => !set || blockedByFeedback(set.feedback))) return null;
       // Working sets include AMRAP; a left/right pair is one set, and both sides must meet the target.
-      const sets = exercise.sets?.filter(z => z.done && (z.t === "n" || z.t === "a")) || [];
+      const sets = exercise.sets.filter(z => z.done === true && (z.t === "n" || z.t === "a"));
       if (sets.filter(z => z.side !== "R").length < required) return null;
-      if (sets.some(z => z.side) && sets.filter(z => z.side === "L").length !== sets.filter(z => z.side === "R").length) return null;
+      // Mixed side conventions cannot establish a complete left/right working set.
+      if (sets.some(z => z.side) && (sets.some(z => z.side !== "L" && z.side !== "R") ||
+          sets.filter(z => z.side === "L").length !== sets.filter(z => z.side === "R").length)) return null;
       const weight = Number(sets[0].w), unit = sets[0].u;
-      if (!(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z =>
+      if (!Number.isFinite(weight) || !(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z =>
         Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling ||
         !(Number(z.rpe) >= 1 && Number(z.rpe) <= 7))) return null;
+      const gear=Array.isArray(session.equipmentToday?.available)?[...new Set(session.equipmentToday.available.filter(x=>typeof x==='string'))].sort():null;
+      contexts.push(JSON.stringify([session.gymProfileId??null,gear]));
+      sessionIds.push(typeof session.id==='string'&&session.id?session.id:null);
       evidence.push({weight, unit, basis:exercise.loadBasis || "", date:session.start, sets:sets.filter(z => z.side !== "R").length, ceiling});
       if (evidence.length === 2) break;
     }
     if (evidence.length !== 2 || evidence[0].weight !== evidence[1].weight || evidence[0].unit !== evidence[1].unit ||
-      evidence[0].basis !== evidence[1].basis) return null;
+      evidence[0].basis !== evidence[1].basis || contexts[0]!==contexts[1] ||
+      (sessionIds[0]!==null&&sessionIds[0]===sessionIds[1])) return null;
     if (new Date(evidence[0].date).toDateString() === new Date(evidence[1].date).toDateString()) return null;
-    if (now - evidence[0].date > 21 * DAY || evidence[0].date - evidence[1].date > 28 * DAY) return null;
+    if (cutoff - evidence[0].date > 21 * DAY || evidence[0].date - evidence[1].date > 28 * DAY) return null;
     return evidence;
   }
   function weeklyEvidence(sessions, exerciseId, target, programId, now = Date.now()) {
@@ -71,7 +85,7 @@
         if (!prior || weight > prior.weight) load.set(+z.r,{weight,rpe});
         else if (weight === prior.weight && rpe !== prior.rpe) load.set(+z.r,{weight,rpe:null});
       }
-      rows.push({date:s.start,unit:all[0].u,load,key:JSON.stringify([s.programId||null,e.loadBasis||null,e.target?.reps||null,e.target?.sets||null,all.length,equipment])});
+      rows.push({date:s.start,unit:all[0].u,load,key:JSON.stringify([s.programId||null,e.loadBasis||null,e.target?.reps||null,e.target?.sets||null,all.length,equipment,s.gymProfileId??null])});
       if (rows.length===4) break;
     }
     if (rows.length<4 || now-rows[0].date>21*DAY || rows[0].date-rows[3].date<21*DAY) return output("insufficient");
