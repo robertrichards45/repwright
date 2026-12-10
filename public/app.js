@@ -10210,7 +10210,7 @@ function liveCoach(previewOnly = false) {
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
-      if(cardio||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
+      if(cardio||RWCoachActions.parseNextLoad(words)||RWCoachActions.parseEquipmentCap(words)?.capScope||actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||coachActivePhaseRequest(words)||coachFuturePhaseRequest(words)||
          coachUnscopedPhaseRequest(words)||pairedPhaseQuestion()||pending?.equipmentCapScope||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer||coachChangeQuestion?.kind?.startsWith("cardioSection")||
          (commandEnabled&&(pending||coachChangeQuestion))) {
         const r=await coachVoiceChange(words);
@@ -12990,6 +12990,59 @@ async function coachIntervalTimer(q,type) {
 }
 function timedSetCheckInKind(type){return type==="numbered_timed_set"||type==="invalid_numbered_timed_set";}
 const timedSetCheckInHint="In Train, open Guided Coach and say or type an exact set number and seconds, then review the entry. Nothing was logged.";
+// Explicit next-occurrence load changes must not rewrite yesterday's actual
+// reps/weight, or change every future occurrence. The stored schedule is
+// re-resolved inside the existing guarded program transaction.
+function coachNextLoadTarget(p,settings,history,active,now,request){
+  const C=RWCoachActions;
+  if(!p||!settings?.startDate||settings.pause||!Number.isInteger(p.weeksTotal)||p.weeksTotal>104)return null;
+  const entries=[], seen=new Set(), ids=[];
+  for(let offset=0;offset<=735;offset++){
+    const date=addDays(now,offset);
+    if(programWeekAt(date,settings.startDate)>p.weeksTotal)break;
+    const o=coachCardioDay(p,date,settings,history,active);
+    if(!o)continue;
+    const key=o.week+":"+o.dow;
+    if(seen.has(key))continue;seen.add(key);
+    const moved=Object.entries(settings.dayOverrides||{}).filter(([day,v])=>v?.type==="moved"&&v.wk===o.week&&v.dow===o.dow&&day!==ymd(date));
+    if(moved.length)continue;
+    entries.push({...o,date});
+    for(const item of o.day.items||[])if(item.kind==="main")ids.push(item.exId);
+  }
+  const ex=C.nextLoadExercise(request.name,coachKnownExercises(),ids);
+  if(!ex)return null;
+  for(const entry of entries){
+    const items=entry.day.items.filter(i=>i.exId===ex.id);
+    if(!items.length)continue;
+    if(items.length!==1||items[0].kind!=="main"||items[0].assisted||items[0].timed||items[0].sides)return null;
+    const item=items[0], profile=trainingProfile(p,settings.profile);
+    if(kindOf(ex)!=="strength"||!allowed(ex,profile)||setModesFor(ex).assisted||setModesFor(ex).timed||setModesFor(ex).sides)return null;
+    const basis=item.loadBasis??settings.loadBasis?.[ex.id]??defaultLoadBasis(ex);
+    const written=/\b(each|per hand|per dumbbell|total|combined|for both)$/i.exec(String(item.load||""))?.[1];
+    const savedBasis=written?(/each|per hand|per dumbbell/i.test(written)?"each":"total"):basis;
+    if(request.basis&&request.basis!==savedBasis)return null;
+    return {week:entry.week,dow:entry.dow,date:entry.date,ex,item,basis:savedBasis??null,profile};
+  }
+  return null;
+}
+async function coachNextLoad(q,request){
+  const p=prog(),now=new Date(),target=coachNextLoadTarget(p,S,SESS,ACTIVE,now,request);
+  if(!target)return coachPost(q,"I couldn't identify one compatible upcoming strength exercise for that request. Tell me its exact name or equipment variant. Your workout history and plan are unchanged.");
+  const C=RWCoachActions, load=request.weight+" "+request.unit;
+  const plan=C.planPrescription(p,{exId:target.ex.id,changes:{load},scope:"week",currentWeek:curWeek(),week:target.week,dow:target.dow},coachKnownExercises());
+  if(plan.invalid||plan.count!==1)return coachPost(q,"I couldn't prepare exactly one future load change. Nothing changed.");
+  // Keep the established per-hand/total convention. Never copy completed
+  // set data into a prescription, or erase a written basis qualifier.
+  const next=plan.next.blocks.find(b=>b.weeks.includes(target.week))?.days.find(d=>d.dow===target.dow)?.items.find(i=>i.exId===target.ex.id);
+  if(!next)return coachPost(q,"I couldn't verify the proposed exercise. Nothing changed.");
+  if(target.basis){next.loadBasis=target.basis;next.load=load+" "+target.basis;plan.rows[0].after=plan.rows[0].after.replace(load,next.load);}
+  const signature=t=>t&&JSON.stringify([t.week,t.dow,ymd(t.date),t.ex.id,t.item,t.basis,t.profile]);
+  const guard=coachCardioScheduleGuard(now,target.date,target);
+  guard.matchesOccurrence=(program,settings,history,active)=>signature(coachNextLoadTarget(program,settings,history,active,now,request))===signature(target);
+  const label=fmtDate(target.date)+" only", shown=load+(target.basis==="each"?" per hand":target.basis==="total"?" total":"");
+  return offerProgramPlan(q,plan,{title:"Set next "+target.ex.n+" load to "+shown,label,reason:"Only the next scheduled occurrence is changed. Your completed sets, other exercises and subsequent workouts are untouched.",confirm:"Set your next "+target.ex.n+" to "+shown+" on "+fmtDate(target.date)+"? I’ll leave your previous workout and all other targets unchanged.",scheduleGuard:guard});
+}
+
 async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
@@ -12998,6 +13051,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});
     return true;
   }
+  const nextLoad=C.parseNextLoad(q);
+  if(nextLoad){await coachNextLoad(q,nextLoad);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
