@@ -158,7 +158,7 @@
     if(!(now instanceof Date)||!Number.isFinite(now.getTime())||paused||!state?.settings?.enabled||!state.settings.phoneAlerts)return [];
     let c;try{c=normalize(state.settings);}catch{return [];}
     const start=minutes(c.start),end=minutes(c.end),overnight=start>end;
-    const result=[],today=key(now),currentWindow=key(scheduleDate(c,now)),nowMs=now.getTime();
+    const result=[],currentWindow=key(scheduleDate(c,now)),nowMs=now.getTime();
     for(let offset=-1;offset<ALERT_HORIZON_DAYS;offset++){
       const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset,12);
       const scheduled=key(day);
@@ -169,10 +169,18 @@
       if(action?.skipped===true)continue;
       const begin=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(start/60),start%60);
       const cutoff=new Date(day.getFullYear(),day.getMonth(),day.getDate()+(overnight?1:0),Math.floor(end/60),end%60);
-      if(cutoff<=begin)continue;
-      let earliest=begin.getTime();
+      // A requested wall time can be skipped or repeated by a clock change.
+      // On transition days scan actual minutes and apply the same local-window
+      // rules as the foreground card. Ordinary days keep the cheap direct range.
+      const midnight=new Date(day.getFullYear(),day.getMonth(),day.getDate());
+      const afterWindow=new Date(day.getFullYear(),day.getMonth(),day.getDate()+(overnight?2:1));
+      const nextMidnight=new Date(day.getFullYear(),day.getMonth(),day.getDate()+1);
+      const transition=midnight.getTimezoneOffset()!==nextMidnight.getTimezoneOffset()||
+        (overnight&&nextMidnight.getTimezoneOffset()!==afterWindow.getTimezoneOffset());
+      const last=transition?afterWindow.getTime():cutoff.getTime();
+      let earliest=transition?midnight.getTime():begin.getTime();
       if(Number.isFinite(action?.until))earliest=Math.max(earliest,Math.ceil(action.until/60000)*60000);
-      for(let t=earliest;t<cutoff.getTime();t+=60000){
+      for(let t=earliest;t<last;t+=60000){
         const when=new Date(t),m=localMinutes(when);
         if(!within(m,start,end)||key(scheduleDate(c,when))!==scheduled)continue;
         if(c.quietFrom&&within(m,minutes(c.quietFrom),minutes(c.quietUntil)))continue;
