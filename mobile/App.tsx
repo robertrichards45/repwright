@@ -125,7 +125,8 @@ export default function App() {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
         if (m.type === 'guidedListen') {
-          await listenOnce(result => emitGuided('rw-guided-result', { ...result, id: m.id }));
+          if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
+          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
         }
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
