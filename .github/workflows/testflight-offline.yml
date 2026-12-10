@@ -68,3 +68,12 @@ jobs:
             node scripts/testflight-dependency-audit.cjs "$report" "$status"
             rm -f "$report"
           done
+      - name: Exercise Expo fingerprinting with locked native dependencies
+        working-directory: mobile
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          npm ls minimatch
+          node -e 'const {createFingerprintAsync}=require("@expo/fingerprint");createFingerprintAsync(process.cwd(),{platforms:["ios"]}).then(r=>{if(typeof r.hash!=="string"||!r.hash||!Array.isArray(r.sources)||!r.sources.length)throw Error("Missing fingerprint");console.log("iOS fingerprint smoke test passed")}).catch(e=>{console.error(e);process.exitCode=1})'
+          git diff --exit-code -- package.json package-lock.json
