@@ -5885,8 +5885,8 @@ function warmupSets(work, unit) {
   return out;
 }
 const smallestStep = unit => { const pl = S.settings.plates.filter(Boolean); const m = pl.length ? Math.min(...pl) * 2 : 5; return unit === "kg" ? rnd(m * KG, .5) || 1 : m; };
-function platesFor(target, bar, avail) {
-  const side = (target - bar) / 2;
+function platesFor(target, bar, avail, loadingPoints = 2) {
+  const side = (target - bar) / loadingPoints;
   const out = [];
   if (!Number.isFinite(side) || side < 0) return {out, left:side};
 
@@ -8051,7 +8051,7 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:""};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:"", machineTarget:""};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
@@ -8074,12 +8074,51 @@ function plateApproximation(weight, bar, plateSizes) {
 function loadedPlateWeight(input) {
   if(input.length>256)return null;
   if (!input.trim()) return 0;
-  const entries = input.split(/[, +]+/).filter(Boolean);
-  if (!/^\s*\d+(?:\.\d{1,2})?(?:\s*[, +]\s*\d+(?:\.\d{1,2})?)*\s*$/.test(input)) return null;
-  const weights = entries.map(Number);
-  if (weights.some(weight => !Number.isFinite(weight) || weight <= 0)) return null;
-  const total = weights.reduce((sum, weight) => sum + Math.round(weight * 100), 0);
+  const normalized = input.trim().replace(/\s*[x×*]\s*/gi, "x");
+  const entry = String.raw`(?:\d+x)?\d+(?:\.\d{1,2})?`;
+  if (!new RegExp(`^${entry}(?:\\s*[, +]\\s*${entry})*$`).test(normalized)) return null;
+  let total = 0;
+  for (const token of normalized.split(/[,\s+]+/)) {
+    const parts = token.split("x");
+    const weight = Number(parts.pop());
+    const count = parts.length ? Number(parts[0]) : 1;
+    if (weight <= 0 || !Number.isSafeInteger(count) || count < 1) return null;
+    total += Math.round(weight * 100) * count;
+  }
   return Number.isSafeInteger(total) ? total / 100 : null;
+}
+function plateEquipmentField() {
+  const machine = calc.loadedEquipment !== "barbell";
+  const single = calc.loadedEquipment === "singleHorn";
+  return `<label class="f">Equipment<select id="cLoadedEquipment">
+        <option value="barbell" ${!machine ? "selected" : ""}>Barbell</option>
+        <option value="twoSides" ${machine && !single ? "selected" : ""}>Machine with two sides</option>
+        <option value="singleHorn" ${single ? "selected" : ""}>Machine with one loading horn</option>
+      </select></label>`;
+}
+function machineResistanceField() { return `<label class="f">Starting resistance (lb, optional)<input id="cMachineBase" type="text" inputmode="decimal" maxlength="12" value="${esc(calc.machineBase)}"></label>
+        <p class="small mute">Enter it only if the machine lists a starting resistance that can be added to the plate weight.</p>`; }
+function machineTargetBody(plateSizes) {
+  const target = plateTargetValue(calc.machineTarget);
+  const base = plateBarValue(calc.machineBase);
+  const platesOnly = !calc.machineBase.trim();
+  const points = calc.loadedEquipment === "singleHorn" ? 1 : 2;
+  let result = "";
+  if (base === null && !platesOnly) result = "Enter a valid starting resistance in pounds.";
+  else if (target === null && calc.machineTarget.trim()) result = "Enter a positive target in pounds.";
+  else if (target !== null && target < (base ?? 0)) result = "That target is lighter than the machine’s starting resistance.";
+  else if (target !== null) {
+    const {out, left} = platesFor(target, base ?? 0, plateSizes, points);
+    const plates = +(points * out.reduce((sum, weight) => sum + weight, 0)).toFixed(6);
+    const total = +(plates + (base ?? 0)).toFixed(6);
+    result = `<div class="kpi"><span class="v">${out.join(" + ") || "No plates"}</span><span class="l">${points === 1 ? "On the loading horn" : "On each side"}</span></div>
+      <p class="small mute">Plates ${plates} lb${base === null ? "" : ` · Starting resistance ${base} lb · Total ${total} lb`}</p>
+      ${left > 1e-7 ? `<p class="small" style="color:var(--warn)">Can’t make ${target} lb exactly with your configured plate sizes. Shown ${platesOnly ? "plate weight" : "total"} is ${total} lb.</p>` : ""}`;
+  }
+  return `${plateEquipmentField()}${machineResistanceField()}
+    <label class="f">${platesOnly ? "Target plate weight (lb)" : "Target total weight (lb)"}<input id="cMachineTarget" type="text" inputmode="decimal" maxlength="8" value="${esc(calc.machineTarget)}"></label>
+    ${platesOnly ? '<p class="small mute">Starting resistance is unknown. The target and result apply to plates only.</p>' : ""}
+    <div aria-live="polite">${result}</div>`;
 }
 function calcBody() {
   const bar = S.settings.bar, pl = S.settings.plates;
@@ -8109,20 +8148,17 @@ function calcBody() {
       }
       if (!single && left !== right) result += '<p class="small" style="color:var(--warn)">The sides have different weights.</p>';
     }
-    return `<label class="f">Equipment<select id="cLoadedEquipment">
-        <option value="barbell" ${!machine ? "selected" : ""}>Barbell</option>
-        <option value="twoSides" ${machine && !single ? "selected" : ""}>Machine with two sides</option>
-        <option value="singleHorn" ${single ? "selected" : ""}>Machine with one loading horn</option>
-      </select></label>
-      <p class="small mute">Enter each plate’s weight in lb, separated by commas. Leave an empty side blank.</p>
+    return `${plateEquipmentField()}
+      <p class="small mute">Enter plate weights in lb, such as 45, 25 or 3 × 45. Leave an empty side blank.</p>
       ${single ? plateField("cMachineHorn", "Plates on loading horn", calc.machineHorn) :
         plateField(machine ? "cMachineLeft" : "cLeftPlates", "Left side", machine ? calc.machineLeft : calc.leftPlates) +
         plateField(machine ? "cMachineRight" : "cRightPlates", "Right side", machine ? calc.machineRight : calc.rightPlates)}
-      ${machine ? `<label class="f">Starting resistance (lb, optional)<input id="cMachineBase" type="text" inputmode="decimal" maxlength="12" value="${esc(calc.machineBase)}"></label>
-        <p class="small mute">Enter it only if the machine lists a starting resistance that can be added to the plate weight.</p>` : ""}
+      ${single ? "" : '<button class="btn sm" type="button" id="cCopyLeftPlates">Copy left plates to right</button>'}
+      ${machine ? machineResistanceField() : ""}
       <div aria-live="polite">${result}</div>`;
   }
   if (calc.mode === "plates") {
+    if (calc.loadedEquipment !== "barbell") return machineTargetBody(pl);
     const t=plateTargetValue(calc.target), barWeight=plateBarValue(bar);
     let result;
     if(t===null)result=calc.target.trim() ? '<p class="small mute">Enter a valid target weight in pounds.</p>' : '<p class="small mute">Enter a weight.</p>';
@@ -8133,10 +8169,9 @@ function calcBody() {
       result=`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side · total loaded ${loaded} lb</span></div>${platesSvg(out)}
         ${left>1e-7 ? `<p class="small" style="color:var(--warn);margin:0">Can't make ${t} exactly — shown load is ${loaded} lb (${esc(String(plateShortfall(left)))} lb short per side).</p>` : ""}`;
     }
-    return `<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
+    return `${plateEquipmentField()}<label class="f">Target weight (lb)<input type="text" inputmode="decimal" id="cTarget" value="${esc(calc.target)}" placeholder="e.g. 185"></label>
     ${result}
-    <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>
-    <p class="small mute" style="margin:0">Leg press: set your bar weight to 0 in Settings, or just read the plates per side. The sled's own weight isn't included.</p>`;
+    <div class="seg">${[-10,-5,5,10].map(d => `<button data-act="calcBump" data-d="${d}">${d > 0 ? "+" : ""}${d}</button>`).join("")}</div>`;
   }
   if (calc.mode === "warm") {
     const w = plateTargetValue(calc.target), barWeight=plateBarValue(bar); const ws = warmupSets(w, "lb");
@@ -8152,6 +8187,14 @@ function calcBody() {
 }
 VIEWS.tools.after = () => {
   const b = $("#calcBody");
+  b.addEventListener("click", e => {
+    if (!e.target.closest("#cCopyLeftPlates") || calc.mode !== "loaded" || calc.loadedEquipment === "singleHorn") return;
+    if (calc.loadedEquipment === "barbell") calc.rightPlates = calc.leftPlates;
+    else calc.machineRight = calc.machineLeft;
+    clearTimeout(b._t);
+    b.innerHTML = calcBody();
+    $("#cCopyLeftPlates")?.focus();
+  });
   b.addEventListener("change", e => {
     if (e.target.id !== "cLoadedEquipment") return;
     clearTimeout(b._t);
@@ -8166,6 +8209,7 @@ VIEWS.tools.after = () => {
     if (t.id === "cLeftPlates") calc.leftPlates = t.value;
     if (t.id === "cRightPlates") calc.rightPlates = t.value;
     if (t.id === "cMachineBase") calc.machineBase = t.value;
+    if (t.id === "cMachineTarget") calc.machineTarget = t.value;
     if (t.id === "cMachineLeft") calc.machineLeft = t.value;
     if (t.id === "cMachineRight") calc.machineRight = t.value;
     if (t.id === "cMachineHorn") calc.machineHorn = t.value;
