@@ -1809,7 +1809,7 @@ window.RWPremium = (() => {
       musicNotice="Stopped.";
       updateMusicControls();
     }
-    let appleMusicSequence=0;
+    let appleMusicSequence=0, appleMusicSelected=false;
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
@@ -1853,7 +1853,7 @@ window.RWPremium = (() => {
       if(signal?.aborted||document.hidden)return null;
       // Keep the existing file player authoritative when one is selected.
       // Otherwise let ordinary Coach playback commands control Apple Music.
-      if(appleMusicAvailable()&&(!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
+      if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
         const result=await requestAppleMusic(action,{},signal);
         return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,action),quiet:true};
       }
@@ -1955,7 +1955,10 @@ window.RWPremium = (() => {
           try{
             const result=await requestAppleMusic(action,{kind,term});
             if(dialog.isConnected){
-              if(result.ok&&["search","play","resume"].includes(action)&&musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+              if(result.ok&&["search","play","resume"].includes(action)){
+                appleMusicSelected=true;
+                if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+              }
               appleStatus.textContent=appleMusicMessage(result,action);
             }
           }finally{if(dialog.isConnected)controls.forEach(button=>button.disabled=false);}
@@ -1980,11 +1983,13 @@ window.RWPremium = (() => {
           updateMusicControls();
           return;
         }
+        appleMusicSelected=false;
         musicQueue=files;
         selectWorkoutTrack(0);
       };
       $("#rwMusicPlay", dialog).onclick = async () => {
         if (!musicSource) return;
+        appleMusicSelected=false;
         musicNotice = "";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
         if(starting||!musicPlayer.paused&&!musicPlayer.ended){pauseWorkoutFile();return;}
