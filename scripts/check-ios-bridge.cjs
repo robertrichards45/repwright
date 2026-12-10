@@ -33,7 +33,15 @@ for (const event of ["rw-native","rw-guided-wake","rw-guided-result","rw-health-
 }
 has(app, "repwright://coach/check-in", "exact native Shortcut link");
 has(app, "url?.split('#')[0] !== APP_URL", "native privileged origin guard sentinel");
-has(app, "else stopGuidedNative()", "native background capture stop sentinel");
+check(/else\s*\{\s*disableCoachWake\(\);\s*stopGuidedNative\(\);\s*\}/.test(app), "native background stops both wake and explicit capture");
+check(/onLoadStart=\{\(\) => \{ ready\.current = false; disableCoachWake\(\); stopGuidedNative\(\); \}\}/.test(app), "navigation stops both microphone owners");
+has(app, "coachWake: true", "native wake capability");
+has(app, "m.type === 'coachWakeConfig'", "native wake configuration request");
+check(/if \(m\.type === 'coachWakeConfig'\) \{\s*if \(e\.nativeEvent\.url\?\.split\('#'\)\[0\] !== APP_URL \|\| !ready\.current\) return;/.test(app), "wake configuration origin and readiness guard");
+has(native, "requiresOnDeviceRecognition: true, continuous: true, interimResults: false", "wake requires local final recognition");
+has(native, "coachWakeMatches(target.name", "strict native wake match");
+has(web, 'if(document.hidden)stopCoachWake()', "hidden web page releases wake");
+has(web, 'event.detail?.id!==lease.id', "wake events correlate to active lease");
 has(app, "id: m.id", "correlated dictation result");
 has(app, "request:m.request", "correlated outdoor GPS result");
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
