@@ -38,10 +38,52 @@ async function cancelRest() {
   if (restNotificationId) { try { await Notifications.cancelScheduledNotificationAsync(restNotificationId); } catch {} restNotificationId = null; }
 }
 
+// Workout alerts are a separate local-notification namespace. Never cancel rest timers.
+const WORKOUT_ALERT_PREFIX = 'beyondrep-workout-reminder:';
+const DAY_MS = 86400000;
+let workoutAlertQueue: Promise<unknown> = Promise.resolve();
+function syncWorkoutAlerts(raw: unknown, requestPermission: boolean) {
+  const task = async () => {
+    if (!Array.isArray(raw) || raw.length > 14) return { status: 'invalid', count: 0 };
+    const now = Date.now();
+    const wanted = new Map<string, number>();
+    for (const item of raw) {
+      if (!item || typeof item.id !== 'string' || !/^20\\d{2}-\\d{2}-\\d{2}$/.test(item.id) ||
+          !Number.isSafeInteger(item.at) || item.at > now + 15 * DAY_MS) return { status: 'invalid', count: 0 };
+      if (item.at <= now) continue;
+      wanted.set(WORKOUT_ALERT_PREFIX + item.id + ':' + item.at, item.at);
+    }
+    let permission = await Notifications.getPermissionsAsync();
+    if (requestPermission && !permission.granted && permission.canAskAgain)
+      permission = await Notifications.requestPermissionsAsync();
+    if (!permission.granted) wanted.clear();
+    const existing = await Notifications.getAllScheduledNotificationsAsync();
+    const retained = new Set<string>();
+    for (const entry of existing) {
+      if (!entry.identifier.startsWith(WORKOUT_ALERT_PREFIX)) continue;
+      if (wanted.has(entry.identifier)) retained.add(entry.identifier);
+      else await Notifications.cancelScheduledNotificationAsync(entry.identifier);
+    }
+    for (const [identifier, at] of wanted) {
+      if (retained.has(identifier) || at <= Date.now()) continue;
+      await Notifications.scheduleNotificationAsync({
+        identifier,
+        content: { title: 'BeyondRep workout reminder', body: 'Your workout window is open. Train when you’re ready.', sound: true },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(at) },
+      });
+      retained.add(identifier);
+    }
+    return { status: permission.granted ? 'scheduled' : 'permission-required', count: retained.size };
+  };
+  const next = workoutAlertQueue.catch(() => {}).then(task);
+  workoutAlertQueue = next;
+  return next;
+}
+
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, workoutReminders: true, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -90,6 +132,16 @@ export default function App() {
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      if (m?.type === 'workoutReminderSync') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || m.id.length > 80) return;
+        try {
+          const result = await syncWorkoutAlerts(m.alerts, m.requestPermission === true && AppState.currentState === 'active');
+          emitGuided('rw-workout-reminders', { ...result, id: m.id });
+        } catch {
+          emitGuided('rw-workout-reminders', { status: 'error', count: 0, id: m.id });
+        }
+        return;
+      }
       if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
