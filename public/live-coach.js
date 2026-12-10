@@ -1188,7 +1188,7 @@ window.RWLiveCoach = (() => {
     // A recognized wake phrase opens a single local command capture, not a
     // paid streaming session. It never grants a private write lease.
     if(wakeStart&&!previewOnly&&!document.hidden&&dialog.isConnected&&onDeviceCheckIn&&!locallyMuted){
-      if(!speech&&!feedback?.get())listenOnce(undefined,true,false);
+      if(!speech&&!feedback?.get())listenOnce(undefined,false,false);
     }else if(autoStart&&!explicitStartOnly)void connect();
   }
   return {open};
