@@ -213,7 +213,8 @@ window.RWGuidedSession = (() => {
       return window.location?.hash==="#train"&&!enabled()&&matchesManualGuidance(workout)&&!autoStartEnabled();
     }
     const heartQuestion = "What was your average heart rate? Say the number, or say skip.";
-    const enabled = () => session && state().ACTIVE?.id === session.workout && state().ACTIVE?.start === session.workoutStart;
+    const restrictionHold = () => state().S.profile?.clinicianRestriction?.kind === "noHeavyLifting";
+    const enabled = () => !restrictionHold() && session && state().ACTIVE?.id === session.workout && state().ACTIVE?.start === session.workoutStart;
     const available = () => enabled() && (!session.conversation || !!session.localTurn);
     const canListen = () => !!window.RW_NATIVE?.guidedCoach;
     const micMuted = () => !!state().S.settings.coachMicMuted;
@@ -1441,6 +1442,7 @@ window.RWGuidedSession = (() => {
       return say(`${exercise.name}. ${target}`);
     }
     function beginGuidance(workout, options, silentResume = false) {
+      if(restrictionHold())return false;
       revokeTypedPortionLease();
       const {S} = state();
       session = {workout:workout.id, workoutStart:workout.start, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
@@ -1473,14 +1475,14 @@ window.RWGuidedSession = (() => {
     function autoStart() {
       const {ACTIVE,S} = state();
       matchesManualGuidance(ACTIVE);
-      if (!ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
+      if (restrictionHold() || !ACTIVE || ACTIVE.guidanceOff || enabled() || !autoStartEnabled()) return;
       beginGuidance(ACTIVE, savedGuidanceOptions(S.settings));
     }
     function startRequested(workout) {
       const {ACTIVE,S} = state();
       // The caller has just verified this exact saved workout. Override the
       // automatic-start preference for this request, not the user's settings.
-      if (!workout || ACTIVE!==workout || typeof workout.id!=="string" || !workout.id ||
+      if (restrictionHold() || !workout || ACTIVE!==workout || typeof workout.id!=="string" || !workout.id ||
           !Number.isFinite(workout.start) || workout.start<=0 || workout.guidanceOff || document.hidden || enabled()) return false;
       rememberManualGuidance(workout);
       beginGuidance(workout, savedGuidanceOptions(S.settings));
@@ -1488,12 +1490,13 @@ window.RWGuidedSession = (() => {
     }
     function resume(workout){
       const {ACTIVE,S}=state();
-      if(ACTIVE!==workout||document.hidden||!offersManualResume(workout))return false;
+      if(restrictionHold()||ACTIVE!==workout||document.hidden||!offersManualResume(workout))return false;
       beginGuidance(workout,savedGuidanceOptions(S.settings),true);
       render();
       return true;
     }
     function open() {
+      if(restrictionHold())return toast("Guided Coach is on hold. Follow your clinician’s restriction and ask what activity is permitted.");
       if (!state().ACTIVE) return toast("Start a workout to use Guided Coach.");
       const {S} = state();
       const settings = sheet(`<h3>Guided Coach</h3><p>Hear the next set and rest cues. Check in from the workout or ask Siri to run a shortcut named “Workout Coach Check-in” that opens <code>repwright://coach/check-in</code>. BeyondRep opens its mic briefly for each check-in.</p>
@@ -1638,6 +1641,7 @@ window.RWGuidedSession = (() => {
       return `<p id="guidedCompletedSetReceipt" role="status" aria-label="Saved set receipt" class="small" style="margin:0">${esc(message)}</p>`;
     }
     function controls() {
+      if(restrictionHold())return '<div class="card stack"><b>Guided Coach on hold</b><p class="small mute">Clinician-reported restriction: no heavy lifting. Follow your clinician’s guidance.</p><a class="btn sm" href="#profile">View fitness profile</a></div>';
       if (!enabled()) return offersManualResume(state().ACTIVE)
         ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
         : '<button class="btn sm pri" data-act="guideStart">Guided Coach</button>';
