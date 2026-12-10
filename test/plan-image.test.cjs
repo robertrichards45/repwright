@@ -70,3 +70,36 @@ test("local history OCR imports only explicit, complete user-checked workout row
     lines.slice(1).join("\n"),lines.join("\n")+"\nMaybe another set, not sure"
   ])assert.throws(()=>parse(bad));
 });
+
+test('cancelled local OCR preparation never reports success or starts a subsequent asset request',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const src=fs.readFileSync(require.resolve('../public/plan-image.js'),'utf8');
+  for(const cancelAt of ['match','last-add']){
+    const c=new AbortController(),calls=[];
+    const cache={match:async path=>{
+      calls.push('match');
+      if(cancelAt==='match')c.abort();
+      return false;
+    },add:async request=>{calls.push('add');if(calls.filter(x=>x==='add').length===5)c.abort();}};
+    const module={exports:{}};
+    vm.runInNewContext(src,{module,Request:class{},navigator:{serviceWorker:{controller:{}}},caches:{open:async()=>cache}});
+    await assert.rejects(module.exports.prepare(c.signal),/Image reading cancelled/);
+    if(cancelAt==='match')assert.deepEqual(calls,['match']);
+    else assert.equal(calls.filter(x=>x==='add').length,5);
+  }
+});
+test('cancellation during cached OCR readiness stops before loading the engine or starting a deadline',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  const src=fs.readFileSync(require.resolve('../public/plan-image.js'),'utf8');
+  for(const cached of [true,false]){
+    const c=new AbortController(),module={exports:{}};
+    let starts=0,timers=0;
+    vm.runInNewContext(src,{module,Uint8Array,DataView,navigator:{serviceWorker:{controller:{}}},
+      caches:{open:async()=>({match:async()=>{c.abort();return cached?{}:undefined;}})},
+      Tesseract:{get createWorker(){starts++;return async()=>{throw Error('Unexpected worker');}}},
+      setTimeout(){timers++;return 1;},clearTimeout(){}});
+    await assert.rejects(module.exports.recognize(new Blob([png(390,162)]),c.signal),/Image reading cancelled/);
+    assert.equal(starts,0);
+    assert.equal(timers,0);
+  }
+});
