@@ -49,7 +49,7 @@ const CHANGE_TOOLS = [
 const CHANGE_RULES = [
   "# Changing workouts and plans",
   "When the athlete asks you to change their workout, plan, a past workout record, equipment limit or supported app setting (including workout-day start time), call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
-  "When they answer a proposed workout change (yes, do it, no, cancel), call beyondrep_confirm with their words. App setting changes are different: use beyondrep_change to stage a review or read the workout-day start, then ask the athlete to end live voice and confirm the exact local review. Do not use beyondrep_confirm for settings. Only say something is saved when the tool result says it saved.",
+  "When the app proposes a workout or supported setting change, read the exact proposed value and confirmation question from its tool result. Wait for the athlete to answer after the review finishes speaking. For a clear answer (yes, do it, no, cancel), call beyondrep_confirm with their actual words. Settings confirmations are independently checked by the app against a fresh audio turn; never invent an answer, call confirm before they answer, or ask them to end live voice merely to confirm a setting. If an answer could not be verified, follow the app’s returned instructions. Only say something is saved when the tool result says it saved.",
 ];
 
 const SET_REVIEW_TOOL={type:"function",name:"beyondrep_review_set",

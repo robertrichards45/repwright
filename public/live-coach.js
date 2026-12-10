@@ -832,6 +832,7 @@ window.RWLiveCoach = (() => {
       if (checkIn) attemptedFeedback = checkIn.key;
       const usedAudio=!!(call||speech?.listening||playback||readingFeedback);
       call = null;
+      clearVoiceSettingReview(previous,false);
       // A provider disconnect stops audio, not an already reviewed local
       // set. Keep only a still-fresh preview; its commit rechecks the exact
       // workout and still requires a tap. Deliberate exits clear the draft.
@@ -873,6 +874,104 @@ window.RWLiveCoach = (() => {
       return true;
     }
 
+    // Transcribe only the short setting-confirmation window, not every live turn.
+    // A fresh user audio item must follow the audible review. The model's tool
+    // arguments are never used as the evidence for settings approval.
+    function settingTranscription(current,enabled){
+      try{
+        current.events.send(JSON.stringify({type:"session.update",session:{type:"realtime",audio:{input:{
+          transcription:enabled?{model:"gpt-live-transcribe"}:null
+        }}}}));
+        return true;
+      }catch{return false;}
+    }
+    function clearVoiceSettingReview(current,disable=true){
+      const review=current?.settingVoiceReview;
+      if(!review)return;
+      current.settingVoiceReview=null;
+      clearTimeout(review.expiryTimer);
+      review.wake?.();
+      if(disable)settingTranscription(current,false);
+    }
+    function armVoiceSettingReview(current,id,promptText,originResponse){
+      clearVoiceSettingReview(current);
+      if(call!==current||document.hidden||current.muted||current.reconnectTimer!=null||typeof id!=="string"||!id)return false;
+      const review={id,interruption:current.interruption,priorItem:current.lastInputItem,expires:Date.now()+45000,ack:false,prompt:null,promptStarted:false,originResponse,promptText,ready:false,item:null,stopped:false,committed:false,transcript:null,used:false};
+      current.settingVoiceReview=review;
+      review.expiryTimer=setTimeout(()=>{if(current.settingVoiceReview===review)clearVoiceSettingReview(current);},45000);
+      if(!settingTranscription(current,true)){clearVoiceSettingReview(current,false);return false;}
+      return true;
+    }
+    function currentVoiceSettingReview(current,review){
+      return !!review&&call===current&&current.settingVoiceReview===review&&!document.hidden&&!current.muted&&current.reconnectTimer==null&&
+        current.interruption===review.interruption&&Date.now()<review.expires&&!review.used;
+    }
+    function observeVoiceSettingReview(current,data){
+      const review=current.settingVoiceReview;
+      if(!currentVoiceSettingReview(current,review))return;
+      const id=data.item_id;
+      switch(data.type){
+        case "session.updated":
+          review.ack=data.session?.audio?.input?.transcription?.model==="gpt-live-transcribe";
+          break;
+        case "response.created":
+          if(!review.ready&&!review.prompt&&typeof data.response?.id==="string"&&data.response.id!==review.originResponse)
+            review.prompt=data.response.id;
+          break;
+        case "output_audio_buffer.started":
+          if(!review.ready&&review.prompt&&data.response_id===review.prompt)review.promptStarted=true;
+          break;
+        case "output_audio_buffer.stopped":
+          if(review.promptStarted&&data.response_id===review.prompt)review.ready=true;
+          break;
+        case "output_audio_buffer.cleared":
+          if(!review.ready&&review.prompt===data.response_id){clearVoiceSettingReview(current);return;}
+          break;
+        case "input_audio_buffer.speech_started":
+          // The immediately following utterance is the only eligible answer.
+          // A second utterance or an interruption cannot reuse the old review.
+          if(review.item||!review.ready||!review.ack||typeof id!=="string"||id===review.priorItem){
+            clearVoiceSettingReview(current);return;
+          }
+          review.item=id;
+          review.stopped=false;review.committed=false;review.transcript=null;
+          break;
+        case "input_audio_buffer.speech_stopped":
+          if(review.item&&id===review.item)review.stopped=true;
+          break;
+        case "input_audio_buffer.committed":
+          if(review.item&&id===review.item)review.committed=true;
+          break;
+        case "conversation.item.input_audio_transcription.completed":
+          if(review.item&&id===review.item&&typeof data.transcript==="string"&&data.transcript.length<=80)
+            review.transcript=data.transcript.trim();
+          break;
+        case "conversation.item.input_audio_transcription.failed":
+          if(review.item&&id===review.item)review.transcript="";
+          break;
+      }
+      if(review.stopped&&review.committed&&review.transcript!==null)review.wake?.();
+    }
+    async function verifiedSettingAnswer(current){
+      const review=current.settingVoiceReview;
+      if(!currentVoiceSettingReview(current,review)||!review.ready||!review.ack||!review.item||!review.stopped)return null;
+      const item=review.item;
+      if(!review.committed||review.transcript===null){
+        await new Promise(resolve=>{
+          const timeout=setTimeout(finish,4500);
+          function finish(){clearTimeout(timeout);if(review.wake===finish)review.wake=null;resolve();}
+          // Only one outstanding confirmation tool may wait for this turn.
+          if(review.wake){finish();return;}
+          review.wake=finish;
+        });
+      }
+      if(!currentVoiceSettingReview(current,review)||review.item!==item||current.lastInputItem!==item||!review.stopped||!review.committed||!review.transcript)return null;
+      review.used=true;
+      const result={voiceSettingReview:review.id,voiceSettingTranscript:review.transcript};
+      clearVoiceSettingReview(current);
+      return result;
+    }
+
     async function runChangeTool(current, data) {
       if (call !== current || (!changeTurn&&!setCapture) || !current.events || !firstToolDelivery(current,data.call_id)) return;
       // Do not replay an action from an interrupted utterance, even if it
@@ -887,10 +986,26 @@ window.RWLiveCoach = (() => {
         if(data.name==="beyondrep_review_set"&&setCapture&&words.trim())result=reviewSet(words);
         else if(data.name==="beyondrep_review_feedback"&&setCapture?.feedback&&words.trim())result=reviewSet(words,"feedback");
         else if(data.name==="beyondrep_latest_set"&&setCapture?.latest&&args&&typeof args==="object"&&!Array.isArray(args)&&Object.keys(args).length===0)result=await setCapture.latest();
-        else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim())
-          result=await changeTurn(words,{confirm:data.name==="beyondrep_confirm"});
+        else if(changeTurn&&["beyondrep_change","beyondrep_confirm"].includes(data.name)&&words.trim()){
+          const confirming=data.name==="beyondrep_confirm";
+          if(confirming&&current.settingVoiceReview){
+            const review=current.settingVoiceReview;
+            const proof=await verifiedSettingAnswer(current);
+            if(call!==current||current.interruption!==interruption)return;
+            result=proof?await changeTurn(words,{confirm:true,...proof}):
+              {text:"I couldn’t verify that answer. Nothing was saved. "+review.promptText+" Say yes or no after I finish speaking.",saved:false,pending:true,
+                ...(currentVoiceSettingReview(current,review)?{voiceSettingReview:review.id}:{})};
+          }else{
+            if(!confirming)clearVoiceSettingReview(current);
+            result=await changeTurn(words,{confirm:confirming});
+          }
+        }
       } catch { result = null; }
       if (call !== current || current.interruption!==interruption) return;
+      if(result?.voiceSettingReview){
+        if(!armVoiceSettingReview(current,result.voiceSettingReview,result.text,data.response_id))
+          result={...result,text:result.text+" Voice confirmation is unavailable; use the local review if needed."};
+      }
       const output = result ? {say:result.text, saved:result.saved === true, awaitingAnswer:result.pending === true}
         : {say:"I couldn’t check that against your records. Ask me again or type it in Coach.", saved:false};
       try {
@@ -946,6 +1061,7 @@ window.RWLiveCoach = (() => {
     function interrupt(current) {
       if (call !== current || current.reconnectTimer != null) return;
       current.interruption++;
+      clearVoiceSettingReview(current);
       clearPendingInput(current);
       current.outputSpeech = false;
       current.awaitingSpeech = "start";
@@ -1086,6 +1202,7 @@ window.RWLiveCoach = (() => {
           try { data = JSON.parse(event.data); } catch { return; }
           if(typeof data?.type !== "string") return;
           const recovery = current.recovery;
+          observeVoiceSettingReview(current,data);
           if(data.type === "response.created") {
             const id = data.response?.id;
             // Observe response IDs even during the outage. Receiving the same
@@ -1257,6 +1374,7 @@ window.RWLiveCoach = (() => {
       if (!call?.stream?.getAudioTracks().length) return;
       call.muted = !call.muted;
       if (call.muted) {
+        clearVoiceSettingReview(call);
         clearPendingInput(call);
         if (call.awaitingSpeech === "end") call.awaitingSpeech = "start";
       }
