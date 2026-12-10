@@ -1,10 +1,10 @@
 "use strict";
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
-const {nextBuildNumber}=require("./testflight-build-number.cjs");
-for(const [local,remote,project,expected] of [["9","","1","10"],["9","15","3","16"],["9","15","21","22"],["9","0","1","10"],["9"," 42\n","3","43"]]) {
-  test("build number "+[local,remote,project].join("/"),()=>assert.equal(nextBuildNumber(local,remote,project),expected));
-}
-for(const bad of ["error","1.2","-1","9007199254740991"]) {
-  test("reject invalid Apple build "+bad,()=>assert.throws(()=>nextBuildNumber("9",bad,"1")));
-}
+const {nextBuildNumber,validateGate}=require("./testflight-build-number.cjs");
+for(const [l,a,p,b,w] of [["9","","1","1000","1001"],["9","1001","2","1000","1002"],["9","1001","3","1000","1003"],["9","1001","4","1000","1004"],["9"," 1001\n","4","1000","1004"],["9","0","1","9","10"]])test("valid "+[l,a,p,b].join("/"),()=>assert.equal(nextBuildNumber(l,a,p,b),w));
+for(const v of [["9","1004","4","1000"],["9","","1","8"],["9","","0","1000"],["9","","-1","1000"],["9","bad","1","1000"],["9","1.2","1","1000"],["9","-1","1","1000"],["9","","1",""],["9","","01","1000"],["9","","1","9007199254740991"],["0","","1","1000"],["9","","1","-1"]])test("invalid "+v.join("/"),()=>assert.throws(()=>nextBuildNumber(...v)));
+const gate={"CM_BRANCH":"main","BEYONDREP_TESTFLIGHT_ENABLED":"1","APP_STORE_APPLE_ID":"12345","BEYONDREP_TESTFLIGHT_BUILD_OFFSET":"1000","PROJECT_BUILD_NUMBER":"1"};
+test("owner-approved main build",()=>assert.doesNotThrow(()=>validateGate(gate)));
+for(const v of [{"CM_BRANCH":"feature"},{"CM_PULL_REQUEST_NUMBER":"351"},{"BEYONDREP_TESTFLIGHT_ENABLED":"0"},{"APP_STORE_APPLE_ID":""},{"APP_STORE_APPLE_ID":"001"},{"BEYONDREP_TESTFLIGHT_BUILD_OFFSET":""},{"BEYONDREP_TESTFLIGHT_BUILD_OFFSET":"-1"},{"PROJECT_BUILD_NUMBER":"0"}])test("blocked "+JSON.stringify(v),()=>assert.throws(()=>validateGate({...gate,...v})));
+test("missing opt-in",()=>assert.throws(()=>validateGate({...gate,BEYONDREP_TESTFLIGHT_ENABLED:undefined})));
