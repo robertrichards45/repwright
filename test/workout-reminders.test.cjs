@@ -181,3 +181,16 @@ test('backup restore never silently drops malformed or duplicate local reminder 
  assert.equal(R.mergePresetBackup(null,incoming).added,1);
  assert.equal(R.mergePresetBackup({presets:[]},incoming).added,1);
 });
+
+test('saving or removing a reminder schedule never silently drops damaged existing presets',()=>{
+ const schedule=selected().settings, valid=R.savePreset(null,'Night shift',schedule), entry=valid.presets[0];
+ for(const local of [{presets:[entry,{name:'Broken',schedule:{}}]},{presets:[entry,{...entry,name:'NIGHT SHIFT'}]},
+   {presets:[entry,...Array.from({length:8},(_,i)=>({...entry,name:'Extra '+i}))]},{}]){
+   const before=JSON.stringify(local);
+   assert.throws(()=>R.savePreset(local,'Weekend',schedule),/Existing reminder presets need review/);
+   assert.throws(()=>R.removePreset(local,'Night shift'),/Existing reminder presets need review/);
+   assert.equal(JSON.stringify(local),before);
+ }
+ assert.equal(R.savePreset({presets:[]},'Weekend',schedule).presets.length,1);
+ assert.deepEqual(R.removePreset(valid,'Night shift'),{presets:[]});
+});
