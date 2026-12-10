@@ -264,7 +264,7 @@
       const logged=parse(setWords),ordinal=label?ordinalSetNumber(label):null;
       if(logged.type!=="set"||logged.setEffort||logged.setRir!==undefined||
          (!logged.bodyweight&&(logged.load==null||!logged.unit))||
-         (label&&(!Number.isInteger(ordinal)||ordinal<1)))continue;
+         (label&&(!Number.isInteger(ordinal)||ordinal<1||ordinal>48)))continue;
       const band={easy:"easy",right:"about right",hard:"hard"}[feedback.effort];
       return {...logged,...(ordinal?{ordinal}:{}),setEffort:"This set felt "+band,setRir:feedback.rir};
     }
@@ -344,7 +344,7 @@
       if(logged.type==="set"){
         if(!compound.effort||!logged.bodyweight&&(logged.load==null||!logged.unit))return {type:"invalid_set_effort"};
         const ordinal=label?ordinalSetNumber(label):null;
-        if(label&&!ordinal)return {type:"invalid_set_effort"};
+        if(label&&(!Number.isInteger(ordinal)||ordinal<1||ordinal>48))return {type:"invalid_set_effort"};
         return {...logged,setEffort:compound.note,...(ordinal?{ordinal}:{}),...(station?{nextStationBusy:true}:{})};
       }
     }
