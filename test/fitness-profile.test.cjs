@@ -200,3 +200,29 @@ test("mixed profile units round-trip independently and preserving displayed valu
   assert.equal(after.goalWeightLb,200);
   assert.equal(profileEntryUnits({profileHeightUnit:"kg",profileWeightUnit:"cm"},false).height,"in");
 });
+
+test("Coach reads only supported saved physical facts and answers ordinary age questions locally",()=>{
+  const src=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const extract=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+  const profile={age:42,heightIn:69,weightLb:210,goalWeightLb:185,bodyFatPct:23,secret:"DO NOT SEND",foodPreferences:{private:"DO NOT SEND"}};
+  const api=new Function("S","KG",extract("function fitnessProfileContext(","function profileEntryUnits(")+extract("function coachPhysicalFacts(","function coachSystem(")+";return {coachPhysicalFacts,coachPhysicalQuestion,coachPhysicalReadback};")({profile,settings:{units:"lb"}},.45359237);
+  assert.deepEqual(api.coachPhysicalFacts(),{age:42,heightIn:69,weightLb:210,goalWeightLb:185,bodyFatPct:23});
+  for(const question of ["How old am I?","Coach, can you tell me how old I am?","Do you know my age?","What is my saved age?"]){
+    assert.equal(api.coachPhysicalQuestion(question),"age",question);
+    assert.equal(api.coachPhysicalReadback("age"),"Saved age: 42 years.");
+  }
+  assert.equal(api.coachPhysicalQuestion("What is my goal weight?"),"goalWeightLb");
+  assert.equal(api.coachPhysicalQuestion("How much do I weigh?"),"weightLb");
+  assert.equal(api.coachPhysicalQuestion("Change my age to 50"),null);
+  assert.equal(api.coachPhysicalQuestion("How old is my wife?"),null);
+  assert.equal(api.coachPhysicalQuestion("What is my password?"),null);
+  assert.equal(api.coachPhysicalReadback("age",{age:""}),"I don't have your age saved in your fitness profile.");
+  assert.equal(api.coachPhysicalReadback("age",{age:true}),"I don't have your age saved in your fitness profile.");
+  assert.equal(api.coachPhysicalReadback("age",{age:999}),"I don't have your age saved in your fitness profile.");
+  assert.equal(api.coachPhysicalReadback("weightLb",profile,{units:"kg"}),"Saved body weight: 95.3 kg.");
+  assert.equal(api.coachPhysicalReadback("heightIn",profile,{units:"kg"}),"Saved height: 175.3 cm.");
+  assert.equal(api.coachPhysicalReadback("secret"),null);
+  assert.match(src,/JSON\.stringify\(coachPhysicalFacts\(P\)\)/);
+  assert.match(src,/const physicalField=coachPhysicalQuestion\(q\);[\s\S]{0,260}coachPost\(q,coachPhysicalReadback\(physicalField\)/);
+  assert.match(src,/const physicalField=coachPhysicalQuestion\(words\);[\s\S]{0,250}coachPhysicalReadback\(physicalField\),quiet:true/);
+});
