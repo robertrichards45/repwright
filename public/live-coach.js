@@ -6,7 +6,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
+  function open({sheet, closeSheet, context, recentHistory, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -140,7 +140,16 @@ window.RWLiveCoach = (() => {
     const liveStartBlocked=()=>(getLiveStartBlock?getLiveStartBlock():unavailable)||unsupported;
     let call = null, playback = null, speech = null;
     let greeted = false, quietHandoff = false;
+    // Seed new panels from the shared, privacy-filtered conversation.
+    // A voice preview must not read or transmit the athlete's history.
     const history = [];
+    if(!previewOnly&&typeof recentHistory==="function"){
+      const recent=recentHistory();
+      if(Array.isArray(recent))for(const item of recent.slice(-10)){
+        if(["user","assistant"].includes(item?.role)&&typeof item.content==="string"&&item.content.trim())
+          history.push({role:item.role,content:item.content.trim().slice(0,600)});
+      }
+    }
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
       history.push({role, content:content.trim().slice(0,600)});
