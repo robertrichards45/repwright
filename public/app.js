@@ -15328,9 +15328,9 @@ async function ask(q,{typedHere=false}={}) {
     if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
-      const now=new Date();
-      const days=oneTime.tomorrow?1:(oneTime.weekday-now.getDay()+7)%7||7;
-      openMoveToday(ymd(addDays(now,days)));return;
+      const today=trainingDate();
+      const days=oneTime.tomorrow?1:(oneTime.weekday-today.getDay()+7)%7||7;
+      openMoveToday(ymd(addDays(today,days)));return;
     }
     const fewer=RWGuided.parseSavedSetReduction?.(q);
     if(fewer){reviewCoachSetReduction(fewer);return;}
