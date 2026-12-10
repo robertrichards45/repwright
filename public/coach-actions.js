@@ -786,6 +786,11 @@
     const minutes=second?(tens&&ones>=1&&ones<=9?tens+ones:NaN):tens??num(first);
     return Number.isInteger(minutes)&&minutes>=1&&minutes<=60;
   }
+  function explicitEffortOwner(text) {
+    if(typeof text!=="string")return null;
+    const anchor=/^(this|that|the|my last) (set|exercise|rep|interval)\b/.exec(normalize(text));
+    return anchor?{form:anchor[1],subject:anchor[2]==="rep"?"set":anchor[2]}:null;
+  }
   function automaticEffortReply(text,scope) {
     if (typeof text !== "string" || !text.length || text.length > 180) return false;
     const raw = text.normalize("NFKC").trim();
@@ -794,11 +799,8 @@
     const t = normalize(raw);
     // An explicit subject is not interchangeable with the other feedback
     // prompt. Unanchored legacy replies retain the same allowlist.
-    const anchor=/^(this|that|the|my last) (set|exercise|rep|interval)\b/.exec(t);
-    if(anchor&&(scope||anchor[1]==="this")){
-      const subject=anchor[2]==="rep"?"set":anchor[2];
-      if(subject!==(scope==="cardio-exercise"?"exercise":scope))return false;
-    }
+    const owner=explicitEffortOwner(t);
+    if(owner&&(scope||owner.form==="this")&&owner.subject!==(scope==="cardio-exercise"?"exercise":scope))return false;
     if (singleAutomaticEffort(t)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
@@ -1581,7 +1583,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

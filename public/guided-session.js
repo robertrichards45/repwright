@@ -1155,9 +1155,15 @@ window.RWGuidedSession = (() => {
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
-      const explicitScope=/^this (set|exercise)\b/i.exec(text.trim())?.[1]?.toLowerCase();
-      if(explicitScope&&(target.finalSetFollowUp||target.finalSetOverall)&&explicitScope!==effortScope(target))
-        return status(target.set?"This check-in is for the last set. Give set feedback or say skip.":"This check-in is for the overall exercise. Give exercise feedback or say skip.");
+      if(target.type==="effort"&&(target.finalSetFollowUp||target.finalSetOverall)){
+        const classify=window.RWCoachActions?.explicitEffortOwner;
+        // A mixed cached build cannot weaken this exact two-prompt fence.
+        if(typeof classify!=="function")return status("This check-in needs an app update. Nothing was saved. Use the matching feedback editor in Train.");
+        const owner=classify(text);
+        if(owner&&owner.subject!==effortScope(target))
+          return status(target.set?"This check-in is for the last set. Give set feedback or say skip. Nothing was saved.":
+            "This check-in is for the overall exercise. Give exercise feedback or say skip. Nothing was saved.");
+      }
       const pending=session.pending;
       if(target.type==="confirmation"&&pending&&RWGuided.parse(text).type==="cancel"){
         const timer=target.timerConfirmation===pending&&timerEdit(pending.command?.type);
