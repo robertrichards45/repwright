@@ -1278,3 +1278,18 @@ test("sparse bilateral History corrections select verified original labels inste
   assert.equal(plan(req).proposal.rows[0].label,"Set 2");
   assert.equal(C.planHistoryCorrection(SESSIONS,{...req,set:2},LIB,NOW).proposal.rows[0].label,"Set 2");
 });
+
+test("feedback progression rejects duplicate session IDs and malformed numeric evidence",()=>{
+ const first=reviewSession("first",1);
+ const duplicate=reviewSession("first",2);
+ assert.ok(!reviewOf([first,duplicate]).plan.increase);
+ assert.ok(!reviewOf([first,{...reviewSession("second",2),id:""}]).plan.increase);
+ for(const [field,value] of [["r","0x8"],["r","8e0"],["r",Number.MAX_SAFE_INTEGER+1],["w","2.05e2"],["rpe",true],["rpe","0x1"]]){
+   const second=reviewSession("second",2);
+   second.exercises[0].sets[1][field]=value;
+   assert.ok(!reviewOf([first,second]).plan.increase,field+" "+value);
+ }
+ assert.equal(reviewOf([first,reviewSession("second",2)]).plan.increase,10);
+ const warning=reviewSession("first",3,{feedback:{effort:"pain"}});
+ assert.match(reviewOf([first,duplicate,warning]).plan.safety,/warning sign/);
+});
