@@ -246,10 +246,11 @@ window.addEventListener("offline", () => { SERVER.online = false; redrawAfterCon
 
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
-let nativeGuidedCaptureId=null, privateWorkoutDictation=null, completedRecapVoice=null;
+let nativeGuidedCaptureId=null, privateWorkoutDictation=null, completedRecapVoice=null, completedRecapSpeech=null;
 function native(msg) {
   try {
     if(!window.ReactNativeWebView)return false;
+    if(msg.type==="guidedListen")stopCompletedRecapSpeech();
     window.ReactNativeWebView.postMessage(JSON.stringify(msg));
     if(msg.type==="guidedListen"||msg.type==="guidedStop"){
       const previous=nativeGuidedCaptureId;
@@ -630,6 +631,7 @@ function closeSheet() {
   if(s){
     if(privateWorkoutDictation&&s.contains(privateWorkoutDictation.form))stopPrivateWorkoutDictation();
     if(completedRecapVoice?.root===s)completedRecapVoice=null;
+    if(completedRecapSpeech?.root===s)stopCompletedRecapSpeech();
     if(phaseGuideController?.dialog===s){phaseGuideController.cancelTimer();phaseGuideController=null;}
     s.remove();
   }
@@ -3614,13 +3616,58 @@ function tickIntervals(now, stop = false) {
   return commitIntervalTransition(workout,timer,now,stop,false);
 }
 let pendingIntervalSave=null, intervalSaveIssue=null;
-function commitIntervalTransition(workout,timer,now,stop,retry){
+const intervalStopNoChange="No interval block was stopped. Check the exact timer in Train.";
+const timerPhaseSeconds=timer=>timer.phase==="recovery"?timer.recovery:timer.work;
+function exactRunningIntervalStop(workout,timer){
+  const ready=exactIntervalRound(workout), now=Date.now();
+  if(!visibleTrainWorkout(workout)||workout?.guidanceOff||!ready||ready.timer!==timer||
+     hasIntervalPauseMarker(timer)||intervalClockWrite===timer||!Number.isSafeInteger(timer.end)||
+     timer.end<=now||!Number.isInteger(timerPhaseSeconds(timer))||timer.end-now>timerPhaseSeconds(timer)*1000||
+     typeof timer.clockId!=="string"||!/^[a-z0-9]{8,64}$/.test(timer.clockId)||
+     timer.sets.length<2||timer.sets.length>48||restEnd>now||
+     typeof ready.exercise.name!=="string"||!/^[^\r\n]{1,100}$/.test(ready.exercise.name))return null;
+  const rows=timer.sets.map(id=>ready.exercise.sets.filter(row=>row.id===id));
+  const hasData=row=>[row.min,row.hr,row.dist?.trim?.()??row.dist].some(value=>value!=null&&value!=="");
+  if(rows.some((matches,i)=>matches.length!==1||matches[0].t!=="n"||matches[0].side||
+     (i<timer.index?matches[0].done!==true:matches[0].done||
+       ((i>timer.index||timer.phase==="work")&&hasData(matches[0])))))return null;
+  return ready;
+}
+async function dispatchIntervalStop(workout,action){
+  const visible=()=>typeof action.guidedReviewVisible==="function"&&action.guidedReviewVisible()===true&&visibleTrainWorkout(workout);
+  const fail=(message=intervalStopNoChange)=>({ok:false,message});
+  const blocked=()=>guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||pendingIntervalSave||intervalSaveIssue;
+  await waitForLocalActiveWrites();
+  if(!visible()||blocked())return fail();
+  const timer=workout?.interval, ready=exactRunningIntervalStop(workout,timer);
+  if(!ready)return fail("No supported running interval block can be reviewed. Check the timer in Train.");
+  if(guide.hasCurrentIntervalHeartDraft?.(workout,timer,ready.exercise,ready.set))
+    return fail("This round has an unsaved heart rate. Review it in Train first. No interval block was stopped.");
+  const expected=guidedWorkoutKey(workout);
+  if(action.type==="review_stop_interval_block"){
+    if(action.target!==expected||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
+       !visible()||blocked()||guidedWorkoutKey(workout)!==expected||!exactRunningIntervalStop(workout,timer)||
+       guide.hasCurrentIntervalHeartDraft?.(workout,timer,ready.exercise,ready.set))return fail();
+    const effect=timer.phase==="work"?"This unfinished work round won’t be added.":
+      "This keeps the completed work and counts only elapsed recovery, with any saved measurements.";
+    return {ok:true,workoutTarget:expected,message:`Stop the interval block for ${ready.exercise.name}? ${effect}`};
+  }
+  if(action.workoutTarget!==expected)return fail();
+  return await commitIntervalTransition(workout,timer,Date.now(),true,false,{visible,expected})||fail();
+}
+function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
   if(guidedWrite||workoutPhaseWrite||finishingWorkout)return;
   guidedWrite=true;
   const promise=(async()=>{
     await waitForLocalActiveWrites();
     if(ACTIVE!==workout||workout.interval!==timer)return;
     const expected=guidedWorkoutKey(workout), draft=JSON.parse(expected);
+    const stillReviewed=()=>{
+      if(review?.visible()!==true||review.expected!==expected||guidedWorkoutKey(workout)!==expected||now>=timer.end)return false;
+      const ready=exactRunningIntervalStop(workout,timer);
+      return !!ready&&!guide.hasCurrentIntervalHeartDraft?.(workout,timer,ready.exercise,ready.set);
+    };
+    if(review&&!stillReviewed())return;
     const ei=draft.exercises.findIndex(e=>e.uid===timer.exercise);
     const exercise=draft.exercises[ei], clock=draft.interval;
     const effort=/\bbrisk\b/i.test(exercise?.target?.reps)?"brisk":"";
@@ -3673,13 +3720,15 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
       void cardioTimerSignal(workout,timer,draft.interval?.phase==="recovery"?520:880,!draft.interval);
     }
     let saved;
-    try{saved=await RWDB.compareAndPutActive(expected,draft);}
+    try{saved=await RWDB.compareAndPutActive(expected,draft,review?{lease:stillReviewed}:undefined);}
     catch{
+      if(review){queueOtherWindowRefresh();return {ok:false,message:"I couldn’t verify the interval stop. Check Train before trying again."};}
       intervalSaveIssue={timer,now,stop};
       toast("Couldn’t save the interval. Retry saving it in Train.");
       return;
     }
     if(!saved){
+      if(review){queueOtherWindowRefresh();return;}
       intervalSaveIssue={timer,now,stop};
       queueOtherWindowRefresh();
       toast("The workout changed. Interval progress wasn’t saved.");
@@ -3700,6 +3749,15 @@ function commitIntervalTransition(workout,timer,now,stop,retry){
     else delete workout.interval;
     if(terminal)noteCardioCompletion(workout,live,live.sets.find(row=>row.id===terminalRow.id),true,terminal);
     guide.clearHeartRate?.();
+    if(review){
+      const savedWorkout=await RWDB.get("kv","active").catch(()=>null);
+      if(guidedWorkoutKey(savedWorkout)!==guidedWorkoutKey(draft))
+        return {ok:false,message:"I couldn’t verify the interval stop. Check Train before trying again."};
+      invalidateCardioChime();
+      return {ok:true,message:completed.length?
+        "Interval block stopped. Completed work and elapsed recovery were logged; saved measurements were kept.":
+        "Interval block stopped. Previously logged rounds were kept; the unfinished work round wasn’t logged."};
+    }
     if(!document.hidden){
       if(stop&&live?.sets.some(z=>z.done))void guide.exerciseDone?.(live);
       if(!stop&&draft.interval&&timer.phase==="work")void guide.cardioStarted?.(live,timer);
@@ -4026,7 +4084,7 @@ async function playWorkoutPrompt(blob, signal) {
 // Automatic timer/recap cues never spend money to synthesize speech.
 // Don't slip into the phone voice over a chosen Coach voice unless that
 // owner knowingly enabled routine phone speech and fallback.
-function passiveWorkoutPhoneCue(text) {
+function passiveWorkoutPhoneCue(text,{installedOnly=false}={}) {
   const synth=window.speechSynthesis, settings=S.settings;
   if(settings.guideQuiet||!synth||synth.speaking||$("#liveCoachEnd:not([hidden])"))return null;
   const selected=legacyCoachVoice();
@@ -4034,9 +4092,9 @@ function passiveWorkoutPhoneCue(text) {
     (selected==="auto"||RWGuided.voices.includes(selected)||hasAiConsent("openai"));
   if(cloudSelected&&(settings.deviceVoiceFallback===false||settings.deviceRoutineReadback!==true))return null;
   const personalities=window.RWPersonalities;
-  const installed=cloudSelected?personalities?.pickDeviceVoice(
+  const installed=cloudSelected||installedOnly?personalities?.pickDeviceVoice(
     (synth.getVoices?.()||[]).filter(voice=>voice.localService===true),navigator.language):null;
-  if(cloudSelected&&!installed)return null;
+  if((cloudSelected||installedOnly)&&!installed)return null;
   const cue=personalities?.deviceCue(text,S.voiceStyle||"motivational",settings.coachIntensity,window);
   if(cue&&installed){cue.voice=installed;cue.lang=installed.lang;}
   return cue||null;
@@ -4804,6 +4862,8 @@ async function dispatchGuidedAction(action) {
     if(typeof action.target!=="string")return {ok:false,message:"The cardio interval changed. Review it in Train."};
     return changeIntervalClock(workout,action.type,action.target,true);
   }
+  if(action?.type==="review_stop_interval_block"||action?.type==="stop_reviewed_interval_block")
+    return dispatchIntervalStop(workout,action);
   if(action?.type==="review_stop_steady_cardio"||action?.type==="stop_reviewed_steady_cardio")
     return dispatchSteadyStop(workout,action);
   if(action?.type==="review_start_planned_intervals"||action?.type==="start_reviewed_planned_intervals")
@@ -5840,6 +5900,26 @@ function storedOverallFeedback(session) {
 }
 let privateWorkoutDictationNonce=0;
 const recapVoiceOptIn=()=>S.settings.guideSpoken===true&&S.settings.guideConfirmationMic===true&&!S.settings.guideQuiet;
+function stopCompletedRecapSpeech(){
+  const speech=completedRecapSpeech;
+  if(!speech)return;
+  completedRecapSpeech=null;
+  clearTimeout(speech.timer);
+  try{speech.synth.cancel();}catch{}
+}
+function speakCompletedRecapCue(root,text,owns){
+  const {settings}=S, synth=window.speechSynthesis;
+  if(!owns()||!recapVoiceOptIn()||settings.deviceRoutineReadback!==true||
+     settings.deviceVoiceFallback===false||nativeGuidedCaptureId!=null||privateWorkoutDictation||
+     timerMedia||completedRecapSpeech||!synth||synth.pending)return;
+  const cue=passiveWorkoutPhoneCue(text,{installedOnly:true});
+  if(!cue||!owns())return;
+  const speech=completedRecapSpeech={root,synth,timer:null};
+  const release=()=>{if(completedRecapSpeech===speech){clearTimeout(speech.timer);completedRecapSpeech=null;}};
+  cue.onend=cue.onerror=release;
+  speech.timer=setTimeout(()=>{if(completedRecapSpeech===speech)stopCompletedRecapSpeech();},12000);
+  try{synth.speak(cue);}catch{release();}
+}
 const privateWorkoutDictationAvailable=()=>NATIVE()&&window.RW_NATIVE?.guidedCoach===true&&
   !S.settings.coachMicMuted&&!ACTIVE;
 function stopPrivateWorkoutDictation(message="",stopNative=true){
@@ -5855,9 +5935,9 @@ function stopPrivateWorkoutDictation(message="",stopNative=true){
   if(capture.form.isConnected&&message)capture.status.textContent=message;
   capture.update();
 }
-window.addEventListener("hashchange",()=>{completedRecapVoice=null;stopPrivateWorkoutDictation();});
-window.addEventListener("pagehide",()=>{completedRecapVoice=null;stopPrivateWorkoutDictation();});
-document.addEventListener("visibilitychange",()=>{if(document.hidden){completedRecapVoice=null;stopPrivateWorkoutDictation();}});
+window.addEventListener("hashchange",()=>{completedRecapVoice=null;stopCompletedRecapSpeech();stopPrivateWorkoutDictation();});
+window.addEventListener("pagehide",()=>{completedRecapVoice=null;stopCompletedRecapSpeech();stopPrivateWorkoutDictation();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){completedRecapVoice=null;stopCompletedRecapSpeech();stopPrivateWorkoutDictation();}});
 window.addEventListener("rw-guided-result",event=>{
   const capture=privateWorkoutDictation;
   if(!capture||event.detail?.id!==capture.id||nativeGuidedCaptureId!==capture.id||capture.received)return;
@@ -5883,7 +5963,7 @@ function overallWorkoutFeedbackHtml(session) {
     </form>
   </section>`;
 }
-function bindOverallWorkoutFeedback(root,session,{spokenRecap=false}={}) {
+function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeechIssued=false}={}) {
   const form=root?.querySelector?.("[data-overall-workout-feedback]");
   if(!form||form.dataset.overallWorkoutFeedback!==session?.id)return;
   const id=session.id, identity=overallFeedbackIdentity(session);
@@ -5933,9 +6013,12 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false}={}) {
     form.before(hint);
     const offer={root,start};
     completedRecapVoice=offer;
-    const isCurrent=()=>completedRecapVoice===offer&&root.isConnected&&form.isConnected&&$("#sheet")===root&&
+    const sameView=()=>root.isConnected&&form.isConnected&&$("#sheet")===root&&
       location.hash==="#train"&&!document.hidden&&Date.now()<until&&recapVoiceOptIn()&&privateWorkoutDictationAvailable()&&
       typeof window.ReactNativeWebView?.postMessage==="function";
+    const isCurrent=()=>completedRecapVoice===offer&&sameView();
+    if(!recordSpeechIssued)speakCompletedRecapCue(root,
+      "How did the whole workout feel? Optionally run Workout Coach Check-in to say how it felt.",isCurrent);
     const empty=()=>overallFeedbackSignature(session)==="[]"&&!effort.value&&!note.value&&!draftFor()?.busy&&!draftFor()?.conflict;
     const matches=latest=>sameEntry(latest)&&latest.end===session.end&&!Object.hasOwn(latest,"overallFeedback");
     function start(){
@@ -5970,6 +6053,7 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false}={}) {
           base=data.base=overallFeedbackSignature(verified);
           Object.assign(data,storedOverallFeedback(verified),{conflict:false,status:"Workout feedback saved on this device."});
           show(data,true);
+          speakCompletedRecapCue(root,"Workout feedback saved.",sameView);
         }catch{stopOwn("Couldn’t verify that feedback was saved. Check History.",false);}
       };
       void Promise.all([RWDB.get("sessions",id),RWDB.get("kv","active")]).then(([latest,active])=>{
@@ -6516,10 +6600,11 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
   if (ACTIVE !== A) return false;
   // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
+  let recordSpeechIssued=false;
   if (S.settings.announceRecords && !S.settings.guideQuiet && prs.length && !document.hidden) try {
     const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
     const cue=passiveWorkoutPhoneCue(line);
-    if(cue)window.speechSynthesis.speak(cue);
+    if(cue){window.speechSynthesis.speak(cue);recordSpeechIssued=true;}
   } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
@@ -6537,7 +6622,7 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   <p class="small" style="margin:8px 0 0"><button class="btn sm ghost" data-act="reportProblem" data-screen="recap" data-cat="data">Report a problem with this recap</button></p>
   ${swaps.length && swapPlan ? `<div class="card stack" style="margin-top:12px"><b>You swapped exercises today.</b><p class="small mute" style="margin:0">Your saved routine is unchanged. Apply any swap permanently?</p>${swaps.map((s, i) => `<label class="radio"><input type="checkbox" data-swap="${i}"> ${esc(exOf(s.from).n)} → ${esc(exOf(s.to).n)} (all phases, ${DOWL[A.dow]})</label>`).join("")}<button class="btn" id="applySwaps">Apply selected</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn pri" data-act="close">Done</button><button class="btn" data-act="copyText" data-id="${esc(sess.id)}">Share workout</button><a class="btn" href="#session/${sess.id}" data-act="close">View session</a></div>`);
-  bindOverallWorkoutFeedback(recap,sess,{spokenRecap});
+  bindOverallWorkoutFeedback(recap,sess,{spokenRecap,recordSpeechIssued});
   const apply=$("#applySwaps",recap);
   if(apply)apply.onclick=async()=>{
     if(planEditSaving||apply.disabled||!recap.isConnected)return;

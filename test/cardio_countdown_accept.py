@@ -560,6 +560,135 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
     await ctx.close()
 
 
+async def spoken_interval_early_stop(browser, phase, *, refusal=None):
+    """Stopping a live interval preserves exactly recorded rounds and elapsed recovery."""
+    """On failed or interrupted saves, the reading stays an exact draft until manual review."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        url=route.request.url
+        if not url.startswith(BASE+"/") or route.request.method!="GET":
+            unexpected.append((route.request.method,url))
+            return await route.abort()
+        if url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script(SPEECH + """
+      window.cardioBridge=[];
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+      window.speechSynthesis.getVoices=()=>[{name:'Installed HR fixture',localService:true,lang:'en-US',default:true}];
+      window.speechSynthesis.speak=u=>{__said.push(u.text);setTimeout(()=>u.onend?.(),20);};
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>cardioBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async ({phase,refusal})=>{
+      const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
+        guideConfirmationMic:true,deviceVoiceFallback:true,deviceRoutineReadback:true,intervalCountdown:false,guidedWarmupOffer:false,
+        coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const now=Date.now(), clockId='fixtureinterval123';
+      const round={id:'second',t:'n',done:false,...(phase==='recovery'&&refusal!=='draft'?{hr:'137',dist:'1.2 mi'}:{})};
+      const workout={id:'spoken-interval-stop',name:'Cardio fixture',start:now-240000,swaps:[],
+        exercises:[{uid:'review-bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+          target:{sets:3,reps:'30 s hard',rest:60},sets:[
+            {id:'first',t:'n',done:true,at:now-10000,min:'1.50',interval:{work:30,recovery:60},hr:'131'},
+            round,{id:'third',t:'n',done:false}]}],
+        interval:{work:30,recovery:60,exercise:'review-bike',exId:'spin-bike-intervals',
+          sets:['first','second','third'],index:1,phase,end:now+(phase==='work'?18000:48000),clockId}};
+      await RWDB.put('kv','active',workout);
+      if(refusal==='draft')sessionStorage.setItem('beyondrep.interval-heart-rate-retry.v1',JSON.stringify([{
+        bpm:145,captured:now,started:workout.start,row:1,round:1,deadline:workout.interval.end,
+        work:30,recovery:60,effort:'',workoutId:workout.id,exerciseId:'review-bike',exId:'spin-bike-intervals',setId:'second',clockId
+      }]));
+    }""",{"phase":phase,"refusal":refusal})
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    ids=lambda:page.evaluate("()=>cardioBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def reply(id,text):
+        await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    before=await read()
+    await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+    old=(await ids())[-1]
+    await reply(old,"stop the current interval block")
+    status=page.locator("#guidedStatus")
+    if refusal=="draft":
+        await expect(status).to_contain_text("unsaved heart rate")
+        assert await read()==before and len(await ids())==1 and not unexpected
+        assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1'))[0].bpm")==145
+        await ctx.close()
+        return
+    await expect(status).to_contain_text("Stop the interval block")
+    await page.clock.run_for(250)
+    await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
+    confirm=(await ids())[-1]
+    await reply(old,"confirm this interval stop")
+    assert await read()==before
+    if refusal=="bare":
+        await reply(confirm,"yes")
+        await reply(confirm,"confirm this interval stop")
+        await expect(status).to_contain_text("No interval block was stopped")
+        assert await read()==before and not unexpected
+        await ctx.close()
+        return
+    if refusal=="boundary":
+        await page.clock.fast_forward((await page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()"))+300)
+        await expect(page.get_by_text("Recover · Round 2 of 3",exact=True)).to_be_visible()
+        progressed=await read()
+        await reply(confirm,"confirm this interval stop")
+        assert await read()==progressed and not unexpected
+        await ctx.close()
+        return
+    if refusal=="hidden":
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=(...args)=>{
+            RWDB.compareAndPutActive=write;
+            return new Promise(resolve=>window.releaseIntervalStop=()=>{
+              const written=write(...args);resolve(written);return written;
+            });
+          };
+        }""")
+        await reply(confirm,"confirm this interval stop")
+        await page.wait_for_function("()=>typeof window.releaseIntervalStop==='function'")
+        await page.evaluate("""()=>{
+          Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        assert await page.evaluate("()=>releaseIntervalStop()") is False
+        assert await read()==before and not unexpected
+        assert not await page.evaluate("()=>__said.includes('Interval block stopped.')")
+        await ctx.close()
+        return
+    await reply(confirm,"confirm this interval stop")
+    await reply(confirm,"confirm this interval stop")
+    await expect(status).to_contain_text("Interval block stopped")
+    saved=await read()
+    after=saved["exercises"][0]["sets"]
+    prior=before["exercises"][0]["sets"]
+    assert "interval" not in saved and after[0]==prior[0] and after[2]==prior[2]
+    if phase=="work":
+        assert after[1]==prior[1]
+    else:
+        assert after[1]["done"] and after[1]["hr"]=="137" and after[1]["dist"]=="1.2 mi"
+        recovery=after[1]["interval"]["recovery"]
+        assert after[1]["interval"]["work"]==30 and 12<=recovery<=14
+        assert recovery==60-((before["interval"]["end"]-after[1]["at"]+999)//1000)
+        assert not after[1].get("intervalClockId")
+    assert len(await ids())==2 and not errors and not unexpected,(errors,unexpected)
+    await ctx.close()
+
+
 async def successive_spoken_interval_readings(browser, *, refuse=False):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
@@ -1074,6 +1203,12 @@ async def main():
         await quiet_countdown_modes(browser)
         await quiet_countdown_modes(browser,selected_ai=True)
         await local_countdown_tick_fallback(browser)
+        await spoken_interval_early_stop(browser,"work")
+        await spoken_interval_early_stop(browser,"recovery")
+        await spoken_interval_early_stop(browser,"work",refusal="bare")
+        await spoken_interval_early_stop(browser,"work",refusal="boundary")
+        await spoken_interval_early_stop(browser,"work",refusal="hidden")
+        await spoken_interval_early_stop(browser,"recovery",refusal="draft")
         await spoken_steady_early_stop(browser)
         await spoken_steady_early_stop(browser,refusal="bare")
         await spoken_steady_early_stop(browser,refusal="changed")

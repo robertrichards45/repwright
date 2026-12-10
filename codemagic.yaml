@@ -1,0 +1,66 @@
+# Manual compile validation only. Intentionally no webhooks/triggers, signing,
+# installable artifact, or publishing. The GitHub iOS workflow is unchanged.
+workflows:
+  beyondrep-ios-unsigned-validation:
+    name: BeyondRep iOS unsigned compile validation
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: '27.1'
+      node: '24.22.0'
+      cocoapods: '1.17.0'
+      vars:
+        CI: '1'
+    scripts:
+      - name: Validate repository tests
+        script: |
+          set -euo pipefail
+          node scripts/check-ios-bridge.cjs
+          npm ci
+          npm test
+      - name: Check and generate the existing Expo shell
+        script: |
+          set -euo pipefail
+          cd mobile
+          npm ci
+          npx tsc --noEmit
+          npx expo prebuild --platform ios --clean
+      - name: Compile and validate the unsigned iPhone target
+        script: |
+          set -euo pipefail
+          cd mobile
+          xcodebuild -version
+          workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)
+          test -n "$workspace"
+          scheme=$(basename "$workspace" .xcworkspace)
+          if ! xcodebuild -workspace "$workspace" -scheme "$scheme" \
+              -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" > build-ios.log 2>&1; then
+            grep -n -i -C 3 'error:' build-ios.log | tail -n 100 || true
+            tail -n 50 build-ios.log
+            exit 1
+          fi
+          app="build/Build/Products/Release-iphoneos/$scheme.app"
+          test -d "$app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          entitlements=$(find ios -maxdepth 2 -name '*.entitlements' -print -quit)
+          test -n "$entitlements"
+          python3 - "$app/Info.plist" "$entitlements" <<'PYTHON'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as source:
+              info = plistlib.load(source)
+          assert info["CFBundleIdentifier"] == "com.robert.repwright", "Unexpected bundle identifier"
+          assert info["CFBundleDisplayName"] == "BeyondRep", "Unexpected display name"
+          assert any("repwright" in url.get("CFBundleURLSchemes", [])
+                     for url in info.get("CFBundleURLTypes", [])), "Missing existing URL scheme"
+          with open(sys.argv[2], "rb") as source:
+              entitlements = plistlib.load(source)
+          assert entitlements["com.apple.developer.healthkit"] is True, "Missing generated HealthKit capability"
+          print("Validated the unsigned arm64 target, bundle ID, name, URL scheme, and generated HealthKit capability.")
+          PYTHON
+    artifacts:
+      - mobile/build-ios.log
