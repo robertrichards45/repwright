@@ -1045,6 +1045,14 @@
     return {next:{...clone(program),blocks},rows,count:keys.size};
   }
 
+  // Model text is never a verified write receipt.
+  function unverifiedWorkoutChangeClaim(text){
+    const t=String(text||"").normalize("NFKC").replace(/[‘’]/g,"'").toLowerCase();
+    const object="(?:your|the|today's|tomorrow's|my|this) (?:workout(?: routine| plan)?|routine|training (?:plan|program)|exercise (?:plan|routine)|plan|program|schedule|cardio|warm[ -]?up|cool[ -]?down|exercises?|sets|reps|rest)";
+    const action="(?:changed|updated|modified|adjusted|revised|redesigned|saved|edited|replaced|removed|added|swapped)";
+    return new RegExp("\\b(?:i(?:'ve| have)?|we(?:'ve| have)?) (?:already |successfully |now )?"+action+" (?:\\w+ ){0,3}"+object+"\\b|\\b"+object+" (?:has been|have been|is now|are now|was|were) (?:successfully )?"+action+"\\b|^(?:done|all set|changes saved)[!.,:—-]*(?:\\s|$)", "i").test(t.trim());
+  }
+
   // -------- request parsers for program edits --------
   function parseReplace(text) {
     const t = normalize(text);
@@ -1674,7 +1682,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, unverifiedWorkoutChangeClaim, parseCombinedCardioPreferences, outdoorMovement, machineFamily, steadyMachine, combinedCardioDay, parseNamedAvoidance, resolveAvoidanceExercise, avoidanceScopeReply, avoidanceChoice, avoidanceApproval, planAvoidanceReplace, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;

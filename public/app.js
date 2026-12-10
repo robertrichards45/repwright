@@ -611,12 +611,12 @@ function fpHeaderWatch() {
 }
 const TABS = [["today","Today"],["train","Train"],["progress","Progress"],["library","Library"],["more","More"]];
 let toastT = null;
-function toast(t, undoFn) {
+function toast(t, undoFn, durationMs=undoFn?5000:2600) {
   $$(".toast").forEach(x => x.remove()); clearTimeout(toastT);
   const d = document.createElement("div"); d.className = "toast"; d.setAttribute("role", "status");
   d.innerHTML = `<span>${esc(t)}</span>${undoFn ? `<button class="tbtn">${ic("undo",16)} Undo</button>` : ""}`;
   if (undoFn) d.querySelector("button").onclick = () => { d.remove(); undoFn(); };
-  document.body.appendChild(d); toastT = setTimeout(() => d.remove(), undoFn ? 5000 : 2600);
+  document.body.appendChild(d); toastT = setTimeout(() => d.remove(), durationMs);
 }
 let phaseGuideController=null;
 const sheetDismissals = new WeakMap();
@@ -3405,7 +3405,7 @@ function showStartedInterval(workout,exercise,duration,announce){
   if(announce)void guide.cardioStarted?.(exercise,duration);
 }
 const plannedIntervalStartRefused="I couldn’t verify the next planned interval block. Check Train. No interval timer started.";
-function exactPlannedIntervalStart(workout){
+function exactPlannedIntervalStart(workout,steady=false){
   if(!visibleTrainWorkout(workout)||!workout||workout.guidanceOff||workout.interval||workout.outdoorRun||
      workout.phaseTimer||phaseGuideController?.dialog?.isConnected||restEnd>Date.now()||
      workout.restEnd>Date.now()||pausedLiftingRestMs(workout)||typeof workout.id!=="string"||!workout.id||
@@ -3414,28 +3414,33 @@ function exactPlannedIntervalStart(workout){
   if(e?.kind!=="cardio"||e.group||e.skipped||typeof e.exId!=="string"||!e.exId||
      typeof e.name!=="string"||!/^[^\r\n]{1,100}$/.test(e.name)||typeof e.uid!=="string"||!e.uid||
      workout.exercises.filter(row=>row.uid===e.uid).length!==1||next.si!==0||!Array.isArray(e.sets)||
-     e.sets.length<2||e.sets.length>48||target?.sets!==e.sets.length||
+     (steady?e.sets.length!==1:e.sets.length<2||e.sets.length>48)||target?.sets!==e.sets.length||
      e.sets.some(row=>row.done||row.t!=="n"||row.side||typeof row.id!=="string"||!row.id)||
      new Set(e.sets.map(row=>row.id)).size!==e.sets.length)return null;
   if(!Number.isInteger(target.rest)||typeof target.reps!=="string"||!/^(?:[0-9]{1,2}:[0-5][0-9]|[0-9]{1,4} *[-–]? *(?:seconds?|secs?|s|minutes?|mins?|m))(?: +(?:hard|brisk|easy|fast))?$/i.test(target.reps.trim()))return null;
   const duration=cardioTiming(e);
-  if(!duration||duration.steady||!Number.isInteger(duration.work)||duration.work<5||duration.work>3600||
-     !Number.isInteger(duration.recovery)||duration.recovery<8||duration.recovery>3600)return null;
+  if(!duration||!Number.isInteger(duration.work)||duration.work<5||duration.work>3600||
+     (steady?duration.steady!==true||target.rest!==0||duration.recovery!==0:
+       duration.steady||!Number.isInteger(duration.recovery)||duration.recovery<8||duration.recovery>3600))return null;
+  if(steady&&(e.sets[0].at!=null||e.sets[0].excludeFromWorkout||e.sets[0].run||
+     ["min","hr","dist","interval"].some(key=>e.sets[0][key]!=null&&e.sets[0][key]!=="")))return null;
   return {e,duration,sets:e.sets.map(row=>row.id)};
 }
 async function dispatchPlannedIntervalStart(workout,action){
-  const fail=()=>({ok:false,message:plannedIntervalStartRefused});
+  const steady=action.type==="review_start_planned_steady"||action.type==="start_reviewed_planned_steady";
+  const fail=()=>({ok:false,message:steady?"I couldn’t verify the next planned steady cardio block. Check Train. No steady cardio timer started.":plannedIntervalStartRefused});
   const visible=()=>typeof action.guidedReviewVisible==="function"&&action.guidedReviewVisible()===true&&visibleTrainWorkout(workout);
   await waitForLocalActiveWrites();
   if(!visible()||guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)return fail();
-  const expected=guidedWorkoutKey(workout), planned=exactPlannedIntervalStart(workout);
+  const expected=guidedWorkoutKey(workout), planned=exactPlannedIntervalStart(workout,steady);
   if(!planned)return fail();
   const {e,duration,sets}=planned;
-  const text=`${e.name}: ${sets.length} rounds, ${duration.work} seconds work and ${duration.recovery} seconds recovery per round.`;
-  if(action.type==="review_start_planned_intervals"){
+  const text=steady?`steady cardio: ${e.name}, ${duration.work} seconds with no recovery.`:
+    `${e.name}: ${sets.length} rounds, ${duration.work} seconds work and ${duration.recovery} seconds recovery per round.`;
+  if(action.type==="review_start_planned_intervals"||action.type==="review_start_planned_steady"){
     if(action.target!==expected||guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))!==expected||
        !visible()||guidedWorkoutKey(workout)!==expected)return fail();
-    return {ok:true,workoutTarget:expected,message:text};
+    return {ok:true,workoutTarget:expected,message:text,...(steady?{steadySeconds:duration.work}:{})};
   }
   if(action.workoutTarget!==expected)return fail();
   guidedWrite=true;
@@ -3445,18 +3450,19 @@ async function dispatchPlannedIntervalStart(workout,action){
     delete draft.restSource;
     draft.interval=newIntervalClock(e,duration,sets,0);
     const saved=await RWDB.compareAndPutActive(expected,draft,{lease:()=>{
-      if(!visible()||guidedWorkoutKey(workout)!==expected||!exactPlannedIntervalStart(workout))return false;
+      if(!visible()||guidedWorkoutKey(workout)!==expected||!exactPlannedIntervalStart(workout,steady))return false;
       draft.interval.end=Date.now()+duration.work*1000;
       return true;
     }});
     if(!saved){queueOtherWindowRefresh();return fail();}
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected){
       queueOtherWindowRefresh();
-      return {ok:false,message:"Check Train to verify whether the interval started."};
+      return {ok:false,message:steady?"Check Train to verify whether steady cardio started.":"Check Train to verify whether the interval started."};
     }
-    workout.interval=draft.interval;
+    // Keep the live snapshot's property order identical to the persisted CAS draft.
     restEnd=workout.restEnd=0;
     delete workout.restSource;
+    workout.interval=draft.interval;
     invalidateRestCompletion();
     native({type:"restCancel"});
     if(visible()){
@@ -3465,7 +3471,7 @@ async function dispatchPlannedIntervalStart(workout,action){
     }else if(route()==="train")render();
     return {ok:true,message:"Started "+text};
   }catch{
-    return {ok:false,message:"I couldn’t verify the interval start. Check Train before retrying."};
+    return {ok:false,message:steady?"I couldn’t verify the steady cardio start. Check Train before retrying.":"I couldn’t verify the interval start. Check Train before retrying."};
   }finally{guidedWrite=false;}
 }
 function logInterval(set, work, recovery, end, effort, naturalClock=null) {
@@ -4866,7 +4872,8 @@ async function dispatchGuidedAction(action) {
     return dispatchIntervalStop(workout,action);
   if(action?.type==="review_stop_steady_cardio"||action?.type==="stop_reviewed_steady_cardio")
     return dispatchSteadyStop(workout,action);
-  if(action?.type==="review_start_planned_intervals"||action?.type==="start_reviewed_planned_intervals")
+  if(action?.type==="review_start_planned_intervals"||action?.type==="start_reviewed_planned_intervals"||
+     action?.type==="review_start_planned_steady"||action?.type==="start_reviewed_planned_steady")
     return dispatchPlannedIntervalStart(workout,action);
   if(action?.type==="preview_set_with_rest"||action?.type==="log_set_with_rest")
     return dispatchSetWithRest(workout,action);
@@ -9709,7 +9716,7 @@ function coachChangeProtocol(question) {
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 \`\`\`
-Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved. Never say a workout or plan was changed, saved or updated merely because you generated advice. Only an actual verified app save can establish that.";
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -12513,7 +12520,10 @@ function coachResumeGuided() {
 // The cloud reply may carry one structured proposal. It's validated here against the saved plan and the library,
 // shown as an ordinary change card, and saved only after the athlete confirms. The text is never trusted to save.
 function coachCloudChange(text) {
-  const {text:content, proposal, error} = RWCoachActions.extractProposal(text);
+  const parsed = RWCoachActions.extractProposal(text), {proposal,error}=parsed;
+  const content=RWCoachActions.unverifiedWorkoutChangeClaim(parsed.text)
+    ? (proposal&&!error?"I prepared a proposed change. Nothing has been saved yet. Review it before confirming.":"I haven’t saved a workout change. No valid change was submitted for review. Tell me what you want to change so I can prepare it.")
+    : parsed.text;
   const p = prog();
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
@@ -12685,12 +12695,13 @@ async function coachNamedSetCorrection(q,request){
     reason:"The rest timer, feedback, other sets and saved workout plan stay unchanged."},()=>apply(),
     `Correct ${label} to ${after}? Open its review and choose Make this change. Nothing has changed yet.`);
 }
-function offerGuidedNamedCorrectionUndo(result){
+function offerGuidedSetUndo(result,{title,undoneText,kind}){
   if(result?.ok!==true||!result.undo)return null;
   result.after?.();
-  const workout=ACTIVE, rest=restEnd, expiry=Math.min(Date.now()+5000,rest>0?rest:Infinity);
+  const workout=ACTIVE, rest=restEnd, issued=Date.now();
+  const expiry=Math.min(issued+12000,rest>issued?rest:Infinity);
   let used=false, receipt;
-  const unavailable={ok:false,message:"Nothing was undone. This correction is no longer current."};
+  const unavailable={ok:false,message:`Nothing was undone. This ${kind} is no longer current.`};
   const current=()=>route()==="train"&&!document.hidden&&Date.now()<expiry&&ACTIVE===workout&&
     restEnd===rest&&guidedWorkoutKey(workout)===result.undo.after;
   const run=async (lease,spoken=false)=>{
@@ -12703,19 +12714,21 @@ function offerGuidedNamedCorrectionUndo(result){
       return spoken&&undone?.ok?{...undone,undoTarget:result.undo.before}:undone;
     }catch{
       if(spoken){queueOtherWindowRefresh();return {ok:false,reason:"unverified"};}
-      return {ok:false,message:"I couldn’t undo the correction. Check Train."};
+      return {ok:false,message:`I couldn’t undo the ${kind}. Check Train.`};
     }
   };
-  toast("Set corrected.",async()=>{
-    const undone=await run();
-    toast(undone.ok?"Correction undone.":undone.message);
-  });
+  toast(title,async()=>{
+    const undone=await run(current);
+    toast(undone.ok?undoneText:undone.message||"I couldn’t verify Undo. Check Train.");
+  },Math.max(0,expiry-Date.now()));
   receipt=document.querySelector(".toast");
   return {undoByVoice(visible){
     if(!receipt?.isConnected||!visible()||!current())return unavailable;
     return run(()=>visible()&&current(),true);
   }};
 }
+const offerGuidedNamedCorrectionUndo=result=>offerGuidedSetUndo(result,
+  {title:"Set corrected.",undoneText:"Correction undone.",kind:"correction"});
 const skipWorkingSetUseButton="Use Make this change on that exact set review. Nothing was skipped.";
 const skipWorkingSetNoReview="There’s no skipped-set change waiting for confirmation. Use the button on any other review you mean.";
 function coachWorkingSetSkipRequest(words){
@@ -12733,8 +12746,8 @@ function workingSetSkipClockClear(workout){
   return !workout?.interval&&!workout?.outdoorRun&&!workout?.phaseTimer&&!phaseGuideController?.dialog?.isConnected&&
     !pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&!(workout?.restEnd>Date.now());
 }
-function coachWorkingSetSkip(q,request){
-  const noChange=message=>workingSetSkipNoWrite(q,message+" Nothing was skipped.");
+async function prepareWorkingSetSkip(request,visible){
+  const noChange=message=>({ok:false,message:message+" Nothing was skipped."});
   const workout=ACTIVE;
   if(request.scope!=="current")return noChange("Name the exact lift and set number in this workout, or say ‘skip the next working set only.’");
   if(!workout)return noChange("Start or reopen the workout in Train before skipping a set.");
@@ -12771,31 +12784,52 @@ function coachWorkingSetSkip(q,request){
   copy.sets.splice(si,1);
   if(copy.target&&Number(copy.target.sets)===planned)copy.target.sets=planned-1;
   const expires=Date.now()+90000,applied=guidedWorkoutKey(draft);
-  return offerCoachChange(q,{title,singleWorkingSetSkip:true,scopeLabel:"This workout only",
-    rows:[{label:exercise.name,before:`Set ${number} planned`,after:"Skip only this set"}],
-    reason:"No set is marked complete. Following sets may be renumbered. Completed sets, other exercises and your saved plan stay unchanged."},async()=>{
-      const stale={ok:false,stale:true,message:"The workout, set or timer changed. Ask again before skipping it."};
-      const current=()=>ACTIVE===workout&&Date.now()<expires&&workingSetSkipClockClear(workout)&&guidedWorkoutKey(workout)===expected&&
-        workout.exercises[ei]===exercise&&exercise.sets[si]===target&&target.id===setId;
-      if(!current()||document.hidden)return stale;
-      if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout)
-        return {ok:false,message:"Another workout update is saving. Use the review button again in a moment."};
-      equipmentTodayWrite=true;
-      try{
-        if(!await RWDB.compareAndPutActive(expected,draft))return stale;
-        const saved=await RWDB.get("kv","active").catch(()=>null);
-        if(!current()||guidedWorkoutKey(saved)!==applied){
-          queueOtherWindowRefresh();
-          return {ok:false,reason:"unverified",message:"I couldn’t verify the exact skipped set. Check Train before trying again; Undo wasn’t offered."};
-        }
-        ACTIVE=draft;
-        return {ok:true,message:`Skipped set ${number} of ${exercise.name}. No set was logged.`,
-          undo:{type:"active",before:expected,after:applied,verifyReadback:true},
-          after:()=>{if(route()==="train")render();}};
-      }catch{return {ok:false,message:"I couldn’t save that skip. Check Train before trying again."};}
-      finally{equipmentTodayWrite=false;}
-    },`Skip only set ${number} of ${exercise.name} in this workout? Open its review and choose Make this change. Nothing has been skipped yet.`);
+  if(visible){
+    const saved=await RWDB.get("kv","active").catch(()=>null);
+    if(!visible()||ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(saved)!==expected)
+      return noChange("The workout changed before the set was reviewed.");
+  }
+  const apply=async lease=>{
+    const stale={ok:false,stale:true,message:"The workout, set or timer changed. Ask again before skipping it."};
+    const current=()=> (!lease||!document.hidden&&lease())&&ACTIVE===workout&&Date.now()<expires&&workingSetSkipClockClear(workout)&&guidedWorkoutKey(workout)===expected&&
+      workout.exercises[ei]===exercise&&exercise.sets[si]===target&&target.id===setId;
+    if(lease)await waitForLocalActiveWrites();
+    if(!current()||document.hidden)return stale;
+    if(equipmentTodayWrite||guidedWrite||workoutPhaseWrite||finishingWorkout)
+      return {ok:false,message:"Another workout update is saving. Use the review button again in a moment."};
+    equipmentTodayWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActive(expected,draft,lease?{lease:current}:undefined))return stale;
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      if(!current()||guidedWorkoutKey(saved)!==applied){
+        queueOtherWindowRefresh();
+        return {ok:false,reason:"unverified",message:"I couldn’t verify the exact skipped set. Check Train before trying again; Undo wasn’t offered."};
+      }
+      ACTIVE=draft;
+      return {ok:true,message:`Skipped set ${number} of ${exercise.name}. No set was logged.`,
+        appliedTarget:applied,undo:{type:"active",before:expected,after:applied,verifyReadback:true},
+        after:()=>{if(route()==="train")render();}};
+    }catch{
+      if(lease){queueOtherWindowRefresh();return {ok:false,reason:"unverified",message:"I couldn’t verify the skip. Check Train before trying again."};}
+      return {ok:false,message:"I couldn’t save that skip. Check Train before trying again."};
+    }
+    finally{equipmentTodayWrite=false;}
+  };
+  const safe=EXI.get(exercise.exId)?.n===exercise.name;
+  return {ok:true,title,number,exerciseName:exercise.name,expected,expiry:expires,apply,spoken:safe?
+    `Skip only set ${number} of ${exercise.name} in this workout. No set will be logged.`:null};
 }
+async function coachWorkingSetSkip(q,request){
+  const review=await prepareWorkingSetSkip(request);
+  if(!review.ok)return workingSetSkipNoWrite(q,review.message);
+  const {title,number,exerciseName,apply}=review;
+  return offerCoachChange(q,{title,singleWorkingSetSkip:true,scopeLabel:"This workout only",
+    rows:[{label:exerciseName,before:`Set ${number} planned`,after:"Skip only this set"}],
+    reason:"No set is marked complete. Following sets may be renumbered. Completed sets, other exercises and your saved plan stay unchanged."},()=>apply(),
+    `Skip only set ${number} of ${exerciseName} in this workout? Open its review and choose Make this change. Nothing has been skipped yet.`);
+}
+const offerGuidedExactSkipUndo=result=>offerGuidedSetUndo(result,
+  {title:"One set skipped.",undoneText:"Set skip undone.",kind:"set skip"});
 const presentPainReadOnly="Stop the movement if it hurts. Open Train to review the current exercise. Nothing was logged or changed by this report.";
 const movementUnrelatedReply="That was just a readback. To make a workout change, use the button on its review.";
 let movementReadPending=0;
@@ -16025,7 +16059,7 @@ window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
 
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {

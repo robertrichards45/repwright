@@ -1343,3 +1343,10 @@ test("combined cardio planner preserves total time and unrelated exercises while
   assert.ok(C.combinedCardioDay([{...outdoor,rest:30}],LIB,candidates,1200).invalid);
   assert.equal(C.combinedCardioDay([lift],LIB,candidates,1200).edits.length,0);
 });
+
+test("cloud workout-change claims cannot be treated as verified saves",()=>{
+  for(const s of ["I've changed your workout routine.","I have updated your plan.","Your workout has been updated.","Done!","Changes saved."])
+    assert.equal(C.unverifiedWorkoutChangeClaim(s),true,s);
+  for(const s of ["I recommend changing your workout.","I can update your plan.","Would you like me to change your workout?","Your workout can be updated."])
+    assert.equal(C.unverifiedWorkoutChangeClaim(s),false,s);
+});

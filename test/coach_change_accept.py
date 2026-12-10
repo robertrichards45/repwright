@@ -1047,6 +1047,17 @@ async def combined_cardio_preferences(browser):
     check(after[1:]==initial[1:] and rows[0]==initial[0]["exercises"][0],"other exercise, History and program untouched")
     check(len(rows)==3 and all(e["kind"]=="cardio" and e["target"]["reps"]=="10 min" for e in rows[1:]),"two shorter blocks preserve the planned 20 minutes")
     check(len({e["exId"] for e in rows[1:]})==2 and all(e["exId"] in {"incline-treadmill-walk","elliptical-steady","spin-bike-steady"} for e in rows[1:]),"only distinct, compatible, confirmed indoor machines")
+    # The real workout screen must reflect the persisted routine, not just chat.
+    await page.goto(BASE+"/#train")
+    await expect(page.locator(".logger")).to_be_visible()
+    for exercise in rows[1:]:
+        await expect(page.locator(".logger")).to_contain_text(exercise["name"])
+    await expect(page.locator(".logger")).not_to_contain_text("Brisk walk (outdoors)")
+    await page.reload()
+    await expect(page.locator(".logger")).to_be_visible()
+    for exercise in rows[1:]:
+        await expect(page.locator(".logger")).to_contain_text(exercise["name"])
+    check(await read()==after,"reopening Train and reloading preserves both verified changes")
     check(not posts and not errors,f"combined review uses no provider or browser errors: {posts}, {errors}")
     await ctx.close()
 
@@ -1334,6 +1345,20 @@ async def main():
         p5 = await prog()
         b = [i for bl in p5["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "barbell-bench-press"][-1]
         check(b["sets"] == 5 and b["reps"] == "3-5" and b["rest"] == 240 and b.get("load", "") != "9000 lb", "cloud proposal saved only after confirm, with validated values")
+        # A provider may claim success without actually proposing a write.
+        before_false=await prog()
+        cloud["reply"]="I have updated your workout routine."
+        false_reply=await say("I want to start training for endurance instead of strength")
+        check("haven’t saved" in false_reply and await prog()==before_false and await page.locator("[data-act=coachChangeConfirm]").count()==0,"unverified provider claim never appears as a saved workout change")
+        # A real, confirmed plan edit must be visible in Plan after reload.
+        await page.goto(BASE+"/#plan")
+        await expect(page.get_by_role("tab",name="Wk 8",exact=True)).to_be_visible()
+        await page.get_by_role("tab",name="Wk 8",exact=True).click()
+        await expect(page.locator(".li").filter(has_text="Barbell bench press").last).to_contain_text("5 × 3-5")
+        await page.reload()
+        await page.get_by_role("tab",name="Wk 8",exact=True).click()
+        await expect(page.locator(".li").filter(has_text="Barbell bench press").last).to_contain_text("5 × 3-5")
+        await page.goto(BASE+"/#coach")
         cloud["reply"] = "Bench three times a week is fine."
         r = await say("What's a good bench press frequency?")
         check("beyondrep-change" not in ai[-1]["body"]["system"], "25 plain questions don't pay for the change instructions")
