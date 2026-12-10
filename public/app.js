@@ -791,6 +791,13 @@ window.addEventListener("hashchange", render);
 
 let workoutReminderSaving=false;
 let workoutPhoneAlertKey=null,workoutPhoneAlertStatus="",workoutPhoneAlertRequest="",workoutPhoneAlertSerial=0;
+let workoutPhoneAlertPendingAt=0,workoutPhoneAlertRetryAt=0;
+const WORKOUT_ALERT_ACK_MS=30000,WORKOUT_ALERT_RETRY_MS=60000;
+function showWorkoutPhoneAlertStatus(message){
+  workoutPhoneAlertStatus=message;
+  const status=$("#workoutPhoneAlertStatus");
+  if(status)status.textContent=workoutReminders?.settings?.phoneAlerts?message:"Phone alerts are off.";
+}
 function workoutPhoneAlertsSupported(){
   return NATIVE()&&window.RW_NATIVE?.workoutReminders===true&&typeof window.RWWorkoutReminders?.phoneAlertPlan==="function";
 }
@@ -803,12 +810,24 @@ function syncWorkoutPhoneAlerts(requestPermission=false,force=false){
   const alerts=RWWorkoutReminders.phoneAlertPlan(workoutReminders,now,{active:!!ACTIVE,paused:!!S.pause,
     isRest:d=>S.dayOverrides?.[d]?.type==="rest",isPlanned:plannedReminderDate,
     starts:SESS.filter(s=>!s.completionOnly).map(s=>s.start)});
-  const tag=JSON.stringify([workoutReminderTimeZone(),alerts]);
-  if(!force&&!requestPermission&&tag===workoutPhoneAlertKey)return;
-  const id="reminder-"+Date.now()+"-"+(++workoutPhoneAlertSerial);
+  const tag=JSON.stringify([workoutReminderTimeZone(),alerts]),stamp=now.getTime();
+  const changed=tag!==workoutPhoneAlertKey;
+  if(!force&&!requestPermission&&!changed){
+    if(workoutPhoneAlertRequest&&stamp-workoutPhoneAlertPendingAt>=WORKOUT_ALERT_ACK_MS){
+      workoutPhoneAlertRequest="";
+      workoutPhoneAlertRetryAt=stamp+WORKOUT_ALERT_RETRY_MS;
+      showWorkoutPhoneAlertStatus("Phone notification confirmation timed out. BeyondRep will retry while open.");
+    }
+    if(!workoutPhoneAlertRetryAt||stamp<workoutPhoneAlertRetryAt)return;
+  }
+  const id="reminder-"+stamp+"-"+(++workoutPhoneAlertSerial);
   const allowRequest=requestPermission&&workoutReminders?.settings?.enabled===true&&workoutReminders?.settings?.phoneAlerts===true;
-  if(native({type:"workoutReminderSync",id,alerts,requestPermission:allowRequest})){
-    workoutPhoneAlertKey=tag;workoutPhoneAlertRequest=id;
+  workoutPhoneAlertKey=tag;workoutPhoneAlertRequest=id;workoutPhoneAlertPendingAt=stamp;workoutPhoneAlertRetryAt=0;
+  showWorkoutPhoneAlertStatus("Checking phone notification schedule…");
+  if(!native({type:"workoutReminderSync",id,alerts,requestPermission:allowRequest})){
+    workoutPhoneAlertRequest="";
+    workoutPhoneAlertRetryAt=stamp+WORKOUT_ALERT_RETRY_MS;
+    showWorkoutPhoneAlertStatus("Could not contact the phone notification scheduler. BeyondRep will retry while open.");
   }
 }
 // A lock-screen notification is an invitation, never permission to start a
@@ -826,12 +845,14 @@ window.addEventListener("rw-workout-reminder-open",openWorkoutReminderFromPhone)
 window.addEventListener("rw-workout-reminders",event=>{
   const d=event.detail;
   if(!d||d.id!==workoutPhoneAlertRequest)return;
-  if(d.status==="permission-required")workoutPhoneAlertStatus="Phone notifications are not allowed. Check BeyondRep in iPhone Settings → Notifications.";
+  workoutPhoneAlertRequest="";workoutPhoneAlertRetryAt=0;
+  if(d.status==="permission-required")showWorkoutPhoneAlertStatus("Phone notifications are not allowed. Check BeyondRep in iPhone Settings → Notifications.");
   else if(d.status==="scheduled"&&Number.isInteger(d.count)&&d.count>=0&&d.count<=14)
-    workoutPhoneAlertStatus=d.count?d.count+" upcoming workout alerts scheduled on this iPhone.":"No upcoming phone alerts are due in the next 14 days.";
-  else {workoutPhoneAlertKey=null;workoutPhoneAlertStatus="Could not verify scheduled phone alerts. Reopen BeyondRep to retry.";}
-  const status=$("#workoutPhoneAlertStatus");
-  if(status)status.textContent=workoutReminders?.settings?.phoneAlerts?workoutPhoneAlertStatus:"Phone alerts are off.";
+    showWorkoutPhoneAlertStatus(d.count?d.count+" upcoming workout alerts scheduled on this iPhone.":"No upcoming phone alerts are due in the next 14 days.");
+  else {
+    workoutPhoneAlertRetryAt=Date.now()+WORKOUT_ALERT_RETRY_MS;
+    showWorkoutPhoneAlertStatus("Could not verify scheduled phone alerts. BeyondRep will retry while open.");
+  }
 });
 function plannedReminderDate(d){
   const p=prog();if(!p||ymd(d)<S.startDate)return false;
