@@ -29,6 +29,9 @@ test("Coach parses natural rollover requests and only supported settings",()=>{
   const parse=new Function(source+";return parseCoachSettingRequest;")();
   for(const [words,value] of [
     ["I wanna change my new workout day to begin at 4 AM","04:00"],
+    ["I want my new workout day to begin at 3 AM","03:00"],
+    ["Can you change when my new workout day starts to 4 AM?","04:00"],
+    ["Could you set my workout day to 3 AM?","03:00"],
     ["Change my workout day to 3 AM","03:00"],
     ["Set my workout day start time to 04:30","04:30"],
     ["Start my workout day at four am","04:00"],
@@ -81,4 +84,34 @@ test("setting write checks persisted value and never replaces other settings or 
   assert.equal(disk.settings.sound,false);
   assert.equal((await write("sound",true,false)).saved,false);
   assert.equal(writes,2);
+});
+
+test("settings control is prominent and cloud approval cannot write a setting",()=>{
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
+  const approve=new Function(source+";return settingsApproval;")();
+  assert.equal(approve("Yes please."),"confirm");assert.equal(approve("cancel"),"cancel");
+  assert.equal(approve("yes, change my password too"),null);assert.equal(approve("no, I meant 4 AM"),null);
+  const view=app.slice(app.indexOf("VIEWS.settings ="),app.indexOf("VIEWS.settings =")+6000);
+  assert.ok(view.indexOf('id="workoutDayStartSetting"')>0);
+  assert.ok(view.indexOf('id="workoutDayStartSetting"')<view.indexOf("Units & equipment"));
+  assert.match(app,/requestedSetting&&!options\?\.confirm/);
+  assert.match(app,/End live voice and confirm the exact setting on the local review/);
+});
+test("3 AM and 4 AM boundaries work across US Eastern daylight saving transitions",()=>{
+  const previous=process.env.TZ;process.env.TZ="America/New_York";
+  try{
+    for(const [year,month,day] of [[2026,2,8],[2026,10,1]]){
+      const previousDay=new Date(year,month,day-1);
+      for(const hour of [3,4]){
+        const st=state(String(hour).padStart(2,"0")+":00"),before=new Date(year,month,day,hour,0,0,-1),at=new Date(year,month,day,hour);
+        assert.equal(key(D.workoutDate(before,st)),key(previousDay));
+        assert.equal(key(D.workoutDate(at,st)),key(at));
+        assert.equal(+D.workoutBoundary(previousDay,st,1),+at);
+      }
+    }
+    const early=new Date(2026,10,1,1,15),late=new Date(+early+3600000),st=state("01:30");
+    assert.equal(key(D.workoutDate(early,st)),"2026-10-31");
+    assert.equal(key(D.workoutDate(late,st)),"2026-11-1");
+  }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
 });
