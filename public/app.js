@@ -5841,9 +5841,13 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   const expected = guidedWorkoutKey(workout), draft = JSON.parse(expected);
   const updated = draft.exercises[index], updatedSet = updated.sets[setIndex];
   const automaticRir=options.automaticSetRir===true;
-  if(automaticRir){
-    const pair=/^this set (?:felt|was) /i.test(value)?RWGuided.parseSetEffortRir(value):null;
-    if(type!=="effort"||typeof options.lease!=="function"||!options.lease()||
+  const exactTalkRir=options.exactTalkRir !== undefined;
+  const setRirPair=automaticRir||exactTalkRir;
+  const rirLease=exactTalkRir?options.exactTalkFeedbackLease:options.lease;
+  if(setRirPair){
+    const pair=exactTalkRir?options.exactTalkRir:
+      /^this set (?:felt|was) /i.test(value)?RWGuided.parseSetEffortRir(value):null;
+    if(type!=="effort"||typeof rirLease!=="function"||!rirLease()||
        !updatedSet?.done||updatedSet.feedback||updatedSet.rir!=null||updatedSet.t!=="n"||updatedSet.side||
        updated.kind!=="strength"||updated.assisted||updated.timed||updated.sides||updated.group||
        !pair||!validActualRir(pair.rir)||!Object.hasOwn(pairedRirLabels,pair.effort))
@@ -5863,11 +5867,11 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       return {ok:false,reason:"changed"};
     }
     updatedSet.hr = value; delete updatedSet.hrSource;
-  } else if (!automaticRir && (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()}))) {
+  } else if (!setRirPair && (type !== "effort" || !applyExerciseFeedback(updated,updatedSet,value,{...options, at:Date.now()}))) {
     return {ok:false,reason:"invalid"};
   }
   async function verifyReviewedFeedback(row){
-    if(!automaticRir&&options.verifyReviewedSet!==true)return true;
+    if(!setRirPair&&options.verifyReviewedSet!==true)return true;
     const saved=await RWDB.get("kv","active").catch(()=>null), savedExercise=saved?.exercises?.[index];
     return type==="effort"&&!!set&&saved?.id===workout.id&&saved.start===workout.start&&
       savedExercise?.uid===exercise.uid&&row?.id===set.id&&!!row.feedback&&
@@ -5880,7 +5884,7 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
     const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true):undefined;
     if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease}:undefined)) {
       if(scopedAnswer)return {ok:false,reason:"changed"};
-      if(automaticRir)return {ok:false,reason:"changed"};
+      if(setRirPair)return {ok:false,reason:"changed"};
       // A concurrent workout-wide edit (for example, a workout note) need
       // not lose a recognized set answer. Retry once, against the saved
       // workout, only while the original exercise and last set are exact.
@@ -5905,7 +5909,7 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
       queueOtherWindowRefresh();
       return {ok:true};
     }
-    if((automaticRir||options.verifyReviewedSet===true)&&!await verifyReviewedFeedback(updatedSet)){
+    if((setRirPair||options.verifyReviewedSet===true)&&!await verifyReviewedFeedback(updatedSet)){
       queueOtherWindowRefresh();return {ok:false,reason:"unverified"};
     }
     if(type==="effort"&&!set){
