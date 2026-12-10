@@ -25,7 +25,10 @@ function checkNativePreflight(source, evaluated) {
   for (const key of descriptions) requireCheck(typeof info[key] === "string" && info[key].trim().length > 0, "missing generated " + key);
   requireCheck(ent["com.apple.developer.healthkit"] === true, "generated HealthKit entitlement missing");
   requireCheck(ent["get-task-allow"] !== true, "unexpected explicit debug entitlement");
-  requireCheck(info.NSAppTransportSecurity?.NSAllowsArbitraryLoads !== true, "unrestricted transport security override");
+  const ats = info.NSAppTransportSecurity ?? {};
+  for (const key of ["NSAllowsArbitraryLoads","NSAllowsArbitraryLoadsInWebContent","NSAllowsArbitraryLoadsForMedia"])
+    requireCheck(ats[key] !== true, "unrestricted transport security override: " + key);
+  requireCheck(Object.keys(ats.NSExceptionDomains ?? {}).length === 0, "unexpected transport domain exceptions");
   const plugins = new Map(source.plugins.filter(Array.isArray));
   const backgroundModes = info.UIBackgroundModes ?? [];
   requireCheck(Array.isArray(backgroundModes), "invalid background modes");
