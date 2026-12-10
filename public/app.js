@@ -619,6 +619,7 @@ function toast(t, undoFn, durationMs=undoFn?5000:2600) {
   document.body.appendChild(d); toastT = setTimeout(() => d.remove(), durationMs);
 }
 let phaseGuideController=null;
+let browserGpsController=null;
 const sheetDismissals = new WeakMap();
 function sheet(html, {onDismiss} = {}) { closeSheet(); const bg = document.createElement("div"); bg.className = "sheet-bg"; bg.id = "sheet"; bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`; if (onDismiss) sheetDismissals.set(bg, onDismiss); bg.addEventListener("click", e => { if (e.target === bg) dismissSheet(e, bg); }); document.body.appendChild(bg); const title = bg.querySelector(".sheet h1,.sheet h2,.sheet h3"); if (title) { title.id ||= "sheetTitle"; bg.firstElementChild.setAttribute("aria-labelledby", title.id); } const f = bg.querySelector("button,input,select,textarea"); if (f && f.tagName !== "BUTTON") f.focus(); return bg; }
 function dismissSheet(event, expected = $("#sheet")) {
@@ -632,6 +633,7 @@ function closeSheet() {
     if(privateWorkoutDictation&&s.contains(privateWorkoutDictation.form))stopPrivateWorkoutDictation();
     if(completedRecapVoice?.root===s)completedRecapVoice=null;
     if(completedRecapSpeech?.root===s)stopCompletedRecapSpeech();
+    if(browserGpsController?.dialog===s)browserGpsController.dispose();
     if(phaseGuideController?.dialog===s){phaseGuideController.cancelTimer();phaseGuideController=null;}
     s.remove();
   }
@@ -3082,6 +3084,53 @@ function trackRun(exercise, foreground = false) {
   const divisor = metric ? 1000 : 1609.344;
   const unit = metric ? "km" : "mi";
   let watch, previous, anchor, wakeLock, stopped = false, meters = 0, seconds = 0;
+  let voiceReview=null, foregroundVisit=0, saving=false, voiceFrozen=false;
+  const identity={workout:workout.id,start:workout.start,exercise:exercise.uid,set:set.id};
+  const voiceStatus=document.createElement("p");
+  voiceStatus.setAttribute("role","status");
+  voiceStatus.className="small";
+  status.after(voiceStatus);
+  const owned=()=>browserGpsController===controller&&dialog.isConnected&&$("#sheet")===dialog&&
+    route()==="train"&&!document.hidden&&ACTIVE===workout&&!workout.guidanceOff&&
+    workout.id===identity.workout&&workout.start===identity.start&&!!identity.workout&&Number.isFinite(identity.start)&&
+    !!identity.exercise&&!!identity.set&&exercise.uid===identity.exercise&&set.id===identity.set&&
+    workout.exercises.filter(row=>row.uid===identity.exercise).length===1&&workout.exercises.includes(exercise)&&
+    exercise.sets.filter(row=>row.id===identity.set).length===1&&exercise.sets.includes(set)&&
+    exercise.kind==="cardio"&&!exercise.skipped&&
+    workout.interval==null&&workout.outdoorRun==null&&!workout.phaseTimer&&
+    !pausedLiftingRestMs(workout)&&!(restEnd>Date.now())&&!(workout.restEnd>Date.now());
+  const controller={dialog,dispose,capture(){
+    if(!owned()||stopped||saving||save.disabled||set.done||meters<10||seconds<=0)return null;
+    const review=voiceReview, visit=foregroundVisit;
+    const isCurrent=()=>owned()&&foregroundVisit===visit;
+    return {owner:controller,valid:isCurrent,run:async(text,authorized)=>{
+      if(!isCurrent()||!authorized()||saving||stopped||set.done||voiceReview!==review)return;
+      const words=text.toLowerCase().replace(/[.!?]+$/,"");
+      if(words==="cancel this outdoor activity review"){
+        voiceReview=null;
+        voiceStatus.textContent="Review canceled. GPS is still tracking.";
+        return;
+      }
+      if(words==="stop and log this outdoor activity"){
+        const key=guidedWorkoutKey(workout);
+        if(!key)return;
+        voiceReview={key,visit,authorized,expires:Date.now()+30000};
+        voiceStatus.textContent="GPS is still tracking. Check in again and say ‘Confirm this outdoor activity log’ to stop and save.";
+        return;
+      }
+      if(words!=="confirm this outdoor activity log")return;
+      const valid=()=>authorized()&&isCurrent()&&voiceReview===review&&!!review&&
+        review.visit===foregroundVisit&&review.authorized()&&Date.now()<review.expires;
+      if(!valid()||guidedWorkoutKey(workout)!==review.key){voiceReview=null;voiceStatus.textContent="Request a fresh outdoor activity review. GPS is still tracking.";return;}
+      const exact=await RWDB.get("kv","active").catch(()=>null);
+      if(!valid()||guidedWorkoutKey(exact)!==review.key||guidedWorkoutKey(workout)!==review.key||saving||stopped||set.done){
+        if(valid()){voiceReview=null;voiceStatus.textContent="This workout changed. Nothing was logged by voice.";}
+        return;
+      }
+      await saveMeasurement(valid,review.key);
+    }};
+  }};
+  browserGpsController=controller;
   void navigator.wakeLock?.request("screen").then(lock => {
     if (stopped) void lock.release();
     else wakeLock = lock;
@@ -3094,11 +3143,19 @@ function trackRun(exercise, foreground = false) {
     document.removeEventListener("visibilitychange", visibility);
   }
   function dispose() {
+    foregroundVisit++;
+    voiceReview=null;
+    if(browserGpsController===controller)browserGpsController=null;
+    guide.cancelBrowserGpsListen(controller);
     stop();
     window.removeEventListener("hashchange", leave);
     observer.disconnect();
   }
   function visibility() {
+    foregroundVisit++;
+    voiceReview=null;
+    voiceStatus.textContent="";
+    guide.cancelBrowserGpsListen(controller);
     previous = anchor = null;
     if (document.hidden) status.textContent = "GPS paused while BeyondRep is in the background.";
   }
@@ -3137,8 +3194,11 @@ function trackRun(exercise, foreground = false) {
     status.textContent = error.code === 1 ? "Location access is blocked. Allow it in your device or browser settings." : "GPS signal lost. Move into the open.";
     if (error.code === 1) stop();
   }, {enableHighAccuracy:true, maximumAge:0, timeout:15000});
-  save.onclick = async () => {
-    if(save.disabled)return;
+  async function saveMeasurement(writeLease,expectedWorkout) {
+    if(save.disabled||saving||(writeLease&&!writeLease()))return;
+    if(!writeLease)guide.cancelBrowserGpsListen(controller);
+    if(writeLease)voiceFrozen=true;
+    saving=true;
     save.disabled=true;
     stop();
     const ei = workout.exercises.indexOf(exercise), si = exercise.sets.indexOf(set);
@@ -3148,14 +3208,20 @@ function trackRun(exercise, foreground = false) {
     }
     const committed=await completeManualSet(ei,si,{usePlaceholders:false,values:{
       min:(seconds/60).toFixed(2),dist:`${(meters/divisor).toFixed(2)} ${unit}`
-    }});
+    },writeLease,expectedWorkout,notifyGuide:!voiceFrozen,skipRest:voiceFrozen});
+    saving=false;
+    voiceReview=null;
     if(!dialog.isConnected)return;
     if(committed)closeSheet();
     else {
       status.textContent=`Activity wasn’t saved: ${(meters/divisor).toFixed(2)} ${unit} · ${runClock(seconds)}. GPS is stopped; you can retry or discard.`;
+      if(writeLease){
+        voiceStatus.textContent="The voice save could not be verified. You can retry with the activity button or discard.";
+      }
       save.textContent="Retry saving activity";save.disabled=false;
     }
-  };
+  }
+  save.onclick=()=>{voiceReview=null;voiceStatus.textContent="";return saveMeasurement();};
 }
 function canFillIntervalHeartRate(workout,exercise,set) {
   if(!workout||ACTIVE!==workout||exercise?.kind!=="cardio"||exercise.skipped||
@@ -4376,7 +4442,7 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -4419,7 +4485,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     if(e.kind==="cardio"){delete z.intervalClockId;delete z.intervalClockRound;}
     z.done = true; z.at = Date.now();
     if (!strict) haptic("light");
-    if(restSeconds===undefined)startRest(e,z,!strict);
+    if(restSeconds===undefined){if(!skipRest)startRest(e,z,!strict);}
     else committedRest={restEnd:z.at+restSeconds*1000,restFor:e.name,restSource:{exercise:e.uid,set:z.id,at:z.at}};
   } else {
     z.done = false;
@@ -4512,13 +4578,13 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   };
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked",undo);
 }
-async function completeManualSet(ei,si,{usePlaceholders=true,values}={}) {
+async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false}={}) {
   const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
   if(!set||exercise.skipped)return false;
   const marker=[set.done,set.at];
   // A field's change event can start an IndexedDB write immediately before the tap.
   await waitForLocalActiveWrites();
-  if(ACTIVE!==workout||workout.exercises[ei]!==exercise||exercise.sets[si]!==set||
+  if((writeLease&&!writeLease())||ACTIVE!==workout||workout.exercises[ei]!==exercise||exercise.sets[si]!==set||
      set.done!==marker[0]||set.at!==marker[1]){
     toast("The workout changed. This set wasn’t updated.");
     return false;
@@ -4527,9 +4593,10 @@ async function completeManualSet(ei,si,{usePlaceholders=true,values}={}) {
     toast("Another workout update is saving. Try again in a moment.");return false;
   }
   const expected=guidedWorkoutKey(workout);
+  if(expectedWorkout!==undefined&&expected!==expectedWorkout)return false;
   guidedWrite=true;
   try {
-    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected});
+    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected,writeLease,notifyGuide,skipRest});
     return true;
   } catch(error) {
     if(error.message==="guided_stale"){
@@ -16065,7 +16132,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceM
 const optionalWorkoutCueAudioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
   premiumBridge?.optionalCoachCueCanPlay?.()===true;
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:()=>phaseGuideController?.captureShortcutStep(),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,
   optionalWorkoutCueAudioReady,
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
