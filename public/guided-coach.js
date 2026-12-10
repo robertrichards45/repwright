@@ -353,11 +353,11 @@
     // Don't borrow an old load or interpret a question as a confirmed result.
     const numbered=source.length<=160&&!/[?\r\n]/.test(source)?ordinalSetHeading.exec(withoutWakeLead(source)):null;
     if(numbered){
-      const ordinal=ordinalSetNumber(numbered),logged=parse("I did "+numbered[3]);
-      if(ordinal&&logged.type==="set"&&(logged.bodyweight||logged.load!=null&&logged.unit))
+      const ordinal=ordinalSetNumber(numbered),body=numbered[3].replace(/^i did\s+/i,""),logged=parse("I did "+body);
+      if(ordinal>=1&&ordinal<=48&&logged.type==="set"&&(logged.bodyweight||logged.load!=null&&logged.unit))
         return {...logged,ordinal};
-      const slots=numbered[3].replace(/[.!]+$/,"").trim();
-      if(ordinal&&startsWithSetNumber.test(slots)&&numberedSetSlots.test(slots))
+      const slots=body.replace(/[.!]+$/,"").trim();
+      if(ordinal>=1&&ordinal<=48&&startsWithSetNumber.test(slots)&&numberedSetSlots.test(slots))
         return {type:"incomplete_numbered_set",ordinal};
     }
     const sameLoad=parseSameLoadReport(text,source);
