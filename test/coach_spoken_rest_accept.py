@@ -257,12 +257,24 @@ async def natural_rest(browser, scenario='normal'):
         await page.evaluate("()=>__finishRestResume()")
         await page.clock.run_for(250)
     else:
-        # Advance the actual timer rather than calling either production cue directly.
-        await page.clock.run_for(25000)
+        # Cross the original deadline rather than adding the full duration
+        # again after reload/setup. A late fake 'ended' cannot own a fallback
+        # player that has already reached its real cleanup timeout.
+        if scenario in ("fallback","selected-fallback"):
+            pause_at=await page.evaluate("()=>Date.now()+1000")
+            await page.clock.pause_at(datetime.fromtimestamp(pause_at/1000,timezone.utc))
+        left=await page.evaluate("()=>window.__rw.restEnd()-Date.now()")
+        assert left>0
+        await page.clock.run_for(int(left+275))
     for _ in range(15):
         if await page.evaluate("async()=> (await RWDB.get('kv','active')).restEnd===0"):
             break
-        await page.clock.run_for(100)
+        if scenario in ("fallback","selected-fallback"):
+            # Allow the real database transaction to settle without
+            # consuming the virtual timer player's 1100ms lifetime.
+            await asyncio.sleep(0.02)
+        else:
+            await page.clock.run_for(100)
     await page.clock.run_for(50)
     actual=await trace()
     assert not [x for x in actual if x[0]=='attempt'],actual
@@ -283,6 +295,8 @@ async def natural_rest(browser, scenario='normal'):
             await page.evaluate("()=>releasePeerRestRead()")
             await page.wait_for_function("()=>window.fixturePeerRestRefreshes>=2")
             assert await page.evaluate("()=>window.__rw.state.ACTIVE.restEnd===0")
+        if scenario in ("fallback","selected-fallback"):
+            assert await page.evaluate("()=>__restMedia?.paused===false&&__restMedia.src.startsWith('blob:')")
         await page.evaluate("()=>finishTone()")
         if scenario=="held-change":
             await page.wait_for_function("()=>!!window.__heldRestDecode")

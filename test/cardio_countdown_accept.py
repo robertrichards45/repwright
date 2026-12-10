@@ -1676,6 +1676,12 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     await page.evaluate("async()=>{await armWorkoutAudio(true);__said.length=0;cardioTones.length=0}")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     deadline=initial["interval"]["end"]
+    # Pause the fixture's wall clock for actions that must land between the
+    # chime and the delayed cue. A slow second-tab click must not pretend its
+    # opt-out happened before an announcement already allowed by consent.
+    if mode in ("peer","peer-active","route","stale"):
+        pause_at=await page.evaluate("()=>Date.now()+1100")
+        await page.clock.pause_at(datetime.fromtimestamp(pause_at/1000,timezone.utc))
     await page.clock.run_for(int(await page.evaluate("end=>end-Date.now()",deadline)+550))
     await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged",timeout=2500)
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press",timeout=2500)
@@ -1686,8 +1692,15 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     assert not await page.evaluate("()=>__said"),"do not overlap the timer cue"
     if mode=="peer-active":
         await page.evaluate("()=>window.holdTerminalCue=true")
-        await page.clock.run_for(900)
-        await page.wait_for_function("()=>__said.length===1")
+        # IndexedDB may finish at a different virtual tick from the chime.
+        # Progress both the fake watchdog and the real storage event loop.
+        for _ in range(26):
+            await page.clock.run_for(80)
+            if await page.evaluate("()=>__said.length===1"):
+                break
+            await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("The opted-in readback did not acquire the cue before the peer action")
     cancellations=await page.evaluate("()=>terminalCancels")
     if peer:
         await peer.locator("#deviceRoutineReadback").uncheck()

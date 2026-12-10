@@ -201,7 +201,20 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
                 await page.get_by_role("button",name="Voice check-in",exact=True).click()
                 new=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
                 assert new!=token and await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==base_count+1
-                token=new
+                await page.evaluate("id=>effortReply(id,'That set felt hard')",new)
+                await expect(status).to_contain_text("This check-in is for the overall exercise")
+                assert await read()==before and not target.get("feedback")
+                await page.get_by_role("button",name="Type check-in",exact=True).click()
+                review=page.get_by_role("dialog")
+                await review.locator("#guideInput").fill("My last rep felt hard")
+                await review.locator("#guideForm").get_by_role("button").click()
+                await expect(status).to_contain_text("Nothing was saved")
+                assert await read()==before
+                await page.get_by_role("button",name="Voice check-in",exact=True).click()
+                token=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
+                assert token!=new and await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==base_count+2
+                await page.evaluate("([id,text])=>effortReply(id,text)",[new,phrase])
+                assert await read()==before
         if mode=="cardio-draft":
             history=await page.evaluate("()=>RWDB.all('sessions')")
             await page.evaluate("""()=>{

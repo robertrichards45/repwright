@@ -578,6 +578,15 @@ test("automatic Coach effort listening accepts narrowly scoped replies, not back
   ]) assert.equal(C.automaticEffortReply(input), false, String(input));
 });
 
+test("shared effort owner only recognizes an explicit leading subject",()=>{
+ assert.deepEqual(C.explicitEffortOwner("That set felt hard"),{form:"that",subject:"set"});
+ assert.deepEqual(C.explicitEffortOwner("My last rep felt hard"),{form:"my last",subject:"set"});
+ assert.deepEqual(C.explicitEffortOwner("The interval felt hard"),{form:"the",subject:"interval"});
+ assert.deepEqual(C.explicitEffortOwner("This exercise felt hard"),{form:"this",subject:"exercise"});
+ assert.equal(C.explicitEffortOwner("That felt hard"),null);
+ assert.equal(C.explicitEffortOwner("My shoulder started hurting after that set"),null);
+});
+
 test("explicit new set and exercise anchors must name the exact automatic feedback scope",()=>{
  for(const [input,scope,other] of [
    ["This set felt good.","set","exercise"],["This set was too hard","set","exercise"],
