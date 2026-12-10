@@ -383,6 +383,9 @@ window.RWGuidedSession = (() => {
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
       };
       release.offerPassiveSetFeedback = (workout,exercise,set,visible) => {
+        if(!workout||!exercise||!set||!visible()||!ownsPanel()||scope.pending||scope.deferredPrompt||currentPrompt())return null;
+        const final=exercise.sets.every(row=>row.done===true);
+        const noOverall=()=>!final||(!exercise.feedback&&!unsavedExerciseFeedback(exercise));
         const deadline=state().restEnd, exact=workoutTarget(workout), visit=routeEpoch;
         const consent=()=>scope.spoken&&scope.askEffort&&!scope.quiet&&!micMuted()&&
           state().S.settings.guideConfirmationMic===true&&restPhoneReadbackEnabled();
@@ -390,9 +393,10 @@ window.RWGuidedSession = (() => {
           window.location?.hash==="#train"&&!document.hidden&&consent()&&workoutTarget(workout)===exact&&
           workout.restEnd===deadline&&state().restEnd===deadline&&deadline>Date.now()&&!state().restPaused&&
           workout.restSource?.exercise===exercise.uid&&workout.restSource?.set===set.id&&workout.restSource?.at===set.at&&
-          base.valid();
-        if(!workout||!exercise||!set||!visible()||!ownsPanel()||scope.pending||scope.deferredPrompt||
-           !exercise.sets.some(row=>row.done===false)||deadline-Date.now()<10000)return null;
+          noOverall()&&base.valid();
+        if((!final&&!exercise.sets.some(row=>row.done===false))||deadline-Date.now()<10000||
+           (final&&(exercise.kind!=="strength"||exercise.assisted||exercise.timed||exercise.sides||exercise.group||
+             set.t!=="n"||set.side||set.excludeFromWorkout)))return null;
         const base=setEffortPrompt(exercise,set,true);
         if(!valid())return null;
         // This is the existing exact feedback card, not afterSet() or a
@@ -1871,13 +1875,13 @@ window.RWGuidedSession = (() => {
         closeSheet();
         void submit(text);
       };
-      async function reviewPortion(text,request,workoutSnapshot=false) {
+      async function reviewPortion(text,request,workoutSnapshot=false,restScope=null) {
         portionTopic=true;
         if(request.unsupported){
           showPortionStatus("Nothing was logged. Enter one exact saved portion, or use Manual entry in Nutrition.");
           return true;
         }
-        if(!mayReview()){
+        if(!mayReview()||restScope&&restScope.valid()!==true){
           showPortionStatus("Finish the current workout check-in before reviewing food. Nothing was logged.");
           return true;
         }
@@ -1886,7 +1890,7 @@ window.RWGuidedSession = (() => {
         portionLease=typedPortionLease=lease;
         const valid=()=>{
           if(portionLease!==lease||lease.revoked)return false;
-          if(!mayReview()){
+          if(!mayReview()||restScope&&restScope.valid()!==true){
             if(typedPortionLease===lease)revokeTypedPortionLease();
             return false;
           }
@@ -1903,7 +1907,7 @@ window.RWGuidedSession = (() => {
         };
         showPortionStatus("");
         let handled;
-        try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release,workoutSnapshot});}
+        try{handled=await savedPortionTurn(text,{request,workout,view,valid,take,release,workoutSnapshot,restScope});}
         catch{
           if(ownsView())showPortionStatus("I couldn’t review the food. Nothing was logged.");
           release();
@@ -1920,7 +1924,7 @@ window.RWGuidedSession = (() => {
         release();
         return !fallThrough;
       }
-      if(manualPortion)void reviewPortion(manualPortion.text,manualPortion.request).then(handled=>{
+      if(manualPortion)void reviewPortion(manualPortion.text,manualPortion.request,false,manualPortion.restScope).then(handled=>{
         if(!handled&&ownsView())showPortionStatus("Use written Type check-in to review the portion. Nothing was logged.");
       });
     }
@@ -1988,6 +1992,23 @@ window.RWGuidedSession = (() => {
       if(deliberateScopedReview&&!prompt&&!session.pending&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
           workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now(),shortcut:source===null};
+      const origin=session.listening.scopedReviewOrigin;
+      if(origin?.shortcut&&state().S.settings.guideConfirmationMic===true&&restPhoneReadbackEnabled()){
+        const deadline=state().restEnd, {workout}=origin, last=lastLoggedSet(workout), z=last?.set, e=last?.exercise;
+        if(deadline>Date.now()&&workout?.restEnd===deadline&&!state().restPaused&&
+           !workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&e?.kind==="strength"&&!e.skipped&&
+           z?.done===true&&typeof e.uid==="string"&&typeof z.id==="string"&&Number.isFinite(z.at)&&
+           workout.restSource?.exercise===e.uid&&workout.restSource?.set===z.id&&workout.restSource?.at===z.at&&
+           workout.exercises.filter(item=>item.uid===e.uid).length===1&&
+           workout.exercises.flatMap(item=>item.sets).filter(item=>item.id===z.id).length===1){
+          const valid=()=>session===origin.scope&&state().ACTIVE===workout&&routeEpoch===origin.visit&&
+            privateReviewEpoch===origin.reviewEpoch&&listenId===id&&window.location?.hash==="#train"&&!document.hidden&&
+            !micMuted()&&state().S.settings.guideSpoken===true&&state().S.settings.guideConfirmationMic===true&&
+            restPhoneReadbackEnabled()&&state().restEnd===deadline&&!state().restPaused&&Date.now()<deadline&&
+            workoutTarget(workout)===origin.workoutKey;
+          origin.foodRest={expected:origin.workoutKey,deadline,valid};
+        }
+      }
       if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
          path==="#train"&&!document.querySelector("#sheet"))
         session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
@@ -2203,6 +2224,16 @@ window.RWGuidedSession = (() => {
         return;
       }
       if(validRirPair){void saveAutomaticRir(prompt,text,rirPair,automaticRir);return;}
+      const foodRest=scopedReviewOrigin?.foodRest;
+      if(foodRest&&deliberateNativeReview&&!prompt&&!notice&&!session.pending&&!session.localTurn&&!session.applying&&
+         !document.querySelector("#sheet")&&text&&text.length<=160&&target===targetKey(currentSet())&&
+         Date.now()>=scopedReviewOrigin.started&&Date.now()-scopedReviewOrigin.started<18000&&foodRest.valid()){
+        const request=window.RWCoachActions?.parseSavedPortionIntake?.(text);
+        if(request&&!request.unsupported&&request.day==="today"){
+          type(true,{text,request,restScope:foodRest});
+          return;
+        }
+      }
       if(foodTap&&!prompt&&!notice&&text&&text.length<=160&&target===targetKey(currentSet())&&
          foodTap.scope===session&&foodTap.workout===state().ACTIVE&&foodTap.path===window.location?.hash&&
          available()&&!session.localTurn&&!session.pending&&!session.applying&&!currentPrompt()&&!document.hidden&&!micMuted()&&

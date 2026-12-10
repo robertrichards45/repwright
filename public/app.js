@@ -2143,8 +2143,9 @@ function coachPhaseGuideTurn(words){
     "Open the exact phase steps before controlling a step timer. Nothing was changed.":null;
   return phaseGuideController.advance(action);
 }
-const warmupStepBookmarkKey="beyondrep.warmup-step.v1", warmupStepBookmarkAge=30*60000;
-function warmupStepFingerprint(info){
+const warmupStepBookmarkKey="beyondrep.warmup-step.v1", cooldownStepBookmarkKey="beyondrep.cooldown-step.v1",
+  phaseStepBookmarkAge=30*60000;
+function phaseStepFingerprint(info){
   // Local change detector only. Persist no authored instructions or notes.
   const source=JSON.stringify([info.authoredWarmup===true,info.routine??null,info.stepKeys,info.steps]);
   let left=2166136261,right=0x9e3779b9;
@@ -2181,13 +2182,16 @@ function phaseWalkthrough(workout,phase,lift=null){
     (!lift||JSON.stringify(info.routine)===approvedRoutineKey);
   const expected=guidedWorkoutKey(workout), keys=initial.stepKeys, canSave=()=>!lift&&!authored&&!initial.routine&&!initial.restricted&&mayAdjustPhaseSetting(workout,phase);
   const canonical=keys.map((_,index)=>index), stored=!lift&&workout.phaseStepOrder?.version===1&&workout.phaseStepOrder[phase];
-  const bookmark=!lift&&phase==="warmup"&&ownerPath==="#train"&&(authored||initial.routine)&&
+  // Legacy authored written steps are supported for warm-up only; the
+  // cool-down slot is reserved for an explicit saved session routine.
+  const bookmarkKey=phase==="warmup"?warmupStepBookmarkKey:cooldownStepBookmarkKey;
+  const bookmark=!lift&&ownerPath==="#train"&&(initial.routine||phase==="warmup"&&authored)&&
     typeof workout.id==="string"&&workout.id.length>0&&workout.id.length<=128&&Number.isSafeInteger(workout.start)&&workout.start>0
-      ?{version:1,id:workout.id,start:workout.start,phase,fingerprint:warmupStepFingerprint(initial)}:null;
-  const readBookmark=()=>{try{return sessionStorage.getItem(warmupStepBookmarkKey);}catch{return null;}};
+      ?{version:1,id:workout.id,start:workout.start,phase,fingerprint:phaseStepFingerprint(initial)}:null;
+  const readBookmark=()=>{try{return sessionStorage.getItem(bookmarkKey);}catch{return null;}};
   const clearBookmark=only=>{
     if(!bookmark||(only!==undefined&&readBookmark()!==only))return;
-    try{sessionStorage.removeItem(warmupStepBookmarkKey);}catch{}
+    try{sessionStorage.removeItem(bookmarkKey);}catch{}
   };
   let bookmarkVisit=0;
   let order=canonical.slice(), cursor=-1, saving=false, stepTimer=null, stepAlarm=null;
@@ -2344,7 +2348,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       if(bookmark){
         if(cursor<0||cursor>=order.length)clearBookmark();
         else if(!document.hidden)try{
-          sessionStorage.setItem(warmupStepBookmarkKey,JSON.stringify({...bookmark,index:cursor,at:Date.now()}));
+          sessionStorage.setItem(bookmarkKey,JSON.stringify({...bookmark,index:cursor,at:Date.now()}));
         }catch{}
       }
     }
@@ -2442,7 +2446,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       let entry;
       try{entry=JSON.parse(savedBookmark);}catch{clearBookmark(savedBookmark);return;}
       const valid=()=>entry&&Object.keys(entry).length===7&&Object.entries(bookmark).every(([key,value])=>entry[key]===value)&&
-        Number.isSafeInteger(entry.at)&&Date.now()>=entry.at&&Date.now()-entry.at<warmupStepBookmarkAge&&
+        Number.isSafeInteger(entry.at)&&Date.now()>=entry.at&&Date.now()-entry.at<phaseStepBookmarkAge&&
         Number.isInteger(entry.index)&&entry.index>=0&&entry.index<order.length&&
         order.every((value,index)=>value===canonical[index]);
       if(!valid()){clearBookmark(savedBookmark);return;}
@@ -10596,7 +10600,18 @@ function liveCoach(previewOnly = false, wakeStart = false) {
         return signal.aborted?null:{text,quiet:true};
       }
       const gymRead=localIntent.type==="get_workout_equipment"&&localIntent.scope==="gym"?coachGymSelectionReadback(ACTIVE):null;
-      const localReadback=coachLocalWorkoutRecap(words)??coachLocalFoodLog(words)??gymRead;
+      const wakeRecap=()=>wakeStart&&options?.wakeCaptureCurrent?.()===true&&!signal.aborted&&
+        route()==="today"&&location.hash===talkRoute&&timerAudioVisit===talkForeground&&!openedWorkout&&!ACTIVE&&
+        !document.hidden&&!timerMedia&&!nativeGuidedCaptureId&&!privateWorkoutDictation&&!completedRecapSpeech&&
+        S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&!S.settings.coachMicMuted;
+      const recap=coachLocalWorkoutRecap(words,{wakeSpeech:/^how did i do[?.!]?$/i.test(words.trim())&&wakeRecap()?wakeRecap:null});
+      if(recap){
+        const answer=await recap;
+        if(signal.aborted)return null;
+        return typeof answer==="string"?{text:answer,quiet:true}:
+          {text:answer.text,quiet:true,privateWakeRecap:answer.speech,recapCurrent:answer.speechCurrent};
+      }
+      const localReadback=coachLocalFoodLog(words)??gymRead;
       if(localReadback){const text=await localReadback;return signal.aborted?null:{text,quiet:true};}
       // The same exact conversions, glossary and clocks as typed Coach.
       // They are read-only local answers, not a reason to open AI or audio.
@@ -11553,9 +11568,49 @@ async function coachExactDatedWorkoutRecap(request){
       ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
   }catch{return "I couldn’t check that saved workout on this device. Open History to choose it.";}
 }
-function coachLocalWorkoutRecap(words) {
+function exactWakeRecapSpeech(session){
+  if(session.completionOnly)return null;
+  const counts=workoutEntryCounts(session);
+  if(!counts.breakdown||counts.strength+counts.cardio+counts.other===0||
+     [counts.strength,counts.cardio,counts.other].some(n=>!Number.isSafeInteger(n)||n<0||n>100))return null;
+  const bounded=value=>/^\d{1,4}(?:\.\d{1,4})?$/.test(String(value??""))&&Number(value)>0;
+  if(session.exercises.some(e=>e.sets.some(z=>z.done===true&&countsAsSet(z)&&
+     (z.excludeFromWorkout||!(e.kind==="strength"?bounded(e.timed?z.sec:z.r):
+       e.kind==="cardio"?[z.min,z.hr,z.dist,z.interval?.work,z.run?.meters].some(bounded):
+       e.kind==="time"?bounded(z.sec):[z.dist,z.sec].some(bounded))))))return null;
+  const facts=[];
+  if(counts.strength)facts.push(`${counts.strength} working ${counts.strength===1?"set":"sets"}`);
+  if(counts.cardio)facts.push(`${counts.cardio} cardio ${counts.cardio===1?"entry":"entries"}`);
+  if(counts.other)facts.push(`${counts.other} other workout ${counts.other===1?"entry":"entries"}`);
+  const words=[`In your last saved workout, you logged ${facts.join(", ")}.`];
+  const duration=seconds=>{
+    const minutes=Math.floor(seconds/60), rest=seconds%60;
+    return [minutes?`${minutes} ${minutes===1?"minute":"minutes"}`:"",rest?`${rest} ${rest===1?"second":"seconds"}`:""].filter(Boolean).join(" and ");
+  };
+  const warmup=window.RWWorkoutPhases?.records(session).warmup;
+  if(warmup?.status==="performed"&&Math.round(warmup.minutes*60)>0)
+    words.push(`You reported ${duration(Math.round(warmup.minutes*60))} of warm-up.`);
+  const cardio=session.exercises.filter(e=>e.kind==="cardio"&&!e.skipped);
+  if(cardio.length===1){
+    const e=cardio[0], rows=e.sets.filter(z=>z.done===true&&!z.excludeFromWorkout&&z.t==="n");
+    const raw=String(rows[0]?.min??"");
+    if(rows.length===1&&!rows[0].interval&&!rows[0].run&&/^\d{1,4}(?:\.\d{1,4})?$/.test(raw)&&+raw>0&&+raw<=360){
+      const actual=Math.round(+raw*60), target=Number(e.target?.sets)===1&&!cardioInterval(e.target)?cardioSeconds(e.target?.reps):0;
+      if(actual>0){
+        words.push(`You logged ${duration(actual)} of cardio.`);
+        if(Number.isSafeInteger(target)&&target>=60&&target<=21600){
+          words.push(`Your saved target was ${duration(target)}.`);
+          if(actual<target)words.push(`That's ${duration(target-actual)} short.`);
+        }
+      }
+    }
+  }
+  return words.join(" ");
+}
+function coachLocalWorkoutRecap(words,{wakeSpeech=null}={}) {
   const scope=coachWorkoutRecapRequest(words);
   if(!scope)return null;
+  const started=Date.now();
   return (async()=>{
     try{
       if(scope!=="last"){
@@ -11577,8 +11632,18 @@ function coachLocalWorkoutRecap(words) {
       if(tied)return "Two workouts share the latest finish time. Choose the one you mean in History.";
       if(!latest)return "I couldn’t find a completed workout on this device.";
       const {summary,unfinished,bullets}=workoutLogRecapFacts(latest,history);
-      return [`Last saved workout: ${workoutRecapName(latest.name,"Workout")} (${fmtDate(displayTime)}). ${summary}`,
+      const text=[`Last saved workout: ${workoutRecapName(latest.name,"Workout")} (${fmtDate(displayTime)}). ${summary}`,
         ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
+      const speechCurrent=()=>wakeSpeech?.()===true&&Date.now()>=started&&Date.now()-started<2500;
+      const speech=speechCurrent()&&scope==="auto"&&!latest.completionOnly&&
+        Number.isFinite(latest.end)&&latest.end>=latest.start&&latest.dateOnly!==true?exactWakeRecapSpeech(latest):null;
+      if(!speech)return text;
+      // Verify the latest completed record and absence of a newer workout
+      // immediately before handing bounded facts to the current local turn.
+      const [active,records]=await Promise.all([RWDB.get("kv","active"),RWDB.all("sessions")]).catch(()=>[true,[]]);
+      const verified=latestCompletedWorkout(records.map(([,row])=>row),Date.now(),{includeMarked:true,allowRecordedDate:true});
+      return !active&&!verified.tied&&!verified.uncertainDate&&speechCurrent()&&
+        verified.latest?.id===latest.id&&sameJson(verified.latest,latest)?{text,speech,speechCurrent}:text;
     }catch{return "I couldn’t check the saved workout log on this device. Open History to choose a workout.";}
   })();
 }
@@ -13055,12 +13120,12 @@ async function coachSavedPortionIntake(question, request) {
     return result.ok?{...result,message:result.message+" You can undo this entry here."}:result;
   },`Log ${portion} of ${item.name} for ${meal.toLowerCase()} on ${dateLabel}? Nothing is logged until you confirm.`);
 }
-async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false}) {
+async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,release,workoutSnapshot=false,restScope=null}) {
   const detached="The workout or check-in changed. Nothing was logged.";
   const id=workout?.id,start=workout?.start;
   const sameWorkout=record=>typeof id==="string"&&!!id&&Number.isFinite(start)&&record?.id===id&&record?.start===start;
   const visible=()=>route()==="train"&&!document.hidden&&view?.isConnected&&$("#sheet")===view;
-  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid();
+  const current=()=>visible()&&sameWorkout(ACTIVE)&&valid()&&(!restScope||restScope.valid());
   const status=view?.querySelector("[data-guide-portion-status]");
   const note=message=>{if(visible()&&status){status.hidden=false;status.textContent=message;}};
   if(!current()||!status){release();note(detached);return true;}
@@ -13098,8 +13163,8 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
   const log=panel.querySelector("[data-guided-portion-log]"), cancel=panel.querySelector("[data-guided-portion-cancel]");
   let writing=false;
   cancel.onclick=()=>{if(!writing){release();panel.remove();snapshot?.remove();note("Food review canceled. Nothing was logged.");}};
-  log.onclick=async()=>{
-    if(writing)return;
+  log.onclick=async event=>{
+    if(writing||restScope&&event?.isTrusted!==true)return;
     if(!current()){release();panel.remove();snapshot?.remove();note(detached);return;}
     writing=true;log.disabled=cancel.disabled=true;
     let result;
@@ -13107,9 +13172,9 @@ async function guidedSavedPortionTurn(_text,{request,workout,view,valid,take,rel
       // Another tab can replace the workout before our in-memory Train view
       // refreshes. Check that durable identity before taking the guide lease.
       const stored=await RWDB.get("kv","active");
-      result=sameWorkout(stored)?
+      result=sameWorkout(stored)&&(!restScope||guidedWorkoutKey(stored)===restScope.expected)?
         await saveReviewedFoodPortion(review,{claim:()=>current()&&take(),
-          workoutOwner:{id,start,stillCurrent:current}}):{ok:false,message:detached};
+          workoutOwner:{id,start,stillCurrent:current,...(restScope?{expected:restScope.expected,deadline:restScope.deadline}:{})}}):{ok:false,message:detached};
     } catch {result={ok:false,message:"I couldn’t verify this food save. Check Nutrition before trying again."};}
     if(!current()){panel.remove();snapshot?.remove();release();return;}
     panel.remove();
@@ -16820,7 +16885,7 @@ window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 window.addEventListener("rw-native", () => {
   if (["settings","help","connect"].includes(route())) render();
-  if (window.RW_NATIVE?.coachWake && appLoaded) syncCoachWake();
+  if (appLoaded && window.RW_NATIVE?.coachWake) { startCoachWakePolling(); syncCoachWake(); }
 });
 
 window.addEventListener("rw-guided-result",event=>{
@@ -16861,6 +16926,7 @@ function coachWakeName(name=cnameOf()){
   return /^[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[ '-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*$/u.test(clean)&&/\p{L}/u.test(clean)&&! /^(\p{L})\1{2,}$/u.test(clean)?name:"Coach";
 }
 let coachWakeEpoch=0, coachWakePermissionEpoch=0, coachWakeArmed=null;
+let coachWakeBackendId=null,nativeCoachWakeSeen=false,coachWakePollTimer=null,guidedReadyPosted=false;
 let browserWake=null, browserWakeReady=false, browserWakeLocal=false, browserWakeRetryAt=0, browserWakeFailures=0, browserWakeAudioType=null, browserWakeStartTimer=null, coachWakeOpening=false;
 const browserWakeClass=()=>window.SpeechRecognition||window.webkitSpeechRecognition;
 // Tab-scoped, no transcript or personal data. A renderer crash may leave
@@ -16884,9 +16950,20 @@ function browserMusicPriority(){
   if(window.RW_NATIVE?.coachWake)return false;
   try{return localStorage.getItem("br-browser-music-priority-v1")==="1";}catch{return false;}
 }
-function coachWakeSupported(){
-  const C=browserWakeClass();
-  return !!window.RW_NATIVE?.coachWake||!!C;
+function coachWakeBackend(){
+  if(window.RW_NATIVE?.coachWake){nativeCoachWakeSeen=true;return "native";}
+  // A partially attached or temporarily disconnected iPhone shell must
+  // not opt into a second, browser-owned microphone.
+  if(nativeCoachWakeSeen||window.ReactNativeWebView)return null;
+  return browserWakeClass()?"browser":null;
+}
+function coachWakeSupported(){return coachWakeBackend()!==null;}
+function postGuidedReady(){
+  if(!guidedReadyPosted)guidedReadyPosted=native({type:"guidedReady"});
+  return guidedReadyPosted;
+}
+function startCoachWakePolling(){
+  if(coachWakePollTimer===null&&coachWakeSupported())coachWakePollTimer=setInterval(syncCoachWake,1000);
 }
 async function enableBrowserCoachWake(toggle,epoch){
   const C=browserWakeClass();
@@ -16954,11 +17031,12 @@ function browserWakeFailed(message,permanent=false){
 }
 function openCoachAfterWake(){
   if(coachWakeOpening||!coachWakeAllowed())return;
-  const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash;
+  const permissionEpoch=coachWakePermissionEpoch,name=coachWakeName(),page=location.hash,backend=coachWakeBackend();
   coachWakeOpening=true;
   // Never abort an iOS Web Speech session inside its own result callback.
   // First leave that callback, then release the recognizer, then open the UI.
-  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&coachWakeAllowed();
+  const valid=()=>permissionEpoch===coachWakePermissionEpoch&&page===location.hash&&name===coachWakeName()&&
+    backend===coachWakeBackend()&&coachWakeAllowed();
   setTimeout(()=>{
     if(!valid()){coachWakeOpening=false;return;}
     const hadBrowserWake=!!browserWake;
@@ -17032,11 +17110,19 @@ function stopCoachWakeBridge(){
   if(coachWakeArmed!==null){coachWakeArmed=null;++coachWakeEpoch;native({type:"coachWakeStop"});}
 }
 function syncCoachWake(){
+  const backend=coachWakeBackend();
+  if(backend!==coachWakeBackendId){
+    stopBrowserWake();
+    if(coachWakeBackendId==="native"&&coachWakeArmed!==null)native({type:"coachWakeStop"});
+    coachWakeArmed=null;
+    ++coachWakeEpoch;
+    coachWakeBackendId=backend;
+  }
   if(!coachWakeAllowed()){stopCoachWakeBridge();return;}
-  if(coachWakeOpening)return;
+  if(coachWakeOpening||backend==="native"&&!postGuidedReady())return;
   const name=coachWakeName();
   if(coachWakeArmed!==name){stopCoachWakeBridge();coachWakeArmed=name;++coachWakeEpoch;}
-  if(window.RW_NATIVE?.coachWake)native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
+  if(backend==="native")native({type:"coachWakePoll",name,epoch:coachWakeEpoch});
   else pollBrowserWake(name,coachWakeEpoch);
 }
 window.addEventListener("rw-coach-wake-permission",event=>{
@@ -17047,7 +17133,7 @@ window.addEventListener("rw-coach-wake-permission",event=>{
   syncCoachWake();
 });
 window.addEventListener("rw-coach-wake",event=>{
-  if(!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
+  if(coachWakeBackend()!=="native"||!coachWakeAllowed()||event.detail?.epoch!==coachWakeEpoch||event.detail?.name!==coachWakeName()||coachWakeArmed!==coachWakeName())return;
   openCoachAfterWake();
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopCoachWakeBridge();else syncCoachWake();});
@@ -17098,11 +17184,9 @@ const premiumBridge=RWPremium.install({
   render(); tick = setInterval(tickFn, 250);
   dispatchEvent(new Event("br-app-ready"));                        // the intro hands over; boot-guard stands down
   setTimeout(reportLaunchProblems, 3000);
-  native({type:"guidedReady"});
-  if(coachWakeSupported()){
-    if(!window.RW_NATIVE?.coachWake&&S.settings.coachWakeEnabled)void restoreBrowserWake();
-    setInterval(syncCoachWake,1000);
-  }
+  postGuidedReady();
+  if(coachWakeBackend()==="browser"&&S.settings.coachWakeEnabled)void restoreBrowserWake();
+  startCoachWakePolling();
   void syncHeartRate();
   if (ACTIVE) native({type:"keepAwake", on:true});
   checkServer();

@@ -154,6 +154,99 @@ async def exact_dated_recap_is_private_and_never_substitutes(browser):
     assert await read()==before and not blocked and not errors,(blocked,errors)
     await ctx.close()
 
+async def home_wake_private_recap(b,mode):
+ ctx=await b.new_context(viewport={'width':390,'height':844},service_workers='block',timezone_id='UTC')
+ blocked=[]
+ async def route(r):
+  if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+   blocked.append(r.request.url);return await r.abort()
+  if r.request.url.endswith('/api/health'):return await r.fulfill(json={'ok':True,'ai':False,'passcode':False})
+  await r.continue_()
+ await ctx.route('**/*',route)
+ await ctx.add_init_script("""window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};window.mic=[];window.lines=[];
+ window.ReactNativeWebView={postMessage:msg=>mic.push(JSON.parse(msg))};window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+ Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{name:'Installed',lang:'en-US',localService:true}]},
+ cancel(){},speak(u){lines.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+ p=await ctx.new_page(); p.set_default_timeout(4500); errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+ await p.clock.install(time=__import__('datetime').datetime(2026,12,7,12,tzinfo=__import__('datetime').timezone.utc))
+ await p.goto(BASE+'/#today')
+ await p.get_by_role("button",name="Start blank workout").wait_for()
+
+ await p.evaluate("""async mode=>{
+  const s=window.__rw.state.S,now=Date.now(),start=now-1800000;
+  Object.assign(s.settings,{aiConsent:false,coachMicMuted:false,coachWakeEnabled:true,coachName:'Steve',guideSpoken:true,
+    deviceRoutineReadback:true,deviceVoiceFallback:true});
+  if(mode==='optout')s.settings.deviceRoutineReadback=false;
+  await RWDB.put('kv','state',s);
+  await RWDB.put('sessions','latest',{id:'latest',name:'PRIVATE WORKOUT TITLE',source:'repwright',start,end:now-1000,
+   volumeLb:1000,setCount:2,prs:[],prePost:{version:1,warmup:{status:'performed',minutes:3,category:'upper',at:start+180000}},
+   overallFeedback:{version:1,effort:8,note:'PRIVATE NEVER READ NOTE'},
+   exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:2,reps:'8'},
+      sets:[{id:'warm',t:'w',done:true,r:'8',w:'40',u:'lb'},{id:'work',t:'n',done:true,r:'6',w:'125',u:'lb'}]},
+    {uid:'bike',exId:'spin-bike-steady',name:'Spin bike — steady',kind:'cardio',target:{sets:1,reps:'12 min'},
+      feedback:{stoppedEarly:true,effort:'hard',note:'PRIVATE CARDIO NOTE'},
+      sets:[{id:'cardio',t:'n',done:true,min:'8',hr:'149'}]}]});
+  await RWDB.put('sessions','old',{id:'old',name:'Older decoy',source:'repwright',start:now-100000,end:now-15000,
+    exercises:[],completionOnly:true});
+  if(mode==='tie'){const w=await RWDB.get('sessions','old');w.end=now-1000;await RWDB.put('sessions','old',w);}
+  if(mode==='sparse'){const w=await RWDB.get('sessions','latest');w.exercises[0].sets[1].r='';await RWDB.put('sessions','latest',w);}
+ }""",mode)
+ await p.reload()
+ count=lambda:p.evaluate("()=>mic.filter(m=>m.type==='guidedListen').length")
+ read=lambda:p.evaluate("()=>RWDB.get('kv','active')")
+ async def say(text):
+  await p.evaluate("""text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:mic.findLast(m=>m.type==='guidedListen').id,text}}))""",text)
+ async def hey(text):
+  n=await count()
+  await p.wait_for_function("()=>mic.some(m=>m.type==='coachWakePoll'&&m.name==='Steve')")
+  await p.evaluate("""()=>{const w=mic.findLast(m=>m.type==='coachWakePoll');dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:w.name,epoch:w.epoch}}));}""")
+  await p.clock.run_for(900)
+  await expect(p.get_by_role('dialog',name='Talk to Steve',exact=True)).to_be_visible()
+  await p.wait_for_function("n=>mic.filter(m=>m.type==='guidedListen'&&m.source==='wake').length>n",arg=n)
+  await say(text)
+
+ initial=await p.evaluate("()=>RWDB.all('sessions')")
+ assert not await read()
+ if mode in ("stale","hidden"):
+  await p.evaluate("""()=>{
+    const read=RWDB.all;let checks=0;
+    RWDB.all=(store,...args)=>{
+      if(store!=='sessions'||++checks!==2)return read(store,...args);
+      RWDB.all=read;
+      return new Promise(resolve=>{window.releaseWakeRecap=()=>read(store,...args).then(resolve);});
+    };
+  }""")
+ await hey("How did I do?")
+ panel=p.get_by_role('dialog',name='Talk to Steve',exact=True)
+ status=panel.locator('#liveCoachStatus')
+ if mode in ("stale","hidden"):
+  await p.wait_for_function("()=>typeof window.releaseWakeRecap==='function'")
+  if mode=="stale":
+   await p.evaluate("""async()=>{const w=await RWDB.get('sessions','latest');w.prePost.warmup.minutes=4;
+     await RWDB.put('sessions','latest',w);window.releaseWakeRecap();}""")
+   initial=await p.evaluate("()=>RWDB.all('sessions')")
+  else:
+   await p.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));window.releaseWakeRecap();}""")
+ if mode=="tie":
+  await expect(status).to_contain_text("Two workouts share the latest finish time")
+ elif mode!="hidden":
+  await expect(status).to_contain_text("Last saved workout")
+  assert "PRIVATE NEVER READ NOTE" not in await status.inner_text()
+  assert "PRIVATE CARDIO NOTE" not in await status.inner_text()
+ await p.clock.run_for(300)
+ heard=await p.evaluate("()=>lines")
+ if mode=="heard":
+  assert len(heard)==1 and "1 working set" in heard[0] and "1 cardio entry" in heard[0]
+  assert all(fact in heard[0] for fact in ("3 minutes of warm-up","8 minutes of cardio","target was 12 minutes","4 minutes short"))
+  assert all(term not in heard[0] for term in ("PRIVATE","Barbell bench press","Spin bike","149"))
+ else:
+  assert not heard,heard
+ assert await count()==1 and await p.evaluate("()=>RWDB.all('sessions')")==initial and not await read() and not blocked and not errors
+ await ctx.close()
+ print(f"PASS Home wake recap: {mode}")
+
+
 async def main():
     async with async_playwright() as pw:
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -380,6 +473,8 @@ async def main():
         assert "Saved day only fixture" not in await unordered.inner_text()
         check_private(await unordered.inner_text())
         await local_ctx.close()
+        for mode in ("heard","optout","sparse","tie","stale","hidden"):
+            await home_wake_private_recap(browser,mode)
         await exact_dated_recap_is_private_and_never_substitutes(browser)
         await automatic_backlog_foreground_only(browser)
         await browser.close()
