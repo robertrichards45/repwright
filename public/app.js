@@ -847,7 +847,7 @@ window.addEventListener("rw-workout-reminders",event=>{
   if(!d||!workoutPhoneAlertRequest||d.id!==workoutPhoneAlertRequest)return;
   workoutPhoneAlertRequest="";workoutPhoneAlertRetryAt=0;
   if(d.status==="permission-required")showWorkoutPhoneAlertStatus("Phone notifications are not allowed. Check BeyondRep in iPhone Settings → Notifications.");
-  else if(d.status==="scheduled"&&Number.isInteger(d.count)&&d.count>=0&&d.count<=14)
+  else if(d.status==="scheduled"&&Number.isInteger(d.count)&&d.count>=0&&d.count<=56)
     showWorkoutPhoneAlertStatus(d.count?d.count+" upcoming workout alerts scheduled on this iPhone.":"No upcoming phone alerts are due in the next 14 days.");
   else {
     workoutPhoneAlertRetryAt=Date.now()+WORKOUT_ALERT_RETRY_MS;
@@ -891,7 +891,8 @@ function workoutReminderSettings(){
     <p class="small mute">Uses your device’s local time (${esc(workoutReminderTimeZone())}). A cutoff earlier than the start runs into the next morning. Reminders do not make up missed workouts.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
     ${workoutPhoneAlertsSupported()? `<label class="switch"><input type="checkbox" id="workoutPhoneAlerts"${c.phoneAlerts?" checked":""}> Send workout notifications to this iPhone</label>
-    <p class="small mute">Local iPhone alerts are scheduled for up to 14 days, follow your saved reminder windows, and refresh when you reopen BeyondRep. Allow notifications in iPhone Settings. Reopen after travel or time-zone changes.</p>
+    <label class="f">Automatic follow-up alerts<select id="workoutPhoneRepeat">${[0,15,30,60].map(n=>opt(n,n?("Every "+n+" minutes"):"Off (one alert)",c.phoneRepeatMinutes||0)).join("")}</select></label>
+    <p class="small mute">Up to three automatic follow-ups per workout window, stopping at the cutoff, during quiet hours, or after a workout. Alerts are scheduled up to 14 days ahead and refresh when you reopen BeyondRep. Allow notifications in iPhone Settings. Reopen after travel or time-zone changes.</p>
     <p class="small mute" id="workoutPhoneAlertStatus" aria-live="polite">${esc(c.phoneAlerts?(workoutPhoneAlertStatus||"Checking phone notification schedule…"):"Phone alerts are off.")}</p>` :
     `<p class="small mute">Reminders appear on Today. Lock-screen workout alerts require a compatible updated installed iPhone app.</p>`}
     ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
@@ -990,6 +991,7 @@ async function changeWorkoutReminder(action,expectedDate){
       const settings=RWWorkoutReminders.normalize({...readReminderScheduleForm(),enabled:!!$("#workoutReminderEnabled")?.checked,
         tone:value("#workoutReminderTone"),pauseThrough:value("#workoutReminderPauseThrough"),
         phoneAlerts:$("#workoutPhoneAlerts")?$("#workoutPhoneAlerts").checked:before?.settings?.phoneAlerts===true,
+        phoneRepeatMinutes:$("#workoutPhoneRepeat")?Number(value("#workoutPhoneRepeat")):(before?.settings?.phoneRepeatMinutes||0),
         snoozeMinutes:Number(value("#workoutReminderSnooze")),maxSnoozes:Number(value("#workoutReminderMax"))});
       next=RWWorkoutReminders.updateSettings?.(before,settings)??{settings,action:null};
     }else{
