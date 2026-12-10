@@ -10374,7 +10374,7 @@ function liveCoach(previewOnly = false) {
         if(!options?.confirm||!settingPending?.coachSetting||options.voiceSettingReview!==settingPending.id||!options.voiceSettingTranscript)
           return {text:"Ask me to change the setting again, or say yes or no to the exact current review. Nothing was saved.",saved:false};
         const answer=options.voiceSettingTranscript, direction=settingsApproval(answer);
-        if(!direction)return {text:"Please say yes or no by itself. Nothing was saved.",saved:false,pending:true};
+        if(!direction)return {text:"Nothing was saved. "+settingPending.title+". Should I save that exact setting? Say yes or no by itself.",saved:false,pending:true,voiceSettingReview:settingPending.id};
         // Recheck identity and use the existing guarded local write and readback.
         // Never let a queued generic confirmation approve a different card.
         if(direction==="cancel")return cancelCoachChange(settingPending.id).then(()=>({text:"OK, I didn’t change anything.",saved:false}));
@@ -13163,9 +13163,9 @@ function parseCoachSettingRequest(words){
   return null;
 }
 function settingsApproval(words){
-  const q=String(words||"").trim().toLowerCase().replace(/[.!?]+$/,"").replace(/^yes,\s*please$/,"yes please");
-  if(/^(?:yes|yes please|yeah|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good)$/.test(q))return "confirm";
-  if(/^(?:no|nope|cancel|never mind|leave it|don't save it)$/.test(q))return "cancel";
+  const q=String(words||"").trim().toLowerCase().replace(/[.!?]+$/,"").replace(/^(yes|yeah|no),\s*/,"$1 ");
+  if(/^(?:yes|yes please|yes go ahead|yes do it|yes save it|yes confirm|yeah|yeah do it|yep|sure|ok|okay|confirm|do it|go ahead|apply it|save it|sounds good)$/.test(q))return "confirm";
+  if(/^(?:no|no thank you|no thanks|no cancel|nope|cancel|never mind|leave it|don't save it)$/.test(q))return "cancel";
   return null;
 }
 function coachSettingValue(key){
