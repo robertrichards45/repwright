@@ -33,3 +33,26 @@ test("no screen builds its own phone-voice utterance", () => {
     }
   }
 });
+
+
+// The native wake gate is independent of paid services and workout commands.
+const W = require('../mobile/coach-wake.ts');
+test('wake phrase follows configured identity and requires the full phrase', () => {
+  for(const name of ['Coach','Steve','Jerome','Jaquan']){
+    assert.strictEqual(W.matchesCoachWake(name,'Hey '+name,0.95,true),true);
+    assert.strictEqual(W.matchesCoachWake(name,('HEY '+name+'!').toUpperCase(),0.95,true),true);
+    assert.strictEqual(W.matchesCoachWake(name,name,0.95,true),false);
+    assert.strictEqual(W.matchesCoachWake(name,'I said hey '+name,0.95,true),false);
+    assert.strictEqual(W.matchesCoachWake(name,'Hey '+name+' do this',0.95,true),false);
+  }
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Coach',0.99,true),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steven',0.99,true),false);
+  assert.strictEqual(W.matchesCoachWake('','Hey Coach',0.9,true),true);
+  assert.strictEqual(W.matchesCoachWake('<script>','Hey script',0.99,true),false);
+});
+test('wake detector rejects low, missing or invalid confidence and interim transcripts', () => {
+  for(const confidence of [0.84,-1,NaN,Infinity,1.1,undefined,null,'0.99'])
+    assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',confidence,true),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.99,false),false);
+  assert.strictEqual(W.matchesCoachWake('Steve','Hey Steve',0.85,true),true);
+});
