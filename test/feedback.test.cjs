@@ -104,3 +104,18 @@ test('a failed write does not reserve the report ID and the next queued retry ma
     assert.equal(fs.readFileSync(file,'utf8').trim().split('\n').length,1);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('redacted reports stay within the submission limit and survive repeated validation',()=>{
+  const samples=['1234567 '.repeat(250),'passcode: x '.repeat(160),'a@b.co '.repeat(250),'password: fixture'];
+  for(const description of samples){
+    const built=R.build({id:'r-redact-fixture',category:'audio',description});
+    assert.ok(built.description.length<=R.MAX_DESCRIPTION);
+    assert.deepEqual(R.validate(built),built);
+    assert.equal(R.redact(built.description),built.description);
+    assert.ok(!built.description.includes('1234567'));
+    assert.ok(!built.description.includes('a@b.co'));
+  }
+  const near=R.redact('x'.repeat(1990)+' 1234567');
+  assert.equal(near,'x'.repeat(1990));
+  assert.equal(R.redact('passage preserved'), 'passage preserved');
+});
