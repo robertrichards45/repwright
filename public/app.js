@@ -781,6 +781,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
   // microphone lease immediately if another tab may have started a workout.
   if(privateWorkoutDictation&&(event?.store==="kv"||event?.store==="sessions"))
     stopPrivateWorkoutDictation("Workout data changed in another window. Your draft is unchanged.");
+  if(completedRecapSpeech?.readback&&(event?.store==="kv"||event?.store==="sessions"))stopCompletedRecapSpeech();
   // The sheet defers normal refresh. Verify the exact guide owner before
   // retiring a countdown; a kv pulse can be an unrelated Settings write.
   if(event?.store==="kv"||event?.store==="programs")phaseGuideController?.checkPeerWorkout?.();
@@ -6651,19 +6652,22 @@ function stopCompletedRecapSpeech(){
   if(!speech)return;
   completedRecapSpeech=null;
   clearTimeout(speech.timer);
+  clearInterval(speech.watchdog);
   try{speech.synth.cancel();}catch{}
 }
-function speakCompletedRecapCue(root,text,owns){
-  const {settings}=S, synth=window.speechSynthesis;
-  if(!owns()||!recapVoiceOptIn()||settings.deviceRoutineReadback!==true||
-     settings.deviceVoiceFallback===false||nativeGuidedCaptureId!=null||privateWorkoutDictation||
-     timerMedia||completedRecapSpeech||!synth||synth.pending)return;
+function speakCompletedRecapCue(root,text,owns,{readback=false}={}){
+  const synth=window.speechSynthesis;
+  const current=()=>owns()&&recapVoiceOptIn()&&S.settings.deviceRoutineReadback===true&&
+    S.settings.deviceVoiceFallback!==false&&nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!timerMedia&&
+    (!readback||premiumBridge?.optionalCoachCueCanPlay?.()===true);
+  if(!current()||completedRecapSpeech||!synth||synth.pending||readback&&synth.speaking)return;
   const cue=passiveWorkoutPhoneCue(text,{installedOnly:true});
-  if(!cue||!owns())return;
-  const speech=completedRecapSpeech={root,synth,timer:null};
-  const release=()=>{if(completedRecapSpeech===speech){clearTimeout(speech.timer);completedRecapSpeech=null;}};
+  if(!cue||!current())return;
+  const speech=completedRecapSpeech={root,synth,timer:null,watchdog:null,readback};
+  const release=()=>{if(completedRecapSpeech===speech){clearTimeout(speech.timer);clearInterval(speech.watchdog);completedRecapSpeech=null;}};
   cue.onend=cue.onerror=release;
   speech.timer=setTimeout(()=>{if(completedRecapSpeech===speech)stopCompletedRecapSpeech();},12000);
+  if(readback)speech.watchdog=setInterval(()=>{if(completedRecapSpeech===speech&&!current())stopCompletedRecapSpeech();},120);
   try{synth.speak(cue);}catch{release();}
 }
 const privateWorkoutDictationAvailable=()=>NATIVE()&&window.RW_NATIVE?.guidedCoach===true&&
@@ -6755,7 +6759,7 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
     const until=Date.now()+120000;
     const hint=document.createElement("p");
     hint.className="small mute";
-    hint.textContent="Optional: use Workout Coach Check-in and say “Workout felt hard”, “Workout felt about right”, or “Workout felt easy”.";
+    hint.textContent="Optional: use Workout Coach Check-in and ask “How did I do?” or say “Workout felt hard”, “Workout felt about right”, or “Workout felt easy”.";
     form.before(hint);
     const offer={root,start};
     completedRecapVoice=offer;
@@ -6767,10 +6771,12 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
       "How did the whole workout feel? Optionally run Workout Coach Check-in to say how it felt.",isCurrent);
     const empty=()=>overallFeedbackSignature(session)==="[]"&&!effort.value&&!note.value&&!draftFor()?.busy&&!draftFor()?.conflict;
     const matches=latest=>sameEntry(latest)&&latest.end===session.end&&!Object.hasOwn(latest,"overallFeedback");
+    const exactRecapKey=JSON.stringify(session);
     function start(){
       if(!root.isConnected||$("#sheet")!==root||Date.now()>=until){if(completedRecapVoice===offer)completedRecapVoice=null;return false;}
       if(!isCurrent()||!empty()||privateWorkoutDictation||nativeGuidedCaptureId!=null)return true;
       const arrived=Date.now(), preflightLimit=2500;
+      const allowSummaryVoice=S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false;
       const capture={id:`recap-effort-${arrived}-${++privateWorkoutDictationNonce}`,form,status,update:updateDictation,received:false};
       privateWorkoutDictation=capture;
       const owns=()=>privateWorkoutDictation===capture&&isCurrent()&&empty();
@@ -6780,8 +6786,24 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
       capture.timeout=setTimeout(()=>stopOwn("",false),preflightLimit);
       capture.accept=async detail=>{
         if(!dispatched||!owns())return stopOwn("",false);
-        const rating=typeof detail.text==="string"&&!detail.notice&&detail.text.length<=80
-          ?/^(?:this |the )?workout felt (hard|about right|easy)[.!]?$/i.exec(detail.text.trim())?.[1]?.toLowerCase():null;
+        const transcript=typeof detail.text==="string"&&!detail.notice&&detail.text.length<=80?detail.text.trim():"";
+        if(/^how did i do[?.!]?$/i.test(transcript)){
+          const asked=Date.now();
+          const current=()=>isCurrent()&&empty()&&Date.now()>=asked&&Date.now()-asked<2500;
+          const verified=await RWDB.readExactCompletedRecap?.(id).catch(()=>null);
+          if(!owns()||!current())return stopOwn("",false);
+          const prefs=verified?.settings;
+          if(!verified||verified.active||!matches(verified.session)||JSON.stringify(verified.session)!==exactRecapKey||
+             prefs?.guideSpoken!==true||prefs.guideConfirmationMic!==true||prefs.guideQuiet||prefs.coachMicMuted)
+            return stopOwn("I couldn’t verify this exact saved workout. Open History to check it.",false);
+          const facts=exactWakeRecapSpeech(verified.session,{thisWorkout:true});
+          if(!facts)return stopOwn("Open History for the details of this saved workout.",false);
+          stopOwn(facts,false);
+          if(allowSummaryVoice&&prefs.deviceRoutineReadback===true&&prefs.deviceVoiceFallback!==false&&current())
+            speakCompletedRecapCue(root,facts,()=>isCurrent()&&empty(),{readback:true});
+          return;
+        }
+        const rating=/^(?:this |the )?workout felt (hard|about right|easy)[.!]?$/i.exec(transcript)?.[1]?.toLowerCase();
         if(!rating)return stopOwn("Say only how the whole workout felt. Nothing was saved.",false);
         const expected=JSON.stringify(SESS.find(row=>row.id===id));
         try{
@@ -6810,6 +6832,7 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
         if(elapsed<0||elapsed>=preflightLimit||!owns()||nativeGuidedCaptureId!=null)return stopOwn("",false);
         if(active||!matches(latest))return stopOwn("This workout changed. Nothing was saved.",false);
         clearTimeout(capture.timeout);
+        if(completedRecapSpeech?.readback)stopCompletedRecapSpeech();
         if(!native({type:"guidedListen",id:capture.id}))
           return stopOwn("Couldn’t start on-device dictation. Nothing was saved.",false);
         dispatched=true;
@@ -12324,7 +12347,7 @@ async function coachExactDatedWorkoutRecap(request){
       ...bullets,unfinished?workoutRecapUnfinished:"","Based only on what you logged."].filter(Boolean).join(" ");
   }catch{return "I couldn’t check that saved workout on this device. Open History to choose it.";}
 }
-function exactWakeRecapSpeech(session){
+function exactWakeRecapSpeech(session,{thisWorkout=false}={}){
   if(session.completionOnly)return null;
   const counts=workoutEntryCounts(session);
   if(!counts.breakdown||counts.strength+counts.cardio+counts.other===0||
@@ -12338,7 +12361,7 @@ function exactWakeRecapSpeech(session){
   if(counts.strength)facts.push(`${counts.strength} working ${counts.strength===1?"set":"sets"}`);
   if(counts.cardio)facts.push(`${counts.cardio} cardio ${counts.cardio===1?"entry":"entries"}`);
   if(counts.other)facts.push(`${counts.other} other workout ${counts.other===1?"entry":"entries"}`);
-  const words=[`In your last saved workout, you logged ${facts.join(", ")}.`];
+  const words=[`In ${thisWorkout?"this saved workout":"your last saved workout"}, you logged ${facts.join(", ")}.`];
   const duration=seconds=>{
     const minutes=Math.floor(seconds/60), rest=seconds%60;
     return [minutes?`${minutes} ${minutes===1?"minute":"minutes"}`:"",rest?`${rest} ${rest===1?"second":"seconds"}`:""].filter(Boolean).join(" and ");

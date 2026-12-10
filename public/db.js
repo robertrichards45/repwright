@@ -864,6 +864,14 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
+    readExactCompletedRecap: async id=>{
+      if(typeof id!=="string"||!id)return null;
+      const db=await open(), transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
+      const [session,active,state]=await Promise.all([
+        req(transaction.objectStore("sessions").get(id)),req(kv.get("active")),req(kv.get("state"))
+      ]);
+      return {session,active,settings:state?.settings};
+    },
     readWorkoutForCoach: async (previous, now) => {
       const db = await open();
       return new Promise((resolve,reject)=>{
