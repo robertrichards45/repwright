@@ -14,6 +14,20 @@ every change is on its own branch behind a pull request.
 | [#559](https://github.com/robertrichards45/repwright/pull/559) | `bob/qa-summary-touch-targets` | Every `details` summary was a 24 px line on Progress, Body, Settings, Build, Import, About, Fitness tests, Plan import and the active workout; only three narrow selectors set `min-height:44px`. The base rule now does, and the accessibility suite includes `summary` so it is caught. | `accessibility_accept.py` fails on the old CSS and passes on this branch across 23 screens × 2 themes; `static-assets` and `text_size` pass |
 | [#560](https://github.com/robertrichards45/repwright/pull/560) | `bob/qa-food-csv-import-sanitize` | `importFoodCsv` stored a negative cell as-is (`-250` calories, `-10` protein), subtracting from the day, while typed and manual entry clamp through `foodNum`. The import now clamps too. | `nutrition_accept.py` fails on the old code and passes now, including duplicate import and atomic rollback |
 
+## CI status at 10:50 UTC
+
+- #552 `regression` pass, `acceptance` pass.
+- #553 `offline` pass.
+- #557 `regression` pass, `acceptance` pass.
+- #559 `regression` pass, `acceptance` pass.
+- #560 `acceptance` pass; `regression` failed on `coach_local_schedule_accept.py`
+  ("How many food entries did I log today?" answered with the saved meal-times
+  reply). That suite passes on this branch locally, and the failure is in a
+  Coach readback unrelated to the CSV import, so the job was re-run rather than
+  changed.
+- Full `npm test` on `bob/qa-food-csv-import-sanitize`: 696 tests, 695 pass,
+  1 skipped, 0 fail.
+
 ## Nutrition accessibility audit (no defect found on Fuel)
 
 Checked the Fuel screen at 390×844 with touch emulation, at 200% text zoom
