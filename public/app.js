@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "53";
+const WEB_BUILD = "54";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -16160,8 +16160,29 @@ function coachDurationMinutes(text) {
   return timing?.work && !timing.rest && timing.work % 60 === 0 ? timing.work / 60 :
     /^\d+/.test(text) ? Number(/^\d+/.exec(text)[0]) : null;
 }
+function coachDurationDays(text) {
+  const names = DOWL.map(name => name.toLowerCase());
+  const day = "(?:"+names.join("|")+")";
+  const list = "("+day+"(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)"+day+")+)";
+  const week = / (this week|next week)$/.exec(text);
+  const body = text.slice(0,week?.index ?? text.length);
+  const trailing = new RegExp(" (?:on|for) "+list+"(?: only)?$").exec(body);
+  if (trailing) return {text:body.slice(0,trailing.index),dayNames:trailing[1].match(new RegExp(day,"g")),week:week?.[1]};
+  const leading = new RegExp("^(make|set|shorten|trim|cut|fit|cap) (?:my |the )?"+list+"(?:'s)? (workouts?|sessions?|warm[ -]?ups?|cool[ -]?downs?)( .+|$)").exec(body);
+  if (!leading) return null;
+  return {text:leading[1]+" the "+leading[3].replace(/s$/,"")+leading[4],dayNames:leading[2].match(new RegExp(day,"g")),week:week?.[1]};
+}
+function coachDurationDates(today,request) {
+  const monday = request.week ? addDays(mondayOf(today),request.week === "next week" ? 7 : 0) : null;
+  return request.dayNames.map(name => {
+    const dow = DOWL.findIndex(label => label.toLowerCase() === name);
+    return monday ? addDays(monday,(dow+6)%7) : addDays(today,(dow-today.getDay()+7)%7);
+  }).sort((a,b) => a-b);
+}
 function coachScopedDurationRequest(q) {
-  const text = RWCoachActions.normalize(q).replace(/^(?:(?:hey )?coach[, ]+)?(?:(?:can|could|would) you )?(?:please )?/,"").replace(/[.!?]+$/,"").trim();
+  const original = RWCoachActions.normalize(q).replace(/^(?:(?:hey )?coach[, ]+)?(?:(?:can|could|would) you )?(?:please )?/,"").replace(/[.!?]+$/,"").trim();
+  const days = coachDurationDays(original);
+  const text = days?.text || original;
   const change = /^(make|set|shorten|trim|cut|fit|cap) (.+)$/.exec(text);
   if (!change) return null;
   const suffix = / (?:for )?(today|tomorrow|this workout only|this session only|the next scheduled workout)(?: only)?$/.exec(change[2]);
@@ -16177,7 +16198,9 @@ function coachScopedDurationRequest(q) {
   if (amount && /\b(?:for|on|in|from now|going forward)\b/.test(amount)) return null;
   const minutes = amount == null ? null : coachDurationMinutes(amount);
   const phase = /^warm/.test(parts[2]) ? "warmup" : /^cool/.test(parts[2]) ? "cooldown" : null;
-  return {phase,scope:tail || prefix,minutes,invalid:!!(amount && minutes == null || tail && prefix && tail !== prefix)};
+  const conflict = days ? prefix || tail || new Set(days.dayNames).size !== days.dayNames.length : tail && prefix && tail !== prefix;
+  return {phase,scope:days ? "dates" : tail || prefix,minutes,invalid:!!(amount && minutes == null || conflict),
+    ...(days ? {dayNames:days.dayNames,week:days.week} : {})};
 }
 async function reviewCoachScopedDuration(q,request,context=null) {
   const no = message => coachPost(q,message,{movementNoWriteAt:Date.now()});
@@ -16209,6 +16232,7 @@ async function reviewCoachScopedDuration(q,request,context=null) {
       `Review this ${minutes}-minute total for the workout in progress. ${proposed.explain} Apply these changes to the remaining work?`);
   }
   const p = prog(), today = trainingDate(now);
+  if (scope === "dates") return reviewCoachDurationDays(q,request,p,now,today,no);
   const date = scope === "next" ? nextPlanned(p,{excluded:ACTIVE})?.date : scope === "tomorrow" ? addDays(today,1) : today;
   const occurrence = date && coachCardioDay(p,date,S,SESS,ACTIVE);
   if (!occurrence) return no("I couldn’t verify a single unstarted workout on that date. Choose the exact workout in Plans. Nothing changed.");
@@ -16235,6 +16259,54 @@ async function reviewCoachScopedDuration(q,request,context=null) {
     before:stored[phase] == null ? "No saved target" : `${stored[phase]} min`,after:`${minutes} min`}]};
   return offerProgramPlan(q,plan,{title:`Set ${day.name}’s ${label} to ${minutes} minutes`,label:scopeLabel,scheduleGuard,scheduledPlan:true,phaseTarget:true,
     reason:"Only this section’s time target changes."});
+}
+function reviewCoachDurationDays(q,request,program,now,today,no) {
+  const dates = coachDurationDates(today,request);
+  const occurrences = dates.map(date => ({date,entry:ymd(date) >= ymd(today) ? coachCardioDay(program,date,S,SESS,ACTIVE) : null}));
+  const missing = occurrences.filter(({entry}) => !entry);
+  if (missing.length) return no(`I couldn’t verify one unstarted workout on ${missing.map(({date}) => fmtDate(date)).join(", ")}. Check those dates in Plans. Nothing changed.`);
+  const keys = occurrences.map(({entry}) => `${entry.week}/${entry.dow}`);
+  if (new Set(keys).size !== keys.length) return no("Those dates point to the same scheduled workout. Pick distinct days. Nothing changed.");
+  const C = RWCoachActions, {phase,minutes} = request, rows = [];
+  const label = phase === "warmup" ? "warm-up" : "cool-down";
+  let next = program, changed = false;
+  for (const {date,entry:{day,week,dow}} of occurrences) {
+    const rowLabel = `${day.name} · ${fmtDate(date)}`;
+    if (phase) {
+      const blocks = C.isolateWeeks(next,week,week);
+      const edited = blocks.find(block => block._target)?.days.find(entry => entry.dow === dow);
+      if (!edited) return no("One of the workout sections changed. Nothing changed.");
+      const stored = window.RWWorkoutPhases?.scheduledTargets({phaseTargets:edited.phaseTargets}) || edited.phaseTargets || {};
+      const previous = stored[phase] ?? null;
+      rows.push({label:rowLabel,before:previous == null ? "No saved target" : `${previous} min`,after:previous === minutes ? "Already set" : `${minutes} min`});
+      if (previous === minutes) continue;
+      edited.phaseTargets = {version:1,warmup:stored.warmup ?? null,cooldown:stored.cooldown ?? null,[phase]:minutes};
+      next = {...next,blocks:blocks.map(({_target,...block})=>block)};
+    } else {
+      const before = C.estimateDayMinutes(day);
+      if (before <= minutes) {
+        rows.push({label:rowLabel,before:`About ${before} min`,after:"Already fits"});
+        continue;
+      }
+      const plan = C.planShorten(next,{minutes,scope:"week",currentWeek:curWeek(),week,dow},coachKnownExercises());
+      const edited = plan.next && dayFor(plan.next,week,dow);
+      if (!edited?.items.some(item => item.kind !== "warmup") || C.estimateDayMinutes(edited) > minutes)
+        return no(`${rowLabel} can’t fit that limit with the protected lifts. Choose a longer time. Nothing changed.`);
+      next = plan.next;
+      rows.push({...plan.rows[0],label:rowLabel});
+    }
+    changed = true;
+  }
+  if (!changed) return no("All selected workouts already fit that request. Nothing changed.");
+  const scheduleGuard = {...coachCardioScheduleGuard(now),
+    matchesOccurrence:(plan,settings,history,active) => occurrences.every(({date,entry}) => {
+      const current = coachCardioDay(plan,date,settings,history,active);
+      return current?.week === entry.week && current.dow === entry.dow;
+    })};
+  return offerProgramPlan(q,{next,rows},{title:phase ? `Set the ${label} to ${minutes} minutes on ${rows.length} days` :
+    `Fit ${rows.length} workouts into about ${minutes} minutes each`,label:`Selected dates only · ${rows.length} workouts`,
+    scheduleGuard,scheduledPlan:true,phaseTarget:!!phase,showAllRows:true,
+    reason:phase ? "Only the named section changes on each selected date." : "The main lifts keep their sets. Review every selected day before saving."});
 }
 async function coachTime(q, request) {
   if (ACTIVE && (request.remaining || request.scope === "current" || !request.scope)) {
