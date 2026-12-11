@@ -2300,7 +2300,11 @@ window.RWGuidedSession = (() => {
       silence();
       const id = ++listenId;
       const path=window.location?.hash;
-      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap};
+      // The installed bridge already has a non-voice-processing A2DP
+      // capture path. A short prompted effort answer must not switch the
+      // headset into its call/microphone route just to score one set.
+      const mixEffort=path==="#train"&&prompt?.type==="effort"&&window.RW_NATIVE?.platform==="ios";
+      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort};
       if(preserveWakeMusic)session.listening.preserveWakeMusic=true;
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
       if(browserGpsAction)session.listening.browserGpsAction=browserGpsAction;
@@ -2337,15 +2341,16 @@ window.RWGuidedSession = (() => {
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       // The installed iPhone bridge accepts string request IDs. Keep
       // the numeric local epoch for existing review/lease comparisons.
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic?{source:"wake"}:{})});
+      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
-        status(preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.");
+        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. Tap Voice check-in or type it.":
+          preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.");
         if(prompt?.shortcutOnly&&session.pending===prompt.scopedWorkoutReview)session.pending=null;
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
-      }, 18000);
+      }, mixEffort?12000:18000);
     }
     async function listenForHeartRate(exercise,set,valid,roundCheckIn) {
       if ((!currentPrompt() || prompted.type !== "heartRate" || (set && prompted.set !== set)) &&
@@ -2498,8 +2503,11 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, interruptedSetReview: repeatOwner} = session.listening;
+      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, mixEffort, interruptedSetReview: repeatOwner} = session.listening;
       session.listening = null;
+      // Release only this matched one-shot capture, before any slow save
+      // or following question. Stale native IDs cannot stop newer audio.
+      if(mixEffort)native({type:"guidedStop"});
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
       if(!text&&notice==="Voice check-in was interrupted. Try again or type it."&&
@@ -2589,7 +2597,7 @@ window.RWGuidedSession = (() => {
           return;
         }
         if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
-          native({type:"guidedStop"});
+          if(!mixEffort)native({type:"guidedStop"});
           if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
             : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
           return;

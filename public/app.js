@@ -4972,6 +4972,29 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
+// A zero-rest final lifting set has no rest clock to signal its finish.
+// Play one completion cue after the saved set, not a second rest alarm.
+function finishExerciseWithoutRest(workout,exercise,set,onDone){
+  const at=set.at,visit=timerAudioVisit;
+  const active=()=>ACTIVE===workout&&route()==="train"&&!document.hidden&&timerAudioVisit===visit&&
+    workout.exercises.includes(exercise)&&!exercise.skipped&&exercise.sets.includes(set)&&
+    set.done===true&&set.at===at&&exercise.sets.every(row=>row.done===true);
+  if(exercise.kind!=="strength"||set.t==="w"||exercise.group||!Number.isFinite(at)||!active()||
+     workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||
+     pausedLiftingRestMs(workout)||nativeGuidedCaptureId!=null||privateWorkoutDictation)return false;
+  const controller=new AbortController();
+  let finished=false, timeout;
+  const done=()=>{
+    if(finished)return;
+    finished=true;clearTimeout(timeout);
+    if(active())onDone();
+  };
+  timeout=setTimeout(done,1800);
+  void timerSignal(740,controller.signal,false,active,done,workoutChimePeerPolicy).then(result=>{
+    if(!["started","media"].includes(result))done();
+  },done);
+  return true;
+}
 async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
@@ -5071,7 +5094,10 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   if(strict&&ACTIVE===workout&&!z.done&&Number.isFinite(unmarkedAt))
     guide.reconcileAfterSetUndo?.(workout,e,z,unmarkedAt);
   render();
-  if (z.done && notifyGuide) guide.afterSet(z, e,{suppressFallbackCue});
+  if(z.done&&notifyGuide){
+    const after=()=>guide.afterSet(z,e,{suppressFallbackCue});
+    if(!finishExerciseWithoutRest(workout,e,z,after))after();
+  }
   const committedSet=JSON.stringify(z);
   const undo = async () => {
     await waitForLocalActiveWrites();
@@ -9354,7 +9380,7 @@ VIEWS.more.after = () => {
 };
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   const sections = [["settingsTraining","Training","train"],["coachSettingsHeading","Coach & voice","coach"],
-    ["settingsAppearance","Appearance","spark"],["settingsAppleHealth","Apple Health","heart"],
+    ["settingsMusic","Workout music","music"],["settingsAppearance","Appearance","spark"],["settingsAppleHealth","Apple Health","heart"],
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
@@ -9371,8 +9397,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
+  ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
@@ -9525,7 +9552,7 @@ VIEWS.settings.after = () => {
     try{await saveState();}catch(error){warnSave(error);}
   };
   const section = routeArg();
-  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : "";
+  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : section === "music" ? "settingsMusic" : "";
   if (requested && lastRoute !== "settings") {
     requestAnimationFrame(() => {
       if (route() === "settings" && routeArg() === section) focusSection(requested);
@@ -18222,9 +18249,9 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting';
-  if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus")||
-     target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting"))return;
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
+     target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);
