@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "42";
+const WEB_BUILD = "43";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -1144,7 +1144,7 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard"><header class="today-heading"><h1>Today</h1></header><div class="today-primary">${imp}<button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button></div><div class="today-secondary">${todayNutritionShortcut()}<div id="fitnessGoalToday"></div></div>${releaseNoticeCard()}</div>`;
+  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard"><header class="today-heading"><h1>Today</h1></header><div class="today-primary">${imp}<button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><p class="fp-sub">${micTxt}</p><button class="fp-link" data-premium="music">${ic("music",14)} Workout music</button></div><div class="today-secondary">${todayNutritionShortcut()}<div id="fitnessGoalToday"></div></div>${releaseNoticeCard()}</div>`;
   const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
@@ -18158,7 +18158,30 @@ document.addEventListener("click", async e => {
     }
     case "reloadBuild": {
       if (ACTIVE) { toast("Finish your active workout before reloading the app."); break; }
-      location.reload();
+      if (!navigator.onLine) { toast("Connect to the internet to check for an app update."); break; }
+      const settingsUrl = location.href;
+      b.disabled = true;
+      b.textContent = "Checking for updates…";
+      const sw = navigator.serviceWorker;
+      if (sw) {
+        const controller = sw.controller;
+        await new Promise(resolve => {
+          const done = () => {
+            clearTimeout(checkTimer);
+            sw.removeEventListener("controllerchange", done);
+            resolve();
+          };
+          sw.addEventListener("controllerchange", done, {once:true});
+          const checkTimer = setTimeout(done, 8000);
+          void sw.getRegistration().then(async registration => {
+            if (!registration) return done();
+            await registration.update();
+            if (sw.controller !== controller || (!registration.installing && !registration.waiting)) done();
+          }).catch(done);
+        });
+      }
+      if (!ACTIVE && location.href === settingsUrl && b.isConnected) location.reload();
+      else if (b.isConnected) { b.disabled = false; b.textContent = "Reload app update"; }
       break;
     }
     case "pastWorkout": pastWorkoutSheet(+b.dataset.offset || 0); break;
