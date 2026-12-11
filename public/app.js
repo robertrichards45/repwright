@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "48";
+const WEB_BUILD = "49";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -216,6 +216,11 @@ function redrawAfterConnectionChange(){
   if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
     $("#netDot").hidden=SERVER.online;
+    return;
+  }
+  if (route() === "photos" && $("#ppFile")) {
+    $("#netDot").hidden = SERVER.online;
+    premiumBridge.refreshPhotoJournal();
     return;
   }
   // This view has its own editable drafts and explicit offline checks, so don't remount it mid-task.
