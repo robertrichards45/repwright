@@ -1380,3 +1380,19 @@ test("conversational exercise alternatives use existing scoped replacement propo
   assert.equal(C.parseReplace("I'd rather do leg press than squats if my knee hurts"),null);
   assert.equal(C.parseReplace("I'd rather do leg press than squats?"),null);
 });
+
+test("a typed body measurement parses only one named reading with its own unit",()=>{
+  assert.deepEqual(C.parseBodyMeasurementReport("I weighed 212 pounds today"),{key:"weight",value:212,unit:"lb"});
+  assert.deepEqual(C.parseBodyMeasurementReport("  my weight is 96 kg  "),{key:"weight",value:96,unit:"kg"});
+  assert.deepEqual(C.parseBodyMeasurementReport("today I weighed in at 198.5 lbs"),{key:"weight",value:198.5,unit:"lb"});
+  assert.deepEqual(C.parseBodyMeasurementReport("I measured my body fat 22 percent"),{key:"bodyFatPct",value:22,unit:"%"});
+  assert.deepEqual(C.parseBodyMeasurementReport("body fat is 18%"),{key:"bodyFatPct",value:18,unit:"%"});
+  // Questions, lists, other days and unitless numbers must fall through to the
+  // existing handlers rather than becoming a save.
+  for (const phrase of ["What should I weigh?","what is my weight?","I weighed 200 pounds and my waist is 34 inches",
+    "I weighed 200 pounds yesterday","I weighed 200 pounds and body fat 22 percent","I weighed 200",
+    "I weighed 200 pounds?", "I weighed 200 pounds; save it", "I weighed 2000 pounds", "I weighed 12 pounds",
+    "I weighed in at 200 pounds and then left", "goal weight 190 pounds", ""])
+    assert.equal(C.parseBodyMeasurementReport(phrase),null,phrase);
+  assert.equal(C.parseBodyMeasurementReport("x".repeat(161)),null);
+});

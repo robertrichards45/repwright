@@ -7,6 +7,234 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavailable=False):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    posts=[]
+    async def no_provider(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            posts.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await r.continue_()
+    await ctx.route("**/*",no_provider)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.checkIns=[]; window.receiptAudio=[]; window.invalidCheckIns=[];
+      window.ReactNativeWebView={postMessage(raw){const m=JSON.parse(raw);
+        if(m.type!=='guidedListen')return;
+        if(typeof m.id!=='string'){invalidCheckIns.push(m);return;}checkIns.push(m.id);
+      }};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{name:'Offline',lang:'en-US',localService:true}];},
+        cancel(){},speak(u){receiptAudio.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});
+      window.answer=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+    """)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async unavailable=>{
+      const s=window.__rw.state.S; s.voiceEngine=unavailable?'coral':'device';
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideSpoken:true,
+        guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+      const now=Date.now();
+      const sets=Array.from({length:3},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'repeat-effort',name:'Workout',start:now-10000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+          target:{sets:3,reps:8,rest:60},sets}]});
+    }""",selected_unavailable)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideStart").click()
+    status=page.locator("#guidedStatus")
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    first_note="It felt okay"
+    rating={"note":first_note,"effort":"right","stoppedEarly":False}
+    if selected_unavailable:
+        await expect(status).to_contain_text("Coach couldn’t play that check-in. Nothing was saved yet.")
+        assert await page.evaluate("()=>checkIns.length===0&&receiptAudio.length===0")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+    await expect(status).to_contain_text("Listening for your feedback")
+    first=await page.evaluate("()=>checkIns.at(-1)")
+    before=await read()
+    await page.evaluate("([id,note])=>{window.firstFeedbackAt=Date.now();answer(id,note);}",[first,first_note])
+    await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+    before["exercises"][0]["sets"][0]["feedback"]=rating
+    assert await read()==before
+    if selected_unavailable:
+        assert await page.evaluate("()=>receiptAudio.length===0")
+    else:
+        await page.wait_for_function("()=>receiptAudio.includes('Feedback saved.')")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await expect(status).to_contain_text("Listening for one command")
+        await page.evaluate("""note=>{
+          const real=Date.now;
+          Date.now=()=>firstFeedbackAt+400;
+          try{answer(checkIns.at(-1),note);}finally{Date.now=real;}
+        }""",first_note)
+        await expect(status).to_contain_text("That sounded like my own voice")
+        assert await read()==before
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="1"]').click()
+        await expect(status).to_contain_text("Listening for your feedback")
+        second=await page.evaluate("()=>checkIns.at(-1)")
+        assert second!=first
+        before=await read()
+        await page.evaluate("id=>answer(id,'That set felt too hard')",first)
+        assert await read()==before
+        # Keep the transcript interval inside the global two-second guard,
+        # regardless of how slowly CI dispatched the two separate set taps.
+        await page.evaluate("""([id,note])=>{
+          const realNow=Date.now;
+          Date.now=()=>firstFeedbackAt+500;
+          try{answer(id,note);}finally{Date.now=realNow;}
+        }""",[second,first_note])
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 2.")
+        before["exercises"][0]["sets"][1]["feedback"]=rating
+        assert await read()==before
+        await page.wait_for_function("()=>receiptAudio.filter(x=>x==='Feedback saved.').length===2")
+        await page.locator('[data-act=doneSet][data-ei="0"][data-si="2"]').click()
+        await expect(status).to_contain_text("Listening for your feedback")
+        before=await read()
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive;
+          RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=write;return true;};
+          answer(checkIns.at(-1),'Okay');
+        }""")
+        await expect(status).to_contain_text("couldn’t verify whether that set feedback saved")
+        assert await read()==before
+        assert await page.evaluate("()=>receiptAudio.filter(x=>x==='Feedback saved.').length===2")
+    assert await page.evaluate("()=>invalidCheckIns.length===0")
+    await page.reload()
+    assert await read()==before and not posts
+    await ctx.close()
+
+async def same_turn_selected_feedback_receipt(browser, result):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    requests=[]
+    allowed={"How did that set feel? Too easy, about right, too hard, or say skip.":b"Q",
+      "Feedback saved.":b"S","Check Train to confirm your feedback.":b"F",
+      "How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.":b"O"}
+    async def mocked_route(r):
+        if not r.request.url.startswith(BASE+"/"):
+            raise AssertionError("Unexpected external request")
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","guidedCueLookup":True})
+        if r.request.url.endswith("/api/guided-voice"):
+            body=r.request.post_data_json
+            requests.append(body)
+            if body["text"] in allowed and not (result=="miss" and body["text"]=="Feedback saved."):
+                return await r.fulfill(body=allowed[body["text"]],content_type="audio/mpeg")
+            return await r.fulfill(status=404,body="")
+        if r.request.method!="GET":
+            raise AssertionError("Unexpected write or provider request")
+        return await r.continue_()
+    await ctx.route("**/*",mocked_route)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.receiptMessages=[];window.selectedCue=[];window.osSpeech=[];window.snapshots=[];
+      window.ReactNativeWebView={postMessage(raw){const m=JSON.parse(raw);
+        if(m.type==='guidedListen'&&typeof m.id!=='string')throw Error('invalid native capture id');
+        receiptMessages.push(m);
+      }};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{name:'Offline',lang:'en-US',localService:true}];},
+        speak(x){osSpeech.push(x.text);queueMicrotask(()=>x.onend?.());},cancel(){}
+      }});
+      window.AudioContext=class {
+        constructor(){this.state='running';this.currentTime=0;this.destination={};}
+        resume(){return Promise.resolve();}
+        decodeAudioData(buf){return Promise.resolve({duration:.2,key:String.fromCharCode(new Uint8Array(buf)[0])});}
+        createBufferSource(){return {connect(){},disconnect(){},stop(){},start(){
+          const key=this.buffer.key;
+          selectedCue.push(key);
+          snapshots.push(RWDB.get('kv','active'));
+          if(key==='S'&&window.holdReceipt){window.endReceipt=()=>this.onended?.();return;}
+          setTimeout(()=>this.onended?.(),0);
+        }};}
+      };
+    """)
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async final=>{
+      const s=window.__rw.state.S;s.voiceEngine='coral';
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideSpoken:true,
+        guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false,
+        aiConsent:true,aiConsentProvider:'openai'});
+      const now=Date.now(), sets=Array.from({length:final?1:2},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'selected-feedback-receipt',name:'Private workout',start:now-10000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+          target:{sets:sets.length,reps:8,rest:60},sets}]});
+    }""",result=="final")
+    await page.reload()
+    if result!="final":
+        # Keep the client cache actually cold even if a slow CI worker
+        # takes more than four wall-clock seconds to answer the question.
+        await page.evaluate("""()=>{
+          const schedule=window.setTimeout.bind(window);
+          window.setTimeout=(fn,ms,...args)=>schedule(fn,
+            ms===4000&&String(fn).includes("preloadScopeAllowed")?60000:ms,...args);
+        }""")
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideStart").click()
+    if result=="final":
+        await page.clock.run_for(4150)
+        await page.wait_for_function("()=>window.__rw.state.S.settings.guideSpoken")
+        for _ in range(20):
+            if any(x["text"]=="Set logged." and x.get("cacheOnly") for x in requests):
+                break
+            await asyncio.sleep(.025)
+        assert any(x["text"]=="Set logged." and x.get("cacheOnly") for x in requests)
+        await page.evaluate("()=>{window.holdReceipt=true;}")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    status=page.locator("#guidedStatus")
+    await expect(status).to_contain_text("Listening for your feedback")
+    assert await page.evaluate("()=>selectedCue")==["Q"]
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if result=="unverified":
+        await page.evaluate("""()=>{
+            const compare=RWDB.compareAndPutActive;
+            RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=compare;return true;};
+        }""")
+    request_count=len(requests)
+    await page.evaluate("""()=>{
+      const {id}=receiptMessages.findLast(x=>x.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'It felt okay'}}));
+    }""")
+    if result=="unverified":
+        await expect(status).to_contain_text("I couldn’t verify whether that set feedback saved")
+        await page.wait_for_function("()=>selectedCue.includes('F')")
+    else:
+        await expect(status).to_contain_text("Saved feedback for Barbell bench press, set 1.")
+        before["exercises"][0]["sets"][0]["feedback"]={"note":"It felt okay","effort":"right","stoppedEarly":False}
+        if result in ("cached","final"):
+            await page.wait_for_function("()=>selectedCue.includes('S')")
+        else:
+            await page.clock.run_for(1000)
+    expected_line="Check Train to confirm your feedback." if result=="unverified" else "Feedback saved."
+    after=requests[request_count:]
+    if result=="final":
+        assert after==[],after  # The initial preload already supplied the exact receipt.
+    else:
+        assert len(after)==1 and after[0]["cacheOnly"] is True and after[0]["text"]==expected_line and after[0]["voice"]=="coral",after
+    assert "It felt okay" not in str(requests)
+    assert await page.evaluate("()=>selectedCue")==(["Q","F"] if result=="unverified" else ["Q","S"] if result in ("cached","final") else ["Q"])
+    assert await page.evaluate("()=>osSpeech")==[]
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    if result!="miss":
+        assert await page.evaluate("()=>snapshots.at(-1)")==before
+    if result=="final":
+        assert await page.evaluate("()=>receiptMessages.filter(x=>x.type==='guidedListen').length")==1
+        await page.evaluate("()=>endReceipt()")
+        await page.wait_for_function("()=>selectedCue.includes('O')")
+        assert await page.evaluate("()=>selectedCue")==["Q","S","O"]
+    await ctx.close()
+
 async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False, exact_final_only=False):
     """Recognized native replies are accepted only in the exact open effort prompt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
@@ -801,6 +1029,10 @@ async def main():
         await other.close()
 
         assert not posts and not errors, (posts,errors)
+        await repeat_and_acknowledge_working_set_feedback(browser)
+        await repeat_and_acknowledge_working_set_feedback(browser,selected_unavailable=True)
+        for selected_result in ("cached","miss","unverified","final"):
+            await same_turn_selected_feedback_receipt(browser,selected_result)
         await anchored_automatic_effort(browser)
         await browser.close()
     print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")

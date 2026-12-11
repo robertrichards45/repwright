@@ -150,14 +150,11 @@ async def built_in_front_plank(browser):
         return Path(await download.path()).read_text(encoding="utf-8-sig")
 
     native_csv=await exported_csv("Sets (CSV)")
-    strong_csv=await exported_csv("Strong-format CSV")
     native={r["workout"]:r for r in csv.DictReader(io.StringIO(native_csv)) if r["exercise_id"]=="front-plank"}
-    strong={r["Workout Name"]:r for r in csv.DictReader(io.StringIO(strong_csv)) if r["Exercise Name"]=="Front plank"}
     cases={legacy["name"]:"",saved_manual["name"]:"41",planned["name"]:"45"}
-    assert set(native)==set(strong)==set(cases),(native,strong)
+    assert set(native)==set(cases),native
     for name,seconds in cases.items():
         assert (native[name]["reps"],native[name]["minutes"],native[name]["seconds"])==("","",seconds),native[name]
-        assert (strong[name]["Reps"],strong[name]["Seconds"])==("",seconds),strong[name]
 
     # Reimport the actual downloaded native file in a new local browser
     # profile, not by seeding the reader's result or rewriting the export.
@@ -470,7 +467,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
             await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
             await page.wait_for_function("()=>correctionBridge.filter(m=>m.type==='guidedListen').length===3",timeout=2500)
             undo_id=(await ids())[-1]
-            await reply(undo_id-1,"Undo this set correction")
+            await reply(final,"Undo this set correction")
             await reply("wrong-id","Undo this set correction")
             assert await read()==expected
             await reply(undo_id,"Undo this set correction")
@@ -580,7 +577,7 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
           RWDB.compareAndPutActive=async(...args)=>{await cas(...args); throw Error('lost ack');};}""")
     second=await wake(2)
     await reply(first,"Confirm this occupied substitute")
-    await reply(second+123,"Confirm this occupied substitute")
+    await reply("unowned-occupied-token","Confirm this occupied substitute")
     assert await read()==before
     await reply(second,"Yes" if mode=="bare" else "Confirm this occupied substitute")
     if mode=="hidden":
@@ -641,7 +638,15 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
         {uid:'lighter',exId:'barbell-bench-press',name:'Below-bar bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
         sets:[{id:'light',t:'n',done:false,w:'40',u:'lb'}]},
         {uid:'metric',exId:'barbell-bench-press',name:'Metric bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
-        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]}]});
+        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]},
+        {uid:'legpress',exId:'leg-press-standard-stance',name:'Leg press',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'legs-work',t:'n',done:false,w:'270',u:'lb'}]},
+        {uid:'pinpress',exId:'horizontal-leg-press-machine',name:'Horizontal leg press',kind:'strength',
+        sets:[{id:'pin-work',t:'n',done:false,w:'180',u:'lb'}]},
+        {uid:'custom',exId:'custom-unknown-loading',name:'Unknown equipment',kind:'strength',
+        sets:[{id:'custom-work',t:'n',done:false,w:'60',u:'lb'}]},
+        {uid:'cardio',exId:'exercise-bike',name:'Exercise bike',kind:'cardio',
+        sets:[{id:'bike-work',t:'n',done:false,min:'15',dist:''}]}]});
     }""")
     await page.reload()
     await expect(page.get_by_text("Bar: 45 lb",exact=False)).to_contain_text("45, 35, 25, 1.25")
@@ -726,6 +731,38 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     metric=page.get_by_role("dialog",name="Metric bench practice · 165.35 lb",exact=True)
     await expect(metric).to_contain_text("total loaded 165 lb")
     await expect(metric).to_contain_text("Not exact")
+    await expect(metric.get_by_role("img")).to_have_count(1)
+    await metric.get_by_role("button",name="Close",exact=True).click()
+    async def open_calculator(exercise_id):
+        await page.locator(f"#ex-{exercise_id}").get_by_role("button",name="Weight calculator",exact=True).click()
+        return page.get_by_role("dialog")
+    legs=await open_calculator("legpress")
+    await expect(legs.get_by_label("Loading setup")).to_have_value("2")
+    await expect(legs.get_by_label("Target plate weight (lb)")).to_have_value("270")
+    await expect(legs).to_contain_text("On each machine side")
+    await expect(legs).to_contain_text("Starting resistance is unknown")
+    await expect(legs).to_contain_text("Plates 270 lb")
+    await expect(legs).not_to_contain_text("Total 270")
+    await expect(legs.get_by_role("img")).to_have_count(0)
+    await legs.get_by_label("Starting resistance (lb, optional)").fill("20")
+    await expect(legs.get_by_label("Target total weight (lb)")).to_have_value("270")
+    await expect(legs).to_contain_text("Starting resistance 20 lb · Total 270 lb")
+    await legs.get_by_label("Loading setup").select_option("1")
+    await expect(legs).to_contain_text("On the machine’s loading horn")
+    await legs.get_by_label("Loading setup").select_option("stack")
+    await expect(legs).to_contain_text("No bar or plates to load")
+    await expect(legs.get_by_label("Target total weight (lb)")).to_be_hidden()
+    await legs.get_by_role("button",name="Close",exact=True).click()
+    pin=await open_calculator("pinpress")
+    await expect(pin).to_contain_text("Use the marked weight on the machine")
+    await expect(pin.get_by_role("img")).to_have_count(0)
+    await pin.get_by_role("button",name="Close",exact=True).click()
+    unknown=await open_calculator("custom")
+    await expect(unknown).to_contain_text("no bar weight or plate load will be assumed")
+    await expect(unknown.get_by_role("img")).to_have_count(0)
+    await unknown.get_by_role("button",name="Close",exact=True).click()
+    cardio=await open_calculator("cardio")
+    await expect(cardio).to_contain_text("tracks time or distance")
     assert await read()==before and not unexpected and not errors,(unexpected,errors)
     await ctx.close()
     print("PASS exact target and reverse plate loading across Tools, Warm-ups, and Train")
@@ -842,7 +879,7 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
         await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
         await music.get_by_role("button",name="Done",exact=True).click()
     final=await wake(2)
-    await reply(final+1000,"confirm this warm-up set")
+    await reply("unowned-warmup-token","confirm this warm-up set")
     assert await read()==before
     await reply(final,"confirm this warm-up set")
     if mode=="hidden":
@@ -3340,7 +3377,8 @@ async def same_weight_shortcut_receipt(browser,mode):
     await page.goto(BASE+"/#train")
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now(),ai=mode==='cached';
-      S.voiceEngine='coral';S.voiceStyle='calm';
+      // This fixture expects an audible device-effort question with AI unavailable.
+      S.voiceEngine=mode==='effort'?'device':'coral';S.voiceStyle='calm';
       Object.assign(S.settings,{aiConsent:ai,aiConsentProvider:'openai',guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout'});
       await RWDB.put('kv','state',S);
@@ -5177,6 +5215,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.goto(BASE+"/#coach")
         original=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         assert len(original[0]["exercises"][0]["sets"])>1

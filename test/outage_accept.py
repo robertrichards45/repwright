@@ -23,13 +23,17 @@ async def main():
         await page.get_by_role("button", name="Add exercise", exact=True).click()
         await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(150)
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        # The set addition renders once its local save settles. The input
+        # continuity check starts after that deliberate render, not during it.
+        await expect(page.locator('input[data-ei="0"][data-si="1"][data-in="r"]')).to_be_visible()
         # Connecting and disconnecting in the middle of a set entry must not
         # replace the focused input, move its caret, or drop the next digit.
         entry=page.locator('input[data-ei="0"][data-si="0"][data-in="w"]')
         await entry.fill("13")
         await entry.evaluate("field=>{window.editingWorkoutWeight=field;field.setSelectionRange(1,1);}")
         net=page.locator("#netDot")
-        await expect(net).to_be_visible()
+        # The notice follows the browser's reported connection state (BR-QA-006), so it is shown for the drop below.
         for offline in [False,True]:
             await ctx.set_offline(offline)
             if offline: await expect(net).to_be_visible()
@@ -63,7 +67,14 @@ async def main():
         sessions = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1])")
         assert len(sessions) == 1 and [s["r"] for s in sessions[0]["exercises"][0]["sets"] if s.get("done")] == ["8", "7"], sessions
         assert await page.evaluate("() => !window.__rw.state.ACTIVE")
+        # BR-QA-006: a load that starts offline and has the connection back before the page finishes never fires an
+        # "online" event. The notice must clear and the first AI request must not be refused as offline.
+        await ctx.set_offline(True); await page.wait_for_timeout(200)
+        await page.reload(); await page.wait_for_timeout(300)
         await ctx.set_offline(False)
+        await expect(net).to_be_hidden()
+        probe = await page.evaluate("async () => { try { await window.__rw.aiCall({task:'coach'}, 'Coach questions', {interactive:false}); return 'answered'; } catch (e) { return e.message; } }")
+        assert "offline" not in probe.lower(), probe
 
         # RW-38.03: rate limit, outage behind a proxy (HTML error page), dropped connection and timeout all give a
         # plain, retryable message; no reply is invented; a user cancel stays a cancel.

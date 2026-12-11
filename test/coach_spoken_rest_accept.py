@@ -61,7 +61,7 @@ window.fetch=(url,opts)=>{if(typeof url==='string'&&url==='/api/guided-voice'){
   if(!payload.cacheOnly){
     window.__restAudio.push(['attempt',payload.text,payload.voice]);
     if(['selected','selected-fallback','held-change'].includes(window.__restCase)&&
-       payload.text==='Next up, Barbell bench press, set 2. Aim for 8 reps.'&&payload.voice==='coral')
+       payload.text==='Rest is over. Time to get back to work.'&&payload.voice==='coral')
       return Promise.resolve({ok:true,status:200,blob:async()=>new Blob([Uint8Array.of(67)],{type:'audio/mpeg'})});
   }
   return Promise.resolve(new Response('',{status:404}));
@@ -102,7 +102,10 @@ window.Audio=class extends EventTarget {
     if(mediaKinds.get(this.src)==='audio/mpeg'){
       __restAudio.push(['selected','coral']);
       setTimeout(()=>this.dispatchEvent(new Event('ended')),0);
-    }else{__restMedia=this;__restAudio.push(['start']);}
+    }else{
+      if(window.__restCase==='audio-blocked'){__restAudio.push(['blocked']);this.paused=true;return Promise.reject(new Error('blocked'));}
+      __restMedia=this;__restAudio.push(['start']);
+    }
     return Promise.resolve();
   }
   pause(){this.paused=true;}
@@ -123,7 +126,7 @@ async def natural_rest(browser, scenario='normal'):
         if r.request.method!="GET": posts.append(r.request.url);return await r.abort()
         return await r.continue_()
     await ctx.route("**/*",route)
-    await ctx.add_init_script(SPEECH + REST_AUDIO + ("window.RW_NATIVE.coachWake=true;" if scenario=="wake-handoff" else ""))
+    await ctx.add_init_script(SPEECH + REST_AUDIO + ("window.RW_NATIVE.coachWake=true;" if scenario=="wake-handoff" else "window.RW_NATIVE.platform='ios';" if scenario in ("audio-blocked","media-no-ended") else ""))
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -135,7 +138,7 @@ async def natural_rest(browser, scenario='normal'):
     await page.evaluate("""async ([kind,selected])=>{
       const s=await RWDB.get('kv','state');const w=await RWDB.get('kv','active');
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:true,
-        deviceRoutineReadback:!selected&&!['optout','wake-handoff'].includes(kind),sound:kind!=='disabled',guideQuiet:false});
+        deviceRoutineReadback:!selected&&!['optout','wake-handoff'].includes(kind),sound:kind!=='disabled',guideQuiet:false,vibrate:['audio-blocked','media-no-ended'].includes(kind)});
       if(kind==='wake-handoff')Object.assign(s.settings,{coachWakeEnabled:true,coachName:'Steve'});
       if(selected){s.settings.deviceVoiceFallback=false;s.voiceEngine='coral';s.voiceStyle='calm';}
       if(kind==='offline-selected')s.voiceEngine='coral';
@@ -149,7 +152,7 @@ async def natural_rest(browser, scenario='normal'):
     await page.locator("#guideConfirmationMic").uncheck()
     await page.locator("#guideStart").click()
     await expect(page.locator("#guidedStatus")).to_be_visible()
-    await page.evaluate("kind=>{fixtureInstalled=true;__useRestMedia=['fallback','selected-fallback'].includes(kind);__restAudio.length=0;fixtureNative.length=0;}",scenario)
+    await page.evaluate("kind=>{fixtureInstalled=true;__useRestMedia=['fallback','selected-fallback','audio-blocked','media-no-ended'].includes(kind);__restAudio.length=0;fixtureNative.length=0;}",scenario)
     held_peer_read=scenario=="peer-unrelated-held-read"
     peer=scenario.startswith("peer-")
     before_peer=await page.evaluate("()=>RWDB.get('kv','active')") if peer else None
@@ -279,7 +282,14 @@ async def natural_rest(browser, scenario='normal'):
     await page.clock.run_for(50)
     actual=await trace()
     assert not [x for x in actual if x[0]=='attempt'],actual
-    if scenario not in ("disabled","hidden","peer-off","peer-held"):
+    if scenario in ("audio-blocked","media-no-ended"):
+        await page.clock.run_for(1700)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2")
+        if scenario=="audio-blocked":
+            await expect(page.locator("#restCompletion")).to_contain_text("couldn’t start the chime")
+        assert await page.evaluate("()=>fixtureNative.filter(x=>x.type==='haptic'&&x.style==='success').length")==1,await page.evaluate("()=>[fixtureNative,window.__rw.state.S.settings.vibrate,window.RW_NATIVE]")
+        await page.clock.run_for(2200)
+    elif scenario not in ("disabled","hidden","peer-off","peer-held"):
         assert actual==[['start']],actual
         await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2")
         if scenario=="left":
@@ -304,16 +314,18 @@ async def natural_rest(browser, scenario='normal'):
             await page.evaluate("()=>{window.__rw.state.S.voiceEngine='ash';__heldRestDecode();}")
         await page.clock.run_for(200)
     actual=await trace()
-    if scenario in ("normal","fallback","peer-unrelated","peer-unrelated-held-read"):
-        assert actual==[['start'],['end'],['speech','Your next set is ready.']],actual
+    if scenario in ("audio-blocked","media-no-ended"):
+        assert actual==[[("blocked" if scenario=="audio-blocked" else "start")],['speech','Rest is over. Time to get back to work.']],actual
+    elif scenario in ("normal","fallback","peer-unrelated","peer-unrelated-held-read"):
+        assert actual==[['start'],['end'],['speech','Rest is over. Time to get back to work.']],actual
     elif scenario in ("selected","selected-fallback"):
         await page.wait_for_function("()=>__restAudio.some(x=>x[0]==='selected')")
         actual=await trace()
-        assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral'],['selected','coral']],actual
+        assert actual==[['start'],['end'],['attempt','Rest is over. Time to get back to work.','coral'],['selected','coral']],actual
     elif scenario in ("held-change","failed"):
-        assert actual==[['start'],['end'],['attempt','Next up, Barbell bench press, set 2. Aim for 8 reps.','coral']],actual
+        assert actual==[['start'],['end'],['attempt','Rest is over. Time to get back to work.','coral']],actual
     elif scenario in ("disabled","peer-off","peer-held"):
-        assert actual==[['speech','Your next set is ready.']],actual
+        assert actual==[['speech','Rest is over. Time to get back to work.']],actual
         if peer:
             seen=await page.evaluate("()=>fixtureRestReceipts")
             assert any("Timer chimes were turned off in another window." in text for text in seen),seen
@@ -973,7 +985,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
         await context.close()
         if not combined_only and voice_pair is None:
-            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","offline-selected","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held","peer-unrelated-held-read"):
+            for scenario in ("audio-blocked","media-no-ended","normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","offline-selected","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held","peer-unrelated-held-read"):
                 await natural_rest(browser,scenario)
         await trusted_timer_confirm_releases_capture(browser)
         await trusted_timer_confirm_releases_capture(browser,interval=True)

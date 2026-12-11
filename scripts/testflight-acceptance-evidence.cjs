@@ -11,12 +11,18 @@ const KEYS = ["sourceCommit","bundleIdentifier","marketingVersion","buildNumber"
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
 const object=(x)=>x && typeof x==="object" && !Array.isArray(x);
 const sameKeys=(x,keys)=>object(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+function buildComponents(value) {
+  assert(typeof value === "string" && /^[1-9]\d*(?:\.(?:0|[1-9]\d?)){0,2}$/.test(value), "Invalid build number");
+  const parts = value.split(".").map(Number);
+  assert(Number.isSafeInteger(parts[0]) && (parts.length === 1 || parts[0] <= 9999), "Invalid build number");
+  return [parts[0], parts[1] || 0, parts[2] || 0];
+}
 function manifestIdentity(m){
   assert(object(m),"Missing build manifest");
   assert(typeof m.sourceCommit==="string"&&/^[0-9a-f]{40}$/.test(m.sourceCommit),"Invalid source commit");
   assert(m.bundleIdentifier==="com.robert.repwright","Unexpected bundle identifier");
   assert(typeof m.marketingVersion==="string"&&/^\d+\.\d+\.\d+$/.test(m.marketingVersion),"Invalid marketing version");
-  assert(typeof m.buildNumber==="string"&&/^[1-9]\d*$/.test(m.buildNumber)&&Number.isSafeInteger(Number(m.buildNumber)),"Invalid build number");
+  buildComponents(m.buildNumber);
   assert(typeof m.ipaSha256==="string"&&/^[0-9a-f]{64}$/.test(m.ipaSha256),"Invalid IPA hash");
   assert(m.distribution==="internal-testflight-only","Unexpected distribution");
   return Object.fromEntries(KEYS.map(k=>[k,m[k]]));
@@ -29,7 +35,9 @@ function scope(phase, candidate, prior){
     return {build,previousBuild:null};
   }
   const previousBuild=manifestIdentity(prior);
-  assert(Number(build.buildNumber)>Number(previousBuild.buildNumber),"Upgrade must use a higher build number");
+  const current = buildComponents(build.buildNumber), previous = buildComponents(previousBuild.buildNumber);
+  const difference = current.map((n,i)=>n-previous[i]).find(n=>n!==0);
+  assert(difference > 0,"Upgrade must use a higher build number");
   assert(build.ipaSha256!==previousBuild.ipaSha256,"Upgrade artifact must differ");
   return {build,previousBuild};
 }

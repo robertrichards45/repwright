@@ -1239,19 +1239,37 @@ window.RWPremium = (() => {
       const sizeLimit=25*1024*1024;
       const accepted=/^(?:\d{8}|\d{12,14})$/;
       const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
-      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Center the entire barcode in the photo, avoid glare, or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
-        ${canScanLive?`<div class="stack"><div class="row">
-          <button type="button" class="btn" id="rwBarcodeLive">Use live camera</button>
-          <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button></div>
-          <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden style="width:100%;max-height:240px;object-fit:contain;border-radius:10px"></video></div>`:""}
-        <div class="row"><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
-        <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
+      const dialog = sheet(`<div class="barcode-flow">
+        <header class="barcode-head"><div><h3>Scan a food barcode</h3><p class="small mute">Food log · ${esc(day)}</p></div><button type="button" class="btn sm ghost" data-act="close">Cancel</button></header>
+        <section class="card stack barcode-capture" aria-label="Barcode capture">
+          ${canScanLive?`<div class="barcode-stage" id="rwBarcodeStage" hidden>
+            <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden></video>
+            <div class="barcode-aim" aria-hidden="true"><span></span></div>
+            <p>Fit the entire barcode inside the frame</p>
+          </div>`:""}
+          <div class="barcode-actions">
+            ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
+            <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
+            <button type="button" class="btn" id="rwBarcodeTorch" aria-pressed="false" hidden>Flashlight</button>`:""}
+            <label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label>
+          </div>
+          <div class="barcode-entry"><label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Enter digits" maxlength="24"></label>
+            <button type="button" class="btn ${canScanLive ? "" : "pri"}" id="rwBarcodeLookup">Look up product</button></div>
+          <p class="small mute">Only the barcode number goes to Open Food Facts. Check the result against the package.</p>
+          <button type="button" class="btn sm ghost barcode-manual" data-act="manualFood">Manual entry</button>
+        </section>
+        <p id="rwBarcodeStatus" class="barcode-status small" role="status"></p>
+        <div id="rwBarcodeResult"></div>
+      </div>`,{focusFirst:false});
+      dialog.firstElementChild.classList.add("barcode-sheet");
       const input = $("#rwBarcodeCode", dialog);
-      const panel = $("#rwBarcodeResult", dialog);
+      const panel = $("#rwBarcodeResult", dialog), status = $("#rwBarcodeStatus",dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
       let version=0, request=null, reading=false,camera=null;
       const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
+      const stage=$("#rwBarcodeStage",dialog),torch=$("#rwBarcodeTorch",dialog);
+      const barcodeNumber=()=>input.value.replace(/[\s-]+/g,"");
       const stopTracks=stream=>{for(const track of stream?.getTracks?.()||[]){try{track.stop();}catch{}}};
       const stopCamera=()=>{
         const running=camera;camera=null;
@@ -1260,7 +1278,8 @@ window.RWPremium = (() => {
           stopTracks(running.stream);
           if(running.canvas)running.canvas.width=running.canvas.height=1;
         }
-        if(view){view.pause();view.srcObject=null;view.hidden=true;}
+        if(view){view.pause();view.srcObject=null;view.hidden=true;stage.hidden=true;}
+        if(torch){torch.hidden=true;torch.disabled=false;torch.setAttribute("aria-pressed","false");}
         if(startCamera)startCamera.disabled=false;
         if(stopCameraButton)stopCameraButton.hidden=true;
       };
@@ -1271,6 +1290,7 @@ window.RWPremium = (() => {
         reading=false;
         lookup.disabled=false;
         panel.replaceChildren();
+        status.textContent="";
         return version;
       };
       const startReplacement=()=>{
@@ -1281,13 +1301,30 @@ window.RWPremium = (() => {
         return stamp;
       };
       input.oninput=invalidate;
+      input.onkeydown=event=>{
+        if(event.key==="Enter"){event.preventDefault();lookup.click();}
+      };
       $("[data-act=close]",dialog).addEventListener("click",invalidate);
-      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
+      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)status.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
       if(canScanLive){
+        torch.onclick=async()=>{
+          const running=camera, track=running?.stream?.getVideoTracks?.()[0];
+          if(!track?.applyConstraints || torch.disabled)return;
+          const on=torch.getAttribute("aria-pressed")!=="true";
+          torch.disabled=true;
+          try {
+            await track.applyConstraints({advanced:[{torch:on}]});
+            if(camera===running)torch.setAttribute("aria-pressed",String(on));
+          } catch {
+            if(camera===running)status.textContent="Couldn’t change the flashlight. Try more light or use a photo.";
+          } finally {
+            torch.disabled=false;
+          }
+        };
         function finishCamera(message,code){
           stopCamera();reading=false;lookup.disabled=false;
           if(code)input.value=code;
-          if(currentDay()&&message)panel.textContent=message;
+          if(currentDay()&&message)status.textContent=message;
           if(code&&currentDay())lookup.focus();
         }
         const pauseHidden=()=>{
@@ -1311,14 +1348,21 @@ window.RWPremium = (() => {
           const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
-          panel.textContent="Opening the camera…";
+          status.textContent="Opening the camera…";
           running.timeout=setTimeout(()=>{
             if(camera===running)finishCamera("Camera timed out. Try again, take a photo, or type the number.");
           },25000);
           try{
-            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
             if(!current()){stopTracks(stream);if(camera===running)finishCamera();return;}
             running.stream=stream;
+            const lens=stream.getVideoTracks?.()[0];
+            try{
+              const capabilities=lens?.getCapabilities?.();
+              if(capabilities?.torch===true && lens.applyConstraints)torch.hidden=false;
+              if(capabilities?.focusMode?.includes("continuous") && lens.applyConstraints)
+                void lens.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+            }catch{ /* Basic scanning still works with default camera settings. */ }
             for(const track of stream.getVideoTracks?.()||[]){
               track.addEventListener?.("ended",()=>{
                 if(camera===running)finishCamera("Camera stopped. Use a photo or enter the barcode.");
@@ -1329,10 +1373,10 @@ window.RWPremium = (() => {
             const reader=new ZX.BrowserMultiFormatReader(),canvas=running.canvas=document.createElement("canvas");
             const context=canvas.getContext("2d",{willReadFrequently:true});
             if(!context)throw Error("Camera preview not available");
-            view.srcObject=stream;view.hidden=false;
+            view.srcObject=stream;view.hidden=false;stage.hidden=false;
             await view.play();
             if(!current()){if(camera===running)finishCamera();return;}
-            panel.textContent="Scanning on this device. Center the whole barcode and hold still.";
+            status.textContent="Scanning on this device. Center the whole barcode and hold still.";
             // Use only one bounded decode per frame. Try a closer crop and
             // rotate the image when the whole frame repeatedly misses.
             const views=[{region:1,turn:false},{region:.55,turn:false},{region:1,turn:true},{region:.55,turn:true}];
@@ -1382,57 +1426,81 @@ window.RWPremium = (() => {
         if(!file||!refresh())return;
         const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
-          panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
+          status.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
           return;
         }
         try {
           reading=true;lookup.disabled=true;
-          panel.textContent = "Reading barcode on this device…";
+          status.textContent = "Reading barcode on this device…";
           const ZX = await loadBarcodeReader();
           if(stamp!==version||!currentDay())return;
           const code=await readBarcodePhoto(ZX,file,accepted,()=>stamp===version&&currentDay());
           if(stamp!==version||!currentDay()||!code)return;
           input.value = code;
-          panel.textContent = "Barcode found. Tap Look up product.";
+          status.textContent = "Barcode found. Tap Look up product.";
         } catch {
-          if(stamp===version&&refresh())panel.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
+          if(stamp===version&&refresh())status.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
         } finally {
           if(stamp===version){reading=false;lookup.disabled=false;}
         }
       };
       lookup.onclick = async () => {
         if(reading||lookup.disabled||!refresh())return;
-        const code = input.value.replaceAll(" ", "").trim();
+        const code = barcodeNumber();
         const stamp=invalidate();
-        if (!accepted.test(code)) { panel.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        if(!navigator.onLine){panel.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
-        panel.textContent = "Looking up this barcode…";lookup.disabled=true;
+        if (!accepted.test(code)) { status.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
+        if(!navigator.onLine){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        status.textContent = "Looking up this barcode…";lookup.disabled=true;
         const controller=new AbortController();
         request=controller;
         const timeout=setTimeout(()=>controller.abort(),12000);
-        const isCurrent=()=>stamp===version&&input.value.replaceAll(" ","").trim()===code&&currentDay();
+        const isCurrent=()=>stamp===version&&barcodeNumber()===code&&currentDay();
         try {
           const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
           const product = await response.json();
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
+          if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
+          const nutrients=product.nutrition || {};
+          const listed=key=>Number.isFinite(nutrients[key]) && nutrients[key]>=0;
           const servingText=typeof product.serving==="string"?product.serving:"";
           const base=barcodeServingGrams(servingText);
           const unclear=/(?:^|[^a-z])(?:g|grams?)\b/i.test(servingText);
-          panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${servingText ? " · Label serving: " + esc(servingText) : ""}. Label data can be incomplete.</p>
+          status.textContent = "";
+          panel.innerHTML = `<section class="card stack barcode-product" aria-labelledby="rwBarcodeProduct">
+            <header class="barcode-product-head"><span class="tag">Review serving</span><h4 id="rwBarcodeProduct" tabindex="-1">${esc(product.name)}</h4>
+              <p class="small mute">${servingText ? "Package serving · " + esc(servingText) : "No package serving listed"}</p></header>
             ${base?"":`<p class="small mute">${unclear?"The label doesn’t give one clear serving weight in grams.":"The label doesn’t give a serving weight in grams."} Enter the amount you ate to calculate nutrients.</p>`}
-            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" step="any" value="${base}"></label>
-            <div class="grid2">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" min="0" step="any" ${product.nutrition[k] == null ? "placeholder='Not listed'" : ""}></label>`).join("")}</div>
-            <button class="btn pri" id="rwBarcodeLog">Log reviewed serving</button></div>`;
+            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
+            ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
+            <p class="small mute">Compare these values with the package. Changing the amount recalculates them from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
+            <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
+          </section>`;
           const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
+          const presets=$$("[data-barcode-portion]",panel), another=$("#rwBarcodeAnother",panel);
           let logging=false;
           const setValues=()=>{
             const amount=Number(grams.value),ready=finite(amount,1,5000);
             log.disabled=!ready||logging;
-            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||product.nutrition[k]==null?"":round(product.nutrition[k]*amount/100);
+            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||!listed(k)?"":round(nutrients[k]*amount/100);
+            for(const preset of presets)preset.setAttribute("aria-pressed",String(ready&&amount===base*Number(preset.dataset.barcodePortion)));
           };
           setValues();
           grams.addEventListener("input",setValues);
+          for(const preset of presets)preset.onclick=()=>{
+            if(logging||!isCurrent())return;
+            grams.value=String(base*Number(preset.dataset.barcodePortion));
+            setValues();
+          };
+          another.onclick=()=>{
+            if(logging)return;
+            startReplacement();
+            (startCamera || input).focus();
+          };
+          const heading=$("#rwBarcodeProduct",panel);
+          heading.focus({preventScroll:true});
+          panel.scrollIntoView({block:"start"});
           log.onclick = async () => {
             if(logging||log.disabled||!refresh()||!isCurrent())return;
             const quantity = Number(grams.value);
@@ -1459,7 +1527,7 @@ window.RWPremium = (() => {
             }
           };
         } catch (err) {
-          if(isCurrent())panel.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
+          if(isCurrent())status.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
             (err.message||"Lookup failed.")+" Try again or enter the label manually.";
         } finally {
           clearTimeout(timeout);
@@ -1809,6 +1877,7 @@ window.RWPremium = (() => {
       const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel), next = $("#rwMusicNext", musicPanel);
       const playlist = $("#rwMusicPlaylist", musicPanel);
       const status = $("#rwMusicStatus", musicPanel);
+      if(!play||!stop||!next||!playlist||!status)return;
       if (musicSource) {
         const action = musicPlayer.ended || musicPlayer.currentTime === 0 ? "Play" : "Resume";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
@@ -1893,6 +1962,31 @@ window.RWPremium = (() => {
       musicNotice="Stopped.";
       updateMusicControls();
     }
+    const musicSourceKey="br-workout-music-source-v1";
+    const musicSourceChoices=[["auto","Automatic"],["apple","Apple Music"],["files","Audio files on this device"]];
+    function defaultMusicSource(){
+      try{
+        const saved=localStorage.getItem(musicSourceKey);
+        return musicSourceChoices.some(([value])=>value===saved)?saved:"auto";
+      }catch{return "auto";}
+    }
+    function musicSourceSettingsMarkup(){
+      const selected=defaultMusicSource();
+      return `<div class="card stack"><h3 id="settingsMusic" tabindex="-1">Workout music</h3>
+        <label class="f">Default music source<select id="workoutMusicSourceSetting">${musicSourceChoices.map(([value,label])=>
+          `<option value="${value}" ${value===selected?"selected":""}>${label}</option>`).join("")}</select></label>
+        <p class="small mute">Saved on this device. Music in Train opens this source directly. Changing the default doesn’t start or stop playback.</p>
+        <p class="small mute">Apple Music playback requires the compatible iPhone app. Audio-file queues are temporary and reset when you reload.</p>
+        <button type="button" class="btn" data-premium="prepareMusicFiles">Set up audio files</button></div>`;
+    }
+    document.addEventListener("change",event=>{
+      const input=event.target;
+      if(input?.id!=="workoutMusicSourceSetting"||route()!=="settings"||!event.isTrusted)return;
+      const value=input.value;
+      if(!musicSourceChoices.some(([key])=>key===value))return;
+      try{localStorage.setItem(musicSourceKey,value);}
+      catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
+    });
     let appleMusicSequence=0, appleMusicSelected=false;
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
     function requestAppleMusic(action,options={},signal){
@@ -1909,8 +2003,14 @@ window.RWPremium = (() => {
         function cancel(){finish({ok:false,reason:"cancelled"});}
         window.addEventListener("rw-apple-music",receive);
         signal?.addEventListener("abort",cancel,{once:true});
-        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?60000:8000);
-        try{window.ReactNativeWebView.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));}
+        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?12000:5000);
+        try{
+          const bridge=window.ReactNativeWebView;
+          // iOS can reset its bridge-ready flag across a WebView reload.
+          // Reannounce before a deliberate music action; don't retry playback.
+          bridge.postMessage(JSON.stringify({type:"guidedReady"}));
+          bridge.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));
+        }
         catch{finish({ok:false,reason:"unavailable"});}
       });
     }
@@ -1919,16 +2019,19 @@ window.RWPremium = (() => {
         permission:"Allow Apple Music access in Workout music first.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
-        "empty-queue":"No Apple Music track is selected. Choose music first.",
+        "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
         query:"Enter a song, artist, album or playlist name.",
         busy:"Apple Music is handling another request. Try again.",
-        timeout:"Apple Music did not respond. Check the current playback before trying again.",
+        timeout:action==="authorize"?"Apple Music access didn’t respond. If iPhone shows a permission prompt, answer it, then try again.":"Apple Music didn’t respond. Check playback before trying again.",
         cancelled:"Music request cancelled."
       })[result?.reason]||"Apple Music controls are unavailable in this build.";
       if(action==="authorize")return "Apple Music access is enabled.";
       if(result.state==="starting")return "Apple Music playback requested.";
       const track=[result.title,result.artist].filter(Boolean).join(" — ");
       if(result.state==="playing")return track?"Playing: "+track:"Apple Music is playing.";
+      // The installed resume command takes a system state snapshot right
+      // after play(), before iOS necessarily reports the new state.
+      if(action==="play"||action==="resume")return "Apple Music resume requested. Check Now playing.";
       if(result.state==="paused")return track?"Paused: "+track:"Apple Music is paused.";
       if(result.state==="stopped")return "Apple Music is stopped.";
       return "Apple Music request sent. Check playback status.";
@@ -1939,7 +2042,10 @@ window.RWPremium = (() => {
         const {action:appleAction,kind,term}=options;
         if(!appleMusicAvailable())return {text:"In-app Apple Music requires the installed native iPhone build. Your music app was not opened.",quiet:true};
         if(!["search","play","resume","pause","stop","next","previous","status"].includes(appleAction))return null;
-        const result=await requestAppleMusic(appleAction,{kind,term},signal);
+        // Plain Play continues the shared Apple Music queue. The installed
+        // bridge's old Play command may create a random library queue.
+        const result=await requestAppleMusic(appleAction==="play"?"resume":appleAction,
+          appleAction==="search"?{kind,term}:{},signal);
         if(signal?.aborted||document.hidden)return null;
         if(result.ok&&["search","play","resume"].includes(appleAction)){
           appleMusicSelected=true;
@@ -1947,16 +2053,26 @@ window.RWPremium = (() => {
         }
         return {text:appleMusicMessage(result,appleAction),quiet:true};
       }
-      if(action==="previous"&&appleMusicAvailable()&&(appleMusicSelected||!musicSource)){
+      const preferred=route()==="train"?defaultMusicSource():"auto";
+      const apple=appleMusicAvailable();
+      if(preferred==="apple"&&!apple&&["play","resume","pause","stop","next","previous","status"].includes(action))
+        return {text:"Apple Music is your workout default, but this device cannot control it in BeyondRep. You can change your default in Settings.",quiet:true};
+      const useApple=apple&&preferred!=="files"&&(preferred==="apple"||appleMusicSelected||!musicPlayer||!musicSource);
+      if(action==="previous"&&useApple){
         const result=await requestAppleMusic("previous",{},signal);
         return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,"previous"),quiet:true};
       }
       if(action==="previous")return {text:"Previous track is available for Apple Music in the native app.",quiet:true};
       // Keep the existing file player authoritative when one is selected.
       // Otherwise let ordinary Coach playback commands control Apple Music.
-      if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
-        const result=await requestAppleMusic(action,{},signal);
-        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,action),quiet:true};
+      if(useApple&&["play","resume","pause","stop","next","status"].includes(action)){
+        const result=await requestAppleMusic(action==="play"?"resume":action,{},signal);
+        if(signal?.aborted||document.hidden)return null;
+        if(preferred==="apple"&&result.ok&&["play","resume"].includes(action)){
+          appleMusicSelected=true;
+          if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+        }
+        return {text:appleMusicMessage(result,action),quiet:true};
       }
       if(action==="status"){
         // Report only the observed app-owned player; do not change its
@@ -1973,7 +2089,7 @@ window.RWPremium = (() => {
         return {text,quiet:true};
       }
       if(action==="external")return {text:"BeyondRep plays local audio files and supports Apple Music library controls on compatible iPhones.",quiet:true};
-      if(!musicPlayer||!musicSource)return {text:"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
+      if(!musicPlayer||!musicSource)return {text:preferred==="files"?"No workout audio files are ready. In Settings, open Workout music and choose Set up audio files.":"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
       if(action==="next"){
         const outcome=await nextWorkoutTrack(signal,false,true);
         if(outcome==="cancelled")return null;
@@ -2025,45 +2141,64 @@ window.RWPremium = (() => {
         toast("Couldn’t resume workout music. Tap Resume workout music to try again.");
       }
     }
-    function musicDialog() {
-      const apple=appleMusicAvailable();
-      const dialog = musicPanel = sheet(`<h3>Workout music</h3>
+    function musicDialog(setup=false) {
+      const preferred=setup?"files":route()==="train"?defaultMusicSource():"auto";
+      const apple=preferred!=="files"&&appleMusicAvailable();
+      const files=preferred!=="apple", chooseFiles=setup||preferred==="auto";
+      const unavailable=preferred==="apple"&&!apple;
+      const panelLife=new AbortController();
+      const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
         ${apple?`<section class="card"><h4>Apple Music</h4>
-        <p class="small mute">Play from your iPhone library without leaving BeyondRep. Permission is required once. This does not search the full streaming catalog.</p>
+        <p class="small mute">Play resumes what you were listening to in Apple Music. No song selection needed.</p>
+        <div class="row"><button class="btn pri" data-apple-music="resume">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
+        <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
-        <div class="row"><button class="btn pri" data-apple-music="search">Find and play</button><button class="btn" data-apple-music="play">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="previous">Previous</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="stop">Stop music</button><button class="btn" data-apple-music="status">Now playing</button></div>
-        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p></section>`:""}
-        <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
-        <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
-        </div>
+        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></details></section>`:""}
+        ${unavailable?`<p role="status">Apple Music is your default, but the current build can’t control it on this device. <a href="#settings/music" data-premium="musicSettings">Change default in Settings</a>.</p>`:""}
+        ${files?`${apple?"<details><summary>Play audio files instead</summary>":""}
+        <p class="small mute">${chooseFiles?"Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.":"Play or resume the audio files you set up for this session."}</p>
+        ${chooseFiles?`<div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label></div>`:""}
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>
+        ${!chooseFiles&&!musicSource?`<a href="#settings/music" data-premium="musicSettings">Set up audio files in Settings</a>`:""}${apple?"</details>":""}`:""}`,{onDismiss:()=>panelLife.abort()});
       if(apple){
-        const appleStatus=$("#rwAppleStatus",dialog);
-        const controls=[...dialog.querySelectorAll("[data-apple-music]"),$("#rwAppleAuthorize",dialog)];
+        const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
+        const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
+        let pending=false;
         const run=async action=>{
-          if(document.hidden||!dialog.isConnected)return;
+          if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return;
           const term=$("#rwAppleTerm",dialog).value.trim(),kind=$("#rwAppleKind",dialog).value;
           if(action==="search"&&!term){appleStatus.textContent="Enter a song, artist, album or playlist.";return;}
+          pending=true;
           controls.forEach(button=>button.disabled=true);
-          appleStatus.textContent="Working…";
+          appleStatus.textContent=action==="authorize"?"Waiting for iPhone music permission…":
+            action==="search"?"Looking in your music library…":action==="status"?"Checking playback…":"Contacting Apple Music…";
           try{
-            const result=await requestAppleMusic(action,{kind,term});
-            if(dialog.isConnected){
+            const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},panelLife.signal);
+            if(dialog.isConnected&&!panelLife.signal.aborted){
               if(result.ok&&["search","play","resume"].includes(action)){
                 appleMusicSelected=true;
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
             }
-          }finally{if(dialog.isConnected)controls.forEach(button=>button.disabled=false);}
+          }finally{
+            pending=false;
+            if(dialog.isConnected&&!panelLife.signal.aborted)controls.forEach(button=>button.disabled=false);
+          }
         };
-        $("#rwAppleAuthorize",dialog).onclick=()=>run("authorize");
+        authorizer.onclick=()=>run("authorize");
         for(const button of dialog.querySelectorAll("[data-apple-music]"))button.onclick=()=>run(button.dataset.appleMusic);
+        $("#rwAppleTerm",dialog).addEventListener("keydown",event=>{
+          if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}
+        });
       }
-      $("#rwAudioFile", dialog).onchange = e => {
+      if(!files)return;
+      const fileInput=$("#rwAudioFile",dialog);
+      if(fileInput)fileInput.onchange = e => {
         const files=Array.from(e.target.files||[]);
         if(!files.length)return;
         // The selected queue exists only in this page. Hold files without
@@ -2126,7 +2261,9 @@ window.RWPremium = (() => {
         }
         if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
+        if (action === "musicSettings" && event.isTrusted && musicPanel?.contains(button)) return closeSheet();
         if (action === "music") return musicDialog();
+        if (action === "prepareMusicFiles" && event.isTrusted && route()==="settings") return musicDialog(true);
         if (action === "resumeInterruptedMusic" && event.isTrusted) return resumeInterruptedMusic(button);
         if (action === "photoReview") return reviewPhotos();
         if (action === "timedPhoto") return timedPhoto();
@@ -2216,7 +2353,7 @@ window.RWPremium = (() => {
     });
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
   }
   return {install};
 })();
