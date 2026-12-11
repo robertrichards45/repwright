@@ -1,6 +1,7 @@
 """Synthetic fixtures: no real IPA, provisioning profile, or Apple credentials."""
 import copy
 import datetime as dt
+import json
 import pathlib
 import plistlib
 import tempfile
@@ -42,7 +43,10 @@ class TestIPA(unittest.TestCase):
         files.update(extra or {})
         with zipfile.ZipFile(self.file, "w") as archive:
             for name, data in files.items():
-                archive.writestr(name, data)
+                entry = zipfile.ZipInfo(name)
+                # Keep intentionally malformed fixture paths intact on Windows.
+                entry.filename = name
+                archive.writestr(entry, data)
         return self.file
 
     def test_valid_metadata(self):
@@ -66,6 +70,20 @@ class TestIPA(unittest.TestCase):
         for name in ("BeyondRep", "embedded.mobileprovision", "_CodeSignature/CodeResources"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 v.inspect_ipa(self.make(remove=name), CONFIG)
+
+    def test_sideload_manifest_is_distinct_from_testflight(self):
+        with self.assertRaisesRegex(ValueError, "Unexpected distribution profile"):
+            v.inspect_ipa(self.make(), CONFIG, require_distribution_signature=False)
+        ipa = self.make(remove="embedded.mobileprovision")
+        with self.assertRaisesRegex(ValueError, "Missing distribution profile"):
+            v.inspect_ipa(ipa, CONFIG)
+        info = v.inspect_ipa(ipa, CONFIG, require_distribution_signature=False)
+        out = ipa.with_suffix(".json")
+        v.write_manifest(ipa, info, "a" * 40, out, distribution="sideloadly-unsigned")
+        record = json.loads(out.read_text())
+        self.assertEqual(record["distribution"], "sideloadly-unsigned")
+        self.assertEqual(record["buildNumber"], "1001")
+        self.assertEqual(record["ipaSha256"], v.hashlib.sha256(ipa.read_bytes()).hexdigest())
 
     def test_unsafe_paths(self):
         for name in ("../evil", "/absolute", "Payload\\bad"):

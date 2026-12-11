@@ -95,12 +95,13 @@ jobs:
           sys.exit("Missing embedded HealthKit entitlement")
           PYTHON
           zip -qry BeyondRep.ipa Payload
-          unzip -tq BeyondRep.ipa
+          python3 ../scripts/testflight-verify.py sideload-manifest BeyondRep.ipa app.json "$GITHUB_SHA" BeyondRep-manifest.json
       - uses: actions/upload-artifact@v4
         with:
           name: BeyondRep-iPhone-IPA
           path: |
             mobile/BeyondRep.ipa
             mobile/BeyondRep-HealthKit.entitlements
+            mobile/BeyondRep-manifest.json
           retention-days: 3
           if-no-files-found: error
