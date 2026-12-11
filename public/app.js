@@ -10489,8 +10489,10 @@ async function importFoodCsv(t) {
     const day=foodCsvDay(r[cD]);
     if(!day)continue;
     if(!byDay.has(day))byDay.set(day,[]);
-    byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:+r[cC]||0,protein:+r[cP]||0,
-      carbs:+r[cCa]||0,fat:+r[cF]||0,src:"import"});
+    // An imported row goes through the same amount rules as typed and manual
+    // entries, so a negative or unparseable cell can never subtract from a day.
+    byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:foodNum(r[cC]),protein:foodNum(r[cP]),
+      carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:"import"});
   }
   const result=await RWDB.importFoodDays(byDay);
   for(const [day,meals] of result.days)FOOD[day]=meals;
