@@ -510,6 +510,50 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .composer{background:transparent;backdrop-filter:blur(10px)}
 .fp-foot .fp-link{display:inline;min-height:0;padding:0;font-size:inherit;text-decoration:underline}
 
+
+/* Coaching */
+.fp-coachpage h2,#camRoot h2{font-size:calc(19px * var(--ts,1));line-height:1.2}
+.fp-coachpage .fp-coach-top{align-items:center;flex-wrap:wrap}
+.fp-coachpage .fp-coach-top h1{overflow-wrap:anywhere}
+.fp-coachpage .fp-coach-av.lg{width:52px;height:52px}
+.coach-primary-actions{display:flex;flex-wrap:wrap;gap:8px}
+.coach-primary-actions>*{flex:1 1 145px;justify-content:center;text-align:center;padding-inline:9px}
+.coach-mic-status,.coach-empty{margin:0}
+.coach-conversation,.coach-tools{display:grid;gap:12px}
+.coach-conversation .chatlog{max-height:clamp(150px,42dvh,460px);overflow:auto;align-content:start;padding:2px;overscroll-behavior:contain}
+.coach-conversation .msg{overflow-wrap:anywhere}
+.coach-conversation .composer{position:static;gap:6px;backdrop-filter:none;padding:8px 0 0;border-top:1px solid var(--line);background:none}
+.coach-conversation .composer input{flex:1;min-width:0}
+.coach-conversation .composer button{min-width:44px;padding-inline:10px}
+.coach-quick .fp-qa{display:flex;align-items:center;min-width:0;padding:10px}
+.coach-quick .fp-qa svg{flex:none;margin:0}
+.fp-coachpage details>summary,.camera-details>summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
+.coach-about .fp-foot{margin:0;text-align:start}
+.camera-coach-hero{display:grid;gap:8px;border-color:color-mix(in srgb,var(--acc) 32%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 17%,transparent),transparent 70%),var(--surf)}
+.camera-coach-hero p,.camera-framing,.camera-details p{margin:0}
+.camera-coach-hero>.tag{justify-self:start}
+.camera-framing{padding:10px 12px;background:var(--card2);border-radius:10px;border-inline-start:3px solid var(--acc);font-size:calc(14px * var(--ts,1))}
+.camera-lens{display:flex;flex-wrap:wrap;gap:6px}
+.camera-lens .radio{flex:1 1 130px;min-height:44px;margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:5px 8px}
+.camera-lens .radio:has(input:checked){border-color:var(--acc)}
+.camera-table{overflow:auto;margin-block:6px}
+.camera-table .tag{white-space:normal}
+.camera-live-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.camera-live-actions{gap:8px}
+.camera-live-actions .pri{flex:1 1 100%}
+.camera-live-actions .btn:not(.pri){flex:1}
+#camRoot .cam-stage{max-height:56dvh}
+@media(max-width:260px){.coach-quick .fp-quick{grid-template-columns:1fr}}
+
+
+.settings-overview{display:grid;gap:10px;border-color:color-mix(in srgb,var(--acc) 25%,var(--line))}
+.settings-version{border-top:1px solid var(--line);padding-top:8px}
+.settings-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:7px}
+.settings-shortcuts .btn{justify-content:flex-start;padding:6px 9px;text-align:start;white-space:normal}
+.settings-shortcuts svg{flex:none;color:var(--acc)}
+.settings-page h3[tabindex]{scroll-margin-top:calc(var(--hdr-h,64px) + 16px)}
+.coach-feedback-link{justify-self:start}
+
 /* charts */
 :root{--chart2:light-dark(#5b6168,#c9cdd3)}
 .bars .bv{border-radius:5px 5px 2px 2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
