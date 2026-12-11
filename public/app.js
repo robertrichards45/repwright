@@ -10482,7 +10482,7 @@ async function importFoodCsv(t) {
   const header=(rows.shift()||[]).map(h=>h.toLowerCase());
   const col=(...keys)=>header.findIndex(h=>keys.some(k=>h.includes(k)));
   const cD=col("date"),cN=col("name","food","description"),cC=col("calories","energy","kcal"),
-    cP=col("protein"),cCa=col("carb"),cF=col("fat");
+    cP=col("protein"),cCa=col("carb"),cF=col("fat"),cS=col("source");
   if(cD<0||cC<0)throw Error("Need Date and Calories columns.");
   const byDay=new Map();
   for(const r of rows) {
@@ -10491,8 +10491,11 @@ async function importFoodCsv(t) {
     if(!byDay.has(day))byDay.set(day,[]);
     // An imported row goes through the same amount rules as typed and manual
     // entries, so a negative or unparseable cell can never subtract from a day.
+    // A Source column is kept, so re-importing the app’s own export stays the same
+    // entries instead of a second copy under a generic source.
+    const source=String(cS<0?"":r[cS]||"").trim().slice(0,120);
     byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:foodNum(r[cC]),protein:foodNum(r[cP]),
-      carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:"import"});
+      carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:source||"import"});
   }
   const result=await RWDB.importFoodDays(byDay);
   for(const [day,meals] of result.days)FOOD[day]=meals;
