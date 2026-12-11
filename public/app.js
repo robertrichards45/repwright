@@ -2837,7 +2837,7 @@ VIEWS.train = () => {
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   </div>
   <div class="thumbbar train-dock" id="thumbbar">
-    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm" data-act="${guide.enabled()?"liveCoach":"guideStart"}">Coach</button><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     ${premiumBridge?.musicRecoveryMarkup?.()||""}
     <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
@@ -2965,7 +2965,6 @@ function nextSetBar({e, ei, si}) {
   const action = interval ? "startIntervals" : e.kind === "strength" ? "quickLog" : "jumpSet";
   return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
     ${previous ? `<span class="small mute">${esc(previous)}</span>` : ""}</div>
-    <button class="btn sm" data-act="${guide.enabled() ? "liveCoach" : "guideStart"}">Coach</button>
     <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${interval ? interval.steady ? "Start cardio" : "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
 }
 function quickLog(ei, si) {
@@ -4568,12 +4567,19 @@ function tickFn() {
       const receipt=phaseAlarm={key,controller,outcome:inApp?null:"hidden"};
       const stillOwned=()=>phaseAlarm===receipt&&phaseCueStamp(livePhaseCue())===key;
       if(controller){
+        const handoff=view.phase==="warmup"?guide.captureWarmupHandoff?.(stillOwned,deadline):null;
+        const afterChime=()=>{if(stillOwned())handoff?.();};
         const settle=outcome=>{
           if(!stillOwned()||receipt.outcome!==null)return;
           receipt.outcome=outcome;
           drawPhaseReached();
+          if(handoff&&["started","media"].includes(outcome)){
+            // Some fallback playback surfaces never report ended. They
+            // release ownership by 1.1s; the handoff still checks all audio.
+            setTimeout(afterChime,1300);
+          }else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
         };
-        void timerSignal(660,controller.signal,false,stillOwned,undefined,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
+        void timerSignal(660,controller.signal,false,stillOwned,afterChime,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
         if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
       }
     }
@@ -19201,6 +19207,14 @@ function openCoachAfterWake(){
     setTimeout(()=>{
       try{
         if(valid()){
+          // During in-app music, keep an opted-in Guided wake in Train
+          // instead of acquiring the conversation panel's music lease.
+          // Without a music lease, preserve the full existing wake workflow.
+          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()&&
+             premiumBridge?.optionalCoachCueCanPlay?.()===false){
+            guide.listenFromNativeWake?.();
+            return;
+          }
           liveCoach(false,true);
           if(hadBrowserWake)setTimeout(()=>{if(!browserWake)browserWakeLease(false);},2000);
         }else if(hadBrowserWake)browserWakeLease(false);
@@ -19347,6 +19361,8 @@ const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true}),restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
   remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,
+  warmupHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
+  cueExerciseName:exercise=>{const x=EXI.get(exercise?.exId);return x&&!x.custom&&x.n===exercise.name?x.n:null;},
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
