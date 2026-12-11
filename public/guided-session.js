@@ -616,6 +616,13 @@ window.RWGuidedSession = (() => {
          (S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"));
       return S.settings.deviceVoiceFallback!==false && (!cloudChosen || S.settings.deviceRoutineReadback===true);
     }
+    function automaticEffortPhoneAllowed() {
+      const {S}=state();
+      // The routine-command setting is not consent to replace a chosen
+      // Coach voice during a proactive set conversation.
+      return S.settings.deviceVoiceFallback!==false && (S.voiceEngine==="device"||
+        !hasChosenCoachVoice()&&!(S.settings.aiConsent===true&&S.settings.aiConsentProvider==="openai"));
+    }
     function selectedEffortVoice(scope) {
       const {S}=state();
       return S.voiceEngine !== "device" && (S.voiceStyle || "motivational") === scope.style &&
@@ -759,6 +766,52 @@ window.RWGuidedSession = (() => {
         return say(text,false,false,true,deviceLine);
       return say(text,false,false,false,line,true);
     }
+    async function playSelectedFeedbackReceipt(target,line,text) {
+      if(typeof line!=="string"||!RWGuided.isRecurringCue?.(line))return;
+      const scope=session, visit=routeEpoch, recognition=listenId;
+      const key=clipKey(line,scope), started=Date.now();
+      const owned=()=>enabled()&&session===scope&&routeEpoch===visit&&recognition===listenId&&
+        target.workout===state().ACTIVE&&target.exercise.sets.includes(target.set)&&
+        lastLoggedSet(target.workout)?.set===target.set&&target.set.done&&target.set.at===target.feedbackReceiptAt&&
+        scope.status===text&&!document.hidden&&!scope.quiet&&scope.spoken&&
+        state().S.settings.guideSpoken===true&&!micMuted()&&!scope.pending&&!scope.listening&&!scope.applying&&!scope.conversation&&
+        (!prompted||prompted===target)&&(!audio||audio.paused)&&
+        api.warmupHandoffAudioReady?.()!==false&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        selectedEffortCacheAllowed(scope)&&clipKey(line,scope)===key&&Date.now()-started<3000;
+      if(!owned()||request&&request!==finishedRoutineSay)return;
+      const controller=request=new AbortController();
+      const stillOwned=()=>request===controller&&!controller.signal.aborted&&owned();
+      const watchdog=setInterval(()=>{if(!stillOwned())controller.abort();},100);
+      try{
+        let clip=cachedSelectedEffort(line,scope);
+        if(!clip&&preloadAllowed()&&stillOwned()&&!preloadInFlight.has(key)&&
+           !foregroundVoice.has(key)&&!(missedPreloads.get(key)>Date.now())){
+          foregroundVoice.set(key,1);
+          try{
+            clip=await fetchVoice(line,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(900)]),true);
+            if(stillOwned()&&clip)rememberClip(key,clip);
+            else if(stillOwned()){
+              missedPreloads.set(key,Date.now()+PRELOAD_MISS_MS);
+              if(missedPreloads.size>CLIP_LIMIT)missedPreloads.delete(missedPreloads.keys().next().value);
+            }
+          }finally{foregroundVoice.delete(key);}
+        }
+        // Wait on the actual cue instead of posting an unacknowledged
+        // native play request that the next overall question could cancel.
+        if(clip&&stillOwned())await (playRestWorkoutClip||playWorkoutPrompt)(clip,controller.signal,stillOwned);
+      }catch{/* The verified text remains visible. */}
+      finally{clearInterval(watchdog);if(request===controller)request=null;}
+    }
+    function announceExactGuidedFeedback(text,line,installedLine,target){
+      // A private rating already saved to its exact row. Prefer the same
+      // cached Coach voice and never spend a new request on the receipt.
+      status(text,true);
+      if(target?.selectedVoiceAsked)return playSelectedFeedbackReceipt(target,line,text);
+      if(cachedSelectedEffort(line,session))return say(text,false,false,false,line,true,true);
+      if(automaticEffortPhoneAllowed()&&(state().S.voiceEngine==="device"||restPhoneReadbackEnabled()))
+        return say(text,false,false,true,installedLine);
+    }
     function announceSetReceipt(text,{feedbackSaved=false,pain=false}={}){
       const line=feedbackSaved?"Feedback saved.":"Set logged.";
       // A conversation sheet that cannot play this cached clip must not
@@ -822,7 +875,7 @@ window.RWGuidedSession = (() => {
     // RW-VOICE.15/16: questions use the chosen AI voice first so Coach keeps one identity.
     // The phone voice is used only when the AI voice is unavailable, is announced once per
     // workout, and can be turned off in Coach settings.
-    async function speakPrompt(text, scope, signal, stillValid = () => true, stableEffort = false) {
+    async function speakPrompt(text, scope, signal, stillValid = () => true, stableEffort = false, automaticEffort = false, selectedPlayed) {
       const cloudAtStart=audioReady()&&(!stableEffort||selectedEffortVoice(scope));
       const owned=()=>!signal.aborted&&stillValid()&&(!stableEffort||!document.hidden&&session===scope&&!scope.quiet&&!micMuted());
       if(stableEffort&&!owned())return false;
@@ -838,17 +891,20 @@ window.RWGuidedSession = (() => {
             scope.promptAudio.set(key, blob);
           }
           if(stableEffort&&(!owned()||!selectedEffortCacheAllowed(scope)||clipKey(text,scope)!==key))return false;
-          if (await playWorkoutPrompt(blob, signal))
-            return !stableEffort || (owned()&&selectedEffortCacheAllowed(scope)&&clipKey(text,scope)===key);
+          if (await playWorkoutPrompt(blob, signal)){
+            const stillSelected=!stableEffort || (owned()&&selectedEffortCacheAllowed(scope)&&clipKey(text,scope)===key);
+            if(stillSelected)selectedPlayed?.();
+            return stillSelected;
+          }
         } catch { /* fall through to the disclosed fallback */ }
       }
       const settings=state().S.settings;
       if (!owned() || settings.deviceVoiceFallback === false) return false;
       if(stableEffort){
         // An automatic effort question must not unexpectedly change Coach’s
-        // voice. Keep the exact written prompt on cloud failure unless the
-        // athlete opted into installed-device readback.
-        return effortPhoneReadbackAllowed() && speakOnDevice(text,signal,scope.style,true);
+        // voice. A proactive question stays written on cloud failure;
+        // explicit readback surfaces retain their own existing preference.
+        return (automaticEffort?automaticEffortPhoneAllowed():effortPhoneReadbackAllowed()) && speakOnDevice(text,signal,scope.style,true);
       }
       if (audioReady() && !scope.fallbackNoted) { scope.fallbackNoted = true; toast("AI voice unavailable. Using your phone’s voice for check-ins."); }
       return speakOnDevice(text, signal, scope.style);
@@ -877,21 +933,24 @@ window.RWGuidedSession = (() => {
         try { synthesis.speak(cue); } catch { finish(false); }
       });
     }
-    async function speakChainedEffort(target,scope,signal,stillValid=()=>currentPrompt(target)){
+    async function speakChainedEffort(target,scope,signal,stillValid=()=>currentPrompt(target),selectedPlayed){
       const owned=()=>session===scope&&stillValid()&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
       if(!owned())return false;
       const key=clipKey(target.question,scope);
       const clip=cachedSelectedEffort(target.question,scope);
       if(clip){
         try{
-          if(await playWorkoutPrompt(clip,signal))
-            return owned()&&selectedEffortCacheAllowed(scope)&&clipKey(target.question,scope)===key;
+          if(await playWorkoutPrompt(clip,signal)){
+            const stillSelected=owned()&&selectedEffortCacheAllowed(scope)&&clipKey(target.question,scope)===key;
+            if(stillSelected)selectedPlayed?.();
+            return stillSelected;
+          }
         }catch{}
       }
       // Chaining adds no synthesis call. With a selected cloud voice, a
-      // cold prompt stays written unless installed-device readback is allowed.
-      if(!owned()||!effortPhoneReadbackAllowed())return false;
-      return await speakOnDevice(target.question,signal,scope.style,true) && owned() && effortPhoneReadbackAllowed();
+      // cold prompt stays written; explicit device mode stays on device.
+      if(!owned()||!automaticEffortPhoneAllowed())return false;
+      return await speakOnDevice(target.question,signal,scope.style,true) && owned() && automaticEffortPhoneAllowed();
     }
     async function speakHeartRate(target,scope,signal,stillValid=()=>currentPrompt(target)){
       const owned=()=>session===scope&&stillValid()&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
@@ -944,11 +1003,14 @@ window.RWGuidedSession = (() => {
       const chained=!!(target.finalSetFollowUp||target.finalSetOverall);
       let spoken;
       target.awaitingAudio=true;
+      const selectedPlayed=target.set&&target.type==="effort"?()=>{
+        target.selectedVoiceAsked=true;target.feedbackReceiptAt=target.set.at;
+      }:undefined;
       try{
-        spoken = chained ? await speakChainedEffort(target,scope,signal) : target.type==="heartRate"
+        spoken = chained ? await speakChainedEffort(target,scope,signal,undefined,selectedPlayed) : target.type==="heartRate"
           ? await speakHeartRate(target,scope,signal) : target.privateRead
           ? (!target.standardSetVoice||effortPhoneReadbackAllowed())&&await speakOnDevice(target.spokenQuestion||target.question,signal,scope.style,true)
-          : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),stableReviewVoice(target));
+          : await speakPrompt(target.question, scope, signal, () => currentPrompt(target),stableReviewVoice(target),target.type==="effort",selectedPlayed);
       }finally{target.awaitingAudio=false;}
       if (currentPrompt(target) && !signal.aborted) {
         if(target.shortcutOnly){
@@ -971,7 +1033,7 @@ window.RWGuidedSession = (() => {
           status("Coach voice unavailable. Nothing was saved yet. Use a fresh Workout Coach Check-in or confirm on screen.");
         } else if (stableReviewVoice(target)) {
           target.quietHandoff=true;
-          status("Tap Voice check-in or type how this set or exercise felt.");
+          status("Coach couldn’t play that check-in. Nothing was saved yet. Tap Voice check-in or type how it felt.");
         } else if (target.type==="heartRate") {
           target.quietHandoff=true;
           status(target.question+" Tap Heart rate or Voice check-in and say your BPM, or skip.");
@@ -1229,8 +1291,9 @@ window.RWGuidedSession = (() => {
       const bundle=RWGuided.parseEffortBundle(text), hasSides=bundle.previous||bundle.audio;
       const parsed=RWGuided.parseFeedback(hasSides?bundle.effort:text);
       if(hasSides)return answerEffortBundle(bundle,parsed,target,explicit);
-      if (!parsed.note || (!explicit && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
-        return status("Say how it felt, tell me why you stopped, or say skip.");
+      const scopedReply=target.type==="effort"&&window.RWCoachActions?.automaticEffortReply?.(text,effortScope(target));
+      if (!parsed.note || (!explicit && !scopedReply && !parsed.effort && !parsed.stoppedEarly && !parsed.actualMinutes && !/^(?:i |(?:it|that|the set|the exercise|this set) felt |my )/i.test(parsed.note))) {
+        return status("Nothing was saved. Say how it felt, tell me why you stopped, or say skip.");
       }
       if (await persistPromptAnswer(target,parsed.note,cardioEarlyNote ? {cardioEarlyNote:true} : undefined)) {
         if (prompted !== target) return;
@@ -1251,7 +1314,11 @@ window.RWGuidedSession = (() => {
           status(receipt+" "+handoff);
           return speakSteadyHandoff(target);
         }
-        const announce=announceRoutineReceipt(pain ? receipt + " " + caution : receipt+(handoff?" "+handoff:""), line, pain ? line + " " + caution : line);
+        const fullReceipt=pain ? receipt+" "+caution : receipt+(handoff?" "+handoff:"");
+        const installedReceipt=pain ? line+" "+caution : line;
+        const announce=target.set&&!session.localTurn
+          ? announceExactGuidedFeedback(fullReceipt,line,installedReceipt,target)
+          : announceRoutineReceipt(fullReceipt,line,installedReceipt);
         if(!target.finalSetFollowUp||pain)return announce;
         await announce;
         void target.finalSetFollowUp({textOnly:!!session?.localTurn});
@@ -1325,7 +1392,9 @@ window.RWGuidedSession = (() => {
         syncSetFeedbackDrafts();
       }
       let result;
-      try { result = await savePromptAnswer(target,value,options); }
+      try {
+        result = await savePromptAnswer(target,value,set?{...options,verifyReviewedSet:true}:options);
+      }
       catch { result = {ok:false,reason:"storage"}; }
       if(overallDraft&&pendingExerciseWrites.get(overallKey)===overallDraft){
         pendingExerciseWrites.delete(overallKey);
@@ -1362,6 +1431,13 @@ window.RWGuidedSession = (() => {
           "Couldn’t save your exercise feedback. Open the exercise feedback editor in Train to review or discard it.");
         return false;
       }
+      if(set&&result.reason==="unverified"){
+        clearPrompt();
+        const message="I couldn’t verify whether that set feedback saved. Check the set in Train before trying again.";
+        status(message,true);
+        if(target.selectedVoiceAsked&&!session.localTurn)void playSelectedFeedbackReceipt(target,RWGuided.feedbackCheckCue,message);
+        return false;
+      }
       if (result.reason === "changed") {
         clearPrompt();
         status("The workout changed. Your answer wasn’t saved. Reload before trying again.");
@@ -1369,7 +1445,9 @@ window.RWGuidedSession = (() => {
         const retry = result.reason === "busy" ? "Coach is saving another update." : "Couldn’t save your feedback.";
         if (!session.localTurn && target.type === "effort" && currentPrompt(target)) {
           target.retryText = value.slice(0,400);
-          status(retry + " Open Type check-in to review or retry your answer.");
+          const message=retry+" Open Type check-in to review or retry your answer.";
+          status(message,true);
+          if(set&&target.selectedVoiceAsked)void playSelectedFeedbackReceipt(target,RWGuided.feedbackCheckCue,message);
         } else status(retry + " Try again.");
       }
       return false;
@@ -1654,19 +1732,26 @@ window.RWGuidedSession = (() => {
       const scope=session, visit=routeEpoch, epoch=privateReviewEpoch, workout=state().ACTIVE;
       const n=currentSet(), row=n?.e.sets[n.si], synth=window.speechSynthesis;
       const phase=phaseCue(n), phaseMessage=phase?.message;
-      if(!phase&&row?.t==="w")return null;
-      const line=phaseMessage||describe(n), key=clipKey(line,scope);
+      const strengthCue=!phase&&row&&n.e.kind==="strength"?"Rest is over. Time to get back to work.":null;
+      const nextLine=phaseMessage||describe(n);
+      // Standard lifting rests use one reusable audio clip, never a new
+      // synthesis per exercise name or set. The exact target stays in Train.
+      const line=strengthCue||(nextLine?"Rest is over. "+nextLine:null), key=clipKey(line||"",scope);
       // Same exact selected cue allowed before this change, now issued only
       // after the owned chime. Reuse exact bytes if present; at most one
       // previously permitted generation, and never fail over to the phone.
-      const selected=selectedEffortCacheAllowed(scope)&&(audioReady()||clipCache.has(key));
-      const phoneCue=phase?.phase==="cooldown"?"Your optional cool-down is ready.":
-        !phase&&row?(n.e.kind==="cardio"?"Your next exercise is ready.":"Your next set is ready."):null;
+      const canGenerate=()=>optionalWorkoutCueAudioReady?.()===true&&audioReady();
+      const eligibleSelected=()=>selectedEffortCacheAllowed(scope)&&clipKey(line||"",scope)===key;
+      const canLookup=()=>!!strengthCue&&eligibleSelected()&&preloadAllowed();
+      const selected=eligibleSelected()&&(canGenerate()||clipCache.has(key)||canLookup());
+      const phoneCue=phase?.phase==="cooldown"?"Rest is over. Your optional cool-down is ready.":
+        !phase&&row?(n.e.kind==="cardio"?"Rest is over. Your next exercise is ready.":"Rest is over. Time to get back to work."):null;
       const voiceAllowed=()=>selected
-        ? selectedEffortCacheAllowed(scope)&&clipKey(line,scope)===key
+        ? eligibleSelected()
         // Routine command readback isn't permission to substitute the phone
         // voice for an automatic countdown transition if a Coach voice was chosen.
-        : !hasChosenCoachVoice()&&!!phoneCue&&!!synth&&restPhoneReadbackEnabled();
+        : !hasChosenCoachVoice()&&!!phoneCue&&!!synth&&(restPhoneReadbackEnabled()||
+          state().S.voiceEngine==="device"&&state().S.settings.deviceVoiceFallback!==false);
       const current=()=>{
         const live=currentSet();
         return !!line&&enabled()&&scope===session&&workout===state().ACTIVE&&stillOwned()&&
@@ -1675,7 +1760,7 @@ window.RWGuidedSession = (() => {
           !scope.quiet&&scope.spoken&&state().S.settings.guideSpoken===true&&voiceAllowed()&&!micMuted()&&
           !scope.pending&&!scope.applying&&!scope.listening&&!scope.conversation&&!scope.localTurn&&!currentPrompt()&&
           !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
-          (!audio||audio.paused)&&optionalWorkoutCueAudioReady?.()===true&&
+          (!audio||audio.paused)&&(api.restHandoffAudioReady?.()??optionalWorkoutCueAudioReady?.())===true&&
           live?.e===n?.e&&live?.e?.sets[live.si]===row&&phaseCue(live)?.message===phaseMessage;
       };
       if(synth?.speaking||synth?.pending||!current())return null;
@@ -1691,9 +1776,14 @@ window.RWGuidedSession = (() => {
             if(!selected)await speakOnDevice(phoneCue,controller.signal,scope.style,true);
             else {
               const cached=clipCache.get(key);
-              if(!cached&&!audioReady())return;
-              const clip=cached||await voiceBlob(line,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]));
-              if(current()&&!controller.signal.aborted)
+              let clip=cached;
+              if(!clip&&canGenerate())
+                clip=await voiceBlob(line,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]));
+              else if(!clip&&canLookup()){
+                clip=await fetchVoice(line,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(1000)]),true);
+                if(clip&&current()&&!controller.signal.aborted)rememberClip(key,clip);
+              }
+              if(clip&&current()&&!controller.signal.aborted)
                 await (playRestWorkoutClip||playWorkoutPrompt)(clip,controller.signal,current);
             }
           } catch { /* Keep the existing written target on a failed audio cue. */ }
@@ -1810,14 +1900,15 @@ window.RWGuidedSession = (() => {
       // cloud voice. A deliberate workout start still uses its normal cues.
       beginGuidance(ACTIVE, savedGuidanceOptions(S.settings), restored, !restored);
     }
-    function startRequested(workout) {
+    function startRequested(workout,{silent=false}={}) {
       const {ACTIVE,S} = state();
       // The caller has just verified this exact saved workout. Override the
       // automatic-start preference for this request, not the user's settings.
       if (!workout || ACTIVE!==workout || typeof workout.id!=="string" || !workout.id ||
           !Number.isFinite(workout.start) || workout.start<=0 || workout.guidanceOff || document.hidden || enabled()) return false;
       rememberManualGuidance(workout);
-      beginGuidance(workout, savedGuidanceOptions(S.settings));
+      if(silent)beginGuidance(workout,savedGuidanceOptions(S.settings),true,false);
+      else beginGuidance(workout,savedGuidanceOptions(S.settings));
       return true;
     }
     function resume(workout){
@@ -2512,14 +2603,25 @@ window.RWGuidedSession = (() => {
       }
       // A new listening window can intentionally repeat a previously unsaved
       // reply to this same prompt. Matching the one-use id still rejects replays.
+      const exactEffortReply=prompt?.type==="effort"&&currentPrompt(prompt)&&!notice&&
+        (validRirPair||window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))===true);
       const retryingUnsavedEffort = prompt?.type === "effort" && prompt.retryText && currentPrompt(prompt);
       const silentMeasuredSet=manualCheckIn&&!session.spoken&&!prompt&&!notice&&!session.pending&&isSilentMeasuredSet(text,target);
-      if (text && (heardOwnVoice(text,silentMeasuredSet) || (!retryingUnsavedEffort && repeatedResult(text)))) {
+      const selfEcho=text&&heardOwnVoice(text,silentMeasuredSet);
+      const repeated=text&&!selfEcho&&repeatedResult(text);
+      if (selfEcho || repeated&&!exactEffortReply&&!retryingUnsavedEffort) {
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
       }
       if(validRirPair){void saveAutomaticRir(prompt,text,rirPair,automaticRir);return;}
+      if(exactEffortReply&&!session.pending){
+        // Only the fixed reply grammar for this live, one-use prompt can
+        // bypass the generic command parser (which reads a bare "okay" as
+        // approval). A late event or unmatched scope can never reach this.
+        void answerPrompt(text,prompt,explicitFeedback,false,true);
+        return;
+      }
       const foodRest=scopedReviewOrigin?.foodRest;
       if(foodRest&&deliberateNativeReview&&!prompt&&!notice&&!session.pending&&!session.localTurn&&!session.applying&&
          !document.querySelector("#sheet")&&text&&text.length<=160&&target===targetKey(currentSet())&&

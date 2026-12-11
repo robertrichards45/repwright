@@ -638,7 +638,15 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
         {uid:'lighter',exId:'barbell-bench-press',name:'Below-bar bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
         sets:[{id:'light',t:'n',done:false,w:'40',u:'lb'}]},
         {uid:'metric',exId:'barbell-bench-press',name:'Metric bench practice',kind:'strength',target:{sets:1,reps:'8',rest:90},
-        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]}]});
+        sets:[{id:'metric-work',t:'n',done:false,w:'75',u:'kg'}]},
+        {uid:'legpress',exId:'leg-press-standard-stance',name:'Leg press',kind:'strength',target:{sets:1,reps:'8',rest:90},
+        sets:[{id:'legs-work',t:'n',done:false,w:'270',u:'lb'}]},
+        {uid:'pinpress',exId:'horizontal-leg-press-machine',name:'Horizontal leg press',kind:'strength',
+        sets:[{id:'pin-work',t:'n',done:false,w:'180',u:'lb'}]},
+        {uid:'custom',exId:'custom-unknown-loading',name:'Unknown equipment',kind:'strength',
+        sets:[{id:'custom-work',t:'n',done:false,w:'60',u:'lb'}]},
+        {uid:'cardio',exId:'exercise-bike',name:'Exercise bike',kind:'cardio',
+        sets:[{id:'bike-work',t:'n',done:false,min:'15',dist:''}]}]});
     }""")
     await page.reload()
     await expect(page.get_by_text("Bar: 45 lb",exact=False)).to_contain_text("45, 35, 25, 1.25")
@@ -723,6 +731,38 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     metric=page.get_by_role("dialog",name="Metric bench practice · 165.35 lb",exact=True)
     await expect(metric).to_contain_text("total loaded 165 lb")
     await expect(metric).to_contain_text("Not exact")
+    await expect(metric.get_by_role("img")).to_have_count(1)
+    await metric.get_by_role("button",name="Close",exact=True).click()
+    async def open_calculator(exercise_id):
+        await page.locator(f"#ex-{exercise_id}").get_by_role("button",name="Weight calculator",exact=True).click()
+        return page.get_by_role("dialog")
+    legs=await open_calculator("legpress")
+    await expect(legs.get_by_label("Loading setup")).to_have_value("2")
+    await expect(legs.get_by_label("Target plate weight (lb)")).to_have_value("270")
+    await expect(legs).to_contain_text("On each machine side")
+    await expect(legs).to_contain_text("Starting resistance is unknown")
+    await expect(legs).to_contain_text("Plates 270 lb")
+    await expect(legs).not_to_contain_text("Total 270")
+    await expect(legs.get_by_role("img")).to_have_count(0)
+    await legs.get_by_label("Starting resistance (lb, optional)").fill("20")
+    await expect(legs.get_by_label("Target total weight (lb)")).to_have_value("270")
+    await expect(legs).to_contain_text("Starting resistance 20 lb · Total 270 lb")
+    await legs.get_by_label("Loading setup").select_option("1")
+    await expect(legs).to_contain_text("On the machine’s loading horn")
+    await legs.get_by_label("Loading setup").select_option("stack")
+    await expect(legs).to_contain_text("No bar or plates to load")
+    await expect(legs.get_by_label("Target total weight (lb)")).to_be_hidden()
+    await legs.get_by_role("button",name="Close",exact=True).click()
+    pin=await open_calculator("pinpress")
+    await expect(pin).to_contain_text("Use the marked weight on the machine")
+    await expect(pin.get_by_role("img")).to_have_count(0)
+    await pin.get_by_role("button",name="Close",exact=True).click()
+    unknown=await open_calculator("custom")
+    await expect(unknown).to_contain_text("no bar weight or plate load will be assumed")
+    await expect(unknown.get_by_role("img")).to_have_count(0)
+    await unknown.get_by_role("button",name="Close",exact=True).click()
+    cardio=await open_calculator("cardio")
+    await expect(cardio).to_contain_text("tracks time or distance")
     assert await read()==before and not unexpected and not errors,(unexpected,errors)
     await ctx.close()
     print("PASS exact target and reverse plate loading across Tools, Warm-ups, and Train")

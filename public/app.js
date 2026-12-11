@@ -2745,18 +2745,23 @@ async function saveWorkoutPhase(phase,action,mode,minutes,target){
     return {ok:true,message};
   }catch(error){warnSave(error);return {ok:false,reason:"storage",message:"I couldn’t save that phase. Try again."};}finally{workoutPhaseWrite=false;}
 }
-async function enableGuidanceForWorkout(workout){
-  if(ACTIVE!==workout||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)return false;
-  if(!Object.hasOwn(workout,"guidanceOff"))return true;
+async function setGuidanceForWorkout(workout,on){
+  if(!workout||ACTIVE!==workout||localActiveWrites||workoutPhaseWrite||guidedWrite||equipmentTodayWrite||finishingWorkout)return false;
   const expected=JSON.stringify(workout),next=JSON.parse(expected);
-  delete next.guidanceOff;
+  if(on)delete next.guidanceOff;else next.guidanceOff=true;
   workoutPhaseWrite=true;
   try{
-    if(!await RWDB.compareAndPutActive(expected,next)||ACTIVE!==workout||JSON.stringify(workout)!==expected)return false;
-    delete workout.guidanceOff;
+    // Don't rewrite newer rest/sets or recreate a finished workout. An
+    // already-matching preference still gets checked against saved state.
+    const changed=JSON.stringify(next)!==expected;
+    const saved=changed?await RWDB.compareAndPutActive(expected,next):
+      JSON.stringify(await RWDB.get("kv","active"))===expected;
+    if(!saved||ACTIVE!==workout||JSON.stringify(workout)!==expected)return false;
+    if(on)delete workout.guidanceOff;else workout.guidanceOff=true;
     return true;
   }catch(error){warnSave(error);return false;}finally{workoutPhaseWrite=false;}
 }
+const enableGuidanceForWorkout=workout=>setGuidanceForWorkout(workout,true);
 async function changeWorkoutPhase(phase,action,mode){
   const minutes=$(action==="timer"?"#phaseTarget_"+phase:"#phaseMinutes_"+phase)?.value;
   const result=await saveWorkoutPhase(phase,action,mode,minutes);
@@ -2812,6 +2817,7 @@ VIEWS.train = () => {
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
       <button class="btn sm" data-act="adjust">Adjust today</button>
+      <button type="button" id="workoutGuidanceToggle" class="btn sm ${guide.enabled()?"pri":"ghost"}" role="switch" aria-label="Guided Coach" aria-checked="${!!guide.enabled()}" data-act="guideToggle">Guided Coach ${guide.enabled()?"on":"off"}</button>
       ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
     </div>
   </section>
@@ -3292,7 +3298,7 @@ function exCard(e, ei) {
     ${overallExerciseFeedback(e.feedback)}
     ${e.kind === "cardio" ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
+    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
 function runClock(seconds) {
@@ -3880,10 +3886,7 @@ function cardioTerminalSignal(workout,timer,boundary,observed,retry){
   if(prior)return prior;
   const foreground=foregroundTimerDeadline(boundary);
   const outcome=!foreground?"hidden":retry||Math.max(observed,Date.now())-boundary>5000?"notPlayed":null;
-  const signal=outcome?Promise.resolve(outcome):(()=>{
-    haptic("success");
-    return cardioTimerSignal(workout,timer,880,true).catch(()=>"unavailable");
-  })();
+  const signal=outcome?Promise.resolve(outcome):cardioTimerSignal(workout,timer,880,true).catch(()=>"unavailable");
   terminalCardioChimes.set(timer,signal);
   return signal;
 }
@@ -4299,7 +4302,6 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
     const terminal=terminalRow?cardioTerminalSignal(workout,timer,boundary,now,retry):null;
     const continuationVisit=terminal&&!retry&&S.settings.deviceRoutineReadback===true?guide.captureSteadyVisit?.(true):null;
     if(!terminal&&boundary!==null&&!stop&&!retry&&foregroundTimerDeadline(boundary)){
-      haptic("success");
       void cardioTimerSignal(workout,timer,draft.interval?.phase==="recovery"?520:880,!draft.interval);
     }
     let saved;
@@ -4510,7 +4512,7 @@ async function changeRestTimer(workout,deadline,change,coachTarget=null,reviewVi
   // The rest state does not change any exercise fields. Don't rebuild the logger here.
   $("#timer")?.remove();
   if(change==="skip"){if(!coach&&guide.enabled())void guide.nextCue();}
-  else {haptic("success");restDone();}
+  else restDone();
   return {ok:true,message:"Rest timer skipped. Your workout log is unchanged."};
 }
 // Count elapsed time even when the browser sleeps, but never present a chime
@@ -4580,7 +4582,6 @@ function tickFn() {
           }else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
         };
         void timerSignal(660,controller.signal,false,stillOwned,afterChime,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
-        if(S.settings.vibrate&&NATIVE()&&!navigator.vibrate)haptic("success");
       }
     }
     drawPhaseReached(cue);
@@ -4594,7 +4595,6 @@ function tickFn() {
     if (t) t.remove();
     restEnd = 0;
     const inApp=foregroundTimerDeadline(deadline);
-    if(inApp)haptic("success");
     if (ACTIVE) { ACTIVE.restEnd = 0; delete ACTIVE.restSource; saveActive(); }
     restDone(inApp,true);
     return;
@@ -4858,7 +4858,14 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
 }
 function timerSignal(frequency,signal,diagnostic=false,stillOwned,onComplete,soundPolicy,onMediaStart) {
   const chime=playCountdownChime(frequency,signal,diagnostic,stillOwned,onComplete,soundPolicy,onMediaStart);
-  if (S.settings.vibrate && navigator.vibrate) try { navigator.vibrate([200, 100, 200]); } catch {}
+  if(S.settings.vibrate&&!diagnostic&&!signal?.aborted&&!document.hidden&&stillOwned?.()!==false){
+    // WKWebView has no dependable Vibration API. Use the installed
+    // shell's dedicated haptic channel on every owned timer expiry.
+    if(window.RW_NATIVE?.platform==="ios"&&NATIVE())haptic("success");
+    else if(navigator.vibrate)try{navigator.vibrate([200,100,200]);}catch{}
+  }else if(diagnostic&&S.settings.vibrate&&navigator.vibrate){
+    try{navigator.vibrate([200,100,200]);}catch{}
+  }
   return chime;
 }
 function invalidateRestCompletion() {
@@ -4919,11 +4926,15 @@ function restDone(inApp=true,natural=false) {
     void guide.nextCue(true,natural);
   }
   if(controller)void timerSignal(880,controller.signal,false,owns,afterSound,workoutChimePeerPolicy).then(outcome=>{
-    if (!owns()) return;
-    receipt.outcome = peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome;
+    if(!owns())return;
+    receipt.outcome=peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome;
     drawRestCompletion();
-    if(receipt.outcome==="disabled"||receipt.outcome==="pausedPeer")afterSound?.();
-  });
+    if(["disabled","pausedPeer","unavailable"].includes(receipt.outcome))afterSound?.();
+    // A media player may successfully start but never fire ended in a
+    // WebView. Give it its bounded lease before attempting Coach's cue.
+    else if(afterSound&&["started","media"].includes(receipt.outcome))
+      setTimeout(()=>{if(owns())afterSound();},1300);
+  },()=>{if(owns()){receipt.outcome="unavailable";drawRestCompletion();afterSound?.();}});
   if (S.settings.notify && document.hidden && "Notification" in window && Notification.permission === "granted") {
     navigator.serviceWorker?.ready.then(r=>{
       if(restCompletion!==receipt||ACTIVE!==receipt.workout||!document.hidden||!S.settings.notify||Notification.permission!=="granted")return;
@@ -8408,6 +8419,101 @@ function plateApproximation(weight, bar, plateSizes) {
   if(weight<bar)return `Lighter than your ${bar} lb bar; no plate load.`;
   const {out,left}=platesFor(weight,bar,plateSizes);
   return `${out.length ? out.join(" + ")+" per side" : "Empty bar"}${left>1e-7 ? " · "+plateShownLoad(bar,out)+" lb loaded, below target" : ""}`;
+}
+function exerciseWeightEquipment(exercise) {
+  if(exercise.kind==="cardio")return "cardio";
+  if(exercise.assisted)return "assisted";
+  const entry=EXI.get(exercise.exId);
+  if(!entry||entry.custom)return "unknown";
+  if(entry.reference)return ({barbell:"barbell",machine:"variableMachine",cable:"pin",dumbbell:"handheld",kettlebells:"handheld",
+    "medicine ball":"handheld","body only":"unloaded",bands:"unloaded","e-z curl bar":"otherBar"})[entry.equipment]||"unknown";
+  if(!entry.e)return "unknown";
+  const choices=entry.e.split("|").map(group=>{
+    const loads=group.split("+").filter(code=>["bb","lp","mc","cb","sm","ez","tb","bs","lm","sl","db","kb","mb","bw","bd","tr"].includes(code));
+    if(loads.length!==1)return "unknown";
+    return ({bb:"barbell",lp:"legPress",mc:"pin",cb:"pin",sm:"smith",ez:"otherBar",tb:"otherBar",bs:"variableMachine",
+      lm:"variableMachine",sl:"variableMachine",db:"handheld",kb:"handheld",mb:"handheld",bw:"unloaded",bd:"unloaded",tr:"unloaded"})[loads[0]];
+  });
+  return choices.every(mode=>mode===choices[0])?choices[0]:"unknown";
+}
+function exerciseWeightCalculator(workout,exercise){
+  if(!workout||ACTIVE!==workout||route()!=="train"||!exercise||exercise.skipped||!workout.exercises.includes(exercise))return;
+  const mode=exerciseWeightEquipment(exercise);
+  const measured=set=>set&&["lb","kg"].includes(set.u)&&["number","string"].includes(typeof set.w)&&String(set.w).trim()&&
+    Number.isFinite(Number(set.w))&&Number(set.w)>0;
+  const row=exercise.sets.find(z=>!z.done&&measured(z))||[...exercise.sets].reverse().find(measured);
+  const entered=row?toLb(Number(row.w),row.u):null;
+  const initial=entered!==null?String(Number(entered.toFixed(2))):"";
+  const exactLoad=entered!==null?" · "+initial+" lb":"";
+  const close='<button class="btn" data-act="close">Close</button>';
+  const title=`<h3>${esc(exercise.name+exactLoad)}</h3>`;
+  const readout={
+    cardio:"This exercise tracks time or distance, not plate weight.",
+    assisted:"Use the assistance setting on your equipment. Assistance is not weight to add to a bar.",
+    pin:"Use the marked weight on the machine or cable stack. No bar or plates to load.",
+    handheld:"Use the marked weight on the hand-held equipment. No bar or plates to load.",
+    unloaded:"This exercise does not use a plate-load calculation.",
+    unknown:"This exercise’s loading setup isn’t known. Check the actual equipment; no bar weight or plate load will be assumed."
+  };
+  if(readout[mode]){
+    const basis=mode==="handheld"&&exercise.loadBasis==="each"?" The workout weight is per dumbbell.":mode==="handheld"&&exercise.loadBasis==="total"?" The workout weight is the total you entered.":"";
+    sheet(title+`<p>${readout[mode]+basis}</p>`+close);
+    return;
+  }
+  const machine=["legPress","smith","variableMachine"].includes(mode);
+  const otherBar=mode==="otherBar";
+  const variable=mode==="variableMachine";
+  const machineName=mode==="legPress"?"Leg press / hack squat":mode==="smith"?"Smith machine":"Plate-loaded equipment";
+  const dialog=sheet(title+
+    (machine?`<label class="f">Loading setup<select id="exerciseLoadPoints">
+      ${variable?'<option value="">Choose the loading setup</option>':""}
+      <option value="2">${machineName}: two sides</option>
+      <option value="1">Machine: one loading horn</option>
+      <option value="stack">Machine: weight stack / selector</option>
+    </select></label>`:"")+
+    (machine||otherBar?`<label class="f" id="exerciseBaseField">${machine?"Starting resistance (lb, optional)":"Empty bar weight (lb)"}<input id="exerciseBaseWeight" inputmode="decimal" maxlength="9"></label>
+      <p class="small mute" id="exerciseBaseHelp">${machine?"Enter starting resistance only when the machine lists a value that can be added to plate weight.":"Enter the weight marked on the actual bar; the standard bar setting is not used for this bar."}</p>`:"")+
+    `<label class="f" id="exerciseTargetField"><span id="exerciseTargetLabel">Target weight (lb)</span><input id="exerciseTargetWeight" inputmode="decimal" maxlength="9" value="${esc(initial)}"></label>
+    <div id="exerciseLoadResult" class="stack" aria-live="polite"></div><p class="small mute">Calculator only. Changes here do not edit or log your sets.</p>`+close,{focusFirst:false});
+  const targetInput=dialog.querySelector("#exerciseTargetWeight"),setupInput=dialog.querySelector("#exerciseLoadPoints");
+  const baseInput=dialog.querySelector("#exerciseBaseWeight"),result=dialog.querySelector("#exerciseLoadResult");
+  function update(){
+    if(!dialog.isConnected||ACTIVE!==workout||route()!=="train"||!workout.exercises.includes(exercise))return;
+    const setup=setupInput?.value, stack=setup==="stack", selected=!machine||!!setup;
+    const baseRaw=baseInput?.value.trim()||"";
+    const validBase=/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(baseRaw);
+    const base=machine||otherBar?(validBase?Number(baseRaw):null):plateBarValue(S.settings.bar);
+    const platesOnly=machine&&base===null&&!baseRaw;
+    for(const id of ["exerciseBaseField","exerciseBaseHelp","exerciseTargetField"]){
+      const el=dialog.querySelector("#"+id);
+      if(el)el.hidden=stack||!selected;
+    }
+    dialog.querySelector("#exerciseTargetLabel").textContent=platesOnly?"Target plate weight (lb)":machine?"Target total weight (lb)":"Target weight (lb)";
+    const typed=targetInput.value.trim();
+    const target=typed&&typed===initial?entered:plateTargetValue(typed);
+    const warning=message=>`<p class="small" style="color:var(--warn)">${message}</p>`;
+    if(stack){result.textContent="Use the marked weight on the machine’s stack. No bar or plates to load.";return;}
+    if(!selected){result.textContent="Check the equipment and choose how it is loaded.";return;}
+    if(base===null&&!platesOnly){result.innerHTML=warning(machine?"Enter a valid starting resistance in pounds.":otherBar?"Enter the marked empty-bar weight in pounds.":"Check the bar weight in Settings.");return;}
+    const unknown=platesOnly?'<p class="small mute">Starting resistance is unknown. The target and result apply to plates only, not total machine resistance.</p>':"";
+    if(target===null){result.innerHTML=unknown+warning(typed?"Enter a valid target weight in pounds.":"Enter a target weight.");return;}
+    if(target<(base??0)){result.innerHTML=warning(machine?"That target is lighter than the machine’s starting resistance.":`That weight is lighter than your ${base} lb bar. No plate load can reach it.`);return;}
+    const points=setup==="1"?1:2;
+    const {out,left}=platesFor(target,base??0,S.settings.plates,points);
+    const plates=+(points*out.reduce((sum,size)=>sum+size,0)).toFixed(6);
+    const total=+((base??0)+plates).toFixed(6);
+    const display=out.join(" + ")||(machine?"No plates":"Just the bar");
+    if(machine){
+      result.innerHTML=unknown+`<div class="kpi"><span class="v">${display}</span><span class="l">${points===2?"On each machine side":"On the machine’s loading horn"}</span></div>
+        <p class="small mute">Plates ${plates} lb${platesOnly?"":` · Starting resistance ${base} lb · Total ${total} lb`}</p>`;
+    }else{
+      result.innerHTML=`<div class="kpi"><span class="v">${display}</span><span class="l">Each side on a ${base} lb bar · total loaded ${total} lb</span></div>${platesSvg(out)}`;
+    }
+    if(left>1e-7)result.insertAdjacentHTML("beforeend",warning(`Not exact with your plates — ${plateShortfall(left)} lb short ${points===2?"per side":"on the loading horn"}.`));
+  }
+  dialog.addEventListener("input",update);
+  dialog.addEventListener("change",update);
+  update();
 }
 function loadedPlateWeight(input) {
   if(input.length>256)return null;
@@ -18394,21 +18500,7 @@ document.addEventListener("click", async e => {
       else toast("The workout changed. Review the current lift in Train.");
       break;
     }
-    case "platesFor": {
-      const exercise=A.exercises[ei], z=exercise.sets.find(s=>!s.done&&s.w!=="")||exercise.sets.find(s=>s.w!=="");
-      const weight=z?toLb(+z.w,z.u):0, bar=plateBarValue(S.settings.bar);
-      if(!Number.isFinite(weight)||weight<=0){toast("Enter a valid weight first.");break;}
-      const title=`<h3>${esc(exercise.name)} · ${Number(weight.toFixed(2))} lb</h3>`;
-      const close='<button class="btn" data-act="close">Close</button>';
-      if(bar==null||weight<bar){
-        sheet(title+`<p class="small" style="color:var(--warn)">${bar==null?"Check the bar weight in Settings.":`That weight is lighter than your ${bar} lb bar. No plate load can reach it.`}</p>`+close);
-        break;
-      }
-      const {out,left}=platesFor(weight,bar,S.settings.plates);
-      sheet(title+`<div class="kpi"><span class="v">${out.length ? out.join(" + ") : "Just the bar"}</span><span class="l">Each side on a ${bar} lb bar · total loaded ${plateShownLoad(bar,out)} lb</span></div>${platesSvg(out)}
-        ${left>1e-7 ? `<p class="small" style="color:var(--warn)">Not exact with your plates — ${esc(String(plateShortfall(left)))} lb short per side.</p>` : ""}`+close);
-      break;
-    }
+    case "platesFor": exerciseWeightCalculator(A,A?.exercises[ei]); break;
     case "busy": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}: equipment busy</h3><p class="small mute">Your saved routine won't change.</p><div class="list"><button class="li" data-act="busyLater" data-ei="${ei}"><span class="grow"><b>Do it later</b><span class="small mute">Move to the end of today's session</span></span></button><button class="li" data-act="busySwap" data-ei="${ei}"><span class="grow"><b>Swap for an equivalent</b><span class="small mute">Same movement pattern, fits your equipment & rules. Keeps the target sets/reps/effort; weight starts blank.</span></span></button><button class="li" data-act="busySkip" data-ei="${ei}"><span class="grow"><b>Skip it today</b></span></button></div>`); break; }
     case "busyLater": { const e2 = A.exercises[ei], moved = RWAdjust.deferExercise(A, e2.uid, {allowStarted:true, limit:Infinity}); if (moved.ok) { A.exercises = moved.workout.exercises; await saveActive(); } closeSheet(); render(); toast(`${e2.name} moved to the end`); break; }
     case "busySkip": case "skip": A.exercises[ei].skipped = "busy"; await saveActive(); closeSheet(); render(); break;
@@ -18703,7 +18795,29 @@ document.addEventListener("click", async e => {
     case "guideCancel": await (guide.cancelFromButton ? guide.cancelFromButton(e.isTrusted) : guide.submit("cancel")); break;
     case "guideStationMove": await guide.stationDecision(true); break;
     case "guideStationKeep": await guide.stationDecision(false); break;
-    case "guideStop": if (A) { A.guidanceOff = true; void saveActive(); } guide.stop(); break;
+    case "guideStop":
+    case "guideToggle": {
+      if(!e.isTrusted||!A||ACTIVE!==A||document.hidden||location.hash!=="#train"||$("#sheet"))break;
+      const wasOn=!!guide.enabled(),on=b.dataset.act==="guideToggle"&&!wasOn;
+      if(!on&&!wasOn)break;
+      b.disabled=true;
+      try{
+        if(!await setGuidanceForWorkout(A,on)){
+          toast("Couldn’t update Guided Coach. Reopen the workout and try again.");
+          break;
+        }
+        if(ACTIVE!==A)return;
+        // Turning off is workout-scoped even if the user left Train while
+        // storage responded; turning on must not start guidance on another tab.
+        if(!on)guide.stop();
+        else if(location.hash==="#train"&&!document.hidden)guide.startRequested(A,{silent:true});
+        if(location.hash==="#train"&&!document.hidden){
+          if(on)render();
+          $("#workoutGuidanceToggle")?.focus({preventScroll:true});
+        }
+      }finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "coachChoice": ask(b.dataset.q); break;
@@ -19362,6 +19476,7 @@ const guide = RWGuidedSession.install({
   remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,
   warmupHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
+  restHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
   cueExerciseName:exercise=>{const x=EXI.get(exercise?.exId);return x&&!x.custom&&x.n===exercise.name?x.n:null;},
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
   savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
