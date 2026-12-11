@@ -638,7 +638,7 @@ async def main():
         await page.goto(BASE+"/#today")
         shortcut=page.get_by_role("region",name="Nutrition shortcut")
         await expect(shortcut.get_by_role("link",name="Open Nutrition")).to_be_visible()
-        assert await page.evaluate("""()=>document.querySelector('[aria-label="Next session"]').nextElementSibling.getAttribute("aria-label")""")=="Nutrition shortcut"
+        await expect(page.get_by_role("region",name="Get started")).to_be_visible()
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state')||window.__rw.state.S;await RWDB.put('kv','state',{...st,pause:{from:Date.now(),why:'fixture'}})}""")
         await page.reload()
@@ -896,7 +896,7 @@ async def main():
         await expect(sandwich).to_contain_text("Protein not recorded")
         await expect(sandwich).to_contain_text("20C")
         await expect(page.locator(".li").filter(has_text="Already logged")).to_contain_text("0P")
-        await expect(page.locator(".fp-macros").filter(has_text="Protein").first).to_contain_text("Protein · recorded only")
+        await expect(page.get_by_role("region",name="Nutrition totals")).to_contain_text("recorded only")
         await expect(page.get_by_text("Some foods are missing nutrition values. Totals include only recorded amounts.",exact=True)).to_be_visible()
         assert estimated[0]["images"][0].startswith("/9j/")
         async with page.expect_response(lambda response: response.url.endswith("/api/health")):
@@ -949,12 +949,12 @@ async def main():
         await page.evaluate("""async d=>await RWDB.put('meals',d,[{id:'only-calories',name:'Only calories',cal:215}])""",target_day)
         await ctx.set_offline(True)
         await page.reload()
-        macros=page.locator(".fp-macros").filter(has_text="Protein").first
+        macros=page.get_by_role("region",name="Nutrition totals")
         await expect(macros).to_contain_text("Not recorded")
-        await expect(macros).to_contain_text("Carbs not recorded")
-        await expect(macros).to_contain_text("Fat not recorded")
-        await expect(macros.get_by_role("img",name=re.compile("^Protein"))).to_have_count(0)
-        await expect(macros.get_by_role("img",name=re.compile("^Calories"))).to_be_visible()
+        await expect(macros.locator(".fuel-metric").filter(has_text="Carbs")).to_contain_text("Not recorded")
+        await expect(macros.locator(".fuel-metric").filter(has_text="Fat")).to_contain_text("Not recorded")
+        await expect(macros.get_by_role("progressbar",name="Protein goal progress")).to_have_count(0)
+        await expect(macros.get_by_role("progressbar",name="Calories goal progress")).to_be_visible()
         # Live scanning uses an explicit, local camera path. A synthetic
         # stream proves teardown and requires a separate product lookup tap.
         camera_ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)

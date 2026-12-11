@@ -8924,8 +8924,51 @@ const moreGroups = () => [
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
-VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:calc(12px * var(--ts,1))">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
-  <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
+VIEWS.more = () => {
+  const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
+  const groups = moreGroups();
+  const groupIcons = ["train","coach","heart","calc","you","spark"];
+  const quickKeys = new Set(shortcuts.map(([key])=>key));
+  return `<div class="stack more-hub">
+    <header class="more-heading"><h1>More</h1><label class="f">Find a feature<input id="moreSearch" type="search" placeholder="Search camera, backups, or Coach" autocomplete="off"></label></header>
+    <section class="more-quick" aria-label="Quick access">
+      ${shortcuts.map(([key,label,icon])=>`<a href="#${key}" data-more-search="${key === "settings" ? "settings backup backups restore voice appearance" : label.toLowerCase()}">${ic(icon,20)}<b>${label}</b></a>`).join("")}
+    </section>
+    <p class="small mute" id="moreMatches" role="status" hidden></p>
+    <div class="more-categories">
+      ${groups.map(([title,items],i)=>`<details class="card more-category" data-more-group>
+        <summary><h2>${ic(groupIcons[i],22)}<span>${esc(title)}</span>${ic("chev",18)}</h2></summary>
+        <div class="list">
+          ${items.filter(([key])=>!quickKeys.has(key)).map(([key,label])=>`<a class="li" href="#${key}" data-more-search="${esc((key+" "+label+" "+title).toLowerCase())}"><span class="grow">${esc(label)}</span>${ic("chev",15)}</a>`).join("")}
+        </div></details>`).join("")}
+    </div>
+    <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p>
+  </div>`;
+};
+VIEWS.more.after = () => {
+  const field = $("#moreSearch"), status = $("#moreMatches");
+  const links = $$("main [data-more-search]");
+  const groups = $$("[data-more-group]");
+  const opened = new Map();
+  let searching = false;
+  field.addEventListener("input", () => {
+    const terms = field.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (terms.length && !searching) for (const group of groups) opened.set(group,group.open);
+    let count = 0;
+    for (const link of links) {
+      link.hidden = !terms.every(term=>link.dataset.moreSearch.includes(term));
+      if (!link.hidden) count++;
+    }
+    for (const group of groups) {
+      group.hidden = !group.querySelector("a:not([hidden])");
+      if (terms.length) group.open = !group.hidden;
+      else if (searching) group.open = opened.get(group) || false;
+    }
+    searching = !!terms.length;
+    status.hidden = !searching;
+    status.textContent = count ? `${count} feature${count === 1 ? "" : "s"} found` : "No features match your search.";
+  });
+};
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
   <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -10267,23 +10310,53 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
   const labelForTotal = (key,unit="") => {
     const {sum,missing} = tot[key];
-    return missing && missing === items.length ? "Not recorded" : Math.round(sum) + unit;
+    return missing && missing === items.length ? "Not recorded" : Math.round(sum).toLocaleString() + unit;
   };
-  const formatMacroTotal = (key,label) => tot[key].missing && tot[key].missing === items.length
-    ? label[0].toUpperCase() + label.slice(1) + " not recorded"
-    : labelForTotal(key," g") + " " + label;
   const incomplete = Object.values(tot).some(row => row.missing);
-  return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:calc(20px * var(--ts,1))">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
-  <div class="fp-card fp-macros" style="margin-top:0">${[["cal","Calories",t.cal,""],["protein","Protein",t.protein," g"]].map(([key,label,target,unit]) => { const {sum:logged,missing} = tot[key], hasAny = !items.length || missing < items.length, scope = missing && hasAny ? " · recorded only" : ""; const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target && hasAny ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}${scope}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${labelForTotal(key,unit)}</span><span class="l">${label}${scope}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}<p class="small mute" style="grid-column:1/-1;margin:0">${formatMacroTotal("carbs","carbs")} · ${formatMacroTotal("fat","fat")}${items.length ? ` · ${items.length} item${items.length === 1 ? "" : "s"}` : ""}</p>
-  ${incomplete ? '<p class="small mute" style="grid-column:1/-1;margin:0">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}</div>
-  <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoRetake" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoMoreCamera" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
-  <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button>${RWNutritionReview.mealClipFrame?'<button type="button" class="fp-btn sm" data-act="mealClipFrame">Choose meal clip</button>':""}<a class="fp-btn sm" href="#profile">Fitness profile</a></div>
-  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
+  const metric = (key, label, target, unit) => {
+    const {sum,missing} = tot[key];
+    const known = !items.length || missing < items.length;
+    const pct = target && known ? Math.max(0,Math.min(100,Math.round(sum / target * 100))) : 0;
+    return `<div class="fuel-metric">
+      <span>${label}</span><strong>${labelForTotal(key,unit)}</strong>
+      ${target ? `<small>Goal ${target}${unit}${missing && known ? " · recorded only" : ""}</small>` : ""}
+      ${target && known ? `<progress value="${pct}" max="100" aria-label="${label} goal progress"></progress>` : ""}
+    </div>`;
+  };
+  return `<div class="stack fuel-view">
+  <header class="fuel-heading"><h1>Nutrition</h1><div class="fuel-date" aria-label="Journal date">
+    <button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button>
+    <b>${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</b>
+    <button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button>
+  </div></header>
+  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
+  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
+  <section class="card fuel-dashboard" aria-label="Nutrition totals">
+    ${metric("cal","Calories",t.cal," kcal")}
+    <div class="fuel-macro-grid">
+      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g")}${metric("fat","Fat",null," g")}
+    </div>
+    ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
+  </section>
+  <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoRetake" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoMoreCamera" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
+  <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
+  ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
+  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</section>
+  </section>
+  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" hidden>
+    <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
+    <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
+  </section></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
+  const views = $$("[data-fuel-view]");
+  for (const button of views) button.onclick = () => {
+    for (const option of views) option.setAttribute("aria-pressed", String(option === button));
+    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== button.dataset.fuelView;
+  };
   // The system picker can return to an old input after the journal moves
   // to another day. Never attach that image to the new journal day.
   const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
@@ -10312,7 +10385,7 @@ VIEWS.fuel.after = () => {
     });
   }
   renderFoodDraft();
-  const view = $("#view .stack"); if (!view) return;
+  const view = $("[data-fuel-panel=daily]"); if (!view) return;
   const host = document.createElement("div"); view.appendChild(host);
   RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
 };

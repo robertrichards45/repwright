@@ -61,10 +61,21 @@ async def main():
         assert await counts(page) == {"s": 0, "p": 0}, "viewing the starter plan imports nothing"
         # RW-23.04: More never offers the owner's personal plan on a fresh install; an install that has it keeps it.
         await page.goto(BASE + "/#more"); await page.wait_for_timeout(300)
+        more_search = page.get_by_role("searchbox", name="Find a feature")
+        await expect(page.get_by_role("region", name="Quick access").get_by_role("link", name="Nutrition")).to_be_visible()
+        await more_search.fill("camera coach")
+        await expect(page.get_by_role("link", name="Camera coach (squat, side view)")).to_be_visible()
+        await expect(page.locator("#moreMatches")).to_have_text("1 feature found")
+        await more_search.fill("backups")
+        await expect(page.locator("#moreMatches")).to_have_text("1 feature found")
+        await expect(page.get_by_role("link", name="Settings", exact=True)).to_be_visible()
+        await more_search.clear()
+        await expect(page.get_by_role("link", name="Camera coach (squat, side view)")).to_be_hidden()
         assert "12-week" not in await page.inner_text("main")
         await page.evaluate("async () => { await RWDB.put('programs','robert-12wk',{id:'robert-12wk',name:'Spine-Friendly Strength',weeksTotal:12,blocks:[{name:'B',weeks:[1],days:[]}]}); }")
         await page.reload(); await page.wait_for_timeout(500); await page.goto(BASE + "/#more"); await page.wait_for_timeout(300)
-        assert "Original 12-week plan" in await page.inner_text("main")
+        await page.locator("[data-more-group] summary",has_text="Training").click()
+        await expect(page.get_by_role("link",name="Original 12-week plan")).to_be_visible()
         assert not errors, errors
         await browser.close()
     print("PASS Chromium 390px: fresh install shows generic welcome (4 paths, AI disclosure), no owner plan/wording, 5-step tour incl. permissions/headphones writes nothing, owner plan hidden from new installs, Not now persists, starter plan neutral and import-only-on-confirm")
