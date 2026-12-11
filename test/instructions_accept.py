@@ -53,6 +53,24 @@ async def main():
         await page.keyboard.press("Escape")
         await ctx.set_offline(False)
 
+        # Long guides keep their actions reachable at a narrow phone width.
+        await page.set_viewport_size({"width": 320, "height": 640})
+        await page.evaluate("() => exDetail('barbell-bench-press')")
+        guide = page.get_by_role("dialog", name="Barbell bench press")
+        content = guide.locator(".exercise-guide-content")
+        await expect(guide.get_by_role("heading", name="Setup", exact=True)).to_be_visible()
+        await expect(guide.get_by_role("heading", name="Execution", exact=True)).to_be_visible()
+        favorite = guide.get_by_role("button", name="☆ Favorite", exact=True)
+        bounds = await favorite.bounding_box()
+        assert bounds and bounds["height"] >= 44 and bounds["y"] + bounds["height"] <= 640, bounds
+        scroll = await content.evaluate("(el) => { el.scrollTop = el.scrollHeight; return el.scrollTop; }")
+        assert scroll > 0
+        await favorite.click()
+        await expect(guide.get_by_role("button", name="★ Favorited", exact=True)).to_have_attribute("aria-pressed", "true")
+        assert await content.evaluate("(el) => el.scrollTop") == scroll
+        await guide.get_by_role("button", name="Close", exact=True).click()
+        await page.set_viewport_size({"width": 390, "height": 844})
+
         # Pose model unavailable (e.g. first use offline): a clear message, no crash.
         await ctx.route("**/vendor/**", lambda r: r.abort())
         await page.goto(BASE + "/#camera"); await page.wait_for_timeout(600)
