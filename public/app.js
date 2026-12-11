@@ -8436,14 +8436,14 @@ function exDetail(id,workoutContext=null) {
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
-let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:"", machineTarget:"", plateStock:""};
+let calc = {mode:"plates", target:"", w:"", r:"5", leftPlates:"", rightPlates:"", loadedEquipment:"barbell", machineBase:"", machineLeft:"", machineRight:"", machineHorn:"", machineTarget:"", plateStock:"", plateSide:"both"};
 const PLATE_COL = {55:"#d2301f",45:"#d2301f",35:"#e2b04a",25:"#2f6fd6",15:"#2fbf86",10:"#c9ced6",5:"#6b7280",2.5:"#4b5563",1.25:"#374151"};
 function platesSvg(out) { const W = Math.max(300, 70 + out.length * 26); return `<svg viewBox="0 0 ${W} 170" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="Plates on one side: ${out.join(", ") || "none"}"><rect x="0" y="78" width="${W}" height="14" rx="4" fill="var(--mute)" opacity=".55"/><rect x="40" y="64" width="12" height="42" rx="3" fill="var(--mute)"/>${out.map((p, i) => { const h = 46 + (Math.min(p, 45) / 45) * 104; return `<rect x="${58 + i * 26}" y="${85 - h / 2}" width="22" height="${h}" rx="5" fill="${PLATE_COL[p] || "#888"}"/><text x="${69 + i * 26}" y="${Math.min(166, 85 + h / 2 + 13)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">${p}</text>`; }).join("")}</svg>`; }
 VIEWS.tools = () => {
   const modes = [["plates","Target weight"],["loaded","Loaded plates"],["warm","Warm-ups"],["max","1RM & %"],["conv","lb ⇄ kg"]];
-  return `<div class="stack"><div><h1>Plates & warm-ups</h1><p class="mute" style="margin:4px 0 0">Bar: ${S.settings.bar} lb · plates you own: ${S.settings.plates.join(", ")} · smallest jump: ${smallestStep("lb")} lb. <a href="#settings">Change</a></p></div>
-  <div class="seg">${modes.map(([k, l]) => `<button class="${calc.mode === k ? "on" : ""}" data-act="calcMode" data-m="${k}">${l}</button>`).join("")}</div>
-  <div class="card stack" id="calcBody">${calcBody()}</div></div>`;
+  return `<div class="stack plate-workbench"><header class="plate-heading"><span class="plate-eyebrow">TRAINING TOOLS</span><h1>Plates & warm-ups</h1><p class="mute">Calculate, load and lift with confidence.</p><div class="plate-config"><span>${esc(S.settings.bar)} lb bar · ${esc(S.settings.plates.join(", "))} lb plates · ${smallestStep("lb")} lb steps</span><a href="#settings">Equipment settings</a></div></header>
+  <div class="seg plate-modes" aria-label="Calculator mode">${modes.map(([k, l]) => `<button class="${calc.mode === k ? "on" : ""}" aria-pressed="${calc.mode === k}" data-act="calcMode" data-m="${k}">${l}</button>`).join("")}</div>
+  <div class="card stack plate-panel" id="calcBody">${calcBody()}</div></div>`;
 };
 const plateTargetValue = raw => /^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw.trim()) && Number(raw) > 0 ? Number(raw) : null;
 const plateBarValue = value => (typeof value==="number" || typeof value==="string"&&value.trim()) &&
@@ -8567,6 +8567,47 @@ function loadedPlateWeight(input) {
   }
   return Number.isSafeInteger(total) ? total / 100 : null;
 }
+
+function loadedPlateTokens(raw) {
+  if (loadedPlateWeight(raw) === null) return null;
+  return raw.trim() ? raw.trim().replace(/\s*[x×*]\s*/gi,"x").split(/[,\s+]+/) : [];
+}
+function plateQuickFields() {
+  if (calc.loadedEquipment === "singleHorn") return ["machineHorn"];
+  const machine = calc.loadedEquipment !== "barbell";
+  const left = machine ? "machineLeft" : "leftPlates", right = machine ? "machineRight" : "rightPlates";
+  return calc.plateSide === "left" ? [left] : calc.plateSide === "right" ? [right] : [left,right];
+}
+function plateQuickEdit(action, weight) {
+  const fields = plateQuickFields();
+  if (action === "clear") { fields.forEach(key => calc[key] = ""); return true; }
+  const values = fields.map(key => loadedPlateTokens(calc[key]));
+  if (values.some(value => value === null)) return false;
+  if (action === "remove" && values.some(value => !value.length)) return false;
+  const next = values.map(tokens => {
+    if (action === "add") tokens.push(String(weight));
+    else if (action === "remove") {
+      const last = tokens.pop(), parts = last.split("x");
+      if (parts.length === 2 && Number(parts[0]) > 1) tokens.push((Number(parts[0])-1)+"x"+parts[1]);
+    }
+    return tokens.join(", ");
+  });
+  if (next.some(value => loadedPlateWeight(value) === null)) return false;
+  fields.forEach((key,i) => calc[key] = next[i]);
+  return true;
+}
+function plateQuickControls(single) {
+  const sizes = [...new Set(S.settings.plates.map(Number).filter(p => Number.isFinite(p) && p > 0 && p <= 10000))].sort((a,b)=>b-a);
+  const valid = plateQuickFields().every(key => loadedPlateTokens(calc[key]) !== null);
+  const removable = valid && plateQuickFields().every(key => loadedPlateTokens(calc[key]).length);
+  return `<section class="plate-quick"><div class="plate-section-head"><h3>Tap to load</h3><span class="small mute">${single ? "Single horn" : "Choose a side"}</span></div>
+  ${single ? "" : `<div class="plate-side-picker" role="group" aria-label="Loading side">${[["both","Both sides"],["left","Left"],["right","Right"]].map(([key,label])=>`<button type="button" data-plate-side="${key}" aria-pressed="${calc.plateSide===key}">${label}</button>`).join("")}</div>`}
+  <div class="plate-palette" role="group" aria-label="Add configured plates">${sizes.map(p=>`<button type="button" data-plate-add="${p}" aria-label="Add ${p} lb plate" ${!valid?"disabled":""}><span class="plate-disc" style="--plate-tint:${PLATE_COL[p]||"#9aa0a8"}"><b>${p}</b><small>LB</small></span><span class="plate-add-sign">+ Add</span></button>`).join("")}</div>
+  ${sizes.length?"":'<p class="small mute">Add your available plates in Equipment settings.</p>'}
+  ${valid?"":'<p class="small" style="color:var(--warn)">Correct the manual plate entries or clear the selected side before adding plates.</p>'}
+  <div class="plate-edit-actions"><button class="btn" type="button" data-plate-edit="remove" ${!removable?"disabled":""}>− Remove last</button><button class="btn" type="button" data-plate-edit="clear">Clear selected</button></div></section>`;
+}
+
 function plateEquipmentField() {
   const machine = calc.loadedEquipment !== "barbell";
   const single = calc.loadedEquipment === "singleHorn";
@@ -8691,11 +8732,11 @@ function calcBody() {
     const totalCents = Math.round((base + plateCents / 100) * 100);
     const validPlates = left !== null && right !== null && Number.isSafeInteger(plateCents);
     const validBase = base !== null && Number.isSafeInteger(totalCents);
-    const plateField = (id, label, value) => `<label class="f">${label} (lb)<input id="${id}" type="text" maxlength="256" value="${esc(value)}" placeholder="e.g. 45, 25"></label>`;
+    const plateField = (id, label, value) => { const subtotal=loadedPlateWeight(value); return `<div class="plate-side-card"><div class="plate-side-total"><b>${subtotal===null?"—":subtotal}</b><span> lb</span></div><label class="f">${label} (lb)<input id="${id}" type="text" maxlength="256" value="${esc(value)}" placeholder="No plates"></label></div>`; };
     const knownTotal = `<div class="kpi"><span class="v">${totalCents / 100} lb</span><span class="l">${machine ? "Plates plus starting resistance" : "Total loaded weight"}</span></div>`;
     let result = '<p class="small" style="color:var(--warn)">Enter positive plate weights.</p>';
     if (validPlates) {
-      result = validBase ? knownTotal : "";
+      result = validBase ? knownTotal : machine ? `<div class="kpi"><span class="v">${plateCents / 100} lb</span><span class="l">Plate weight only</span></div>` : "";
       if (machine) {
         result += `<p class="small mute">Plates ${plateCents / 100} lb${validBase ? ` · Starting resistance ${base} lb` : ""}</p>`;
         if (!validBase) result += calc.machineBase.trim()
@@ -8708,13 +8749,15 @@ function calcBody() {
       if (!single && left !== right) result += '<p class="small" style="color:var(--warn)">The sides have different weights.</p>';
     }
     return `${plateEquipmentField()}
-      <p class="small mute">Enter plate weights in lb, such as 45, 25 or 3 × 45. Leave an empty side blank.</p>
-      ${single ? plateField("cMachineHorn", "Plates on loading horn", calc.machineHorn) :
+      <div class="plate-result" aria-live="polite">${result}</div>
+      ${plateQuickControls(single)}
+      <section class="plate-manual"><div class="plate-section-head"><h3>Loaded plates</h3><span class="small mute">Manual edit available</span></div>
+      <div class="plate-side-grid ${single?"plate-single":""}">${single ? plateField("cMachineHorn", "Plates on loading horn", calc.machineHorn) :
         plateField(machine ? "cMachineLeft" : "cLeftPlates", "Left side", machine ? calc.machineLeft : calc.leftPlates) +
-        plateField(machine ? "cMachineRight" : "cRightPlates", "Right side", machine ? calc.machineRight : calc.rightPlates)}
-      ${single ? "" : '<button class="btn sm" type="button" id="cCopyLeftPlates">Copy left plates to right</button>'}
-      ${machine ? machineResistanceField() : ""}
-      <div aria-live="polite">${result}</div>`;
+        plateField(machine ? "cMachineRight" : "cRightPlates", "Right side", machine ? calc.machineRight : calc.rightPlates)}</div>
+      ${single ? "" : '<button class="btn" type="button" id="cCopyLeftPlates">Copy left plates to right</button>'}
+      <p class="small mute">Optional: type plates as 45, 25 or 3 × 45. Leave an empty side blank.</p></section>
+      ${machine ? machineResistanceField() : ""}`;
   }
   if (calc.mode === "plates") {
     if (calc.loadedEquipment !== "barbell") return machineTargetBody(pl);
@@ -8751,6 +8794,20 @@ function calcBody() {
 VIEWS.tools.after = () => {
   const b = $("#calcBody");
   b.addEventListener("click", e => {
+    const quick = e.target.closest("[data-plate-side],[data-plate-add],[data-plate-edit]");
+    if (quick && calc.mode === "loaded" && !quick.disabled) {
+      clearTimeout(b._t);
+      const side = quick.dataset.plateSide, add = quick.dataset.plateAdd, edit = quick.dataset.plateEdit;
+      if (side && ["both","left","right"].includes(side)) calc.plateSide = side;
+      else if (add && S.settings.plates.map(Number).includes(Number(add))) plateQuickEdit("add",Number(add));
+      else if (["remove","clear"].includes(edit)) plateQuickEdit(edit);
+      else return;
+      const attr = side ? "data-plate-side" : add ? "data-plate-add" : "data-plate-edit";
+      const value = side || add || edit;
+      b.innerHTML = calcBody();
+      b.querySelector(`[${attr}="${value}"]`)?.focus();
+      return;
+    }
     const review = e.target.closest("#cReviewTargetPlates");
     if (review && calc.mode === "plates") {
       clearTimeout(b._t);
@@ -8774,6 +8831,7 @@ VIEWS.tools.after = () => {
     if (e.target.id !== "cLoadedEquipment") return;
     clearTimeout(b._t);
     calc.loadedEquipment = e.target.value;
+    calc.plateSide = "both";
     b.innerHTML = calcBody();
     $("#cLoadedEquipment")?.focus();
   });
