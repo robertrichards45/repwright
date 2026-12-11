@@ -185,7 +185,7 @@ Genuine gaps from the Checklist 3 audit, in order:
 3. BR3-10: offline queue, interrupted active workout and corrupted-backup recovery (no account sync until BR3-05/21).
 4. BR3-12: cardio rounds, cumulative baseline/reset and export/import round trips (verify; fill only evidenced gaps).
 5. BR3-16: reminder cancellation after a started or completed workout, time zones, quiet hours and duplicate suppression.
-6. BR3-13: deterministic plateau and deload checks against long histories. Long-history regression tests are in review (`test/progression-long-history.test.cjs`, branch `abacus/br3-13-plateau-deload`); keep listed until merged.
+6. BR3-13: deterministic plateau and deload checks against long histories. Long-history regression tests are merged (`test/progression-long-history.test.cjs`, PR #556); the follow-up so lifts trained more than once a week get a stall review is in review (branch `bob/progression-multi-weekly-stall`, PR #558); keep listed until merged.
 7. Test hygiene: workout_reminders_accept occasionally exceeded its 240 s limit in earlier runs (also on the previous code). It passed in the BR3-01 sweep; watch it in CI.
 
 ## Blocked on the owner

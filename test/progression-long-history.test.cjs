@@ -71,14 +71,69 @@ test("a 156-week history flags a possible stall only for six unchanged weeks bet
   assert.deepEqual(last.sessions.map(s => s.id), range(34, 39).reverse().map(k => `bench-${k}`));
 });
 
-test("an unchanged lift trained every six days is not reviewed until its latest six sessions span five weeks", () => {
-  // Only the six most recent sessions are compared, so a 30-day span stays "gaps" however long the plateau.
+test("an unchanged lift trained every six days is reviewed across every session in the latest five weeks", () => {
   const rows = Array.from({length:150}, (_, i) => ({...benchSession(30, {rpe:7}), id:`six-${i}`, start:START + i * 6 * DAY}));
-  for (const i of [5, 60, 149]) {
-    assert.equal(P.strengthStallReview(rows, "bench", rows[i].start + DAY).status, "gaps");
+  // Six sessions span only 30 days: not yet enough time.
+  assert.equal(P.strengthStallReview(rows, "bench", rows[5].start + DAY).status, "gaps");
+  for (const i of [6, 60, 149]) {
+    const r = P.strengthStallReview(rows, "bench", rows[i].start + DAY);
+    assert.equal(r.status, "review", `session ${i}`);
+    assert.equal(r.sessions.length, 7);
+    assert.equal(r.weeks, 5);
   }
   const spaced = rows.filter((_, i) => i % 2 === 0);
   assert.equal(P.strengthStallReview(spaced, "bench", spaced.at(-1).start + DAY).status, "review");
+});
+
+// Twice a week (Mon/Thu) and three times a week (Mon/Wed/Fri) at an unchanged load.
+const frequent = (offsets, weeks, edit = () => {}) => {
+  const rows = [];
+  for (let k = 0; k < weeks; k++) for (const d of offsets) {
+    const s = {...benchSession(30, {rpe:7}), id:`f-${k}-${d}`, start:at(k) + d * DAY};
+    if (edit(s, k, d) !== false) rows.push(s);
+  }
+  return rows;
+};
+const TWICE = [0, 3], THRICE = [0, 2, 4];
+
+test("a lift trained two or three times a week gets a stall review once five weeks are unchanged", () => {
+  for (const [offsets, perWeek] of [[TWICE, 2], [THRICE, 3]]) {
+    const rows = frequent(offsets, 12);
+    const r = P.strengthStallReview(rows, "bench", rows.at(-1).start + DAY);
+    assert.equal(r.status, "review", `${perWeek}x`);
+    assert.equal(r.weeks, 5);
+    // Every session in the span is compared, never a sample of six.
+    assert.ok(r.sessions.length >= 5 * perWeek + 1, `${perWeek}x compared ${r.sessions.length}`);
+    const ids = rows.slice().reverse().slice(0, r.sessions.length).map(s => s.id);
+    assert.deepEqual(r.sessions.map(s => s.id), ids);
+    // Under five weeks of history is still not enough time, however many sessions were logged.
+    const short = frequent(offsets, 5);
+    assert.equal(P.strengthStallReview(short, "bench", short.at(-1).start + DAY).status, "gaps", `${perWeek}x short`);
+  }
+});
+
+test("a frequent lift is not reviewed when any session in the five-week span changed or was disrupted", () => {
+  const latest = rows => rows.at(-1).start + DAY;
+  // A heavier set in a mid-span session that the old six-session sample would have skipped.
+  const heavier = frequent(THRICE, 12, (s, k, d) => { if (k === 8 && d === 2) s.exercises[0].sets[0].w = 135; });
+  assert.equal(P.strengthStallReview(heavier, "bench", latest(heavier)).status, "changed");
+  const eased = frequent(TWICE, 12, (s, k, d) => { if (k === 7 && d === 3) s.readiness = {applied:true, level:"ease"}; });
+  assert.equal(P.strengthStallReview(eased, "bench", latest(eased)).status, "disrupted");
+  const rpe = frequent(TWICE, 12, (s, k, d) => { if (k === 7 && d === 0) s.exercises[0].sets[2].rpe = 9; });
+  assert.equal(P.strengthStallReview(rpe, "bench", latest(rpe)).status, "effort_changed");
+  const marked = frequent(THRICE, 12);
+  marked.push({id:"done", start:at(8) + DAY, programId:"plan", completionOnly:true});
+  assert.equal(P.strengthStallReview(marked, "bench", latest(marked)).status, "incomplete");
+  // Changes older than the newest five-week span do not block the review.
+  const old = frequent(TWICE, 12, (s, k) => { if (k < 5) s.exercises[0].sets[0].w = 95; });
+  assert.equal(P.strengthStallReview(old, "bench", latest(old)).status, "review");
+  // Two entries on one day inside the span still need checking first.
+  const dup = frequent(TWICE, 12);
+  dup.push({...benchSession(30, {rpe:7}), id:"dup", start:at(9) + 3 * DAY + 3600000});
+  assert.equal(P.strengthStallReview(dup, "bench", latest(dup) + 3600000).status, "same_day");
+  // A three-week break inside the span is still a gap.
+  const gap = frequent(TWICE, 12, (s, k) => k >= 7 && k <= 9 ? false : undefined);
+  assert.equal(P.strengthStallReview(gap, "bench", latest(gap)).status, "gaps");
 });
 
 test("strength trend through progression, plateau, a single deload outlier and recovery", () => {
