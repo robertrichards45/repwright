@@ -10339,7 +10339,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoRetake" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoMoreCamera" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
@@ -10360,7 +10360,7 @@ VIEWS.fuel.after = () => {
   // The system picker can return to an old input after the journal moves
   // to another day. Never attach that image to the new journal day.
   const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
-  for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
+  for(const [button,input] of [["#chooseMealPhoto","#mealPhoto"]]){
     bindFoodPhotoPicker($(input),"primary",(picker,photo,lease,owned)=>{
         if(!photo||route()!=="fuel"||!S.settings.nutritionOn||(!lease&&(!picker.isConnected||picker.foodPickerStarted)))return;
         if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
@@ -10374,10 +10374,11 @@ VIEWS.fuel.after = () => {
     });
     $(button).onclick=()=>launchFoodPhotoPicker(input,"primary");
   }
-  bindFoodPhotoPicker($("#mealPhotoRetake"),"retake",(picker,photo,lease,owned)=>{
+  $("#takeMealPhoto").onclick=()=>openMealCamera("primary");
+  bindFoodPhotoPicker($("#mealPhotoReplacement"),"retake",(picker,photo,lease,owned)=>{
     if(photo&&picker.isConnected&&owned)void prepareFoodPhoto(photo,lease.draft);
   });
-  for(const selector of ["#mealPhotoMoreCamera","#mealPhotoMorePicker"]){
+  for(const selector of ["#mealPhotoMorePicker"]){
     bindFoodPhotoPicker($(selector),"append",(picker,photo,lease,owned)=>{
       if(!photo||!picker.isConnected)return;
       if(owned&&canChangeFoodPhotoViews(lease.draft))void prepareFoodPhoto(photo,null,lease.draft);
@@ -10442,6 +10443,81 @@ function launchFoodPhotoPicker(selector,action){
   picker.foodPickerLease=foodPickerLease(action);
   picker.click();
 }
+async function openMealCamera(action) {
+  if (route() !== "fuel" || !S.settings.nutritionOn) return;
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") {
+    toast("In-app camera unavailable. Choose a photo or log the meal manually.");
+    return;
+  }
+  const lease = foodPickerLease(action);
+  const dialog = sheet(`<h3>Meal camera</h3>
+    <video class="fuel-camera" aria-label="Live meal camera" playsinline autoplay muted></video>
+    <p class="small mute" id="fuelCameraStatus" role="status">Opening camera…</p>
+    <div class="row"><button type="button" class="btn pri" id="fuelCameraCapture" disabled>Capture photo</button><button type="button" class="btn" data-act="close">Cancel</button></div>`);
+  const video = $("video",dialog), capture = $("#fuelCameraCapture",dialog), status = $("#fuelCameraStatus",dialog);
+  let stream, closed = false;
+  const current = () => !closed && dialog.isConnected && !document.hidden && ownsFoodPicker(lease,action);
+  function stop() {
+    if (closed) return;
+    closed = true;
+    stream?.getTracks().forEach(track=>track.stop());
+    video.srcObject = null;
+    capture.disabled = true;
+    observer.disconnect();
+    window.removeEventListener("hashchange",stop);
+    window.removeEventListener("pagehide",stop);
+    document.removeEventListener("visibilitychange",visibility);
+    if (latestFoodPicker === lease) latestFoodPicker = null;
+  }
+  function visibility() {
+    if (document.hidden) {
+      stop();
+      if (dialog.isConnected) status.textContent = "Camera off. Close this view and open the camera again.";
+    }
+  }
+  const observer = new MutationObserver(() => { if (!dialog.isConnected) stop(); });
+  observer.observe(document.body,{childList:true});
+  window.addEventListener("hashchange",stop);
+  window.addEventListener("pagehide",stop);
+  document.addEventListener("visibilitychange",visibility);
+  capture.onclick = () => {
+    if (!current()) {
+      stop();
+      if (dialog.isConnected) { closeSheet(); toast("The journal day changed. Choose the photo again."); }
+      return;
+    }
+    if (!video.videoWidth || !video.videoHeight) return;
+    capture.disabled = true;
+    const frame = document.createElement("canvas");
+    const scale = Math.min(1,1600 / Math.max(video.videoWidth,video.videoHeight));
+    frame.width = Math.max(1,Math.round(video.videoWidth*scale));
+    frame.height = Math.max(1,Math.round(video.videoHeight*scale));
+    const context = frame.getContext("2d");
+    if (!context) { status.textContent = "Couldn’t capture this frame."; capture.disabled = false; return; }
+    context.drawImage(video,0,0,frame.width,frame.height);
+    frame.toBlob(photo => {
+      if (!current()) { stop(); return; }
+      if (!photo) { status.textContent = "Couldn’t capture this frame. Try again."; capture.disabled = false; return; }
+      stop();
+      closeSheet();
+      if (action === "append") {
+        if (canChangeFoodPhotoViews(lease.draft)) void prepareFoodPhoto(photo,null,lease.draft);
+      } else void prepareFoodPhoto(photo,action === "retake" ? lease.draft : null);
+    },"image/jpeg",.9);
+  };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+    if (!current()) { stream.getTracks().forEach(track=>track.stop()); stop(); return; }
+    video.srcObject = stream;
+    await video.play();
+    if (!current()) { stop(); return; }
+    status.textContent = "Frame your meal, then capture a photo to review.";
+    capture.disabled = false;
+  } catch {
+    if (current()) status.textContent = "Camera unavailable. Allow camera access or choose an existing photo.";
+    stop();
+  }
+}
 function setFoodPhotoViews(draft,views,fingerprints=views.map(view=>view.fingerprint).filter(Boolean)){
   mealPhotoRevision++;
   const keep=new Set(views.map(view=>view.url));
@@ -10495,7 +10571,7 @@ function renderFoodDraft(){
     }
     if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
     if(draft.source==="photo"){
-      body+=`<p class="small mute">For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p><button type="button" class="btn" data-act="retakeFoodPhoto">${views.length>1?"Replace all meal views":"Retake meal photo"}</button>`;
+      body+=`<p class="small mute">For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p><button type="button" class="btn" data-act="retakeFoodPhoto">${views.length>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`;
       if(views.length&&views.length<maxMealPhotoViews&&RWNutritionReview.composeMealPhotoViews)
         body+='<div class="row"><button type="button" class="btn sm" data-add-meal-photo="camera">Take another meal photo</button><button type="button" class="btn sm" data-add-meal-photo="picker">Choose another meal photo</button></div>';
       else if(views.length===maxMealPhotoViews)
@@ -10516,14 +10592,15 @@ function renderFoodDraft(){
       <p class="small" id="foodDraftStatus" role="status">${esc(draft.error||(!draft.rows.length?"No items left to save. Undo the removal or discard this estimate.":""))}</p>
       ${draft.rows.length?`<button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>`:""}
       ${draft.source==="photo"?`<p class="small mute">A replacement photo starts a new preview. Nothing is sent until you ask for another estimate.</p>
-      <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>${draft.estimatedViewCount>1?"Replace all meal views":"Retake meal photo"}</button>`:""}`;
+      <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>${draft.estimatedViewCount>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`:""}`;
   }
   out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
   const details=$("#mealPhotoDetails",out);
   if(details)details.oninput=()=>{if(currentFoodDraft(draft)&&!draft.saving)draft.details=details.value.slice(0,180);};
   for(const button of $$("[data-add-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft)||foodPhotoViews(draft).length>=maxMealPhotoViews)return;
-    launchFoodPhotoPicker(button.dataset.addMealPhoto==="camera"?"#mealPhotoMoreCamera":"#mealPhotoMorePicker","append");
+    if(button.dataset.addMealPhoto==="camera")openMealCamera("append");
+    else launchFoodPhotoPicker("#mealPhotoMorePicker","append");
   };
   for(const button of $$("[data-remove-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft))return;
@@ -17675,8 +17752,9 @@ document.addEventListener("click", async e => {
       break;
     }
     case "mealClipFrame": openMealClipFrame(); break;
+    case "replaceFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving) launchFoodPhotoPicker("#mealPhotoReplacement","retake"); break;
     case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving){
-      launchFoodPhotoPicker("#mealPhotoRetake","retake");
+      openMealCamera("retake");
     } break;
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;
