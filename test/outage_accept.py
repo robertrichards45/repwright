@@ -23,6 +23,7 @@ async def main():
         await page.get_by_role("button", name="Add exercise", exact=True).click()
         await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(150)
+        await page.get_by_role("button",name="Add set",exact=True).click()
         # Connecting and disconnecting in the middle of a set entry must not
         # replace the focused input, move its caret, or drop the next digit.
         entry=page.locator('input[data-ei="0"][data-si="0"][data-in="w"]')
