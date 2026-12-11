@@ -11719,7 +11719,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const pending=pendingCoachChange(), cardio=coachFutureLiftRequest(words)||pending?.scheduledPlan||coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+      const pending=pendingCoachChange(), cardio=coachLiftReviewRevision(words)||coachFutureLiftRequest(words)||pending?.scheduledPlan||coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -13781,7 +13781,7 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline,liftReview:proposal.liftReview});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, proposal.showAllRows ? undefined : 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),...(proposal.scheduledPlan?{scheduledPlan:true}:{}),
@@ -14065,11 +14065,11 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, liftReview = null, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
@@ -14210,9 +14210,10 @@ let coachVoiceQueue = Promise.resolve(), coachCapture = null;
 async function stageLivePlanReview(words,{confirm=false}={}){
   const pending=pendingCoachChange();
   const cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
-  const requested=coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
+  const revision=coachLiftReviewRevision(words);
+  const requested=revision||coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
   const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
-  const approval=confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words));
+  const approval=!revision&&(confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)));
   if(approval&&(planPending||requested))
     return {text:"Nothing has been saved. Open Review plan change to see what will change.",saved:false,pending:!!planPending};
   if(!requested)return null;
@@ -15001,6 +15002,8 @@ async function coachChangeTurn(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  const liftRevision=coachLiftReviewRevision(q);
+  if(liftRevision){await reviseCoachFutureLift(q,liftRevision);return true;}
   const equipmentCap=C.parseEquipmentCap(q);
   if(equipmentCap?.invalidAmount){
     // A rejected named measurement must not leave an old cap review
@@ -15717,6 +15720,30 @@ function coachFutureLiftRequest(words){
   return {name:m[2],changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
 }
+function coachLiftReviewRevision(words){
+  const pending=pendingCoachChange();
+  const context=coachChangeHandlers.get(pending?.id)?.liftReview;
+  if(!context)return null;
+  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?/,"");
+  const m=/^(?:(?:(?:yes|yeah|sure|okay|ok)\s+)?(?:but|actually|instead)\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:make|set|change|adjust|update)\s+(?:it|that)(?:\s+to)?\s+(.+?)(?:\s+instead)?$/.exec(text);
+  if(!m){
+    // A qualified yes cannot approve the older version.
+    return /^(?:yes|yeah|yep|sure|okay|ok)\s+(?:but|except|with|instead|if)\b/.test(text)?{pending,context,request:null}:null;
+  }
+  const change=coachFutureLiftRequest("set all my "+context.name+" to "+m[1]);
+  return {pending,context,request:change&&!change.invalid?{...change,changes:{...context.changes,...change.changes},reviewContext:context}:null};
+}
+async function reviseCoachFutureLift(q,revision){
+  const {pending,context,request}=revision;
+  if(pendingCoachChange()?.id!==pending.id)return;
+  pending.status="cancelled";
+  coachChangeHandlers.delete(pending.id);
+  if(!request)return scopedCardioNoWrite(q,"The earlier proposal was canceled. Repeat the lift and the sets, reps, weight or rest time you want.");
+  const program=prog();
+  if(program?.id!==context.programId||JSON.stringify(program)!==context.expected)
+    return scopedCardioNoWrite(q,"Your saved plan changed while we were reviewing it. Ask for the lift change again.");
+  return coachFutureLiftTargets(q,request);
+}
 async function coachFutureLiftTargets(q,request){
   if(request.invalid)return scopedCardioNoWrite(q,"Use 1–10 sets, positive reps, a weight such as 185 lb, or up to 10 minutes of rest.");
   const program=prog();
@@ -15727,7 +15754,8 @@ async function coachFutureLiftTargets(q,request){
   for(const block of program.blocks)for(const day of block.days)for(const item of day.items){
     if(!["main","strength","accessory"].includes(item.kind)||!item.exId)continue;
     const label=key(item.ex||EXI.get(item.exId)?.n);
-    if(label===requested||label.endsWith(" "+requested))available.set(item.exId,item.ex||EXI.get(item.exId)?.n);
+    if(request.reviewContext?item.exId===request.reviewContext.exerciseId:label===requested||label.endsWith(" "+requested))
+      available.set(item.exId,item.ex||EXI.get(item.exId)?.n);
   }
   if(available.size!==1)return scopedCardioNoWrite(q,available.size>1
     ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
@@ -15743,6 +15771,7 @@ async function coachFutureLiftTargets(q,request){
   if(plan.invalid||!plan.rows.length)return scopedCardioNoWrite(q,plan.invalid||"I found no eligible future workouts that still need that change.");
   return offerProgramPlan(q,plan,{title:"Update "+name+" in "+plan.rows.length+" future "+(plan.rows.length===1?"workout":"workouts"),
     label:"Upcoming workouts in this plan",showAllRows:true,scheduledPlan:true,scheduleGuard:plan.scheduleGuard,
+    liftReview:{programId:program.id,expected:JSON.stringify(program),exerciseId:id,name,changes:{...request.changes}},
     reason:"Review the sets, reps, load and rest before saving. Your current workout and training history stay intact.",
     revalidate:()=>prog()?.id===program.id});
 }
