@@ -661,8 +661,9 @@ window.RWDB = (() => {
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
     guardsRestFeedbackShortcutPolicy: true,
+    guardsCompletedDistanceMicPolicy: true,
     restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -697,11 +698,17 @@ window.RWDB = (() => {
           } catch (error) { reject(error); }
         };
         const verifyShortcutPolicy=()=>{
-          if(requireRestFeedbackShortcutPolicy===undefined)return writeActive();
-          if(requireRestFeedbackShortcutPolicy!==true||typeof lease!=="function")return resolve(false);
+          if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined)return writeActive();
+          if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
+             requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true)return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
-          saved.onsuccess=()=>allowsRestFeedbackShortcut(saved.result)?writeActive():resolve(false);
+          saved.onsuccess=()=>{
+            const settings=saved.result?.settings;
+            if(requireRestFeedbackShortcutPolicy&&!allowsRestFeedbackShortcut(saved.result)||
+               requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet))return resolve(false);
+            writeActive();
+          };
         };
         const verifyRankedContext=()=>{
           if(expectedRankedSwapContext===undefined)return verifyShortcutPolicy();

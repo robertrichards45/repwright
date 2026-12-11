@@ -1004,13 +1004,23 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     unexpected=[]
+    selected_policy={"allow":False}
+    selected_cached=asyncio.Event()
     async def local_only(route):
         url=route.request.url
+        if selected_policy["allow"] and url==BASE+"/api/guided-voice" and route.request.method=="POST":
+            data=route.request.post_data_json
+            if data.get("cacheOnly") is True:
+                if data.get("text")=="Feedback saved." and data.get("voice")=="coral":
+                    selected_cached.set()
+                    return await route.fulfill(body=b"selected-interval-distance",content_type="audio/mpeg")
+                return await route.fulfill(status=404)
         if not url.startswith(BASE+"/") or route.request.method!="GET":
             unexpected.append((route.request.method,url))
             return await route.abort()
         if url.endswith("/api/health"):
-            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            return await route.fulfill(json={"ok":True,"ai":selected_policy["allow"],"passcode":False,
+                                             "provider":"openai","guidedCueLookup":selected_policy["allow"]})
         if current_review=="older-guided" and url.split("?",1)[0].endswith("/guided-session.js"):
             response=await route.fetch()
             source=await response.text()
@@ -1027,6 +1037,11 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
       window.speechSynthesis.speak=u=>{__said.push(u.text);setTimeout(()=>u.onend?.(),20);};
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>cardioBridge.push(JSON.parse(raw))};""")
+    if current_review=="distance-selected":
+        await ctx.add_init_script("""window.recoveryDistanceClips=[];
+          AudioContext.prototype.decodeAudioData=async buf=>({duration:.01,tag:new TextDecoder().decode(buf)});
+          AudioContext.prototype.createBufferSource=function(){return{connect(){},disconnect(){},stop(){},
+            start(){recoveryDistanceClips.push(this.buffer.tag);queueMicrotask(()=>this.onended?.());}}};""")
     page=await ctx.new_page()
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
@@ -1038,7 +1053,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         # advances below are driven only by explicit time steps, not host load.
         future=await page.evaluate("()=>Date.now()+60000")
         await page.clock.pause_at(datetime.fromtimestamp(future/1000,tz=timezone.utc))
-    await page.evaluate("""async prior=>{
+    await page.evaluate("""async ([prior,review])=>{
       const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
       Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
         guideConfirmationMic:true,deviceVoiceFallback:true,deviceRoutineReadback:true,intervalCountdown:false,guidedWarmupOffer:false,
@@ -1046,8 +1061,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'successive-spoken-hr',name:'BPM review fixture',start:Date.now(),swaps:[],
         exercises:[{uid:'review-bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+          ...(review?.startsWith('distance-')&&review!=='distance-unknown'?{
+            distanceMode:review==='distance-total'?'cumulative':'round',distanceUnit:'mi'}:{}),
           target:{sets:prior?3:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'},...(prior?[{id:'review-third',t:'n'}]:[])]}]});
-    }""",prior_review or finished_review=="stopped")
+    }""",[bool(prior_review or finished_review=="stopped"),current_review])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
@@ -1281,7 +1298,30 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
         await page.clock.run_for(450)
         old=(await calls())[-1]["id"]
-        if current_review=="existing-draft":
+        if current_review=="distance-bpm-prompt":
+            before=await reads()
+            count=len(await calls())
+            await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{
+              detail:{id,text:'Record round distance point eight miles for this interval'}}))""",old)
+            await expect(page.locator("#guidedStatus")).to_contain_text("Give or skip the heart-rate reading first")
+            assert await reads()==before and len(await calls())==count
+            await page.get_by_role("button",name="Heart rate",exact=True).click()
+            await page.get_by_role("button",name="Answer by voice",exact=True).click()
+            await result((await calls())[-1]["id"],149,natural=True)
+            await expect(page.locator("#intervalHeartStatus")).to_have_text("Saved 149 bpm.")
+            before["exercises"][0]["sets"][0]["hr"]="149"
+            assert await reads()==before and len(await calls())==count+1 and not unexpected and not errors
+            await ctx.close()
+            return
+        if current_review=="distance-selected":
+            selected_policy["allow"]=True
+            await page.evaluate("""async()=>{
+              const state=await RWDB.get('kv','state');
+              state.voiceEngine='coral';state.voiceStyle='calm';
+              Object.assign(state.settings,{aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:false,deviceRoutineReadback:false});
+              await RWDB.put('kv','state',state);
+            }""")
+        if current_review in ("existing-draft","distance-draft"):
             await page.evaluate("""w=>{
               const clock=w.interval;
               sessionStorage.setItem('beyondrep.interval-heart-rate-retry.v1',JSON.stringify([{
@@ -1294,6 +1334,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         await expect(page.get_by_role("button",name="Resume Guided Coach",exact=True)).to_be_visible()
         await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
         assert await calls()==[] and await prompts()==[]
+        if current_review=="distance-selected":
+            await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+            await page.clock.run_for(4500)
+            await asyncio.wait_for(selected_cached.wait(),timeout=8)
         before=await reads()
         assert not before["exercises"][0]["sets"][0].get("hr")
         status=page.locator("#guidedStatus")
@@ -1314,6 +1358,59 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         current=await wake()
         assert current!=old
         await result(old,189)
+        if current_review.startswith("distance-"):
+            mode=current_review.removeprefix("distance-")
+            meaning="cumulative" if mode=="total" else "round"
+            unit="kilometers" if mode=="wrong-unit" else "miles"
+            await say(current,f"Record {meaning} distance point eight {unit} for this interval")
+            if mode in ("unknown","wrong-unit","draft"):
+                await expect(status).to_contain_text("Distance wasn’t saved")
+                assert await reads()==before and len(await calls())==1 and not unexpected and not errors
+                if mode=="draft":
+                    assert await page.evaluate("()=>JSON.parse(sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1'))[0].bpm")==145
+                await ctx.close()
+                return
+            expected_label="for round 1" if mode!="total" else "as the running machine total for round 1"
+            await expect(status).to_contain_text("Review 0.8 mi "+expected_label)
+            assert await reads()==before and len(await calls())==1
+            await say(current,"Confirm this interval distance")
+            assert await reads()==before
+            second=await wake()
+            if mode=="expired":
+                await page.evaluate("""()=>{
+                  const write=RWDB.compareAndPutActive;
+                  RWDB.compareAndPutActive=(...args)=>{
+                    RWDB.compareAndPutActive=write;
+                    return new Promise(resolve=>window.releaseDistance=()=>{const r=write(...args);resolve(r);return r;});
+                  };
+                }""")
+            await say(second,"yes" if mode=="bare" else "Confirm this cardio distance" if mode=="wrong-scope" else "Confirm this interval distance")
+            if mode=="expired":
+                await page.wait_for_function("()=>typeof window.releaseDistance==='function'")
+                fake=await page.evaluate("()=>Date.now()+1000")
+                await page.clock.pause_at(datetime.fromtimestamp(fake/1000,timezone.utc))
+                await page.evaluate("""()=>{const now=Date.now; Date.now=()=>now()+70000;}""")
+                assert await page.evaluate("()=>releaseDistance()") is False
+            if mode in ("saved","total","selected"):
+                await expect(status).to_contain_text("Saved 0.8 mi "+expected_label)
+                before["exercises"][0]["sets"][0]["dist"]="0.8 mi"
+            else:
+                await expect(status).to_contain_text("Distance wasn’t saved")
+            await say(second,"Confirm this interval distance")
+            assert await reads()==before and len(await calls())==2 and not unexpected and not errors
+            assert not await page.evaluate("()=>RWDB.all('sessions')")
+            if mode=="selected":
+                await page.wait_for_function("()=>recoveryDistanceClips.includes('selected-interval-distance')")
+                assert await page.evaluate("()=>recoveryDistanceClips")==["selected-interval-distance"]
+                assert await page.evaluate("()=>__said")==[]
+            if mode=="saved":
+                await reach_boundary()
+                finished=await reads()
+                assert finished["exercises"][0]["sets"][0]["done"] is True
+                assert finished["exercises"][0]["sets"][0]["dist"]=="0.8 mi"
+                assert not finished["exercises"][0]["sets"][1].get("dist")
+            await ctx.close()
+            return
         if current_review in ("plain-mileage","plain-mileage-digits"):
             await say(current,"I went point eight miles" if current_review=="plain-mileage" else "I did 0.8 miles.")
             await expect(status).to_contain_text("Distance wasn’t saved.")
@@ -2110,7 +2207,9 @@ async def main():
         for refusal in ("paused","draft","request-is-not-approval"):
             await spoken_interval_early_stop(browser,"recovery",request="I’m done with cardio",refusal=refusal)
         for current in ("saved","bare","hidden","expired","older-db","older-guided","wrong-round","wrong-name","existing-draft",
-                        "plain-mileage","plain-mileage-digits"):
+                        "plain-mileage","plain-mileage-digits","distance-saved","distance-total","distance-bare",
+                        "distance-wrong-scope","distance-draft","distance-unknown","distance-wrong-unit","distance-expired",
+                        "distance-bpm-prompt","distance-selected"):
             await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,natural_answer=True)

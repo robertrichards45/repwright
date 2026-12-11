@@ -5539,12 +5539,86 @@ async function dispatchPriorIntervalBpm(workout,action) {
   render();
   return {ok:true,round,bpm,message:`Saved ${bpm} BPM for interval ${round}${target.label?" of "+target.label:""}.`};
 }
+async function dispatchReviewedCompletedDistance(workout,action){
+  const recovery=action.recovery===true, preview=action.type==="review_completed_cardio_distance";
+  const noWrite=()=>({ok:false,message:recovery?"Distance wasn’t saved. Check the current recovery round and its distance settings in Train.":
+    "Distance wasn’t saved. Check the completed cardio row and its distance settings in Train."});
+  const unknown=()=>({ok:false,message:"I couldn’t verify whether the distance was saved. Check the matching cardio row before retrying."});
+  const visible=()=>typeof action.guidedReviewVisible==="function"&&action.guidedReviewVisible()===true&&visibleTrainWorkout(workout);
+  const busy=()=>guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout||pendingIntervalSave||pendingSteadySave;
+  const exact=()=>{
+    if(!visible()||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||
+       pausedLiftingRestMs(workout)||guidedWorkoutKey(workout)!==action.workoutTarget||
+       !recovery&&(workout.interval||action.recoveryScope!==undefined))return null;
+    let last, recoveryScope, recoveryEnd;
+    if(recovery){
+      const clock=workout.interval;
+      if(clock?.phase!=="recovery"||clock.steady===true||intervalSaveIssue||
+         clock.end-Date.now()<(preview?12000:1500))return null;
+      const live=exactRunningIntervalStop(workout,clock);
+      if(!live||guide.hasCurrentIntervalHeartDraft?.(workout,clock,live.exercise,live.set))return null;
+      recoveryScope=JSON.stringify([clock.clockId,clock.index,clock.end,live.exercise.uid,live.set.id]);
+      if(!preview&&action.recoveryScope!==recoveryScope)return null;
+      recoveryEnd=clock.end;
+      last={...live,ei:workout.exercises.indexOf(live.exercise),si:live.exercise.sets.indexOf(live.set)};
+    }else last=lastLoggedSet(workout);
+    const e=last?.exercise,z=last?.set;
+    if(!z||e.kind!=="cardio"||e.skipped||z.t!=="n"||z.side||z.dist||z.run||z.excludeFromWorkout||
+       !EXI.has(e.exId)||["outdoor-run","brisk-walk-outdoors"].includes(e.exId)||!e.uid||!z.id||
+       (recovery?z.done===true:z.at>Date.now())||!e.sets.slice(last.si+1).every(row=>!row.done)||
+       workout.exercises.filter(row=>row.uid===e.uid).length!==1||e.sets.filter(row=>row.id===z.id).length!==1||
+       workout.exercises.some(row=>row.sets.some(set=>set!==z&&set.done&&(!Number.isFinite(set.at)||set.at===z.at)))||
+       !["round","cumulative"].includes(action.mode)||e.distanceMode!==action.mode||
+       !["mi","km","m","yd"].includes(action.unit)||e.distanceUnit!==action.unit||
+       !guidedNumber(action.distance,.000001,1000000))return null;
+    const dist=action.distance+" "+action.unit;
+    if(action.mode==="cumulative"&&cardioDistanceLog({...e,sets:e.sets.map(row=>row===z?{...row,dist}:row)}).discontinuity)
+      return null;
+    return {...last,dist,recoveryScope,recoveryEnd};
+  };
+  await waitForLocalActiveWrites();
+  if(busy()||RWDB.guardsActiveWriteLease!==true||RWDB.guardsCompletedDistanceMicPolicy!==true)return noWrite();
+  const target=exact();
+  if(!target)return noWrite();
+  const {exercise:e,set:z,ei,si,dist,recoveryScope,recoveryEnd}=target;
+  const label=action.mode==="round"?`${dist} for round ${setLabelSeq(e)[si]} of ${e.name}`:
+    `${dist} as the running machine total for round ${setLabelSeq(e)[si]} of ${e.name}`;
+  if(preview){
+    const [saved,policy]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state")]).catch(()=>[]);
+    if(!exact()||busy()||guidedWorkoutKey(saved)!==action.workoutTarget||!policy?.settings||
+       policy.settings.coachMicMuted||policy.settings.guideQuiet)return noWrite();
+    return {ok:true,label,exercise:e.uid,set:z.id,recoveryScope};
+  }
+  if(action.exercise!==e.uid||action.set!==z.id)return noWrite();
+  guidedWrite=true;
+  const next=JSON.parse(action.workoutTarget);
+  next.exercises[ei].sets[si].dist=dist;
+  let committed=false;
+  try{
+    const valid=()=>{const row=exact();return row?.exercise===e&&row?.set===z&&row?.dist===dist;};
+    committed=await RWDB.compareAndPutActive(action.workoutTarget,next,{lease:valid,requireCompletedDistanceMicPolicy:true});
+    if(!committed)return noWrite();
+    const saved=await RWDB.get("kv","active");
+    if(guidedWorkoutKey(saved)!==guidedWorkoutKey(next)||!valid()){
+      queueOtherWindowRefresh();
+      return unknown();
+    }
+    z.dist=dist;render();
+    return {ok:true,message:`Saved ${label}.`,appliedTarget:guidedWorkoutKey(next),recoveryEnd};
+  }catch{
+    if(!committed&&guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===action.workoutTarget)return noWrite();
+    queueOtherWindowRefresh();
+    return unknown();
+  }finally{guidedWrite=false;}
+}
 async function dispatchGuidedAction(action) {
   const workout=ACTIVE, ordinaryNext=nextOpenSet();
   const scopedGuidance=action?.fromGuided===true||["get_current_workout","get_exercise_history"].includes(action?.type);
   const next=scopedGuidance?guidedNextOpenSet():ordinaryNext, set=next?.e.sets[next.si];
   if(action?.type==="log_set"&&ordinaryNext?.e.group&&(!next||action.fromGuided!==true))
     return {ok:false,reason:"changed",message:pairedSetUnverified};
+  if(action?.type==="review_completed_cardio_distance"||action?.type==="save_completed_cardio_distance")
+    return dispatchReviewedCompletedDistance(workout,action);
   if(action?.type==="review_prior_interval_bpm"||action?.type==="save_prior_interval_bpm")
     return dispatchPriorIntervalBpm(workout,action);
   if(intervalEditIntent(action?.type)){

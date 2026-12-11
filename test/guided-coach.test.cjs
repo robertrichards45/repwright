@@ -234,6 +234,23 @@ test("heart-rate dictation accepts common number formats and ignores unrelated s
   }
 });
 
+test("completed cardio distance requires one positive unit-tagged reading and explicit meaning", () => {
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles"),
+    {mode:"round",distance:"0.8",unit:"mi"});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Log cumulative distance one point two kilometers."),
+    {mode:"cumulative",distance:"1.2",unit:"km"});
+  for(const phrase of ["record round distance -0.8 miles", "record cumulative distance 0 miles",
+    "record round distance 0.8", "record round distance about point eight miles",
+    "record round distance 0.8 miles and heart rate 148"]) {
+    assert.deepEqual(RWGuided.parseCompletedCardioDistance(phrase),{invalid:true},phrase);
+  }
+  assert.equal(RWGuided.parseCompletedCardioDistance("I went point eight miles"),null);
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for this interval"),
+    {mode:"round",distance:"0.8",unit:"mi",recovery:true});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for interval two"),{invalid:true});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for this interval and my pulse is 150"),{invalid:true});
+});
+
 test("cardio heart rate accepts a complete answer without salvaging ambiguous number words", () => {
   for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute",
       "My heart rate was at 148 BPM", "My pulse is at one forty-eight"]) {

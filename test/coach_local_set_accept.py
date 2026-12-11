@@ -1050,12 +1050,23 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
     """One explicit review edits both metrics of the same last completed cardio set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     paid=[]
+    selected=voice_cue in ("single-selected","single-selected-failure")
+    cache_hit=[]
+    cache_ready=asyncio.Event()
     async def route(r):
         if not r.request.url.startswith(BASE+"/"):
             return await r.abort()
         if r.request.url.endswith("/api/health"):
-            return await r.fulfill(json={"ok":True,"ai":not voice_cue,"provider":"openai","passcode":False})
+            return await r.fulfill(json={"ok":True,"ai":not voice_cue or selected,"provider":"openai","passcode":False,"guidedCueLookup":selected})
         if r.request.method!="GET":
+            if selected and r.request.url.endswith("/api/guided-voice"):
+                body=r.request.post_data_json
+                if body.get("cacheOnly") is True:
+                    if body.get("text")=="Feedback saved." and body.get("voice")=="coral":
+                        cache_hit.append(body["text"])
+                        cache_ready.set()
+                        return await r.fulfill(body=b"selected-distance-receipt",content_type="audio/mpeg")
+                    return await r.fulfill(status=404)
             paid.append(r.request.url)
             return await r.abort()
         return await r.continue_()
@@ -1072,6 +1083,13 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
             getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
             speak(u){metricSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
           }});""")
+    if selected:
+        await ctx.add_init_script("""window.distanceClips=[];
+          window.AudioContext=class{state='running';destination={};currentTime=0;
+            resume(){return Promise.resolve();}
+            decodeAudioData(buf){return Promise.resolve({duration:.01,tag:new TextDecoder().decode(buf)});}
+            createBufferSource(){return{connect(){},disconnect(){},stop(){},start(){distanceClips.push(this.buffer.tag);queueMicrotask(()=>this.onended?.());}};}
+          };""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
     errors=[]
@@ -1092,11 +1110,12 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await expect(field).to_be_visible()
         await page.evaluate("""async mode=>{
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          if(mode.startsWith("selected")){s.voiceEngine="coral";s.voiceStyle="calm";}
           Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
             guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
           await RWDB.put('kv','state',s);
           const now=Date.now(), card={uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',
-            distanceMode:mode==='cumulative'?'cumulative':'round',distanceUnit:'mi',
+            distanceMode:mode.startsWith('cumulative')?'cumulative':'round',distanceUnit:'mi',
             target:{sets:3,reps:'60 s hard',rest:30},sets:[
               {id:'prior',t:'n',done:true,at:now-120000,min:'1.50',dist:'0.2 mi',hr:'132',interval:{work:60,recovery:30}},
               {id:'last',t:'n',done:true,at:now-30000,min:'1.50',hr:'145',hrSource:'healthkit',...mode==='cumulative'?{dist:'0.5 mi'}:{},
@@ -1128,6 +1147,88 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         before[0]["exercises"][0]["sets"][1].update(hr="148",dist=distance)
         before[0]["exercises"][0]["sets"][1].pop("hrSource",None)
         assert after==before, "only the exact last cardio round's heart rate and distance may change"
+
+    if voice_cue and voice_cue.startswith("single-"):
+        mode=voice_cue.removeprefix("single-")
+        await seed(mode if selected or mode.startswith("cumulative") else "round")
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).set_checked(selected)
+        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        if selected:
+            await asyncio.wait_for(cache_ready.wait(),timeout=10)
+            await page.wait_for_timeout(200)
+            assert cache_hit==["Feedback saved."]
+            assert all(url.endswith("/api/guided-voice") for url in paid) and len(paid)<=1,paid
+            paid.clear()
+            await page.evaluate("()=>metricSpeech.length=0")
+        before=await read()
+        ids=lambda:page.evaluate("()=>fixtureCardioMic.filter(x=>x.type==='guidedListen').map(x=>x.id)")
+        async def result(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def wake():
+            n=len(await ids())
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>fixtureCardioMic.filter(m=>m.type==='guidedListen').length===n",arg=n+1)
+            return (await ids())[-1]
+        first=await wake()
+        request="Record cumulative distance point eight miles" if mode.startswith("cumulative") else "Record round distance point eight miles"
+        if mode=="cumulative-backward":request="Record cumulative distance point one miles"
+        if mode=="wrong-mode":request="Record cumulative distance point eight miles"
+        if mode=="wrong-unit":request="Record round distance point eight kilometers"
+        await result(first,request)
+        if mode in ("cumulative-backward","wrong-mode","wrong-unit"):
+            await expect(status).to_contain_text("Distance wasn’t saved")
+            assert len(await ids())==1 and await read()==before and not errors and not paid
+            await ctx.close()
+            return
+        meaning="as the running machine total for round 2" if mode.startswith("cumulative") else "for round 2"
+        await expect(status).to_contain_text("Review 0.8 mi "+meaning)
+        assert len(await ids())==1 and await read()==before
+        await result(first,"confirm this cardio distance")
+        assert await read()==before
+        if mode in ("failure","selected-failure","peer-mute","false-success"):
+            await page.evaluate("""mode=>{
+              const original=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async(...args)=>{
+                RWDB.compareAndPutActive=original;
+                if(mode==='failure'||mode==='selected-failure')throw Error('fixture failed before commit');
+                if(mode==='false-success')return true;
+                const state=await RWDB.get('kv','state');
+                state.settings.coachMicMuted=true;
+                await RWDB.put('kv','state',state);
+                return original(...args);
+              };
+            }""",mode)
+        if mode=="changed":
+            await page.evaluate("""async()=>{
+              const w=await RWDB.get('kv','active'); w.exercises[0].sets[1].dist='0.9 mi';
+              await RWDB.put('kv','active',w);
+            }""")
+            before[0]["exercises"][0]["sets"][1]["dist"]="0.9 mi"
+        if mode=="replaced-review":
+            await result(await wake(),"Record round distance point nine miles")
+            await expect(status).to_contain_text("earlier distance review closed")
+        second=await wake()
+        await result(second,"yes" if mode=="bare" else "confirm this cardio distance")
+        await result(second,"confirm this cardio distance")
+        if mode in ("saved","selected","cumulative-saved"):
+            await expect(status).to_contain_text("Saved 0.8 mi "+meaning)
+            before[0]["exercises"][0]["sets"][1]["dist"]="0.8 mi"
+        elif mode=="false-success":
+            await expect(status).to_contain_text("couldn’t verify whether the distance was saved")
+        else:
+            await expect(status).to_contain_text("Distance wasn’t saved")
+        if mode=="selected":
+            await page.wait_for_function("()=>distanceClips.includes('selected-distance-receipt')")
+            assert await page.evaluate("()=>distanceClips")==["selected-distance-receipt"]
+        elif mode=="selected-failure":
+            assert await page.evaluate("()=>distanceClips")==[]
+        assert await read()==before and len(await ids())==(3 if mode=="replaced-review" else 2) and not errors and not paid
+        assert await page.evaluate("()=>metricSpeech")==[]
+        await ctx.close()
+        return
 
     if voice_cue:
         await seed("cumulative")
@@ -5381,6 +5482,9 @@ async def main():
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
         await written_preview_is_not_spoken_echo(browser)
+        for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",
+                     "wrong-mode","wrong-unit","changed","replaced-review"):
+            await paired_cardio_metrics(browser,voice_cue="single-"+mode)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")
 
