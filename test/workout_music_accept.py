@@ -70,6 +70,119 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False):
+    """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            outside.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.wakeGuidedTrace=[];window.musicFiles=[];window.invalidNativeIds=0;window.musicWarmupSpeech=[];
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){musicWarmupSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});
+      const OriginalAudio=window.Audio;
+      window.Audio=function(...args){const a=new OriginalAudio(...args);musicFiles.push(a);return a;};
+      window.RW_NATIVE={platform:'ios',coachWake:true,guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const m=JSON.parse(raw);
+        if(m.type==='guidedListen'&&typeof m.id!=='string'){invalidNativeIds++;return;}
+        wakeGuidedTrace.push(m);
+      }};""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async warmup=>{
+      const s=window.__rw.state.S,n=Date.now();
+      s.voiceEngine='device';
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:warmup,guideEffort:false,
+        deviceRoutineReadback:warmup,deviceVoiceFallback:true});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:1,reps:'8',rest:60},sets:[{id:'bench-set',t:'n',done:false}]}]});
+    }""",warmup)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup)
+    await page.get_by_role("button",name="Start guided workout").click()
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    await panel.get_by_role("button",name="Play",exact=True).click()
+    await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await expect(page.locator("#thumbbar").get_by_role("button",name="Coach",exact=True)).to_be_visible()
+    await page.evaluate("""()=>{
+      window.playingTestMusic=musicFiles.find(m=>m.src.startsWith('blob:'));
+      window.testMusicPauses=0;
+      playingTestMusic.addEventListener('pause',()=>testMusicPauses++);
+    }""")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if warmup:
+        await page.clock.install()
+        await page.get_by_role("button",name="Start warm-up timer",exact=True).click()
+        snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert snapshot["phaseTimer"]["target"]==300
+        await page.evaluate("()=>{musicWarmupSpeech.length=0}")
+        if leave_train:
+            await page.evaluate("()=>{location.hash='today'}")
+            await page.clock.run_for(200)
+        await page.clock.fast_forward(300500)
+        await page.clock.run_for(1800)
+        if leave_train:
+            await page.evaluate("()=>{location.hash='train'}")
+            await page.clock.run_for(2000)
+            assert not await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up'))")
+            assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
+            assert not outside,outside
+            await ctx.close()
+            return
+        await expect(page.locator("#guidedStatus")).to_contain_text("Next up, Barbell bench press")
+        said=await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up'))")
+        assert said==["Warm-up timer’s up. Next, Barbell bench press."],await page.evaluate("()=>musicWarmupSpeech")
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+        assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
+        await page.clock.run_for(3000)
+        assert await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up')).length")==1
+        assert not outside,outside
+        await ctx.close()
+        return
+    async def wake(previous,n):
+        await page.wait_for_function("e=>wakeGuidedTrace.some(m=>m.type==='coachWakePoll'&&m.epoch>e)",arg=previous)
+        epoch=await page.evaluate("""()=>{
+          const {name,epoch}=wakeGuidedTrace.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));return epoch;
+        }""")
+        await page.wait_for_function("n=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===n",arg=n,timeout=3500)
+        capture=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert capture["source"]=="wake"
+        await expect(page.get_by_role("dialog")).to_have_count(0)
+        return epoch,capture["id"]
+    epoch,first=await wake(0,1)
+    await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Mic off.'}}))""",first)
+    await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
+    epoch,second=await wake(epoch,2)
+    assert second!=first
+    await page.evaluate("""([old,id])=>{
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:old,text:'Skip this exercise'}}));
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"What's next?"}}));
+    }""",[first,second])
+    await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
+    assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not outside,outside
+    await ctx.close()
+
+
 async def wake_local_music_handoff(browser, early_retry=False):
     """Only the mocked native bridge can hear the phrase; playback is local."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -871,6 +984,9 @@ async def run():
         await native_wake_settings_status(browser)
         await wake_local_music_handoff(browser)
         await wake_local_music_handoff(browser,early_retry=True)
+        await guided_wake_while_music_plays(browser)
+        await guided_wake_while_music_plays(browser,warmup=True)
+        await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await apple_music_stays_in_train(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
