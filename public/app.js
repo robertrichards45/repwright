@@ -15322,18 +15322,25 @@ function coachBulkCardioRequest(words){
      !/\bcardio\b/.test(t)||
      !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(t)||
      /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/.test(t))return null;
-  const durations=[...t.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\b/g)];
-  const chunk=/\b(?:into|in)\s+(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\s+(?:chunks?|blocks?|segments?|parts?|pieces?)\b/.exec(t);
-  const chunkIndex=chunk ? chunk.index+chunk[0].indexOf(chunk[1]) : -1;
-  const desiredSource=durations.find(m=>m.index!==chunkIndex);
-  const source=desiredSource&&/\b(?:cardio|sessions?|blocks?|stretches?|workouts?|on)\b/.test(t.slice(desiredSource.index+desiredSource[0].length).trim().split(" ").slice(0,3).join(" ")),
-    maxSeconds=chunk?Number(chunk[1])*60:null, sourceSeconds=source?Number(desiredSource[1])*60:null;
+  if(/\b(?:don't|do not|never|except|excluding|instead of)\b/.test(t))return {invalid:true};
+  const amount=String.raw`(\d+(?:\.\d+)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))`;
+  const minute=new RegExp(String.raw`\b${amount}\s*[-–]?\s*(?:mins?|minutes?)\b`,"g");
+  const durations=[...t.matchAll(minute)];
+  const segmentWord=/^(?:chunks?|blocks?|segments?|parts?|pieces?)\b/;
+  const chunk=durations.find(m=>/\b(?:into|in)(?:\s+(?:roughly|about))?\s*$/.test(t.slice(0,m.index))&&segmentWord.test(t.slice(m.index+m[0].length).trim()));
+  const desiredSource=durations.find(m=>m!==chunk);
+  const source=desiredSource&&/\b(?:cardio|sessions?|blocks?|stretches?|workouts?|on)\b/.test(t.slice(desiredSource.index+desiredSource[0].length).trim().split(" ").slice(0,3).join(" "));
+  const seconds=m=>RWCoachActions.cardioSectionTiming(m[1]+" minutes")?.work??NaN;
+  const maxSeconds=chunk?seconds(chunk):null, sourceSeconds=source?seconds(desiredSource):null;
+  const countMatch=new RegExp(String.raw`\b(?:into|in)\s+${amount}\s+(?:smaller |shorter |equal )?(?:chunks?|blocks?|segments?|parts?|pieces?)\b`).exec(t);
+  const count=countMatch?seconds(countMatch)/60:null;
   const alternate=/\b(?:different|multiple|several|another|two)\s+(?:cardio\s+)?machines?\b|\b(?:switch|rotate|alternate) (?:between )?machines?\b/.test(t);
   const sourceMachine=RWCoachActions.cardioMachine(t);
-  return {maxSeconds,sourceSeconds,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
+  return {maxSeconds,sourceSeconds,count,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
     invalid:/\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
       (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
       durations.length>Number(!!chunk)+Number(!!source)||
+      (count!==null&&(!Number.isSafeInteger(count)||count<2||count>12||maxSeconds!==null))||
       [maxSeconds,sourceSeconds].some(x=>x!==null&&(!Number.isSafeInteger(x)||x<60||x>10800))};
 }
 function bulkCardioParts(row, request, chooseAlternate){
@@ -15343,7 +15350,7 @@ function bulkCardioParts(row, request, chooseAlternate){
      !/^\s*(?:\d+:[0-5]\d|\d+(?:\.\d+)?\s*[-–]?\s*(?:seconds?|secs?|s|minutes?|mins?|m))\s*$/i.test(String(row.reps))||
      !Number.isSafeInteger(seconds)||seconds<120||seconds>10800||
      (request.sourceSeconds!==null&&seconds!==request.sourceSeconds))return null;
-  const count=request.maxSeconds===null?2:Math.ceil(seconds/request.maxSeconds);
+  const count=request.count??(request.maxSeconds===null?2:Math.ceil(seconds/request.maxSeconds));
   if(count<2||count>12||Math.floor(seconds/count)<60)return null;
   const alternate=request.alternate?chooseAlternate(row):null;
   if(request.alternate&&!alternate&&!request.optionalAlternate)return null;
