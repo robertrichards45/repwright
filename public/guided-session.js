@@ -1752,11 +1752,18 @@ window.RWGuidedSession = (() => {
         // voice for an automatic countdown transition if a Coach voice was chosen.
         : !hasChosenCoachVoice()&&!!phoneCue&&!!synth&&(restPhoneReadbackEnabled()||
           state().S.voiceEngine==="device"&&state().S.settings.deviceVoiceFallback!==false);
+      const noCompetingPhaseClock=()=>{
+        if(!workout?.phaseTimer)return true;
+        // A naturally elapsed warm-up can still be retained for review.
+        // It isn't timing anything once the athlete is resting between working sets.
+        const warmup=window.RWWorkoutPhases?.timerView(workout);
+        return !!strengthCue&&warmup?.phase==="warmup"&&warmup.status==="running"&&warmup.left===0;
+      };
       const current=()=>{
         const live=currentSet();
         return !!line&&enabled()&&scope===session&&workout===state().ACTIVE&&stillOwned()&&
           visit===routeEpoch&&epoch===privateReviewEpoch&&window.location?.hash==="#train"&&!document.hidden&&
-          !state().restEnd&&!state().restPaused&&!workout?.phaseTimer&&!workout?.interval&&!workout?.outdoorRun&&
+          !state().restEnd&&!state().restPaused&&noCompetingPhaseClock()&&!workout?.interval&&!workout?.outdoorRun&&
           !scope.quiet&&scope.spoken&&state().S.settings.guideSpoken===true&&voiceAllowed()&&!micMuted()&&
           !scope.pending&&!scope.applying&&!scope.listening&&!scope.conversation&&!scope.localTurn&&!currentPrompt()&&
           !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
