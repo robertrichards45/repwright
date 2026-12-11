@@ -60,7 +60,9 @@ function summarize(input,{projectId=null}={}){
     if(current.start<before.end)bad('Costs buckets overlap, are repeated, or are out of order.');
     if(current.start>before.end)gaps.push({start:iso(before.end),end:iso(current.start)});
   }
-  const totals=new Map(),models=new Map(),lines=new Map(),projects=new Map(),days=new Map();
+  // Net is what the provider charged; gross is the magnitude of every row, so a refund or credit cannot hide
+  // spend of the same size inside a net figure. Both are reported per currency.
+  const totals=new Map(),gross=new Map(),models=new Map(),lines=new Map(),projects=new Map(),days=new Map();
   let included=0,excluded=0,unattributed=0;
   const projectOrdinal=new Map();
   const accumulate=(table,currency,name,value)=>{
@@ -73,6 +75,7 @@ function summarize(input,{projectId=null}={}){
     if(r.project!==null&&!projectOrdinal.has(r.project))projectOrdinal.set(r.project,projectOrdinal.size+1);
     included++;
     accumulate(totals,r.currency,null,r.amount);
+    accumulate(gross,r.currency,null,r.amount<0n?-r.amount:r.amount);
     accumulate(models,r.currency,r.model,r.amount);
     accumulate(lines,r.currency,r.line,r.amount);
     accumulate(projects,r.currency,r.project===null?null:projectOrdinal.get(r.project),r.amount);
@@ -83,11 +86,12 @@ function summarize(input,{projectId=null}={}){
     period:{startInclusive:iso(buckets[0].start),endExclusive:iso(buckets.at(-1).end),buckets:buckets.length,gaps},
     scope:projectId===null?'all rows in supplied export':'one explicitly selected project',
     coverage:{included,excluded,unattributed,missingModel:output(models).filter(r=>r.label===null).reduce((n,r)=>n+r.rows,0)},
-    totalByCurrency:output(totals).map(({label,...rest})=>rest),byBucket:output(days),byProject:output(projects),byBilledModel:output(models),byLineItem:output(lines),
+    totalByCurrency:output(totals).map(({label,...rest})=>rest),grossByCurrency:output(gross).map(({label,...rest})=>rest),byBucket:output(days),byProject:output(projects),byBilledModel:output(models),byLineItem:output(lines),
     notes:['Groupings are different views of the same rows, not additional charges.',
       'Null labels mean attribution was absent. A missing bucket is unknown, not zero.',
       'Project labels are local ordinal numbers, not account IDs. No app features, customers or sessions are inferred from provider labels.',
-      'This is not a reconciled invoice. Use consistently filtered/grouped pages from one export.']};
+      'This is not a reconciled invoice. Use consistently filtered/grouped pages from one export.',
+      'totalByCurrency is net of negative rows (refunds, credits). grossByCurrency sums their magnitude; compare it with net before treating a low net total as low spend.']};
 }
 async function reportFile({inputFile,privateDir,publicDir,projectId=null}){
   const raw=await readPrivateSnapshot(inputFile,{privateDir,publicDir,maxBytes});

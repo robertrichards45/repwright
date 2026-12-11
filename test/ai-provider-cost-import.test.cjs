@@ -19,6 +19,17 @@ test('reads provider amounts exactly as normalized decimal strings without inven
   assert.equal(result.byBilledModel.find(r=>r.label===null).amount,'0.111111111111111');
   assert.doesNotMatch(JSON.stringify(result),/proj_private_fixture|continuation-private|user_private_fixture|key_private_fixture|another-private-project/);
 });
+test('gross spend keeps refunds and credits from hiding same-size charges',()=>{
+  // A refund cancels a charge in the net figure. The gross figure must still show the spend that happened.
+  const cancelled=summarize(page([bucket(day,[row(.1),row(-.1)])]));
+  assert.deepEqual(cancelled.totalByCurrency,[{currency:'usd',amount:'0',rows:2}]);
+  assert.deepEqual(cancelled.grossByCurrency,[{currency:'usd',amount:'0.2',rows:2}]);
+  // Mixed rows keep net and gross separate per currency, and negative rows never make gross negative.
+  const mixed=summarize(page([bucket(day,[row(.3),row(-.1),row(2,{currency:'EUR'}),row(-.25,{currency:'EUR'})])]));
+  assert.deepEqual(mixed.totalByCurrency,[{currency:'usd',amount:'0.2',rows:2},{currency:'eur',amount:'1.75',rows:2}]);
+  assert.deepEqual(mixed.grossByCurrency,[{currency:'usd',amount:'0.4',rows:2},{currency:'eur',amount:'2.25',rows:2}]);
+  assert.ok(mixed.notes.some(note=>/grossByCurrency/.test(note)),'the report must explain net versus gross');
+});
 test('project-selection is explicit and currencies and empty provider rows remain separate',()=>{
   const source=page([bucket(day,[row(.04),row(.06,{project:null}),row(.09,{project:'other'})])]);
   const result=summarize(source,{projectId:'proj_private_fixture'});
