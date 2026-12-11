@@ -11927,6 +11927,7 @@ VIEWS.coach = () => {
       <a class="fp-btn ghost" href="#build">Build a program with Coach</a>
     </div>
     <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
+    <p class="small mute">${cname} is an AI coach. Its replies can be wrong and aren’t medical advice.</p>
   </header>
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
