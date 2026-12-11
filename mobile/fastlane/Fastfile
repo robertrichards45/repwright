@@ -1,0 +1,81 @@
+require "json"
+require "fileutils"
+require "open3"
+
+default_platform(:ios)
+
+platform :ios do
+  desc "Build, verify, and upload BeyondRep for internal TestFlight only"
+  lane :internal_testflight do
+    UI.user_error!("Use the main-branch TestFlight workflow") unless ENV["GITHUB_ACTIONS"] == "true" && ENV["GITHUB_REF"] == "refs/heads/main"
+    mobile = File.expand_path("..", __dir__)
+    repo = File.dirname(mobile)
+    config_path = File.join(mobile, "app.json")
+    config = JSON.parse(File.read(config_path)).fetch("expo")
+    bundle = config.fetch("ios").fetch("bundleIdentifier")
+    UI.user_error!("Unexpected bundle ID") unless bundle == "com.robert.repwright"
+    build = config.fetch("ios").fetch("buildNumber")
+    UI.user_error!("Missing CI build number") unless build.match?(/^[1-9]\d{0,3}\.\d{1,2}\.[1-9]\d?$/)
+
+    signing = ENV.fetch("IOS_SIGNING_DIR")
+    output = ENV.fetch("IOS_OUTPUT")
+    export_options = File.join(signing, "export.plist")
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_filepath: File.join(signing, "AuthKey.p8"),
+      in_house: false
+    )
+    remote = latest_testflight_build_number(api_key: api_key, app_identifier: bundle, version: config.fetch("version"), initial_build_number: 0)
+    UI.user_error!("Build number already used or too low. Check the workflow build base.") unless Gem::Version.new(build) > Gem::Version.new(remote.to_s)
+
+    scheme = ENV.fetch("IOS_SCHEME")
+    update_code_signing_settings(
+      path: File.join(mobile, ENV.fetch("IOS_PROJECT")),
+      use_automatic_signing: false,
+      targets: [scheme],
+      build_configurations: ["Release"],
+      team_id: ENV.fetch("APPLE_TEAM_ID"),
+      code_sign_identity: "Apple Distribution",
+      profile_uuid: ENV.fetch("IOS_PROFILE_UUID"),
+      profile_name: ENV.fetch("IOS_PROFILE_NAME")
+    )
+    ipa = build_app(
+      workspace: File.join(mobile, ENV.fetch("IOS_WORKSPACE")),
+      scheme: scheme,
+      configuration: "Release",
+      destination: "generic/platform=iOS",
+      clean: true,
+      archive_path: File.join(output, "BeyondRep.xcarchive"),
+      output_directory: output,
+      output_name: "BeyondRep.ipa",
+      export_method: "app-store-connect",
+      export_options: export_options,
+      skip_profile_detection: true
+    )
+    verifier = File.join(repo, "scripts", "testflight-verify.py")
+    sh("python3", verifier, "ipa", ipa, config_path)
+    unpacked = File.join(signing, "verified-ipa")
+    FileUtils.mkdir_p(unpacked)
+    sh("unzip", "-q", ipa, "-d", unpacked)
+    app = Dir[File.join(unpacked, "Payload", "*.app")].fetch(0)
+    exe = sh("/usr/libexec/PlistBuddy", "-c", "Print CFBundleExecutable", File.join(app, "Info.plist"), log: false).strip
+    sh("xcrun", "lipo", File.join(app, exe), "-verify_arch", "arm64")
+    sh("codesign", "--verify", "--deep", "--strict", app)
+    signed = File.join(signing, "signed-entitlements.plist")
+    profile = File.join(signing, "embedded-profile.plist")
+    ent, _, ent_status = Open3.capture3("codesign", "-d", "--entitlements", ":-", app)
+    embedded, _, profile_status = Open3.capture3("security", "cms", "-D", "-i", File.join(app, "embedded.mobileprovision"))
+    UI.user_error!("Could not inspect the signed entitlements and profile") unless ent_status.success? && profile_status.success?
+    File.binwrite(signed, ent)
+    File.binwrite(profile, embedded)
+    sh("python3", verifier, "signing", profile, signed, export_options)
+    sh("python3", verifier, "manifest", ipa, config_path, ENV.fetch("GITHUB_SHA"), File.join(output, "manifest.json"))
+
+    upload_to_testflight(
+      api_key: api_key, app_identifier: bundle, ipa: ipa,
+      distribute_external: false, skip_submission: true, skip_waiting_for_build_processing: true
+    )
+    UI.success("Upload accepted. Apple processing, tester availability, and installation are separate checks.")
+  end
+end

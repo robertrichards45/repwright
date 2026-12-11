@@ -1,0 +1,117 @@
+name: BeyondRep TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Compile without signing, or compile and upload an internal beta
+        type: choice
+        options: [verify, upload]
+        default: verify
+  pull_request:
+    paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/fastlane/**']
+  push:
+    branches: [main]
+    paths: ['mobile/**', '!mobile/fastlane/**']
+permissions:
+  contents: read
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+  FASTLANE_SKIP_UPDATE_CHECK: '1'
+  FASTLANE_HIDE_CHANGELOG: '1'
+  FASTLANE_OPT_OUT_USAGE: '1'
+jobs:
+  preflight:
+    if: >-
+      ${{ github.repository == 'robertrichards45/repwright' && !github.event.repository.private &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') ||
+      (github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
+      (github.event_name == 'workflow_dispatch' || vars.BEYONDREP_TESTFLIGHT_AUTO == '1'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: beyondrep-testflight-preflight-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Test web and TestFlight policy
+        run: |
+          npm ci
+          npm test
+          node scripts/check-ios-bridge.cjs
+          node --test scripts/testflight-*.test.cjs
+          python3 scripts/testflight-verify-test.py
+          python3 scripts/testflight-github-profile-test.py
+          ruby -c mobile/fastlane/Fastfile
+      - name: Verify Expo config and TypeScript
+        working-directory: mobile
+        run: |
+          npm ci
+          ./node_modules/.bin/tsc --noEmit
+          ./node_modules/.bin/expo config --type introspect --json > "$RUNNER_TEMP/expo.json"
+          node ../scripts/testflight-native-preflight.cjs app.json "$RUNNER_TEMP/expo.json"
+
+  verify:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify')
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    concurrency:
+      group: beyondrep-testflight-unsigned-verify-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Verify and compile the mobile app without credentials
+        run: bash scripts/testflight-github-build.sh verify
+
+  upload:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && vars.BEYONDREP_TESTFLIGHT_ENABLED == '1' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
+      (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 50
+    environment: beyondrep-testflight
+    concurrency:
+      group: beyondrep-testflight-upload
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Prepare native dependencies without credentials
+        env:
+          BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}
+        run: bash scripts/testflight-github-build.sh prepare
+      - name: Sign, verify and upload for internal TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: bash scripts/testflight-github-build.sh upload
+      - name: Retain build manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beyondrep-testflight-manifest-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beyondrep-testflight/manifest.json
+          retention-days: 3
+          if-no-files-found: error
