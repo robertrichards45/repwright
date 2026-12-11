@@ -6,6 +6,65 @@ CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 RANK = """([id, eq]) => { const e = {uid:'u', exId:id, name:id, kind:'strength', sets:[]};
   return rankSwaps(e, eq, [e]).slice(0, 5).map(r => ({id:r.x.id, n:r.x.n, m:r.x.m, p:r.x.p, r:r.x.r, why:r.reasons})); }"""
 
+async def manual_cardio_swap_and_rest(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    blocked=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append((r.request.method,r.request.url));return await r.abort()
+        return await r.continue_()
+    await ctx.route("**/*",local)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{guideAutoStart:false,automaticWorkoutReviews:false,restDefault:90});
+      s.profile.equipment=['el','bk','bb','bn','db','rk'];
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'manual-cardio-swap',name:'Cardio workout',start:Date.now(),swaps:[],
+        exercises:[{uid:'steady',exId:'elliptical-steady',name:'Elliptical — steady',kind:'cardio',
+          target:{sets:1,reps:'15 min',rest:0},
+          sets:['original-run','empty-2','empty-3'].map(id=>({id,t:'n',min:'',dist:'',done:false}))}]});
+    }""")
+    await page.reload()
+    read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    await page.get_by_role("button",name="Swap exercise",exact=True).click()
+    picker=page.get_by_role("dialog",name="Swap for today")
+    await expect(picker).to_contain_text("Keep one continuous 15-minute block")
+    await picker.get_by_role("searchbox").fill("Spin bike")
+    await picker.locator('[data-pick="spin-bike-steady"]').click()
+    await expect(page.locator("#ex-steady").get_by_role("button",name="Start cardio",exact=True)).to_be_visible()
+    saved=(await read())["exercises"][0]
+    assert saved["exId"]=="spin-bike-steady" and saved["target"]["sets"]==1 and saved["target"]["reps"]=="15 min"
+    assert len(saved["sets"])==1 and saved["sets"][0]["id"]=="original-run" and not saved["sets"][0]["min"]
+    await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.get_by_role("button",name="Cardio setup",exact=True).click()
+    settings=page.get_by_role("dialog",name=re.compile("Cardio setup for"))
+    await expect(settings.get_by_role("spinbutton",name="Rest seconds")).to_have_value("60")
+    await settings.get_by_role("spinbutton",name="Rest seconds").fill("45")
+    await settings.get_by_role("button",name="Save cardio setup").click()
+    await expect(page.get_by_text("Cardio setup saved",exact=True)).to_be_visible()
+    await page.reload()
+    changed=(await read())["exercises"][0]
+    assert len(changed["sets"])==changed["target"]["sets"]==3 and changed["target"]["rest"]==45
+    assert changed["target"]["reps"]=="15 min" and not any(x["done"] for x in changed["sets"])
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickQ").fill("barbell bench press")
+    await page.locator('[data-pick="barbell-bench-press"]').first.click()
+    bench=page.locator(".exc").filter(has=page.get_by_role("button",name="Barbell bench press",exact=True))
+    await expect(bench.locator("tbody tr")).to_have_count(1)
+    await bench.get_by_role("button",name="Rest timer",exact=True).click()
+    rest=page.get_by_role("dialog",name="Rest for Barbell bench press",exact=True)
+    await expect(rest.get_by_role("spinbutton",name="Rest seconds")).to_have_value("120")
+    await rest.get_by_role("spinbutton",name="Rest seconds").fill("75")
+    await rest.get_by_role("button",name="Save rest").click()
+    await expect(page.get_by_text("Rest updated for later sets",exact=True)).to_be_visible()
+    assert (await read())["exercises"][1]["target"]["rest"]==75
+    assert not blocked,blocked
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -49,6 +108,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator(f'#pickList [data-pick="{bench["id"]}"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         for col,value in [("w","135"),("r","8")]:
             await page.locator(f'input[data-ei="0"][data-si="0"][data-in="{col}"]').fill(value)
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
@@ -117,6 +178,7 @@ async def main():
         await expect(page.locator("[data-set-feedback]")).to_contain_text("New note in other tab")
         assert (await active())["exercises"] == saved["exercises"]
         assert not errors, errors
+        await manual_cardio_swap_and_rest(browser)
         await browser.close()
     print("PASS Chromium 390px: substitutions keep the movement pattern, rank same target and similar difficulty first, prefer one-arm for one-arm, honor equipment, explain why, and start with an empty load")
 

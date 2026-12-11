@@ -928,9 +928,102 @@ async def exact_named_swap_in_talk(browser,*,stale=False,closed_before_write=Fal
     await context.close()
 
 
+async def workout_guided_switch(browser):
+    """The workout switch is independent of Ask Coach, music, microphone, and rest."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            outside.append((r.request.method,r.request.url))
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.toggleBridge=[];window.toggleMusic=[];
+        window.RW_NATIVE={platform:'ios',guidedCoach:true};
+        window.ReactNativeWebView={postMessage:m=>toggleBridge.push(JSON.parse(m))};
+        const AudioPlayer=window.Audio;
+        window.Audio=function(...args){const player=new AudioPlayer(...args);toggleMusic.push(player);return player;};
+    """)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const now=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{guideAutoStart:true,guideSpoken:true,coachMicMuted:true,coachWakeEnabled:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'guide-toggle',name:'Workout',start:now-20000,guidanceOff:true,
+        restEnd:now+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'first',at:now-5000},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:2,reps:'8',rest:120},sets:[{id:'first',t:'n',done:true,at:now-5000,r:'8',w:'135',u:'lb'},
+          {id:'second',t:'n',done:false,r:'',w:'',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    switch=page.get_by_role("switch",name="Guided Coach",exact=True)
+    await expect(switch).to_have_attribute("aria-checked","false")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    music=page.get_by_role("dialog",name="Workout music",exact=True)
+    b=io.BytesIO()
+    with wave.open(b,"wb") as audio:
+        audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(8000);audio.writeframes(bytes(2*8000*35))
+    await music.locator("#rwAudioFile").set_input_files({"name":"Music.wav","mimeType":"audio/wav","buffer":b.getvalue()})
+    await music.get_by_role("button",name="Play",exact=True).click()
+    await expect(music.get_by_role("status")).to_have_text("Playing: Music.wav")
+    await music.get_by_role("button",name="Done",exact=True).click()
+    await page.evaluate("""()=>{
+      window.playing=toggleMusic.find(m=>m.src.startsWith('blob:'));
+      window.musicPauseCount=0;
+      playing.addEventListener('pause',()=>musicPauseCount++);
+    }""")
+    # Programmatic clicks cannot start the microphone or change the workout.
+    await switch.dispatch_event("click")
+    await expect(switch).to_have_attribute("aria-checked","false")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    await switch.focus()
+    await page.keyboard.press("Enter")
+    await expect(switch).to_have_attribute("aria-checked","true")
+    await expect(switch).to_be_focused()
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await expect(page.get_by_role("button",name="Unmute microphone",exact=True)).to_be_visible()
+    on={k:v for k,v in before.items() if k!="guidanceOff"}
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==on
+    await switch.click()
+    await expect(switch).to_have_attribute("aria-checked","false")
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).guidanceOff===true")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert await page.evaluate("()=>!playing.paused&&musicPauseCount===0")
+    blocked={"guidedListen","guidedCue","musicPause","restCancel","restSchedule"}
+    assert blocked.isdisjoint(await page.evaluate("()=>toggleBridge.map(m=>m.type)"))
+    await page.reload()
+    await expect(switch).to_have_attribute("aria-checked","false")
+    # Opening a separate question is still possible with guidance off.
+    await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+    ask=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+    await expect(ask).to_be_visible()
+    await ask.get_by_role("button",name="Close",exact=True).click()
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    # If another window advanced the timer after Train rendered, newer
+    # saved workout data wins and the switch doesn't start an old session.
+    await page.evaluate("""async()=>{
+      const latest=await RWDB.get('kv','active');
+      latest.restEnd+=20000;
+      await RWDB.put('kv','active',latest);
+    }""")
+    latest={**before,"restEnd":before["restEnd"]+20000}
+    await switch.click()
+    await expect(page.get_by_text("Couldn’t update Guided Coach. Reopen the workout and try again.",exact=True)).to_be_visible()
+    await expect(switch).to_have_attribute("aria-checked","false")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==latest
+    assert not outside,outside
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await workout_guided_switch(browser)
         await typed_timed_hold_in_talk(browser)
         await typed_timed_hold_in_talk(browser,stale=True)
         await typed_timed_hold_in_talk(browser,spoken=True)
@@ -1018,6 +1111,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button", name="Guided Coach", exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideSpoken").uncheck()
@@ -1377,6 +1471,55 @@ async def main():
         assert neighbor==before["exercises"][0]["sets"][1] and after["restSource"]["set"]=="one"
         assert len(handshakes)==count
         assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('This set felt hard')")
+        assert not other_calls and not errors,(other_calls,errors)
+        # Live voice must stage an actual local plan edit and show the exact review.
+        await page.get_by_role("button",name="Close",exact=True).click()
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state'), date=new Date();
+          date.setDate(date.getDate()+1);
+          const start=new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const program={id:'live-plan-fixture',name:'Live Coach plan fixture',weeksTotal:1,revisions:[],
+            blocks:[{name:'Fixture',weeks:[1],days:[{dow:date.getDay(),name:'Strength',items:[
+              {exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:4,reps:'10',load:'135 lb',rest:120},
+              {exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'12',load:'25 lb',rest:60}
+            ]}]}]};
+          state.activeProgramId=program.id; state.startDate=start; state.pause=null; state.dayOverrides={};
+          await RWDB.put('programs',program.id,program);
+          await RWDB.put('kv','state',state);
+        }""")
+        await page.reload()
+        await page.wait_for_function("()=>window.fixtureCoachReadiness===true")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        read_plan=lambda:page.evaluate("()=>RWDB.get('programs','live-plan-fixture')")
+        original=await read_plan()
+        workout=await page.evaluate("()=>RWDB.get('kv','active')")
+        await tool("beyondrep_change","future-plan-request",
+                   "Change all my barbell bench presses to three sets of eight at 185 pounds")
+        review_button=page.get_by_role("button",name="Review plan change",exact=True)
+        await expect(review_button).to_be_visible()
+        assert await read_plan()==original, "staging cannot write the plan"
+        await tool("beyondrep_confirm","future-plan-cloud-approval","yes","heard")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='future-plan-cloud-approval')")
+        result=await page.evaluate("""()=>JSON.parse(fixtureCoachEvents.find(
+          e=>e.item?.call_id==='future-plan-cloud-approval').item.output)""")
+        assert result["saved"] is False and await read_plan()==original, result
+        await review_button.click()
+        await expect(page.locator("#liveCoachStatus")).to_have_count(0)
+        save=page.get_by_role("button",name="Save to my plan",exact=True)
+        await expect(save).to_have_count(1)
+        await expect(save).to_be_focused()
+        assert await page.evaluate("()=>fixtureMicStopped")>=1
+        await save.click()
+        await page.wait_for_function("""async()=>{
+          const p=await RWDB.get('programs','live-plan-fixture');
+          return p.blocks[0].days[0].items[0].load==='185 lb';
+        }""")
+        saved=await read_plan()
+        bench,curl=saved["blocks"][0]["days"][0]["items"]
+        assert (bench["sets"],bench["reps"],bench["load"],bench["rest"])==(3,"8","185 lb",120)
+        assert curl==original["blocks"][0]["days"][0]["items"][1]
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==workout
         assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
@@ -2043,6 +2186,7 @@ async def automatic_feedback(browser,assisted_only=False):
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
         await page.locator("#guideSpoken").check()

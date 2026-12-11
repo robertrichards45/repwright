@@ -2,6 +2,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {readPrivateSnapshot,parseLedger,createPrivateCostReport}=require('../ai-cost-report-reader');
 async function fixture(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rw-cost-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const privateDir=path.join(dir,'private'),publicDir=path.join(dir,'public');await fs.mkdir(privateDir,{mode:0o700});await fs.mkdir(publicDir);return {dir,privateDir,publicDir};}
 const row={version:1,id:'fixture-one',date:'2026-12-07T00:00:00Z',provider:'openai',model:'fixture-model',feature:'dialogue',status:'completed',cacheStatus:'disabled',imageCount:0,usage:{inputTokens:100,cachedInputTokens:0,outputTokens:50},privatePrompt:'secret fixture never echoed'};
+// POSIX modes are only enforced where the platform stores them; Windows reports a synthetic 0o666.
+const posix = process.platform !== 'win32';
 const rate={provider:'openai',model:'fixture-model',version:'synthetic',from:'2026-12-01',through:'2026-12-31',checkedOn:'2026-12-07',source:'https://example.com/synthetic',input:1,output:2,cachedInput:0.5};
 test('read-only aggregate uses the existing ledger schema and excludes private payloads',async t=>{
  const f=await fixture(t),ledgerFile=path.join(f.privateDir,'ledger.jsonl'),catalogFile=path.join(f.privateDir,'rates.json');const input=JSON.stringify(row)+'\n';
@@ -13,10 +15,11 @@ test('read-only aggregate uses the existing ledger schema and excludes private p
 test('reject public, outside-root, symlink, hardlink and readable-by-group inputs',async t=>{
  const f=await fixture(t),safe=path.join(f.privateDir,'safe'),outside=path.join(f.dir,'outside'),pub=path.join(f.publicDir,'pub'),symlink=path.join(f.privateDir,'symlink'),hard=path.join(f.privateDir,'hard');
  for(const p of [safe,outside,pub])await fs.writeFile(p,'abc',{mode:0o600});
- await fs.symlink(outside,symlink);
- for(const p of [outside,pub,symlink])await assert.rejects(readPrivateSnapshot(p,{...f,maxBytes:100}));
+ for(const p of [outside,pub])await assert.rejects(readPrivateSnapshot(p,{...f,maxBytes:100}));
+ await fs.symlink(outside,symlink,posix?'dir':'junction');
+ await assert.rejects(readPrivateSnapshot(symlink,{...f,maxBytes:100}));
  await fs.link(safe,hard);await assert.rejects(readPrivateSnapshot(safe,{...f,maxBytes:100}));await fs.unlink(hard);
- await fs.chmod(safe,0o640);await assert.rejects(readPrivateSnapshot(safe,{...f,maxBytes:100}));
+ if(posix){await fs.chmod(safe,0o640);await assert.rejects(readPrivateSnapshot(safe,{...f,maxBytes:100}));}
 });
 test('bounded snapshot rejects directories, oversized inputs and invalid encoding',async t=>{
  const f=await fixture(t),p=path.join(f.privateDir,'input');await fs.writeFile(p,'123456',{mode:0o600});

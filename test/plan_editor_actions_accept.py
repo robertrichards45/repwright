@@ -18,9 +18,13 @@ async def main():
             ctx = await b.new_context(viewport={"width": w, "height": h}, is_mobile=True, has_touch=True)
             await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
             pg = await ctx.new_page(); pg.set_default_timeout(6000)
-            await pg.goto(BASE); await pg.wait_for_timeout(300); await pg.evaluate(SEED, ts); await pg.reload(); await pg.wait_for_timeout(500)
-            await pg.locator('header [data-nav="plan"]').click(); await pg.wait_for_timeout(400)
-            await pg.locator('main a[href^="#edit/"]').first.click(); await pg.wait_for_timeout(500)
+            await pg.goto(BASE + "/#today")
+            await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+            await pg.evaluate(SEED, ts); await pg.reload()
+            await pg.get_by_role("navigation", name="Workout shortcuts").get_by_role("link",name="Plans",exact=True).click()
+            edit = pg.locator('main a[href^="#edit/"]').first
+            await edit.evaluate("(link) => link.scrollIntoView({block:'center'})")
+            await edit.click(); await pg.wait_for_timeout(500)
             bar = await pg.evaluate("() => { const b = document.querySelector('.sticky-actions'); const r = b.getBoundingClientRect(); return {h: r.height, btns: [...b.querySelectorAll('.btn')].map(x => x.textContent.trim()), tops: [...new Set([...b.querySelectorAll('.btn')].map(x => Math.round(x.getBoundingClientRect().top)))]}; }")
             label = f"{w}x{h} {ts}"
             if bar["btns"] != ["Save changes", "Cancel"]: fails.append(f"{label}: sticky buttons {bar['btns']}")

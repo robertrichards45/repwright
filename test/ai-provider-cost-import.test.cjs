@@ -19,6 +19,17 @@ test('reads provider amounts exactly as normalized decimal strings without inven
   assert.equal(result.byBilledModel.find(r=>r.label===null).amount,'0.111111111111111');
   assert.doesNotMatch(JSON.stringify(result),/proj_private_fixture|continuation-private|user_private_fixture|key_private_fixture|another-private-project/);
 });
+test('gross spend keeps refunds and credits from hiding same-size charges',()=>{
+  // A refund cancels a charge in the net figure. The gross figure must still show the spend that happened.
+  const cancelled=summarize(page([bucket(day,[row(.1),row(-.1)])]));
+  assert.deepEqual(cancelled.totalByCurrency,[{currency:'usd',amount:'0',rows:2}]);
+  assert.deepEqual(cancelled.grossByCurrency,[{currency:'usd',amount:'0.2',rows:2}]);
+  // Mixed rows keep net and gross separate per currency, and negative rows never make gross negative.
+  const mixed=summarize(page([bucket(day,[row(.3),row(-.1),row(2,{currency:'EUR'}),row(-.25,{currency:'EUR'})])]));
+  assert.deepEqual(mixed.totalByCurrency,[{currency:'usd',amount:'0.2',rows:2},{currency:'eur',amount:'1.75',rows:2}]);
+  assert.deepEqual(mixed.grossByCurrency,[{currency:'usd',amount:'0.4',rows:2},{currency:'eur',amount:'2.25',rows:2}]);
+  assert.ok(mixed.notes.some(note=>/grossByCurrency/.test(note)),'the report must explain net versus gross');
+});
 test('project-selection is explicit and currencies and empty provider rows remain separate',()=>{
   const source=page([bucket(day,[row(.04),row(.06,{project:null}),row(.09,{project:'other'})])]);
   const result=summarize(source,{projectId:'proj_private_fixture'});
@@ -45,8 +56,12 @@ test('imports only explicitly scoped private files, not public or loosely permis
     const inputFile=path.join(privateDir,'sample.json');
     await fs.writeFile(inputFile,JSON.stringify(page([bucket(day,[row(.2)])])),{mode:0o600});
     assert.equal((await reportFile({inputFile,privateDir,publicDir})).totalByCurrency[0].amount,'0.2');
-    await fs.chmod(inputFile,0o644);
-    await assert.rejects(reportFile({inputFile,privateDir,publicDir}),/Unsafe report input file/);
+    // Windows has no POSIX group/world bits: only assert the mode rejection where the mode is meaningful.
+    // Windows has no POSIX group/world bits: only assert the mode rejection where the mode is meaningful.
+    if(process.platform!=='win32'){
+      await fs.chmod(inputFile,0o644);
+      await assert.rejects(reportFile({inputFile,privateDir,publicDir}),/Unsafe report input file/);
+    }
     const publicFile=path.join(publicDir,'sample.json');
     await fs.writeFile(publicFile,'{}',{mode:0o600});
     await assert.rejects(reportFile({inputFile:publicFile,privateDir,publicDir}),/approved private directory/);

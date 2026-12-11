@@ -44,6 +44,7 @@ jobs:
             test/body_reminder_accept.py \
             test/workout_reminders_accept.py \
             test/quick_body_entry_accept.py \
+            test/coach_body_measurement_accept.py \
             test/guided_measurements_accept.py \
             test/nutrition_review_accept.py \
             test/reviewed_food_entry_db_accept.py \

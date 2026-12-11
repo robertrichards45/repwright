@@ -1044,7 +1044,7 @@ async def main():
         assert not camera_calls
         first=await cp.evaluate("()=>({stops:scanFixture.stops,asks:scanFixture.asks,decodes:scanFixture.decodes,stream:document.getElementById('rwBarcodeView').srcObject})")
         assert first["stops"]==1 and first["decodes"]>=2 and first["stream"] is None
-        assert first["asks"]==[{"audio":False,"video":{"facingMode":{"ideal":"environment"}}}]
+        assert first["asks"]==[{"audio":False,"video":{"facingMode":{"ideal":"environment"},"width":{"ideal":1280},"height":{"ideal":720}}}]
         await scanner.get_by_role("button",name="Look up product",exact=True).click()
         await expect(scanner.get_by_text("Camera fixture product",exact=True)).to_be_visible()
         assert len(camera_calls)==1

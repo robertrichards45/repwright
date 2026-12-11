@@ -700,12 +700,12 @@ test("a workout equipment-limit readback is not a suggested lift",()=>{
 });
 
 test("a saved set feedback receipt keeps the selected AI voice without sending the workout note", async () => {
-  async function run({device=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
-    const requests=[], deviceSpeech=[], nativeMessages=[], incidents=[], listeners=new Map(), controls=new Map();
+  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
+    const requests=[], deviceSpeech=[], nativeMessages=[], selectedPlayback=[], incidents=[], listeners=new Map(), controls=new Map();
     const first={id:"set-1", done:true, at:Date.now()}, next={id:"set-2"};
     const exercise={uid:"exercise", name:"Private custom exercise label", kind:"strength", sets:[first,next]};
     const ACTIVE={id:"workout", exercises:[exercise]};
-    const S={voiceStyle:"calm",voiceEngine:"coral",settings:{
+    const S={voiceStyle:"calm",voiceEngine:phoneSelected?"device":"coral",settings:{
       aiPass:"fixture",aiConsent:true,aiConsentProvider:"openai",deviceRoutineReadback:device}};
     const window={
       RWGuided, RW_NATIVE:{guidedCoach:true},addEventListener:(name,fn)=>listeners.set(name,fn),
@@ -715,7 +715,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     const document={hidden:false,addEventListener(){},querySelector:()=>null};
     const flush=()=>new Promise(resolve=>setImmediate(resolve));
     runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
-      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout:(fn,ms)=>setTimeout(fn,ms===4000?0:ms),clearTimeout,
+      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout:(fn,ms)=>setTimeout(fn,ms===4000?0:ms),clearTimeout,setInterval,clearInterval,
       fetch:async (url,init)=>{
         assert.equal(url,"/api/guided-voice");
         const body=JSON.parse(init.body);
@@ -732,7 +732,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
         return controls.get(selector);
       }}),
       closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
-      playWorkoutPrompt:async()=>true,blobToB64:async blob=>blob.fixture,
+      playWorkoutPrompt:async blob=>{selectedPlayback.push(blob.fixture);return true;},blobToB64:async blob=>blob.fixture,
       savePromptAnswer:async(target,value)=>{
         if(failed)return {ok:false,reason:"storage"};
         target.set.feedback={note:value};return {ok:true};
@@ -748,7 +748,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     await flush();
     const note=bundle?"About right. Your voice just cut out.":pain?"My knee felt painful":"About right, but I wrote a private marker";
     const beforeAnswer=requests.length;
-    deviceSpeech.length=0;
+    deviceSpeech.length=0;selectedPlayback.length=0;
     let result;
     if(livePanel) result=await livePanel.answerFeedback(livePanel.feedback().key,note,new AbortController().signal,"spoken");
     else {
@@ -767,13 +767,14 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     else assert.match(first.feedback?.note||"",bundle?/^About right$/:pain?/knee felt painful/:/private marker/);
     assert.doesNotMatch(JSON.stringify(requests), /Private custom exercise label|private marker|knee|pain/);
     return {requests,deviceSpeech,clips:nativeMessages.filter(m=>m.type==="guidedCue").map(m=>m.audio),
-      after:requests.slice(beforeAnswer),status,result,incidents};
+      after:requests.slice(beforeAnswer),status,result,incidents,selectedPlayback};
   }
   const ai=await run({cached:true});
   assert.match(ai.status,/Saved feedback for Private custom exercise label/);
   assert.equal(ai.requests.find(r=>r.cacheOnly&&r.text==="Feedback saved.")?.voice,"coral");
   assert.deepEqual(ai.after,[]);
-  assert.deepEqual(ai.clips,["selected-feedback"]);
+  assert.deepEqual(ai.clips,[]);
+  assert.deepEqual(ai.selectedPlayback,["selected-feedback"]);
   assert.deepEqual(ai.deviceSpeech,[]);
   const cold=await run();
   assert.match(cold.status,/Saved feedback/);
@@ -781,14 +782,24 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.deepEqual(cold.clips,[]);
   assert.deepEqual(cold.deviceSpeech,[]);
   const optedIn=await run({device:true});
-  assert.deepEqual(optedIn.deviceSpeech,["Feedback saved."]);
+  assert.deepEqual(optedIn.deviceSpeech,[]);
+  assert.deepEqual(optedIn.clips,[]);
   assert.deepEqual(optedIn.after,[]);
+  const optedInWarm=await run({device:true,cached:true});
+  assert.deepEqual(optedInWarm.deviceSpeech,[]);
+  assert.deepEqual(optedInWarm.clips,[]);
+  assert.deepEqual(optedInWarm.selectedPlayback,["selected-feedback"]);
+  assert.deepEqual(optedInWarm.after,[]);
+  const selectedPhone=await run({phoneSelected:true});
+  assert.deepEqual(selectedPhone.deviceSpeech,["Feedback saved."]);
+  assert.deepEqual(selectedPhone.after,[]);
   const privatePain=await run({pain:true,cached:true});
   assert.match(privatePain.status,/Stop the movement if it hurts/);
   assert.deepEqual(privatePain.after,[]);
   assert.deepEqual(privatePain.deviceSpeech,[]);
-  assert.deepEqual(privatePain.clips,["selected-feedback"]);
-  const painDevice=await run({pain:true,device:true});
+  assert.deepEqual(privatePain.clips,[]);
+  assert.deepEqual(privatePain.selectedPlayback,["selected-feedback"]);
+  const painDevice=await run({pain:true,phoneSelected:true});
   assert.match(painDevice.deviceSpeech.at(-1),/Stop the movement if it hurts/);
   assert.doesNotMatch(painDevice.deviceSpeech.at(-1),/private|knee/i);
   assert.deepEqual(painDevice.after,[]);
@@ -800,7 +811,9 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.match(silent.result.text,/Stop the movement if it hurts/);
   const failed=await run({failed:true,cached:true});
   assert.match(failed.status,/Couldn’t save your feedback/);
-  assert.deepEqual(failed.after,[]);
+  assert.equal(failed.after.length,1);
+  assert.equal(failed.after[0].text,"Check Train to confirm your feedback.");
+  assert.equal(failed.after[0].cacheOnly,true);
   assert.deepEqual(failed.clips,[]);
   const bundled=await run({bundle:true,cached:true});
   assert.match(bundled.status,/Saved feedback for set 1.*voice cutoff/);

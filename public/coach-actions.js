@@ -814,8 +814,8 @@
       STOPPED_EFFORT.test(text) || BODY_EFFORT.test(text);
   }
 
-  const EXACT_EFFORT = /^(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard)|just right|about right|right on target|good|fine|pain|no pain)$/;
-  const FELT_EFFORT = /^(?:it|this (?:set|exercise)|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|just right|about right)$/;
+  const EXACT_EFFORT = /^(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard)|just right|about right|right on target|good|fine|okay|ok|pain|no pain)$/;
+  const FELT_EFFORT = /^(?:it|this (?:set|exercise)|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|okay|ok|just right|about right)$/;
   const REP_EFFORT = /^(?:(?:it|that (?:set|rep)|that) (?:felt|was) )?(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?hard) (?:after|on|by) (?:the |my )?(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last|final|\d{1,2}(?:st|nd|rd|th)?) reps?|(?:rep|set|interval) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))$/;
   const STOPPED_EFFORT = /^i stopped(?: (?:that|the|my) (?:set|rep|interval))?(?: early)? because (?:my grip slipped|(?:it|that set) (?:felt|was) too (?:hard|heavy))$/;
   const BODY_EFFORT = /^(?:my (?:left |right )?(?:knees?|shoulders?|wrists?|elbows?|ankles?|hips?|(?:lower |upper )?back|neck|feet|foot|hamstrings?|calves|calf|quads?|chest) (?:really )?(?:hurts?|hurt a little|started hurting|felt (?:sore|painful)|(?:is|are) (?:(?:a little|very) )?sore)(?: (?:on|during|after) (?:that|the last|my last) (?:rep|set|interval))?)$/;
@@ -928,7 +928,12 @@
     if (ADVICE.test(t)) return null;
     const m = /\b(?:replace|swap|switch|sub(?:stitute)?) (?:out )?(?:the |my |all )?(.+?) (?:with|for|to) (?:a |an |the )?(.+?)(?: (?:in|for|on|from) (?:my|the|this|all|every|today|tomorrow|next|rest).*| (?:today|tomorrow|this week|next week|permanently|from now on|for good|going forward).*)?$/.exec(t)
       || /\b(?:use|do) (?:a |an |the )?(.+?) instead of (?:the |my )?(.+?)(?: (?:in|for|on) .*| (?:today|tomorrow|this week|next week|permanently|from now on).*)?$/.exec(t);
-    if (!m) return null;
+    if (!m) {
+      // Explicit alternative preferences are actionable too, but keep advice and conditional clauses out.
+      const preference = /^(?:(?:hey |ok |okay )?coach[:,]? )?(?:i\x27d rather|i would rather|i\x27d prefer to|i would prefer to) (?:do|use) (?:the |my |a |an )?(.+?) (?:rather than|instead of|than) (?:the |my )?(.+?)(?: (?:today|tomorrow|this week|next week|permanently|from now on|going forward|in my program|in my plan))?$/.exec(t);
+      if (!preference || /\b(?:if|unless|maybe|whether|should|could|not|never|and then)\b/.test(t) || String(text).includes("?")) return null;
+      return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
+    }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
     return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
   }
@@ -1502,6 +1507,30 @@
     return !request||request.unsupported?reject:{request};
   }
 
+  // A first-person body measurement report. Only a single named measurement with
+  // its own unit counts; questions, lists, other days and implied numbers stay out
+  // so the caller can ask instead of guessing what to save.
+  function parseBodyMeasurementReport(text){
+    if(typeof text!=="string"||!text.trim()||text.length>160)return null;
+    const raw=text.normalize("NFKC").trim();
+    if(/[?]/.test(raw)||/[;\r\n]/.test(raw))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"")
+      .replace(/^(?:today|this morning|tonight|just now)\s+/,"").replace(/[.!]+$/,"").trim();
+    if(!t||/\b(?:and|or|but|then|also|except|maybe|probably|not|only|yesterday|tomorrow|last week|next week|should|goal|target)\b/.test(t))return null;
+    const weight=/^(?:(?:i |we )?(?:just )?(?:weighed|measured)(?: (?:myself|in))?(?: at)?|(?:my |the )?weight(?: is| was|:)?|i(?:'m| am)|i weigh|today(?:'s)? weight(?: is|:)?) (\d{2,4}(?:\.\d{1,2})?) ?(pounds?|lbs?|kilograms?|kgs?)(?: today| now)?$/.exec(t);
+    const fat=/^(?:(?:i |we )?(?:measured|checked)(?: my)?(?: body ?fat)?(?: at|:)?|(?:my |the )?body ?fat(?: is| was|:)?|today(?:'s)? body ?fat(?: is|:)?) (\d{1,2}(?:\.\d{1,2})?) ?(?:percent|%)(?: today| now)?$/.exec(t);
+    const hit=weight||fat;
+    if(!hit)return null;
+    const value=Number(hit[1]), unit=fat?"%":(/^k/.test(hit[2])?"kg":"lb");
+    if(!Number.isFinite(value)||value<=0)return null;
+    // Same plausible ranges the measurement screen enforces, so an impossible
+    // number is never offered as a save.
+    const key=weight?"weight":"bodyFatPct";
+    const bounds=key==="weight"?(unit==="kg"?[9,680]:[20,1500]):[1,80];
+    if(value<bounds[0]||value>bounds[1])return null;
+    return {key,value,unit};
+  }
+
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
   function parseNutrition(text, exclusions = []) {
     const t = normalize(text);
@@ -1584,6 +1613,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

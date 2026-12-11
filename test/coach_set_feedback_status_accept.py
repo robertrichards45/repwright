@@ -107,6 +107,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.evaluate("""async () => {
           const t=Date.now(), active=await RWDB.get('kv','active');
           const [a,b] = active.exercises[0].sets;

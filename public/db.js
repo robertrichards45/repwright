@@ -486,12 +486,16 @@ window.RWDB = (() => {
     importFoodDays: byDay => tx("meals","readwrite",async store=>{
       const days=[];
       let added=0;
-      const key=entry=>JSON.stringify([entry.name,entry.cal]);
+      // Identity includes the source, so re-importing the app’s own export is a
+      // no-op instead of a second copy of every row. Any row already on that day
+      // with the same name, calories and source is the same entry.
+      const amount=value=>{const n=Number(value);return Number.isFinite(n)?Math.round(n*10)/10:0;};
+      const key=entry=>JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
       try {
         for(const [day,entries] of byDay) {
           const current=await req(store.get(day));
           const list=Array.isArray(current)?current:[];
-          const seen=new Set(list.filter(entry=>entry?.src==="import").map(key));
+          const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
           const additions=entries.filter(entry=>{
             const signature=key(entry);
             if(seen.has(signature))return false;

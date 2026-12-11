@@ -4,11 +4,17 @@ on:
   push:
     branches: [main]
     # The native shell loads the deployed site; web-only releases do not need a new IPA.
-    paths: ['mobile/**']
+    paths: ['mobile/**', '!mobile/fastlane/**']
 permissions:
   contents: read
 jobs:
   package:
+    if: >-
+      ${{ !github.event.repository.private && (github.event_name == 'workflow_dispatch' ||
+      vars.BEYONDREP_TESTFLIGHT_ENABLED != '1' || vars.BEYONDREP_TESTFLIGHT_AUTO != '1') }}
+    concurrency:
+      group: beyondrep-unsigned-ipa-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -89,11 +95,13 @@ jobs:
           sys.exit("Missing embedded HealthKit entitlement")
           PYTHON
           zip -qry BeyondRep.ipa Payload
-          unzip -tq BeyondRep.ipa
+          python3 ../scripts/testflight-verify.py sideload-manifest BeyondRep.ipa app.json "$GITHUB_SHA" BeyondRep-manifest.json
       - uses: actions/upload-artifact@v4
         with:
           name: BeyondRep-iPhone-IPA
           path: |
             mobile/BeyondRep.ipa
             mobile/BeyondRep-HealthKit.entitlements
+            mobile/BeyondRep-manifest.json
+          retention-days: 3
           if-no-files-found: error

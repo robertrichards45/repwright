@@ -6,6 +6,9 @@ const {spawn} = require("node:child_process");
 const {isRecurringCue, recurringCues} = require("../public/guided-coach.js");
 const CACHE = path.resolve(__dirname, "..", "generic-speech-cache.js");
 const PUBLIC = path.resolve(__dirname, "..", "public");
+// POSIX modes are only enforced where the platform stores them; Windows reports a synthetic 0o666.
+const posix = process.platform !== "win32";
+
 
 function worker(dir, tag) {
   const code = `const {createGenericSpeechCache} = require(${JSON.stringify(CACHE)});
@@ -28,7 +31,7 @@ test("four processes writing the same cue at once leave one complete, private fi
   const data = fs.readFileSync(file);
   assert.strictEqual(data.length, 4003);
   assert.ok([1, 2, 3, 4].includes(data[10]) && data.subarray(3).every(b => b === data[10]), "file mixes writers");
-  assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+  if (posix) assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
   // A later process reads it as a hit without generating anything.
   const again = await worker(dir, 9);
   assert.match(again.out, /^hit:4003$/);

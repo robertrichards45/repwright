@@ -94,7 +94,7 @@ test('settings and native wake matching agree, including the explicit fallback',
 function nativeWakeHarness() {
   // Exercise the real native module's control flow without an iPhone or network.
   const source = require('node:module').stripTypeScriptTypes(
-    fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8')
+    fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8').replace(/\r\n/g,'\n')
   ).replace(/^import .*\n/gm,'').replace(/\bexport (?=(?:async )?function)/g,'');
   const events = new Map(), timers = new Map(), starts = [];
   let now = 1000, sequence = 0, aborts = 0, granted = true, supported = true, audioMode;

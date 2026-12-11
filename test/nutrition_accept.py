@@ -391,7 +391,8 @@ async def main():
         # Food CSV: BeyondRep name, no NaN even for entries missing macros.
         await page.evaluate("async () => { await RWDB.put('meals','2026-12-08',[{id:'x',name:'Old entry',cal:100,src:'manual'}]); }")
         await page.reload(); await page.wait_for_timeout(500)
-        await page.goto(BASE + "/#connect"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#fuel")
+        await page.get_by_text("Food log files",exact=True).click()
         button = page.locator("[data-act=exportFood]").first
         assert await button.count(), "no food export button"
         async with page.expect_download() as dl:
@@ -426,6 +427,39 @@ async def main():
         await import_csv(content)
         await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
         assert await page.evaluate("()=>RWDB.all('meals')")==after
+        # A negative or unparseable cell is an amount of zero, exactly as typed and
+        # manual entry already treat it: an import can never subtract from a day.
+        await import_csv(b"Date,Food,Calories,Protein (g),Carbs (g),Fat (g)\n2026-12-03,Negative row,-250,-10,0,0\n2026-12-03,Blank row,,5,1,1\n")
+        await expect(page.get_by_role("status").filter(has_text="Imported 2 food entries")).to_be_visible()
+        imported=await page.evaluate("()=>RWDB.get('meals','2026-12-03')")
+        negative=next(row for row in imported if row["name"]=="Negative row")
+        assert [negative["cal"],negative["protein"],negative["carbs"],negative["fat"]]==[0,0,0,0],negative
+        blank=next(row for row in imported if row["name"]=="Blank row")
+        assert [blank["cal"],blank["protein"]]==[0,5],blank
+        assert all(value>=0 for row in imported for value in (row["cal"],row["protein"],row["carbs"],row["fat"])),imported
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-03');}")
+
+        # Re-importing the app’s own export must not duplicate every row: the
+        # Source column is kept and identity includes it.
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
+        await page.evaluate("""async()=>{await RWDB.put('meals','2026-12-04',[{id:'rt1',name:'Round trip bar',cal:120.375,protein:12.3456,carbs:1.234560001,fat:0.75,src:'manual'}]);}""")
+        await page.reload(); await page.wait_for_timeout(600)
+        await page.locator("details.fuel-files summary").click(); await page.wait_for_timeout(200)
+        async with page.expect_download() as exported:
+            await page.get_by_role("button", name="Export food CSV").click()
+        export_path=await (await exported.value).path()
+        export_text=open(export_path).read()
+        assert "Round trip bar,120.375,12.3456,1.234560001,0.75,manual" in export_text, export_text
+        await import_csv(export_text.encode())
+        await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
+        round_trip=await page.evaluate("()=>RWDB.get('meals','2026-12-04')")
+        assert [row["name"] for row in round_trip]==["Round trip bar"],round_trip
+        assert round_trip[0]["cal"]==120.375 and round_trip[0]["src"]=="manual",round_trip
+        # A different source with the same name and amount is a different entry.
+        await import_csv(b"Date,Food,Calories,Source\n2026-12-04,Round trip bar,120.4,import\n")
+        await page.wait_for_function("()=>/Imported 1 food entr/.test(document.querySelector('.toast')?.innerText||'')")
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
+
         # Failure after the first write rolls the entire file back.
         await page.evaluate("""()=>{
           const put=IDBObjectStore.prototype.put;
@@ -730,7 +764,8 @@ async def main():
         assert await coach.evaluate("()=>RWDB.get('kv','chat')")==original_chat
         await coach.keyboard.press("Escape")
         await expect(dialog).to_have_count(0)
-        await coach.goto(BASE+"/#connect")
+        await coach.goto(BASE+"/#fuel")
+        await coach.get_by_text("Food log files",exact=True).click()
         async with coach.expect_download() as guided_csv:
             await coach.locator("[data-act=exportFood]").first.click()
         with open(await (await guided_csv.value).path()) as f:
