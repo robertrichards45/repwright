@@ -2307,6 +2307,33 @@ window.RWGuidedSession = (() => {
         ? "Say your wake phrase again or tap Voice check-in."
         : "Tap Voice check-in or type it.";
     }
+    async function speakMissedSetFeedback(prompt, id, written) {
+      const scope=session, visit=routeEpoch, epoch=privateReviewEpoch, peer=remainingPeerEpoch;
+      const {ACTIVE:workout,restEnd:deadline}=state(), source=workout?.restSource, set=prompt?.set;
+      const synth=window.speechSynthesis;
+      if(!set?.done||set.t!=="n"||!source||source.set!==set.id||source.at!==set.at||
+         source.exercise!==prompt.exercise?.uid||!synth)return;
+      let controller;
+      const until=Date.now()+4500;
+      const owns=()=>session===scope&&listenId===id&&routeEpoch===visit&&privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&
+        !document.hidden&&currentPrompt(prompt)&&window.location?.hash==="#train"&&scope.status===written&&
+        !scope.quiet&&!scope.listening&&!scope.localTurn&&!scope.conversation&&!scope.applying&&!scope.pending&&
+        state().ACTIVE===workout&&workout.restSource===source&&lastLoggedSet(workout)?.set===set&&!set.feedback&&
+        !state().restPaused&&state().restEnd===deadline&&deadline-Date.now()>=9000&&Date.now()<until&&
+        scope.spoken&&state().S.settings.guideSpoken===true&&automaticEffortPhoneAllowed()&&
+        restPhoneReadbackEnabled()&&effortRetryHint().startsWith("Say your wake phrase")&&
+        (!request||request===controller||request===finishedRoutineSay)&&(!audio||audio.paused)&&
+        Date.now()>=nativeRoutineCueUntil&&api.restHandoffAudioReady?.()===true&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]');
+      // This is an opted-in local cue, not another microphone turn or a
+      // fallback for a selected Coach voice. Leave the main rest cue priority.
+      if(!owns()||synth.speaking||synth.pending)return;
+      controller=request=new AbortController();
+      const watchdog=setInterval(()=>{if(!owns())controller.abort();},100);
+      try{
+        await speakOnDevice("I didn’t hear your feedback. Say your wake phrase to try again.",controller.signal,scope.style,true);
+      }finally{clearInterval(watchdog);if(request===controller)request=null;}
+    }
     function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null, browserGpsAction = null, preserveWakeMusic = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       if(prompted?.shortcutOnly&&!currentPrompt()){
@@ -2367,8 +2394,10 @@ window.RWGuidedSession = (() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
-        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
-          preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.");
+        const written=mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
+          preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.";
+        status(written);
+        if(mixEffort&&automaticEffort&&!prompt?.followUp)void speakMissedSetFeedback(prompt,id,written);
         if(prompt?.shortcutOnly&&session.pending===prompt.scopedWorkoutReview)session.pending=null;
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
       }, mixEffort?12000:18000);
@@ -2619,8 +2648,15 @@ window.RWGuidedSession = (() => {
         }
         if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
           if(!mixEffort)native({type:"guidedStop"});
-          if(currentPrompt(prompt)) status((!text&&notice ? "Mic off. "+notice
-            : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint());
+          if(currentPrompt(prompt)){
+            const written=(!text&&notice ? "Mic off. "+notice
+              : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint();
+            status(written);
+            if(mixEffort&&!text&&!prompt.followUp&&(
+               notice==="I didn’t hear a clear command. Check in again or type it."||
+               notice==="Mic off. Check in again when you’re ready."))
+              void speakMissedSetFeedback(prompt,recognizedCapture,written);
+          }
           return;
         }
       }
