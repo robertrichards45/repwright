@@ -40,6 +40,21 @@ test('Coach reads exact names and counts without changing targets or guessing a 
  assert.deepEqual(state,before);
 });
 
+test('Coach reads targets from natural phrasings and leaves unrelated count questions to the Coach',()=>{
+ const now=at(12,7),sessions=[session('actual',12,7)];
+ const state=G.add(null,raw,sessions,now),before=structuredClone(state);
+ for(const q of ["Show me my workout targets","Coach, what're my current workout targets?","What workout targets do I have?","How am I doing on my workout targets?","How are my workout targets going","Can you list my workout targets, please?","Do I have any workout targets?"])
+  assert.match(G.readback(q,state,sessions,now),/Build consistency: 1 of 2/,q);
+ for(const q of ["How many more workouts do I need for Build consistency?","How many workouts left for my Build consistency target?","How many workouts to hit \"Build consistency\"?".replace("workouts to","workouts do I need to"),"How am I doing on my Build consistency workout target?","How am I doing on workout target build consistency","How many workouts remain for the Build consistency target?"])
+  assert.match(G.readback(q,state,sessions,now),/Build consistency has 1 workout left/,q);
+ assert.match(G.readback("How many workouts do I need for my Wrong title target?",state,sessions,now),/exact name/);
+ for(const q of ["How many workouts do I need to hit a 300 lb deadlift?","How many workouts do I need for visible abs?","Show my targets","How am I doing on my bench target?","What are my goals?"])
+  assert.equal(G.readback(q,state,sessions,now),null,q);
+ assert.equal(G.readback("How many workouts do I need for visible abs?",null,sessions,now),null);
+ assert.match(G.readback("Show me my workout targets",null,sessions,now),/No workout targets/);
+ assert.deepEqual(state,before);
+});
+
 test('target backup merge retains local conflicts, bounds capacity and rejects malformed payloads',()=>{
  const now=at(12,7),local=G.add(null,raw,[],now);
  const other=G.add(null,{...raw,id:'goal-other',name:'An added target'},[],now);
