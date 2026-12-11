@@ -19209,7 +19209,7 @@ function openCoachAfterWake(){
         if(valid()){
           // In a workout with Guided Coach already on, hands-free wake
           // belongs to Train, not a modal that blocks the next wake.
-          if(backend==="native"&&route()==="train"&&guide.enabled()){
+          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()){
             guide.listenFromNativeWake?.();
             return;
           }
