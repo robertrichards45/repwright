@@ -3293,7 +3293,7 @@ function exCard(e, ei) {
     ${overallExerciseFeedback(e.feedback)}
     ${e.kind === "cardio" ? missedIntervalHeartRateFields(e,labs) : ""}
     ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Pair" : "Set"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
+    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button><button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Plates</button>` : ""}<button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
 function runClock(seconds) {
@@ -4937,7 +4937,7 @@ function startRest(e, set, notify = true) {
   }
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
-  const sec = e.kind === "cardio" && e.target ? e.target.rest ?? S.settings.restDefault : e.target?.rest || S.settings.restDefault;
+  const sec = e.target?.rest ?? S.settings.restDefault;
   if (!sec) return;
   // A regular rest and its durable ownership share the instant the set
   // completed, just like the explicitly reviewed one-time rest.
@@ -7601,9 +7601,9 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   if (sess.coachReview?.status === "pending") resumeWorkoutReviews(sess,true);
   return true;
 }
-function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null} = {}, cb) {
+function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = ""} = {}, cb) {
   sheet(`<h3>${esc(title)}</h3><input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
-    '<p class="small mute">Shows alternatives that fit your equipment and activity choices.</p>' : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
+    `<p class="small mute">${esc(detail||"Shows alternatives that fit your equipment and activity choices.")}</p>` : '<div class="checks" style="margin-bottom:8px"><label><input type="checkbox" id="pickSafe" checked> Only my equipment & avoidance rules</label></div>'}<div class="list" id="pickList"></div>`);
   const safeBox = $("#pickSafe");
   const hardRules = profile.activityRules.filter(rule=>rule.onlyActivities || rule.excludedActivities.length);
   const matches = x => (!pattern || x.p === pattern) && !exclude.includes(x.id) && (replacement ?
@@ -17469,13 +17469,83 @@ function replaceWorkoutExercise(workout,exercise,x) {
   }
   return true;
 }
+function manualRestDefault(exercise, rounds=1){
+  if(exercise.kind==="cardio")return rounds>1?60:0;
+  const preferred=Number(S.settings.restDefault);
+  if(Number.isInteger(preferred)&&preferred>=0&&preferred<=600&&(S.settings.restDefaultExplicit===true||preferred!==SETTINGS0.restDefault))return preferred;
+  return COMPOUND.has(exOf(exercise.exId).p)?120:60;
+}
+function newManualExercise(id){
+  const e=makeExercise({exId:id,sets:1,reps:"",rest:0});
+  e.target.rest=manualRestDefault(e);
+  return e;
+}
+function manualSteadySwapIntent(e){
+  if(e.kind!=="cardio"||!e.sets.length||cardioInterval(e.target)||
+     e.sets.some(z=>recordedSet(e,z)||z.interval||z.side||z.t!=="n"||z.dist||z.hr||z.feedback))return null;
+  const seconds=cardioSeconds(e.target?.reps);
+  if(seconds<1||seconds>3600||!e.sets[0].id||e.sets.length!==1&&Number(e.target?.sets)!==1)return null;
+  return {row:e.sets[0].id,mins:seconds/60};
+}
+function manualWorkoutRestSheet(workout,exercise){
+  if(!visibleTrainWorkout(workout)||!exercise||exercise.skipped||
+     workout.interval?.exercise===exercise.uid||workout.outdoorRun?.exercise===exercise.uid)
+    return toast("Finish the active timer before changing this exercise’s rest.");
+  const cardio=exercise.kind==="cardio",single=exercise.sets.length===1,interval=cardioInterval(exercise.target),
+    singleContinuous=cardio&&single&&!interval;
+  const canCollapse=cardio&&!single&&!interval&&exercise.sets.every(z=>z.id&&!recordedSet(exercise,z)&&!z.interval&&!z.dist&&!z.hr&&!z.feedback);
+  const intendedSeconds=cardio?cardioSeconds(exercise.target?.reps):0;
+  const expected=guidedWorkoutKey(workout), index=workout.exercises.indexOf(exercise);
+  const defaultRest=manualRestDefault(exercise,exercise.sets.length);
+  const current=Number.isInteger(exercise.target?.rest)&&exercise.target.rest>=0&&exercise.target.rest<=600?exercise.target.rest:defaultRest;
+  const dialog=sheet(`<h3>${cardio?"Cardio setup":"Rest"} for ${esc(exercise.name)}</h3><form class="stack">
+    ${cardio?`<label class="f">Planned minutes per block<input name="minutes" type="number" min="0.01" max="60" step="any" value="${intendedSeconds?Math.round(intendedSeconds/60*100)/100:""}"></label>`:""}
+    ${canCollapse?'<label><input name="single" type="checkbox"> Use one continuous block instead of the empty rounds</label>':""}
+    ${singleContinuous?'<p class="small mute">One continuous block has no between-round rest. Tap Add set if you want another round.</p>':`<label class="f">Rest seconds<input name="seconds" type="number" min="0" max="600" step="1" value="${current}" required></label>
+    <p class="small mute">Suggested: ${defaultRest} seconds. Enter 0 for no rest. This changes future sets in this workout only, not a timer already running.</p>`}
+    <p role="status" class="small"></p><div class="row"><button class="btn pri" type="submit">${cardio?"Save cardio setup":"Save rest"}</button><button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+  const form=dialog.querySelector("form"),message=form.querySelector("[role=status]"),button=form.querySelector("[type=submit]");
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(!event.isTrusted||button.disabled)return;
+    const collapse=canCollapse&&form.elements.single.checked;
+    const value=collapse||singleContinuous?0:form.elements.seconds.valueAsNumber;
+    const minutes=cardio&&form.elements.minutes.value!==""?form.elements.minutes.valueAsNumber:null;
+    if(!Number.isInteger(value)||value<0||value>600||minutes!==null&&(!Number.isFinite(minutes)||minutes<1/60||minutes>60))return;
+    if(collapse&&minutes===null){message.textContent="Enter the planned minutes for the continuous block.";return;}
+    const owns=()=>dialog.isConnected&&visibleTrainWorkout(workout)&&index>=0&&workout.exercises[index]===exercise&&
+      guidedWorkoutKey(workout)===expected&&workout.interval?.exercise!==exercise.uid&&workout.outdoorRun?.exercise!==exercise.uid;
+    button.disabled=true;
+    await waitForLocalActiveWrites();
+    if(!owns()||guidedWrite||equipmentTodayWrite||workoutPhaseWrite||finishingWorkout){
+      button.disabled=false;message.textContent="The workout changed. Reopen the rest settings.";return;
+    }
+    const draft=JSON.parse(expected), target=draft.exercises[index];
+    if(collapse)target.sets=target.sets.slice(0,1);
+    const reps=minutes===null?target.target?.reps:`${minutes} min`;
+    target.target={...target.target,sets:collapse?1:target.target?.sets??target.sets.length,rest:value,
+      ...(reps!==undefined?{reps}:{})};
+    guidedWrite=true;
+    try{
+      if(!await RWDB.compareAndPutActive(expected,draft,{lease:owns})||!owns()){
+        queueOtherWindowRefresh();message.textContent="I couldn’t verify the change. Check Train before trying again.";return;
+      }
+      exercise.target=target.target;
+      if(collapse)exercise.sets=exercise.sets.slice(0,1);
+      closeSheet();render();toast(cardio?"Cardio setup saved":"Rest updated for later sets");
+    }catch{message.textContent="Couldn’t save rest. Try again.";}
+    finally{guidedWrite=false;button.disabled=false;}
+  };
+}
 function swapForToday(workout,exercise) {
   if (!exercise || exercise.skipped || workout.interval?.exercise === exercise.uid || workout.outdoorRun?.exercise === exercise.uid) return;
   const expected=guidedWorkoutKey(workout), index=workout.exercises.indexOf(exercise);
   const currentProfile=()=>workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile();
-  const profile = currentProfile(), pattern = exOf(exercise.exId).p || null;
+  const profile = currentProfile(), pattern = exOf(exercise.exId).p || null, steady=manualSteadySwapIntent(exercise);
   const changed=()=>{queueOtherWindowRefresh();toast("Workout changed. Reopen the swap before trying again.");};
-  pickExercise("Swap for today",{pattern,profile,replacement:exercise,exclude:workout.exercises.filter(e=>!e.skipped).map(e=>e.exId)},async id => {
+  pickExercise("Swap for today",{pattern,profile,replacement:exercise,
+    detail:steady?`Keep one continuous ${Math.round(steady.mins*100)/100}-minute block. Choose a replacement for this workout only.`:"",
+    exclude:workout.exercises.filter(e=>!e.skipped).map(e=>e.exId)},async id => {
     await waitForLocalActiveWrites();
     if (ACTIVE !== workout || index < 0 || workout.exercises[index] !== exercise ||
         guidedWorkoutKey(workout) !== expected || workout.interval?.exercise === exercise.uid ||
@@ -17487,6 +17557,13 @@ function swapForToday(workout,exercise) {
     if(workout.equipmentToday&&!equipmentModeFit(exercise,x))return toast("Choose a substitute with the same set type for this workout.");
     const draft=JSON.parse(expected);
     if (!replaceWorkoutExercise(draft,draft.exercises[index],x)) return toast("All sets are already logged. Add an exercise if you want to keep training.");
+    if(steady){
+      const revised=draft.exercises[index], row=revised.sets.find(z=>z.id===steady.row);
+      if(!row||revised.kind!=="cardio")return toast("Couldn’t verify the continuous cardio block. Nothing changed.");
+      // Keep the planned duration separate; a live time isn't a logged result.
+      revised.sets=[row];
+      revised.target={...revised.target,sets:1,reps:`${steady.mins} min`,rest:0};
+    }
     guidedWrite=true;
     let saved;
     try {
@@ -18289,7 +18366,18 @@ document.addEventListener("click", async e => {
     }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei, si); break;
-    case "addSet": { const e2 = A.exercises[ei], ss = e2.sets; const l = ss[ss.length - 1] || {}; if (e2.sides) { ss.push(blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"L"}), blankSet(l.u || S.settings.units, {w:l.w ?? "", side:"R"})); } else ss.push({id:uid(), t:"n", w:l.w ?? "", u:l.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); await saveActive(); render(); break; }
+    case "addSet": {
+      const e2=A?.exercises[ei];
+      if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
+      const ss=e2.sets, l=ss.at(-1)||{}, wasSingle=ss.length===1;
+      if(e2.sides)ss.push(blankSet(l.u||S.settings.units,{w:l.w??"",side:"L"}),blankSet(l.u||S.settings.units,{w:l.w??"",side:"R"}));
+      else ss.push({id:uid(),t:"n",w:l.w??"",u:l.u||S.settings.units,r:"",rpe:"",min:"",dist:"",done:false});
+      const rest=e2.kind==="cardio"&&wasSingle&&!cardioInterval(e2.target)?manualRestDefault(e2,ss.length):
+        e2.target?.rest??manualRestDefault(e2,ss.length);
+      e2.target={...e2.target,sets:e2.sides?ss.filter(z=>z.t!=="w").length/2:ss.filter(z=>z.t!=="w").length,rest};
+      await saveActive();render();break;
+    }
+    case "exerciseRest": if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
     case "rest": await changeRestTimer(A,Number(b.closest("#timer")?.dataset.until),b.dataset.d); break;
     case "warmups": reviewExerciseRamp(A,A?.exercises[ei]); break;
@@ -18331,11 +18419,11 @@ document.addEventListener("click", async e => {
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
-    case "addEx": pickExercise("Add exercise", {}, async id => { const e = makeExercise({exId:id, sets:3, reps:"", rest:S.settings.restDefault}); A.exercises.push(e); await saveActive(); render(); }); break;
+    case "addEx": pickExercise("Add exercise", {}, async id => { const e=newManualExercise(id); A.exercises.push(e); await saveActive(); render(); }); break;
     case "addToActive": { const profile = trainingProfile();
       if (profile.activityRules.some(rule=>rule.onlyActivities || rule.excludedActivities.length) &&
           !RW.activityAllowed(exOf(b.dataset.ex),profile.equipment || [],profile.activityRules)) return toast("That exercise conflicts with your activity choices.");
-      closeSheet(); const e = makeExercise({exId:b.dataset.ex, sets:3, reps:"", rest:S.settings.restDefault}); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
+      closeSheet(); const e=newManualExercise(b.dataset.ex); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
       if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
@@ -18810,7 +18898,9 @@ document.addEventListener("change", async e => {
     const result=await writeCoachSetting("workoutDayStart",coachSettingValue("workoutDayStart"),t.value);
     if(!result.ok)toast(result.message);render();return;
   }
-  if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
+  if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value;
+    if(k==="restDefault")S.settings.restDefaultExplicit=true;
+    await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }
   if (t.id==="edScope"&&editBuf) { editBuf.scope=t.value==="week"?"week":"phase"; return; }
