@@ -4334,7 +4334,8 @@ window.RWGuidedSession = (() => {
       if(lastSetStatus||nextSetIdentityRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
         const scope=session,workout=state().ACTIVE,visit=routeEpoch,path=window.location?.hash;
-        const exact=workoutTarget(workout),origin=scopedReviewOrigin,id=listenId;
+        const exact=workoutTarget(workout),origin=scopedReviewOrigin,id=listenId,peer=remainingPeerEpoch;
+        const {restEnd:deadline,restPaused}=state();
         if(scope.localTurn)scope.localTurn.quiet=true;
         const pending=!!scope.pending;
         scope.pending=null;
@@ -4346,8 +4347,15 @@ window.RWGuidedSession = (() => {
         if(!message||scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==workout||window.location?.hash!==path||routeEpoch!==visit)return;
         status(message);
+        // The next-set reader's voice line contains only a built-in
+        // exercise and set ordinal. Never mix a saved set note/weight readback.
+        const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
+          (!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
+           api.restHandoffAudioReady?.()===true&&(!deadline||restPaused||deadline-Date.now()>6500));
         const current=()=>origin?.shortcut===true&&nativeReview&&listenId===id&&origin.workoutKey===exact&&
-          workoutTarget(state().ACTIVE)===exact&&canSpeakPrivateGuidedReadback(origin)&&optionalWorkoutCueAudioReady?.()===true&&
+          workoutTarget(state().ACTIVE)===exact&&remainingPeerEpoch===peer&&
+          canSpeakPrivateGuidedReadback(origin)&&cueReady()&&scope.status===message&&
+          !scope.applying&&!scope.pending&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
         if(!answer?.speech||!current())return;
         const synth=window.speechSynthesis;
