@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "47";
+const WEB_BUILD = "48";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -9376,9 +9376,11 @@ VIEWS.settings.after = () => {
     S.settings.cardioDistanceDefault=value;
     try{await saveState();}catch(error){warnSave(error);}
   };
-  if (routeArg() === "coach" && document.activeElement?.id !== "coachSettingsHeading" && lastRoute !== "settings") {
+  const section = routeArg();
+  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : "";
+  if (requested && lastRoute !== "settings") {
     requestAnimationFrame(() => {
-      if (route() === "settings" && routeArg() === "coach") focusSection("coachSettingsHeading");
+      if (route() === "settings" && routeArg() === section) focusSection(requested);
     });
   }
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
@@ -9728,19 +9730,28 @@ VIEWS.body.after = () => {
 
 /* ---- Connections ---- */
 let strongPreview = null, strongSaving = false, strongReading = false, strongRead = 0, calPreview = null;
-VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mute" style="margin:4px 0 0">What each connection can actually do today.</p></div>
-  <div class="card stack"><div class="row between"><h3>Strong</h3><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
+VIEWS.connect = () => `<div class="stack connections-page"><header class="card planning-hero">
+  <h1>Connections</h1><p class="mute">Bring in your history, export your training schedule, or see what works with your iPhone.</p>
+  <nav class="builder-shortcuts" aria-label="Connection shortcuts">
+    ${[["connectStrong","Strong"],["connectCalendar","Calendar"],["connectFood","Lose It!"],["connectAlice","Alice"],["connectHealth","Apple Health"]].map(([id,label])=>`<button class="btn sm" type="button" data-connect-jump="${id}">${label}</button>`).join("")}
+  </nav></header>
+  <div class="card stack"><div class="row between"><h2 id="connectStrong" tabindex="-1">Strong</h2><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
    <div class="row"><label class="btn" style="cursor:pointer">Choose Strong CSV<input type="file" accept=".csv,text/csv" id="strongCsv" ${strongSaving?"disabled":""} hidden></label><button class="btn" data-act="pastWorkout">Add past workout</button><button class="btn" data-act="exportStrong">Export Strong-format CSV</button></div>
    <div id="strongPrev">${strongReading ? '<p role="status">Reading the selected Strong CSV…</p>' : strongPreview ? strongPrevHtml() : ""}</div></div>
-  <div class="card stack"><div class="row between"><h3>Calendar</h3><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
+  <div class="card stack"><div class="row between"><h2 id="connectCalendar" tabindex="-1">Calendar</h2><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
-   <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
-  <div class="card stack"><div class="row between"><h3>Lose It!</h3><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
-  <div class="card stack"><h3>Alice</h3><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → BeyondRep → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
-  <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
+   <button class="btn pri" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectFood" tabindex="-1">Lose It!</h2><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectAlice" tabindex="-1">Alice</h2><span class="tag">Training file export</span></div><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → BeyondRep → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectHealth" tabindex="-1">Apple Health</h2><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
     ? "This iPhone build can request read access to heart rate for a logged cardio session. It does not write workouts to Apple Health."
-    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p></div></div>`;
+    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p><div><a class="btn" href="#settings/health">Apple Health settings</a></div></div></div>`;
 VIEWS.connect.after = () => {
+  $$("[data-connect-jump]").forEach(button => button.onclick = () => {
+    const heading = document.getElementById(button.dataset.connectJump);
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:"start"});
+  });
   $("#strongCsv").onchange = async e => {
     const input=e.target, f=input.files[0];
     input.value="";
