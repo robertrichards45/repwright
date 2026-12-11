@@ -368,6 +368,13 @@ async def delayed_native_wake_handoff(browser):
             await expect(wake).to_be_checked()
             await page.reload()
             await expect(wake).to_be_checked()
+        elif mode=="late-capability":
+            await wake.check()
+            await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===true")
+            await expect(page.locator("#coachWakeSettingsStatus")).to_contain_text("Waiting for the iPhone connection")
+            assert not await page.evaluate("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
+            await page.evaluate("()=>installNative()")
+            await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
         elif mode=="late-both":
             await wake.check()
             await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='browser-start')")
@@ -578,6 +585,7 @@ async def passive_wake_peer_mute(b, native, queued=False):
     await expect(toggle).not_to_be_checked()
     await toggle.check()
     if native:
+        await first.wait_for_function("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
         await first.evaluate("""()=>{
             const {epoch}=wakeTrace.findLast(m=>m.type==='coachWakePermission');
             dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:true}}));
