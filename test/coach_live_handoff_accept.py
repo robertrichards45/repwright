@@ -1378,6 +1378,55 @@ async def main():
         assert len(handshakes)==count
         assert not await page.evaluate("()=>JSON.stringify(fixtureCoachEvents).includes('This set felt hard')")
         assert not other_calls and not errors,(other_calls,errors)
+        # Live voice must stage an actual local plan edit and show the exact review.
+        await page.get_by_role("button",name="Close",exact=True).click()
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state'), date=new Date();
+          date.setDate(date.getDate()+1);
+          const start=new Date(+date-date.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const program={id:'live-plan-fixture',name:'Live Coach plan fixture',weeksTotal:1,revisions:[],
+            blocks:[{name:'Fixture',weeks:[1],days:[{dow:date.getDay(),name:'Strength',items:[
+              {exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:4,reps:'10',load:'135 lb',rest:120},
+              {exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'12',load:'25 lb',rest:60}
+            ]}]}]};
+          state.activeProgramId=program.id; state.startDate=start; state.pause=null; state.dayOverrides={};
+          await RWDB.put('programs',program.id,program);
+          await RWDB.put('kv','state',state);
+        }""")
+        await page.reload()
+        await page.wait_for_function("()=>window.fixtureCoachReadiness===true")
+        await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
+        await expect(page.locator("#liveCoachStatus")).to_contain_text("Connected")
+        read_plan=lambda:page.evaluate("()=>RWDB.get('programs','live-plan-fixture')")
+        original=await read_plan()
+        workout=await page.evaluate("()=>RWDB.get('kv','active')")
+        await tool("beyondrep_change","future-plan-request",
+                   "Change all my barbell bench presses to three sets of eight at 185 pounds")
+        review_button=page.get_by_role("button",name="Review plan change",exact=True)
+        await expect(review_button).to_be_visible()
+        assert await read_plan()==original, "staging cannot write the plan"
+        await tool("beyondrep_confirm","future-plan-cloud-approval","yes","heard")
+        await page.wait_for_function("()=>fixtureCoachEvents.some(e=>e.item?.call_id==='future-plan-cloud-approval')")
+        result=await page.evaluate("""()=>JSON.parse(fixtureCoachEvents.find(
+          e=>e.item?.call_id==='future-plan-cloud-approval').item.output)""")
+        assert result["saved"] is False and await read_plan()==original, result
+        await review_button.click()
+        await expect(page.locator("#liveCoachStatus")).to_have_count(0)
+        save=page.get_by_role("button",name="Save to my plan",exact=True)
+        await expect(save).to_have_count(1)
+        await expect(save).to_be_focused()
+        assert await page.evaluate("()=>fixtureMicStopped")>=1
+        await save.click()
+        await page.wait_for_function("""async()=>{
+          const p=await RWDB.get('programs','live-plan-fixture');
+          return p.blocks[0].days[0].items[0].load==='185 lb';
+        }""")
+        saved=await read_plan()
+        bench,curl=saved["blocks"][0]["days"][0]["items"]
+        assert (bench["sets"],bench["reps"],bench["load"],bench["rest"])==(3,"8","185 lb",120)
+        assert curl==original["blocks"][0]["days"][0]["items"][1]
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==workout
+        assert not other_calls and not errors,(other_calls,errors)
         await ctx.close()
         await automatic_feedback(browser)
         await disconnected_typed_rest_and_following(browser)
