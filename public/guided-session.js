@@ -4428,15 +4428,33 @@ window.RWGuidedSession = (() => {
       }
       const nextFromInterval=command.type==="next"&&!!ACTIVE.interval&&typeof intervalNextRead==="function";
       if(nextFromInterval||RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
-        const scope=session, hadPending=!!scope.pending;
+        const scope=session, hadPending=!!scope.pending, visit=routeEpoch, peer=remainingPeerEpoch, id=listenId;
+        const timer=ACTIVE.interval, phase=timer?.phase, index=timer?.index, deadline=timer?.end;
+        const exact=workoutTarget(ACTIVE),origin=scopedReviewOrigin;
         scope.pending=null;
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         scope.movementReadAt=Date.now();
         if(nextFromInterval&&scope.localTurn)scope.localTurn.quiet=true;
         if(hadPending)render();
         const result=await (nextFromInterval?intervalNextRead(text):briefTurn?.(text));
-        if(session===scope&&available()&&!scope.localTurn?.signal.aborted&&!document.hidden)
-          return status(result||"Open Train to see what follows the current movement.");
+        if(session!==scope||!available()||scope.localTurn?.signal.aborted||document.hidden||
+           state().ACTIVE!==ACTIVE||routeEpoch!==visit)return;
+        const message=(typeof result==="string"?result:result?.text)||"Open Train to see what follows the current movement.";
+        status(message);
+        const current=()=>nextFromInterval&&origin?.shortcut===true&&nativeReview&&listenId===id&&
+          origin.workoutKey===exact&&state().ACTIVE===ACTIVE&&workoutTarget(ACTIVE)===exact&&
+          ACTIVE.interval===timer&&timer?.phase===phase&&timer?.index===index&&timer?.end===deadline&&
+          Number.isFinite(deadline)&&deadline-Date.now()>8000&&remainingPeerEpoch===peer&&
+          canSpeakPrivateGuidedReadback(origin)&&automaticEffortPhoneAllowed()&&
+          api.restHandoffAudioReady?.()===true&&scope.status===message&&!scope.applying&&!scope.pending&&
+          (preserveWakeMusic||optionalWorkoutCueAudioReady?.()===true)&&Date.now()>=origin.started&&Date.now()-origin.started<18000;
+        if(!result?.speech||!current())return;
+        const synth=window.speechSynthesis;
+        if(!synth||synth.speaking||synth.pending)return;
+        const controller=request=new AbortController();
+        const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+        try {await speakOnDevice(result.speech,controller.signal,scope.style,true);}
+        finally{clearInterval(watchdog);if(request===controller)request=null;}
         return;
       }
       const movementReadAt=session.movementReadAt;
