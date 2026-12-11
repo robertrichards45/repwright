@@ -132,6 +132,20 @@ test('explicit dictated-style exercise sentences normalize to the same reviewed 
 });
 
 
+test('compact units such as 90s, 20min and 10reps read the same as spaced units, never inside names or notes',()=>{
+  const compact=P.textExample.replace('| 8-10 reps | rest 90 s |','| 8-10reps | rest 90s |').replace('| 20 min | rest 0 s','| 20min | rest 0s');
+  assert.deepEqual(parse(compact),parse(P.textExample));
+  const spoken=P.textExample.replace('- Barbell bench press | 3 sets | 8-10 reps | rest 90 s | 75 lb | Keep two reps in reserve',
+    'Barbell bench press: 3x8-10reps, rest 90s, load 75 lb, note Keep two reps in reserve')
+    .replace('- Incline treadmill walk | 1 set | 20 min | rest 0 s','Incline treadmill walk: 1 set of 20min, rest 0s');
+  assert.deepEqual(parse(spoken),parse(P.textExample));
+  const note=parse(spoken.replace('Keep two reps in reserve','Pause 2s at the bottom')).blocks[0].days[0].items[0];
+  assert.equal(note.note,'Pause 2s at the bottom');
+  assert.equal(parse(P.textExample.replace('Keep two reps in reserve','Pause 2s at the bottom')).blocks[0].days[0].items[0].note,'Pause 2s at the bottom');
+  assert.throws(()=>parse(P.textExample.replace('rest 90 s','rest 90x')),/Line 5:.*explicit/);
+  assert.throws(()=>parse(P.textExample.replace('8-10 reps','8-10')),/Line 5:.*explicit/);
+});
+
 test('a shareable imported plan preserves fixed scheduling but omits weights, notes and history',()=>{
   const draft=parse(P.textExample);
   const program={...draft,source:"Imported from pasted plan",trainLog:[{actualWeight:"7777"}],original:[{targetLoad:"999 kg"}]};
