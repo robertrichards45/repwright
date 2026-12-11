@@ -999,7 +999,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
     await ctx.close()
 
 
-async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None, resume_bpm=None, natural_answer=False):
+async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None, resume_bpm=None, natural_answer=False, route_music=False):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -1036,7 +1036,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
       window.speechSynthesis.getVoices=()=>[{name:'Installed HR fixture',localService:true,lang:'en-US',default:true}];
       window.speechSynthesis.speak=u=>{__said.push(u.text);setTimeout(()=>u.onend?.(),20);};
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
-      window.ReactNativeWebView={postMessage:raw=>cardioBridge.push(JSON.parse(raw))};""")
+      window.ReactNativeWebView={postMessage:raw=>{
+        const m=JSON.parse(raw);cardioBridge.push(m);
+        if(window.automaticBpmTrack&&m.type==="guidedListen"&&m.source!=="wake")automaticBpmTrack.pause();
+      }};""")
     if current_review=="distance-selected":
         await ctx.add_init_script("""window.recoveryDistanceClips=[];
           AudioContext.prototype.decodeAudioData=async buf=>({duration:.01,tag:new TextDecoder().decode(buf)});
@@ -1590,6 +1593,23 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         await ctx.close()
         return
 
+    if route_music:
+        import io, wave
+        buffer=io.BytesIO()
+        with wave.open(buffer,"wb") as wav:
+            wav.setparams((1,2,8000,0,"NONE","not compressed"))
+            wav.writeframes(bytes(2*8000*45))
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        music=page.get_by_role("dialog",name="Workout music",exact=True)
+        await music.locator("#rwAudioFile").set_input_files({"name":"BPM fixture.wav","mimeType":"audio/wav","buffer":buffer.getvalue()})
+        await music.get_by_role("button",name="Play",exact=True).click()
+        await expect(music.get_by_role("status")).to_have_text("Playing: BPM fixture.wav")
+        await music.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          const a=window.automaticBpmTrack=resumeBpmPlayers.find(e=>e.src.startsWith('blob:'));
+          window.automaticBpmPauses=0;
+          a.addEventListener('pause',()=>automaticBpmPauses++);
+        }""")
     old_id=None
     for round_idx,bpm in enumerate((141,156)):
         await reach_boundary()
@@ -1599,6 +1619,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         assert len(spoken)==round_idx+1,spoken
         heard=await calls()
         assert len(heard)==round_idx+3,heard
+        assert all(not call.get("source") for call in heard[:2]),heard
+        assert heard[-1].get("source")=="wake",heard
+        if route_music:
+            assert await page.evaluate("()=>!automaticBpmTrack.paused&&automaticBpmPauses===0")
         listen_id=heard[-1]["id"]
         if old_id is not None:
             await result(old_id,177)
@@ -1623,6 +1647,8 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
     assert all(z["done"] and z["interval"]=={"work":30,"recovery":60} for z in rows)
     assert [z["hr"] for z in rows]==["141","156"] and "interval" not in final
     assert len(await calls())==4 and len(await prompts())==2 and not errors and not unexpected,(errors,unexpected)
+    if route_music:
+        assert await page.evaluate("()=>!automaticBpmTrack.paused&&automaticBpmPauses===0")
     await ctx.close()
 
 async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False, natural_answer=False):
@@ -2213,6 +2239,7 @@ async def main():
             await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,natural_answer=True)
+        await successive_spoken_interval_readings(browser,natural_answer=True,route_music=True)
         await successive_spoken_interval_readings(browser,refuse=True)
         for mode in ("normal","short","busy","music","hidden","peer-off","reload"):
             await successive_spoken_interval_readings(browser,resume_bpm=mode)

@@ -2352,6 +2352,10 @@ window.RWGuidedSession = (() => {
       // capture path. A short prompted effort answer must not switch the
       // headset into its call/microphone route just to score one set.
       const mixEffort=path==="#train"&&prompt?.type==="effort"&&window.RW_NATIVE?.platform==="ios";
+      // Automatically prompted BPM also uses the existing music-compatible
+      // iPhone mic route. Explicit Voice check-in keeps its normal input.
+      const mixHeartRate=path==="#train"&&prompt?.type==="heartRate"&&
+        !explicitFeedback&&source===null&&window.RW_NATIVE?.platform==="ios";
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort};
       if(preserveWakeMusic)session.listening.preserveWakeMusic=true;
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
@@ -2389,7 +2393,7 @@ window.RWGuidedSession = (() => {
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       // The installed iPhone bridge accepts string request IDs. Keep
       // the numeric local epoch for existing review/lease comparisons.
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort?{source:"wake"}:{})});
+      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
