@@ -649,7 +649,8 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
         sets:[{id:'bike-work',t:'n',done:false,min:'15',dist:''}]}]});
     }""")
     await page.reload()
-    await expect(page.get_by_text("Bar: 45 lb",exact=False)).to_contain_text("45, 35, 25, 1.25")
+    # The workbench header names the bar and the plate set; the copy changed with the premium calculator.
+    await expect(page.get_by_text("45 lb bar",exact=False)).to_contain_text("45, 35, 25, 1.25 lb plates")
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions'),RWDB.all('programs')])")
     before=await read()
     async def check_train_below():
