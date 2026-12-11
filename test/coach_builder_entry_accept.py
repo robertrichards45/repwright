@@ -107,10 +107,66 @@ async def main():
         after=(await get())["blocks"][0]["days"][0]
         assert after["items"]==[dict(item,sets=2) if i==idx else item for i,item in enumerate(pre)]
         assert after["phaseTargets"]["warmup"]==7 and not await page.evaluate("()=>RWDB.get('kv','active')")
+        # A natural request can target a whole workout or a single section.
+        # Neither request changes a different day or a later week.
+        tomorrow_dow = await page.evaluate("""async()=>{
+          const tomorrow=new Date(); tomorrow.setDate(tomorrow.getDate()+1);
+          const dow=tomorrow.getDay();
+          const p=await RWDB.get('programs','coach-fixture-plan');
+          const bench=p.blocks[0].days[0].items.find(i=>i.ex==='Barbell bench press');
+          const main={...bench,kind:'main',sets:4,rest:90};
+          const accessory={...bench,kind:'acc',sets:8,rest:180};
+          const day={dow,name:'Upper day',items:[main,accessory],phaseTargets:{version:1,warmup:5,cooldown:4}};
+          const monday=new Date(tomorrow); monday.setDate(monday.getDate()-((dow+6)%7));
+          const weekStart=new Date(+monday-monday.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const other={...day,dow:(dow+1)%7,name:'Other day'};
+          await RWDB.put('programs',p.id,{...p,weeksTotal:2,blocks:[{name:'Base',weeks:[1,2],days:[day,other]}]});
+          const st=await RWDB.get('kv','state');
+          await RWDB.put('kv','state',{...st,startDate:weekStart,dayOverrides:{}});
+          return dow;
+        }""")
+        await page.goto(BASE+"/#coach"); await page.reload()
+        async def say(text):
+            await m.fill(text)
+            await send.click()
+        def workout(program, week, dow):
+            return next(d for b in program["blocks"] if week in b["weeks"] for d in b["days"] if d["dow"]==dow)
+        before = await get()
+        await say("Could you make the warm-up block about 8 minutes?")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Which workout should I change?")
+        await say("Just tomorrow")
+        await expect(page.locator(".cc-card").last).to_contain_text("Warm-up")
+        assert await get()==before
+        await page.locator(".cc-card").last.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(page.locator(".cc-card").last).to_contain_text("Saved")
+        after_section = await get()
+        first = workout(after_section,1,tomorrow_dow)
+        assert first["phaseTargets"]["warmup"]==8 and first["phaseTargets"]["cooldown"]==4
+        assert first["items"]==workout(before,1,tomorrow_dow)["items"]
+        assert workout(after_section,2,tomorrow_dow)==workout(before,2,tomorrow_dow)
+        assert workout(after_section,1,(tomorrow_dow+1)%7)==workout(before,1,(tomorrow_dow+1)%7)
+        await say("Can you fit tomorrow's whole workout into half an hour?")
+        await expect(page.locator(".cc-card").last).to_contain_text("Fit Upper day into about 30 minutes")
+        assert await get()==after_section
+        await page.locator(".cc-card").last.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(page.locator(".cc-card").last).to_contain_text("Saved")
+        after_workout = await get()
+        changed = workout(after_workout,1,tomorrow_dow)
+        assert changed["items"][0]==first["items"][0] and changed["items"]!=first["items"]
+        assert changed["phaseTargets"]==first["phaseTargets"]
+        assert workout(after_workout,2,tomorrow_dow)==workout(after_section,2,tomorrow_dow)
+        await say("Can you shorten tomorrow's cool-down a bit?")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("How many minutes should the cool-down be?")
+        await say("Three minutes")
+        await expect(page.locator(".cc-card").last).to_contain_text("Cool-down")
+        assert await get()==after_workout
+        await page.locator(".cc-card").last.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(page.locator(".cc-card").last).to_contain_text("Cancelled")
+        assert await get()==after_workout
         assert not any("/api/ai" in v for v in requests)
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: typed plan creation and explicit rescheduling handoffs work offline without AI or unapproved writes")
+    print("PASS Chromium: typed plan creation, rescheduling, and scoped workout and section changes work offline with review")
 
 if __name__=="__main__":
     asyncio.run(main())
