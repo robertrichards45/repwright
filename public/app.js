@@ -526,7 +526,7 @@ async function changeToday(type,target,review=null) {
         if(!await applyScheduleChange(applied,before,programGuard,undoMove))return toast(undoMove?"Your schedule changed, or that workout was started or logged. This move wasn’t undone.":"Your schedule changed. This move wasn’t undone.");
         render();toast("Schedule restored.");
       }catch(e){warnSave(e);}
-    });
+    },10000);
   }catch(e){warnSave(e);}
 }
 async function undoTodaySchedule() {
