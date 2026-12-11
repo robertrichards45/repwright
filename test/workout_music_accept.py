@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -311,6 +311,41 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert effort["id"] not in (first,second) and effort["source"]=="wake",effort
         await reply(second,"Too hard")
         assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+        if background_effort:
+            original=effort["id"]
+            await page.evaluate("""()=>{
+              window.returnFixtureHidden=true;
+              Object.defineProperty(document,'hidden',{configurable:true,get:()=>returnFixtureHidden});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            assert await page.evaluate("()=>openEffortMic===null")
+            await reply(original,"Too hard")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+            await page.evaluate("""()=>{
+              returnFixtureHidden=false;
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            await expect(page.locator("#guidedStatus")).to_contain_text("Mic off")
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==3
+            _,fresh=await wake(epoch,4)
+            await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+            assert fresh!=original
+            await reply(original,"Too hard")
+            assert await page.evaluate("id=>openEffortMic===id",fresh)
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+            effort={"id":fresh}
+        if timed_out_effort:
+            original=effort["id"]
+            await page.clock.run_for(12200)
+            await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again or tap Voice check-in")
+            assert await page.evaluate("()=>openEffortMic===null")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+            _,fresh=await wake(epoch,4)
+            assert fresh!=original
+            await reply(original,"Too hard")
+            assert await page.evaluate("id=>openEffortMic===id",fresh)
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+            effort={"id":fresh}
         await reply(effort["id"],"It felt okay")
         await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1")
         await page.wait_for_function("()=>musicWarmupSpeech.some(x=>x.includes('Feedback saved'))",timeout=4000)
@@ -326,7 +361,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         after=await page.evaluate("()=>RWDB.get('kv','active')")
         assert after["phaseTimer"]==logged["phaseTimer"] and after["exercises"]==logged["exercises"]
         assert "prePost" not in after and after["restEnd"]==0 and "restSource" not in after
-        assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==3
+        assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==(4 if background_effort or timed_out_effort else 3)
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
         assert not outside,outside
         await ctx.close()
@@ -1263,6 +1298,8 @@ async def run():
         await guided_wake_while_music_plays(browser,working_rest=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,journey=True)
+        await guided_wake_while_music_plays(browser,journey=True,background_effort=True)
+        await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True)
         await guided_wake_while_music_plays(browser,cooldown=True)
         await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True)
         await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)

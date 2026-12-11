@@ -2294,6 +2294,14 @@ window.RWGuidedSession = (() => {
       if(!advance&&!currentPrompt()&&lease.visible()&&restPhoneReadbackEnabled()&&state().restEnd-Date.now()>=10000)
         void say(receipt,false,false,true,"Feedback saved.");
     }
+    function effortRetryHint(){
+      const bridge=window.RW_NATIVE;
+      return bridge?.platform==="ios"&&bridge.coachWake&&state().S.settings.coachWakeEnabled===true&&
+        !micMuted()&&!session?.quiet&&window.location?.hash==="#train"&&
+        typeof window.ReactNativeWebView?.postMessage==="function"
+        ? "Say your wake phrase again or tap Voice check-in."
+        : "Tap Voice check-in or type it.";
+    }
     function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null, browserGpsAction = null, preserveWakeMusic = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       if(prompted?.shortcutOnly&&!currentPrompt()){
@@ -2354,7 +2362,7 @@ window.RWGuidedSession = (() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
-        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. Tap Voice check-in or type it.":
+        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
           preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.");
         if(prompt?.shortcutOnly&&session.pending===prompt.scopedWorkoutReview)session.pending=null;
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
@@ -2606,8 +2614,8 @@ window.RWGuidedSession = (() => {
         }
         if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
           if(!mixEffort)native({type:"guidedStop"});
-          if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
-            : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
+          if(currentPrompt(prompt)) status((!text&&notice ? "Mic off. "+notice
+            : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint());
           return;
         }
       }
