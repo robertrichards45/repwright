@@ -427,6 +427,18 @@ async def main():
         await import_csv(content)
         await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
         assert await page.evaluate("()=>RWDB.all('meals')")==after
+        # A negative or unparseable cell is an amount of zero, exactly as typed and
+        # manual entry already treat it: an import can never subtract from a day.
+        await import_csv(b"Date,Food,Calories,Protein (g),Carbs (g),Fat (g)\n2026-12-03,Negative row,-250,-10,0,0\n2026-12-03,Blank row,,5,1,1\n")
+        await expect(page.get_by_role("status").filter(has_text="Imported 2 food entries")).to_be_visible()
+        imported=await page.evaluate("()=>RWDB.get('meals','2026-12-03')")
+        negative=next(row for row in imported if row["name"]=="Negative row")
+        assert [negative["cal"],negative["protein"],negative["carbs"],negative["fat"]]==[0,0,0,0],negative
+        blank=next(row for row in imported if row["name"]=="Blank row")
+        assert [blank["cal"],blank["protein"]]==[0,5],blank
+        assert all(value>=0 for row in imported for value in (row["cal"],row["protein"],row["carbs"],row["fat"])),imported
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-03');}")
+
         # Failure after the first write rolls the entire file back.
         await page.evaluate("""()=>{
           const put=IDBObjectStore.prototype.put;
