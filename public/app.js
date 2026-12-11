@@ -15625,14 +15625,19 @@ function coachFutureLiftRequest(words){
     const target=coachReadLiftTargetClause(clauses[0]);
     return target?{name,...target}:null;
   }
-  const changes={};
-  if(clauses.length>4)return {name,changes,invalid:true};
-  for(const clause of clauses){
+  if(clauses.length>4)return null;
+  const targets=clauses.map(clause=>{
     const labeled=/^(?:(?:set|change|make|keep)\s+)?(?:the\s+)?(reps|weight|load|rest|sets)\s+(?:to|at)\s+(.+)$/.exec(clause);
     const field=labeled?.[1]==="weight"?"load":labeled?.[1];
     const value=labeled?.[2]??clause;
     const parsed=coachReadLiftTargetClause(value)||
       (field&&field!=="load"?coachReadLiftTargetClause(value+" "+field):null);
+    return {field,parsed};
+  });
+  // A two-part cardio interval also contains "and". Leave it for the cardio editor.
+  if(!targets.some(target=>target.parsed))return null;
+  const changes={};
+  for(const {field,parsed} of targets){
     if(!parsed||parsed.invalid||(field&&!Object.hasOwn(parsed.changes,field))||
        Object.keys(parsed.changes).some(key=>Object.hasOwn(changes,key)))
       return {name,changes:{},invalid:true};
