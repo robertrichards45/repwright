@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "46";
+const WEB_BUILD = "47";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -1103,7 +1103,7 @@ VIEWS.today = () => {
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
-      <button class="fp-qa" data-act="startEmpty" aria-label="Start blank workout">${ic("plus",20)}<b>Start blank workout</b><span>Log as you go. No plan needed.</span></button></div>
+      <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
@@ -1150,7 +1150,19 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard"><header class="today-heading"><h1>Today</h1></header><div class="today-primary">${imp}<button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button></div><div class="today-secondary">${todayNutritionShortcut()}<div id="fitnessGoalToday"></div></div>${releaseNoticeCard()}</div>`;
+  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
+    <header class="today-heading"><h1>Today</h1></header>
+    <div class="today-primary">${imp}<section class="fp-coach today-first-coach">
+      <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
+      <span class="small mute">${micTxt}</span>
+    </section></div>
+    <div class="today-secondary">
+      <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
+      ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
+      ${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
+      ${releaseNoticeCard()}
+      <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
+    </div></div>`;
   const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
@@ -11930,7 +11942,10 @@ VIEWS.coach = () => {
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
       <a class="fp-btn ghost" href="#build">Build a program with Coach</a>
     </div>
-    <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
+    <div class="coach-status">
+      <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
+      <p class="small mute">${cname} is an AI coach. Replies aren’t medical advice and can use up to ${COACH_RECENT_SESSION_LIMIT} recent workouts.</p>
+    </div>
   </header>
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
@@ -11958,11 +11973,11 @@ VIEWS.coach = () => {
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What equipment is confirmed for this workout?">Confirmed workout equipment</button>
     </div>
   </details>
-  <details class="fp-card stack coach-about"><summary>Privacy and feedback</summary>
-    <p class="small mute">${cname} is an optional AI coach. Replies can be wrong. Workout commands run on this phone.</p>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. Chat and Live voice use structured workout results, not the written notes in your workout log. Separate AI workout reviews can use written feedback. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
+  <details class="fp-card stack coach-about"><summary>Data used by Coach</summary>
+    <p class="fp-foot">When you opt in, AI replies use your messages, plan, avoidance rules and relevant saved Coach notes. Chat and Live voice use structured workout results. Separate AI workout reviews can use written feedback from your log. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a></p>
   </details>
-  <button class="btn sm ghost coach-feedback-link" data-act="coachFeedback">Give ${cname} feedback</button></div>`;
+  <div class="row"><button class="btn sm ghost" data-act="coachFeedback">Give ${cname} feedback</button>
+    <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></div></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   e.preventDefault();
