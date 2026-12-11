@@ -11957,9 +11957,10 @@ VIEWS.coach = () => {
   </details>
   <details class="fp-card stack coach-about"><summary>Privacy and feedback</summary>
     <p class="small mute">${cname} is an optional AI coach. Replies can be wrong. Workout commands run on this phone.</p>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. Chat and Live voice use structured workout results, not the written notes in your workout log. Separate AI workout reviews can use written feedback. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
+  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. Chat and Live voice use structured workout results, not the written notes in your workout log. Separate AI workout reviews can use written feedback. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a></p>
   </details>
-  <button class="btn sm ghost coach-feedback-link" data-act="coachFeedback">Give ${cname} feedback</button></div>`;
+  <div class="row wrap"><button class="btn sm ghost coach-feedback-link" data-act="coachFeedback">Give ${cname} feedback</button>
+    <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></div></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   e.preventDefault();
