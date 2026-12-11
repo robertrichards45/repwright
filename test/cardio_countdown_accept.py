@@ -999,7 +999,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
     await ctx.close()
 
 
-async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None, resume_bpm=None, natural_answer=False, route_music=False):
+async def successive_spoken_interval_readings(browser, *, refuse=False, prior_review=None, finished_review=None, current_review=None, resume_bpm=None, natural_answer=False, route_music=False, selected_receipt_voice=False):
     """Both recoveries ask once, take an exact BPM, and let the timer advance without more taps."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -1627,9 +1627,17 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         if old_id is not None:
             await result(old_id,177)
         expected=await reads() if natural_answer else None
+        if selected_receipt_voice:
+            await page.evaluate("()=>{window.__rw.state.S.voiceEngine='coral';}")
         await result(listen_id,bpm,natural=natural_answer and round_idx==0)
         await result(listen_id,188)
         await expect(page.locator("#intervalHeartStatus")).to_have_text(f"Saved {bpm} bpm.")
+        if route_music:
+            spoken_receipts=await page.evaluate("()=>__said.filter(x=>x==='Heart rate saved.')")
+            assert len(spoken_receipts)==(0 if selected_receipt_voice else round_idx+1),await page.evaluate("()=>__said")
+            assert not any(str(bpm) in line for line in await page.evaluate("()=>__said"))
+        if selected_receipt_voice:
+            await page.evaluate("()=>{window.__rw.state.S.voiceEngine='device';}")
         during=await reads()
         assert during["exercises"][0]["sets"][round_idx]["hr"]==str(bpm)
         assert during["interval"]["index"]==round_idx and during["interval"]["phase"]=="recovery"
@@ -2240,6 +2248,7 @@ async def main():
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,natural_answer=True)
         await successive_spoken_interval_readings(browser,natural_answer=True,route_music=True)
+        await successive_spoken_interval_readings(browser,natural_answer=True,route_music=True,selected_receipt_voice=True)
         await successive_spoken_interval_readings(browser,refuse=True)
         for mode in ("normal","short","busy","music","hidden","peer-off","reload"):
             await successive_spoken_interval_readings(browser,resume_bpm=mode)

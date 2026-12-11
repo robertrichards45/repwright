@@ -1578,6 +1578,33 @@ window.RWGuidedSession = (() => {
       if(currentPrompt(target))status("Your heart rate wasn’t saved. After this round, open its heart-rate editor to review the unsaved reading.");
       return true;
     }
+    function captureMixedRecoveryBpmReceipt(target) {
+      const scope=session, workout=target.workout, clock=workout?.interval, set=target.set, exercise=target.exercise;
+      const heard=listenId, visit=routeEpoch, review=privateReviewEpoch, peer=remainingPeerEpoch;
+      if(target.mixedBpmCapture!==heard||clock?.phase!=="recovery"||clock.sets?.[clock.index]!==set?.id||
+         !Number.isFinite(clock.end)||clock.end-Date.now()<9000)return null;
+      const deadline=clock.end, index=clock.index;
+      return async (value,receipt)=>{
+        const synth=window.speechSynthesis, until=Date.now()+3500;
+        let controller;
+        const current=()=>session===scope&&state().ACTIVE===workout&&workout.interval===clock&&
+          clock.phase==="recovery"&&clock.index===index&&clock.end===deadline&&deadline-Date.now()>=6000&&
+          Date.now()<until&&clock.sets?.[index]===set.id&&workout.exercises.includes(exercise)&&
+          exercise.sets.includes(set)&&!exercise.skipped&&set.hr===value&&scope.status===receipt&&
+          listenId===heard&&routeEpoch===visit&&privateReviewEpoch===review&&remainingPeerEpoch===peer&&
+          window.location?.hash==="#train"&&!document.hidden&&!micMuted()&&!scope.quiet&&
+          scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&automaticEffortPhoneAllowed()&&
+          !scope.listening&&!scope.pending&&!scope.applying&&!scope.localTurn&&!scope.conversation&&!currentPrompt()&&
+          (!request||request===controller)&&(!audio||audio.paused)&&api.restHandoffAudioReady?.()===true&&
+          !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]');
+        if(!synth||synth.pending||synth.speaking||!current())return;
+        // Never read the measured rate out loud or start another capture.
+        controller=request=new AbortController();
+        const watch=setInterval(()=>{if(!current())controller.abort();},100);
+        try{await speakOnDevice("Heart rate saved.",controller.signal,scope.style,true);}
+        finally{clearInterval(watch);if(request===controller)request=null;}
+      };
+    }
     async function logHeartRate(text, target, nativeAnswer = false) {
       if (!currentPrompt(target) || target.type !== "heartRate") return;
       pruneHeartRateDrafts();
@@ -1591,6 +1618,7 @@ window.RWGuidedSession = (() => {
       const bpm = RWGuided.parseHeartRate(text);
       if (!bpm) return status("Heart rate wasn’t saved. Say your heart rate as a number, or say skip.");
       const value = String(bpm), draft=nativeAnswer?captureHeartDraft(target,bpm):null;
+      const mixedReceipt=nativeAnswer?captureMixedRecoveryBpmReceipt(target):null;
       if(draft){
         pendingHeartRateDrafts.delete(key);
         pendingHeartRateDrafts.set(key,draft);
@@ -1623,6 +1651,8 @@ window.RWGuidedSession = (() => {
             void say(receipt,false,false,false,"Feedback saved.",true,true);
           else if(restPhoneReadbackEnabled())
             void say(receipt,false,false,true,"Heart rate saved.");
+        }else if(mixedReceipt&&optionalWorkoutCueAudioReady?.()===false){
+          void mixedReceipt(value,receipt);
         }
       }
       if (state().ACTIVE === target.workout) {
@@ -2356,6 +2386,7 @@ window.RWGuidedSession = (() => {
       // iPhone mic route. Explicit Voice check-in keeps its normal input.
       const mixHeartRate=path==="#train"&&prompt?.type==="heartRate"&&
         !explicitFeedback&&source===null&&window.RW_NATIVE?.platform==="ios";
+      if(mixHeartRate)prompt.mixedBpmCapture=id;
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort};
       if(preserveWakeMusic)session.listening.preserveWakeMusic=true;
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
