@@ -29,6 +29,9 @@ window.RWGuidedSession = (() => {
     const intervalStopWrite=type=>type==="stop_reviewed_interval_block";
     const scopedCardioWrite=type=>plannedCardioWrite(type)||steadyClockWrite(type)||steadyStopWrite(type)||intervalStopWrite(type);
     const doneWithCardioRequest=text=>/^i(?:['’]m| am) done with cardio[.!]?$/i.test(text.trim());
+    const decimalDigit="(?:zero|one|two|three|four|five|six|seven|eight|nine|[0-9])";
+    const plainMileageReport=new RegExp(String.raw`^i (?:went|did) (?:[0-9]{1,4}(?:\.[0-9]{1,3})?|\.[0-9]{1,3}|(?:zero )?point ${decimalDigit}(?: ${decimalDigit}){0,2}) (?:miles?|mi)[.!]?$`,"i");
+    const activeMileageNoWrite="Distance wasn’t saved. In Train, use the matching cardio row’s Distance field. Choose Miles and whether it’s for that round or the running machine total.";
     const intervalStopNoWrite="No interval block was stopped. Check the exact timer in Train.";
     const steadyStopNoWrite="No cardio was stopped. Use the steady cardio timer in Train or request a fresh review.";
     const plannedIntervalNoWrite="Start the planned interval block in Train, or request a new spoken review. No interval timer started.";
@@ -741,7 +744,6 @@ window.RWGuidedSession = (() => {
     function announceRoutineReceipt(text,line,deviceLine=line){
       // Keep the full result on-screen. Use only the already preloaded
       // selected voice, never a paid request or surprise phone voice.
-      if(session&&cachedSelectedEffort(line,session))return say(text,false,false,false,line,true,true);
       if(state().S.settings.deviceRoutineReadback===true)
         return say(text,false,false,true,deviceLine);
       return say(text,false,false,false,line,true);
@@ -1160,6 +1162,7 @@ window.RWGuidedSession = (() => {
     async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false, nativeReview = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
       if(doneWithCardioRequest(text))return status("This check-in is for a different question. No cardio was stopped and no answer was saved.");
+      if(state().ACTIVE?.interval&&plainMileageReport.test(text.trim()))return status(activeMileageNoWrite,true);
       if(RWGuided.parse(text).separateActions)return rejectSeparateSetRest(session);
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
@@ -1515,8 +1518,13 @@ window.RWGuidedSession = (() => {
       }
       dropHeartDraft(key);
       if (prompted === target) {
-        status(`Saved ${bpm} bpm.`);
+        const receipt=`Saved ${bpm} bpm.`;
+        status(receipt);
         endPrompt(target);
+        // Reuse the selected receipt only if this session already has it;
+        // neither request audio nor switch voices after an exact reading.
+        if(nativeAnswer&&session&&cachedSelectedEffort("Feedback saved.",session))
+          void say(receipt,false,false,false,"Feedback saved.",true,true);
       }
       if (state().ACTIVE === target.workout) {
         const ei = target.workout.exercises.indexOf(target.exercise), si = target.exercise.sets.indexOf(target.set);
@@ -3188,6 +3196,12 @@ window.RWGuidedSession = (() => {
     }
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(state().ACTIVE?.interval&&plainMileageReport.test(text.trim())){
+        if(session.localTurn)session.localTurn.quiet=true;
+        if(nativeReview&&!expectedPrompt&&!currentPrompt()&&window.location?.hash==="#train"&&!document.hidden&&!micMuted())
+          invalidateUnscopedPainReview(session);
+        return status(activeMileageNoWrite,true);
+      }
       if(restFeedbackRecoveryLead.test(text.trim()))
         return reopenRestSetFeedback(text.trim(),expectedPrompt,scopedReviewOrigin,nativeReview);
       if(/^(?:confirm|cancel) this amrap set[.!]?$/i.test(text.trim()))return status(amrapNoWrite);

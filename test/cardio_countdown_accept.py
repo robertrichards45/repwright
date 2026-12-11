@@ -1314,6 +1314,30 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         current=await wake()
         assert current!=old
         await result(old,189)
+        if current_review in ("plain-mileage","plain-mileage-digits"):
+            await say(current,"I went point eight miles" if current_review=="plain-mileage" else "I did 0.8 miles.")
+            await expect(status).to_contain_text("Distance wasn’t saved.")
+            await expect(status).to_contain_text("running machine total")
+            await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+            assert await reads()==before and len(await calls())==1 and not unexpected and not errors
+            assert await prompts()==[] and await page.evaluate("()=>RWDB.all('sessions')")==[]
+            await say(current,"yes")
+            assert await reads()==before
+            if current_review=="plain-mileage":
+                exercise=page.locator("#ex-review-bike")
+                await exercise.locator('select[data-distance-field="distanceMode"]').select_option("round")
+                await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].distanceMode==='round'")
+                await exercise.locator('select[data-distance-field="distanceUnit"]').select_option("mi")
+                await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].distanceUnit==='mi'")
+                distance=exercise.locator('input[data-in="dist"][data-si="0"]')
+                await distance.fill("0.8 mi")
+                await distance.blur()
+                await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].dist==='0.8 mi'")
+                before["exercises"][0].update(distanceMode="round",distanceUnit="mi")
+                before["exercises"][0]["sets"][0]["dist"]="0.8 mi"
+                assert await reads()==before and len(await calls())==1 and not unexpected and not errors
+            await ctx.close()
+            return
         request="Log 151 as my heart rate for interval 1"
         if current_review=="wrong-round":request="Log 151 as my heart rate for interval 2"
         if current_review=="wrong-name":request+=" of Elliptical"
@@ -2085,7 +2109,8 @@ async def main():
         await spoken_interval_early_stop(browser,"recovery",request="I am done with cardio")
         for refusal in ("paused","draft","request-is-not-approval"):
             await spoken_interval_early_stop(browser,"recovery",request="I’m done with cardio",refusal=refusal)
-        for current in ("saved","bare","hidden","expired","older-db","older-guided","wrong-round","wrong-name","existing-draft"):
+        for current in ("saved","bare","hidden","expired","older-db","older-guided","wrong-round","wrong-name","existing-draft",
+                        "plain-mileage","plain-mileage-digits"):
             await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)
         await successive_spoken_interval_readings(browser,natural_answer=True)
