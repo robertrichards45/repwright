@@ -1991,6 +1991,20 @@ async def main():
               len(week_items(after,2))==len(week_items(before,2))+2,
               "the Tuesday before Friday's start stays untouched; the next week's Tuesday receives the edit")
         check(len(ai)==scope_calls,"start-date scheduling is local with no AI calls")
+        print("Broad future cardio edits accept conversational durations and segment counts")
+        await tap("coachChangeUndo")
+        bulk_before=await prog()
+        bulk_request="Break up all twenty-minute cardio blocks into four shorter pieces"
+        reply=await page.evaluate("s=>window.__rw.coachVoiceChange(s)",bulk_request)
+        check(reply["pending"] is True, "a conversational voice request opens the program review")
+        check(await prog()==bulk_before, "the program is unchanged before approval")
+        await tap("coachChangeConfirm")
+        bulk_after=await prog()
+        check(week_items(bulk_after,1)==week_items(bulk_before,1), "days before the scheduled start keep their original cardio")
+        five_min=[row for row in week_items(bulk_after,2) if row["exId"]=="elliptical-steady" and row["reps"]=="5 min"]
+        check(len(five_min)==4 and len(ai)==scope_calls, "the saved program has four equal parts with no provider call")
+        await tap("coachChangeUndo")
+        check((await prog())["blocks"]==bulk_before["blocks"],"the bulk edit can be undone")
         print("Skip one exact, named set without changing a different lift")
         skip_named="Skip set 2 of Barbell bench press today"
         skip_calls=len(ai)
