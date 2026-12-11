@@ -3,6 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const { randomUUID } = require("node:crypto");
+const { isUnsafeMode } = require("./private-file-guard");
 const features = new Set(["dialogue","training-plan","structured","vision","workout-screenshot","text","voice-preview","guided-speech","realtime-connect","model-check"]);
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 
@@ -42,7 +43,7 @@ function createSecureAppend(file, {publicDir, name = "RW_USAGE_LEDGER_FILE"} = {
       constants.O_APPEND | constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || (stat.mode & 0o077) || stat.nlink !== 1) throw new Error("Unsafe usage file");
+      if (!stat.isFile() || isUnsafeMode(stat.mode) || stat.nlink !== 1) throw new Error("Unsafe usage file");
       await handle.appendFile(JSON.stringify(entry) + "\n");
     } finally { await handle.close(); }
   };
