@@ -1525,10 +1525,17 @@ window.RWGuidedSession = (() => {
         const receipt=`Saved ${bpm} bpm.`;
         status(receipt);
         endPrompt(target);
-        // Reuse the selected receipt only if this session already has it;
-        // neither request audio nor switch voices after an exact reading.
-        if(nativeAnswer&&session&&cachedSelectedEffort("Feedback saved.",session))
-          void say(receipt,false,false,false,"Feedback saved.",true,true);
+        // Keep the number on screen. Play a generic receipt only after the
+        // exact row was saved, without interrupting another timer or cue.
+        const synth=window.speechSynthesis;
+        if(nativeAnswer&&session&&!session.pending&&!session.listening&&!request&&
+           state().S.settings.guideSpoken===true&&!micMuted()&&!synth?.speaking&&!synth?.pending&&
+           (!audio||audio.paused)&&optionalWorkoutCueAudioReady?.()===true){
+          if(cachedSelectedEffort("Feedback saved.",session))
+            void say(receipt,false,false,false,"Feedback saved.",true,true);
+          else if(restPhoneReadbackEnabled())
+            void say(receipt,false,false,true,"Heart rate saved.");
+        }
       }
       if (state().ACTIVE === target.workout) {
         const ei = target.workout.exercises.indexOf(target.exercise), si = target.exercise.sets.indexOf(target.set);
