@@ -991,6 +991,7 @@ async def workout_guided_switch(browser):
     assert await page.evaluate("()=>RWDB.get('kv','active')")==on
     await switch.click()
     await expect(switch).to_have_attribute("aria-checked","false")
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).guidanceOff===true")
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
     assert await page.evaluate("()=>!playing.paused&&musicPauseCount===0")
     blocked={"guidedListen","guidedCue","musicPause","restCancel","restSchedule"}

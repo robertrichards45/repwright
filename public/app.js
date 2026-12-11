@@ -18801,16 +18801,18 @@ document.addEventListener("click", async e => {
       const wasOn=!!guide.enabled(),on=b.dataset.act==="guideToggle"&&!wasOn;
       if(!on&&!wasOn)break;
       b.disabled=true;
+      // Off must release audio and cancel pending preload before storage
+      // responds. A failed preference write never reopens the microphone.
+      if(!on)guide.stop();
       try{
         if(!await setGuidanceForWorkout(A,on)){
-          toast("Couldn’t update Guided Coach. Reopen the workout and try again.");
+          toast(on?"Couldn’t update Guided Coach. Reopen the workout and try again.":
+            "Guided Coach stopped here, but I couldn’t save that setting.");
           break;
         }
         if(ACTIVE!==A)return;
-        // Turning off is workout-scoped even if the user left Train while
-        // storage responded; turning on must not start guidance on another tab.
-        if(!on)guide.stop();
-        else if(location.hash==="#train"&&!document.hidden)guide.startRequested(A,{silent:true});
+        // Turning on must not start guidance on another tab.
+        if(on&&location.hash==="#train"&&!document.hidden)guide.startRequested(A,{silent:true});
         if(location.hash==="#train"&&!document.hidden){
           if(on)render();
           $("#workoutGuidanceToggle")?.focus({preventScroll:true});
