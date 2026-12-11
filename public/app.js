@@ -1379,7 +1379,12 @@ VIEWS.plan = () => {
 VIEWS.plan.after = () => {
   const shortcut = $("#showSavedPlans");
   if (shortcut) shortcut.onclick = () => $("#savedPlansHeading")?.focus();
-  $("#view")?.querySelector('.plan-weeks [aria-selected="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+  const weekStrip = $(".plan-weeks");
+  const selected = weekStrip?.querySelector('[aria-selected="true"]');
+  if (selected) {
+    const strip = weekStrip.getBoundingClientRect(), tab = selected.getBoundingClientRect();
+    if (tab.right > strip.right) weekStrip.scrollLeft += tab.right - strip.right;
+  }
 };
 let editBuf = null, planEditSaving=false;
 function plannedLiftPhaseAllowed(item){
