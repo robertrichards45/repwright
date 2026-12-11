@@ -89,8 +89,8 @@ window.RWLiveCoach = (() => {
     const textInput = form && dialog.querySelector("#liveCoachText");
     const sendButton = form && dialog.querySelector("#liveCoachSend");
     const planReviewPanel = planReview && dialog.querySelector("#liveCoachPlanReview");
-    const planReviewTitle = planReviewPanel?.querySelector("#liveCoachPlanReviewTitle");
-    const planReviewButton = planReviewPanel?.querySelector("#liveCoachOpenPlanReview");
+    const planReviewTitle = planReviewPanel && dialog.querySelector("#liveCoachPlanReviewTitle");
+    const planReviewButton = planReviewPanel && dialog.querySelector("#liveCoachOpenPlanReview");
     const pending = pendingCommand && dialog.querySelector("#liveCoachPending");
     const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
