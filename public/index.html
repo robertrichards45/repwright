@@ -84,7 +84,7 @@ nav.tabs a.on{color:var(--acc)}
   <button class="chip" id="weekChip" data-nav="plan" type="button">Week 1</button>
   <button class="iconbtn" data-nav="more" aria-label="More" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
-<nav class="tabs" id="tabs"></nav>
+<nav class="tabs" id="tabs" aria-label="Main navigation"></nav>
 <main id="view"><p style="color:var(--mute)">Loading BeyondRep…</p></main>
 </div>
 
@@ -238,6 +238,26 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .impday{margin:10px 0}.imp{width:100%;border-collapse:collapse;font-size:calc(14px * var(--ts,1))}.imp td{padding:6px 4px;border-top:1px solid var(--line)}.imp td.num{white-space:nowrap;text-align:right;font-size:calc(17px * var(--ts,1))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .logger{padding-bottom:195px}
+.train-overview{display:grid;gap:14px;padding:16px;border-color:color-mix(in srgb,var(--acc) 34%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 11%,transparent),transparent 64%),var(--surf)}
+.train-heading{align-items:start}
+.train-heading>div{flex:1;min-width:0}
+.train-heading h1{margin:6px 0 0;overflow-wrap:anywhere;font-size:calc(27px * var(--ts,1))}
+.train-heading>.btn{min-height:44px;flex:none}
+.train-progress{display:grid;gap:5px;font-size:calc(13px * var(--ts,1));font-weight:600;color:var(--mute)}
+.train-progress progress{display:block;width:100%;height:7px;border:0;border-radius:12px;overflow:hidden;background:var(--card2);color:var(--acc);accent-color:var(--acc)}
+.train-progress progress::-webkit-progress-bar{background:var(--card2)}
+.train-progress progress::-webkit-progress-value{background:var(--acc);border-radius:12px}
+.train-tools,.train-secondary{gap:6px}
+.train-secondary .btn{min-height:44px}
+.train-secondary [data-act=cancelW]{margin-inline-start:auto}
+.train-schedule h2{margin:0;font-size:calc(19px * var(--ts,1))}
+.train-schedule .train-session{min-height:62px;text-align:left}
+.train-schedule .train-session>svg{color:var(--acc);flex:none}
+.train-dock-tools{gap:2px 8px}
+.train-dock-tools>.row{gap:2px}
+.train-dock .tb-main{border-top:1px solid var(--line);padding-top:6px}
+@media(min-width:900px){.train-dock{padding-inline:max(16px,calc((100% - 1060px)/2))}}
+
 .sets .pv{background:none;border:0;color:var(--mute);font-size:calc(13px * var(--ts,1));cursor:pointer;min-height:36px;padding:0 4px}.sets .pv:disabled{cursor:default}
 .sets .typ.w{color:var(--warn)}.sets .typ.d{color:var(--gold)}
 .sets tr.warm td input{border-style:dashed;border-color:var(--line)}
@@ -331,8 +351,7 @@ header.top .iconbtn{background:rgba(30,33,37,.85);border-color:#33373d;color:#e9
 /* bottom navigation */
 nav.tabs{background:light-dark(rgba(246,247,248,.94),rgba(11,11,12,.94));border-top:1px solid light-dark(#cfd3d8,rgba(201,205,211,.09))}
 nav.tabs a{position:relative;color:light-dark(#6a7078,#8a9099)}
-nav.tabs a.on{color:var(--acc)}
-nav.tabs a.on{color:light-dark(#c20d26,#ff3047)}
+nav.tabs a.on{color:light-dark(#a20a21,#ff6a7b);background:light-dark(#f9e4e8,#2e161d)}
 nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;height:2px;border-radius:2px;background:var(--acc);box-shadow:0 0 10px rgba(210,15,42,.7)}
 @media(min-width:900px){nav.tabs a.on::before{top:20%;bottom:20%;left:-8px;right:auto;width:2px;height:auto}}
 /* Today hero */
@@ -362,6 +381,36 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .fp-work-acts{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding-top:4px;border-top:1px solid rgba(201,205,211,.12)}
 .fp-act{background:none;border:0;padding:6px 0;min-height:36px;color:#dfe2e6;font:600 calc(13.5px * var(--ts,1))/1 var(--ft);text-decoration:none;cursor:pointer}
 .fp-act:hover{color:#fff}.fp-note{color:#9aa0a8;font-size:calc(12.5px * var(--ts,1))}
+/* Today: put the workout and coach ahead of dashboard detail. */
+.progress-overview,.library-overview{display:grid;gap:14px;padding:16px;border-color:color-mix(in srgb,var(--acc) 30%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 10%,transparent),transparent 65%),var(--surf)}
+.progress-overview .fp-tiles{margin:0}
+.today-dashboard{display:grid;gap:14px}
+.today-dashboard .today-heading{margin:0 2px}
+.today-heading h1{font:700 calc(31px * var(--ts,1))/1.1 var(--ft);margin:0}
+.today-primary,.today-secondary{display:grid;gap:12px;min-width:0;align-content:start}
+.today-secondary>#workoutReminderHost:empty,.today-secondary>#fitnessGoalToday:empty{display:none}
+.today-primary>.fp-card,.today-secondary>.fp-card{margin:0}
+.hero.today-work{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:13px;min-height:0;padding:20px 18px 10px;background-position:center,center,center 32%,center}
+.today-work .fp-kicker{line-height:1.25;color:#ff7182;margin-bottom:4px}
+.today-work .fp-work-title{font-size:calc(30px * var(--ts,1));overflow-wrap:anywhere}
+.today-work .fp-work-phase{color:#c3c8ce}
+.today-start{justify-content:center;min-height:52px;width:100%;text-align:center}
+.today-work .fp-work-acts{gap:4px 16px;padding-top:0}
+.today-work .fp-act{min-height:44px;display:inline-flex;align-items:center}
+.today-coach-actions,.today-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.today-coach-actions>.fp-btn{min-height:44px;justify-content:center;text-align:center;line-height:1.2;padding-inline:8px;gap:6px;overflow-wrap:anywhere}
+.today-shortcuts{grid-template-columns:repeat(3,minmax(0,1fr))}
+.today-shortcuts a{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;min-height:48px;padding:8px 4px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:var(--ink);text-decoration:none;font-size:calc(12px * var(--ts,1));font-weight:600}
+.today-shortcuts svg{flex-shrink:0;color:var(--acc)}
+@media(max-width:375px){.today-shortcuts a{flex-direction:column;gap:3px}}
+:root[data-ts-large] .today-coach-actions{grid-template-columns:1fr}
+:root[data-ts-large] .today-shortcuts a{flex-direction:column;gap:3px}
+@media(min-width:900px){
+  .today-dashboard{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:16px}
+  .today-dashboard>*{grid-column:1/-1}
+  .today-dashboard>.today-primary{grid-column:1}
+  .today-dashboard>.today-secondary{grid-column:2}
+}
 /* progress */
 .fp-card-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .fp-card-hd h3{display:flex;align-items:center;gap:8px;margin:0;font:600 calc(16px * var(--ts,1))/1.2 var(--ft)}.fp-card-hd h3 svg{color:var(--acc)}
@@ -443,6 +492,17 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .bars .bv{border-radius:5px 5px 2px 2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
 /* history */
 .fp-hist .li{gap:12px;padding:10px 2px}
+.history-heading{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.history-heading h1{margin:0}
+.history-search{max-width:520px}
+.history-day{padding:12px 16px 2px}
+.history-day-header{gap:8px;padding-bottom:8px}
+.history-day-header h2{margin:0;font-size:calc(18px * var(--ts,1))}
+.history-entry{text-decoration:none;color:var(--ink);min-height:68px}
+.history-entry .grow{min-width:0;overflow-wrap:anywhere}
+.history-entry>svg,.history-entry>.tag{flex:none}
+.history-day[hidden],.history-entry[hidden]{display:none}
+
 .fp-thumb{flex:none;width:52px;height:52px;border-radius:12px;background:#0f1012 center 25%/cover;border:1px solid var(--line);display:grid;place-items:center;color:var(--acc);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
 .fp-thumb.none{background:var(--card2)}
 /* Plans */
@@ -580,7 +640,7 @@ input:not([type]),input[type=text],input[type=number],input[type=search],input[t
 label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
 /* Very narrow screens or 200% text zoom: keep the workout bar, tab bar and set table usable. */
 @media(max-width:320px){
-.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
+.thumbbar.train-dock{position:static;margin-top:12px;border:1px solid var(--line);border-radius:14px}.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
 nav.tabs{padding-inline:2px;grid-template-columns:repeat(5,minmax(0,1fr))}nav.tabs a{min-width:0;font-size:calc(9px * var(--ts,1));overflow:hidden}nav.tabs a span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}nav.tabs a svg{width:20px;height:20px}
 header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;font-size:calc(11px * var(--ts,1))}header.top .iconbtn{width:44px;height:44px;flex-shrink:0}
 .sets{table-layout:fixed}.sets th{font-size:calc(9px * var(--ts,1));letter-spacing:0;white-space:normal;overflow-wrap:anywhere}.sets td input{width:100%;box-sizing:border-box}.sets th:last-child,.sets td:last-child{width:46px}
