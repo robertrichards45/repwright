@@ -41,3 +41,15 @@ test("logged RIR and early stops are carried as evidence facts",()=>{
  assert.equal(rows[0].rir,2);assert.equal(rows[1].failed,true);
  assert.deepEqual(C.strength(rows,options).evidenceIds,["r:0:0"]);
 });
+test("saved cardio becomes per-workout minutes and excludes warm-ups, unfinished, skipped and painful blocks",()=>{
+ const sessions=[
+  saved("c1",2,[{exId:"bike",kind:"cardio",sets:[{min:5,t:"w",done:true},{min:20,done:true},{min:"15",done:true},{min:30,done:false}]}]),
+  saved("c2",3,[{exId:"bike",kind:"cardio",skipped:"pain",sets:[{min:40,done:true}]},{exId:"rower",kind:"cardio",sets:[{min:10,done:true,feedback:{effort:"pain"}}]}]),
+  saved("c3",4,[{exId:"bike",kind:"cardio",sets:[{min:60,done:true}]}],{completionOnly:true})
+ ],before=structuredClone(sessions);
+ const rows=C.cardioObservations(sessions);
+ assert.deepEqual(rows.map(r=>[r.id,r.modality,r.minutes,r.pain]),[["c1:0","bike",35,false],["c2:1","rower",10,true]]);
+ assert.deepEqual(sessions,before);
+ assert.equal(C.cardio(rows,{modality:"bike",now}).minutes,29);
+ assert.equal(C.cardio(rows,{modality:"rower",now}),null);
+});

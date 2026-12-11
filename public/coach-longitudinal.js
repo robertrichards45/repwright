@@ -28,6 +28,23 @@ function strengthObservations(sessions){
  }
  return out;
 }
+// One row per completed cardio exercise in a saved workout: total minutes of its finished, non-warm-up sets.
+function cardioObservations(sessions){
+ const out=[];
+ for(const session of Array.isArray(sessions)?sessions:[]){
+  if(!session||session.completionOnly||typeof session.id!=="string"||!session.id||!Number.isFinite(session.start)||!Array.isArray(session.exercises))continue;
+  session.exercises.forEach((ex,ei)=>{
+   if(!ex||ex.kind!=="cardio"||ex.skipped||typeof ex.exId!=="string"||!ex.exId||!Array.isArray(ex.sets))return;
+   const done=ex.sets.filter(z=>z&&z.done===true&&z.t!=="w"&&positive(reading(z.min)));
+   if(!done.length)return;
+   const minutes=done.reduce((sum,z)=>sum+reading(z.min),0);
+   out.push({id:session.id+":"+ei,at:session.start,completed:true,modality:ex.exId,minutes,
+    pain:done.some(z=>z.feedback?.effort==="pain"),stoppedEarly:done.some(z=>z.feedback?.stoppedEarly===true),
+    ...(done.some(z=>z.feedback?.effort==="hard")?{effort:"hard"}:{})});
+  });
+ }
+ return out;
+}
 function strength(rows,{exerciseId,loadBasis="",reps,sets,unit,increment,maximum,now,restricted=false}={}){
  if(restricted||!exerciseId||!Number.isInteger(reps)||reps<1||reps>12||!Number.isInteger(sets)||sets<1||sets>10||!["lb","kg"].includes(unit)||!positive(increment)||(maximum!=null&&!positive(maximum)))return null;
  const evidence=recent(rows,now,90).filter(r=>r.exerciseId===exerciseId&&(r.loadBasis||"")===(loadBasis||"")&&positive(r.load)&&["lb","kg"].includes(r.unit)&&Number.isInteger(r.reps)&&r.reps>=1&&r.reps<=12&&!r.pain&&!r.failed);
@@ -53,5 +70,5 @@ function nutrition(rows,{now}={}){
  if(e.length<7)return null;
  return {observedAverageCalories:Math.round(e.reduce((s,r)=>s+r.calories,0)/e.length),loggedDays:e.length,evidenceIds:e.map(r=>r.id),isPrescription:false};
 }
-return Object.freeze({strengthObservations,strength,cardio,nutrition});
+return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition});
 });
