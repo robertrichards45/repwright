@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "50";
+const WEB_BUILD = "51";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -1107,7 +1107,7 @@ VIEWS.today = () => {
     <p class="fp-sub">Pick how you want to start. Everything works without AI; Coach is an optional AI trainer you can talk to when you want.</p>
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
-      <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
+      <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Add a past workout or restore a BeyondRep backup.</span></a>
       <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
@@ -7754,7 +7754,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:calc(18px * var(--ts,1))">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
-  <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="exportStrong">Strong-format CSV</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
+  <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
   const targetForm=$("#workoutTargetForm");
@@ -7799,7 +7799,7 @@ VIEWS.history = () => {
             const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
             const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
             return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
-              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}${session.source === "strong" ? " · From Strong" : ""}</span></span>
+              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span></span>
               ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
           }).join("")}</div>
         </section>`;
@@ -7930,18 +7930,33 @@ VIEWS.checkin = () => {
   if(hit) sug.push({t:`${exOf(hit.id).n}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
   const miss = comps.find(x => { const ex = x.s.exercises.find(e => e.exId === x.id); const tgt = ex && ex.target ? firstNum(ex.target.reps) : null; const work = ex ? ex.sets.filter(z => z.t !== "w") : []; return tgt && work.filter(z => +z.r < tgt).length >= 2; });
   if (miss && sug.length < 2) sug.push({t:`${exOf(miss.id).n}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
-  if (!sug.length) sug.push({t:W.done.length ? "Keep loads steady and repeat the plan — not enough change to adjust yet." : "No sessions logged this week. Start with the next planned session; don't try to make up missed ones.", link:null});
-  return `<div class="stack"><div class="row between"><h1>Weekly check-in</h1><div class="row"><button class="btn sm" data-act="pastWorkout" data-offset="${off}">Add past workout</button><a class="btn sm" href="#checkin/${off - 1}" aria-label="Previous week">‹</a><a class="btn sm" href="#checkin/${Math.min(0, off + 1)}" aria-label="Next week">›</a></div></div>
+  if (!sug.length) {
+    const next = p ? "No sessions logged this week. Start with your next planned session." : "No sessions logged this week. Choose a plan or add a workout you already completed.";
+    sug.push({t:W.done.length ? "Keep loads steady while you collect more comparable sessions." : next, link:null});
+  }
+  const plannedCount = W.rows.filter(({d}) => isLift(d)).length;
+  const completedCount = W.rows.filter(({d,s}) => s && isLift(d)).length;
+  return `<div class="stack weekly-checkin">
+  <header class="card planning-hero">
+    <div class="row between"><h1>Weekly check-in</h1><button class="btn sm" data-act="pastWorkout" data-offset="${off}">Add past workout</button></div>
+    <div class="row between"><a class="btn sm week-arrow" href="#checkin/${off - 1}" aria-label="Previous week">‹</a>
   <p class="mute" style="margin:0">${esc(W.ws.toLocaleDateString(undefined, {month:"short", day:"numeric"}))} – ${esc(addDays(new Date(W.we), -1).toLocaleDateString(undefined, {month:"short", day:"numeric"}))}${W.wkNum && p ? ` · Program week ${W.wkNum}` : ""}</p>
-  <div class="card"><h3>Planned vs completed</h3><div class="list">${W.rows.map(r => `<div class="li"><span class="tag">${DOW[r.d.dow]}</span><span class="grow"><b>${esc(r.d.name)}</b>${r.s ? `<a class="small" href="#session/${r.s.id}">Done ${esc(fmtDate(r.s.start))}</a>` : `<span class="small mute">Not logged</span>`}</span>${r.s ? `<span class="tag ok">Done</span>` : ""}</div>`).join("") || `<div class="empty">No program week here.</div>`}
+      ${off < 0 ? `<a class="btn sm week-arrow" href="#checkin/${off + 1}" aria-label="Next week">›</a>` : '<button class="btn sm week-arrow" aria-label="Next week" disabled>›</button>'}</div>
+    <div class="checkin-totals">
+      <div><b>${W.done.length}</b><span>Workouts logged</span></div>
+      ${plannedCount ? `<div><b>${completedCount} of ${plannedCount}</b><span>Planned sessions complete</span></div>` : ""}
+    </div>
+  </header>
+  <div class="card ai"><h2>For next week</h2>${sug.slice(0, 2).map(s => `<p> ${esc(s.t)}${s.link ? ` <a class="small" href="#session/${s.link.id}">Based on ${esc(s.link.name)}, ${esc(fmtDate(s.link.start))}</a>` : ""}</p>`).join("")}<div class="checkin-next-actions"><a class="btn sm" href="#plan">${p ? "View active plan" : "View plans"}</a></div></div>
+  <div class="card"><h2>Planned vs completed</h2><div class="list">${W.rows.map(r => `<div class="li"><span class="tag">${DOW[r.d.dow]}</span><span class="grow"><b>${esc(r.d.name)}</b>${r.s ? `<a class="small" href="#session/${r.s.id}">Done ${esc(fmtDate(r.s.start))}</a>` : `<span class="small mute">Not logged</span>`}</span>${r.s ? `<span class="tag ok">Done</span>` : ""}</div>`).join("") || `<div class="empty">No program week here.</div>`}
   ${W.extra.map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none"><span class="tag">Logged</span><span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}</span></span></a>`).join("")}</div></div>
-  <div class="card"><h3>Compared with your previous session</h3>
+  <div class="card"><h2>Compared with your previous session</h2>
   ${up.length ? `<p class="small" style="margin:8px 0 4px;color:var(--ok)"><b>Improved</b></p>${up.map(x => `<div class="small">• <a href="#session/${x.s.id}">${esc(exOf(x.id).n)}</a>: ${esc(x.c.text)}</div>`).join("")}` : ""}
   ${same.length ? `<p class="small" style="margin:8px 0 4px"><b>Held steady</b></p>${same.map(x => `<div class="small">• <a href="#session/${x.s.id}">${esc(exOf(x.id).n)}</a>: ${esc(x.c.text)}</div>`).join("")}` : ""}
   ${down.length ? `<p class="small" style="margin:8px 0 4px;color:var(--warn)"><b>Went down</b></p>${down.map(x => `<div class="small">• <a href="#session/${x.s.id}">${esc(exOf(x.id).n)}</a>: ${esc(x.c.text)}</div>`).join("")}` : ""}
   ${ins.length ? `<p class="small mute" style="margin:8px 0 4px"><b>Not enough data to judge yet</b> (first time logged)</p><div class="small mute">${ins.map(x => esc(exOf(x.id).n)).join(", ")}</div>` : ""}
   ${!comps.length ? `<p class="mute">No lifts logged this week.</p>` : ""}</div>
-  <div class="card ai"><h3>For next week</h3>${sug.slice(0, 2).map((s, i) => `<p style="margin:10px 0 0"><b>${i + 1}.</b> ${esc(s.t)}${s.link ? ` <a class="small" href="#session/${s.link.id}">Based on ${esc(s.link.name)}, ${esc(fmtDate(s.link.start))}</a>` : ""}</p>`).join("")}</div></div>`;
+</div>`;
 };
 VIEWS.verdict = () => {
   const goals = (S.profile.goals || []);
@@ -8077,7 +8092,6 @@ async function exportPrivateTrainingNotes(button) {
   } catch { toast("Couldn’t read saved workout notes. No file was downloaded."); }
   finally { button.disabled=false; }
 }
-function exportStrongCsv() { const rows = [["Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"]]; SESS.slice().reverse().forEach(s => { const d = new Date(s.start); const ds = `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`; const dur = s.end ? Math.round((s.end - s.start) / 60000) + "m" : ""; s.exercises.forEach(e => { const order=verifiedFinishedSetPositions(e)||deriveSetPositions(e); e.sets.forEach((z,i) => rows.push([ds, s.name, dur, e.name, z.t === "w" ? "W" : String(order[i].csv), z.w && !e.assisted ? +z.w : 0, builtInTimedHold(e,z) ? "" : e.timed ? 0 : parseInt(z.r) || 0, z.dist || 0, builtInTimedHold(e,z) ? (actualHoldSeconds(z.sec) ?? "") : z.sec ? +z.sec : z.min ? +z.min * 60 : 0, [z.side ? `side ${z.side}` : "", z.t === "a" ? "AMRAP" : "", e.assisted && z.w ? `assisted ${z.w} ${z.u || ""}` : ""].filter(Boolean).join("; "), "", z.rpe || ""])); }); }); return rows.map(r => r.map(csvEsc).join(",")).join("\n"); }
 function planItemText(item) {
   const interval = (item.kind === "cardio" || kindOf(exOf(item.exId || item.ex)) === "cardio") && cardioInterval(item);
   if (interval) {
@@ -9163,7 +9177,7 @@ const moreGroups = () => [
   ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
-  ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
+  ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
 VIEWS.more = () => {
@@ -9592,10 +9606,10 @@ const releaseItems=edition=>edition.items.map(([label,href,body])=>`<div class="
 VIEWS.about = () => `<div class="stack"><h1>What's in this release</h1>
   <section class="card list" aria-label="Latest release notes"><h2>${esc(RELEASE_NOTES.title)}</h2>${releaseItems(RELEASE_NOTES)}</section>
   <details class="card"><summary>Earlier updates</summary><h3>${esc(PREVIOUS_RELEASE.title)}</h3><div class="list">${releaseItems(PREVIOUS_RELEASE)}</div></details>
-  <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV/JSON/Strong export</li><li>Strong CSV & share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
-  <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and Lose It! CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
+  <div class="card"><h3>Working now</h3><ul class="small"><li>My Program import with review, editing, duplicating, rescheduling, edit history & undo</li><li>Offline workout logger: warm-up/drop sets, supersets, RPE, cardio time & distance, previous performance, copy, undo, rest timer, auto-save of every set, resume after restart</li><li>Equipment busy: move later, swap (today only), skip; stop on pain</li><li>Plates, warm-ups, 1RM; history, calendar, records, charts, weekly check-in, progress verdict; CSV and JSON export</li><li>Past workout and share-text import with preview and duplicate detection; calendar (.ics) export with review</li><li>Camera coach: bodyweight squat, side view, on-device</li></ul></div>
+  <div class="card"><h3>Planning and nutrition</h3><ul class="small"><li>Offline program designer, weekly balance preview, program reviews and reusable workout blocks</li><li>Private progress photo journal with encrypted backup and optional visual review</li><li>Barcode photo scanning and lookup, saved meals, manual logging and food log CSV import</li><li>Notebook, return week after a pause, trainer export and session-adjustment previews</li></ul></div>
   <div class="card"><h3>AI features</h3><ul class="small"><li>Optional coaching, plan generation, session adjustments, meal estimates and visual progress comparisons</li></ul></div>
-  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Health, watch controls, and live sync with Strong, Lose It! or Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
+  <div class="card"><h3>Not yet available</h3><ul class="small"><li>Cross-device sync and accounts</li><li>Apple Watch controls and live sync with Alice</li><li>Exercise demo videos and camera coaching for additional movements</li></ul></div></div>`;
 // Existing Body screen adapter; shared measurement state only.
 let bodySavePending = false, bodyClearDraftOnRender = false;
 async function commitBodyChange(previous,next,options={}) {
@@ -9737,63 +9751,28 @@ VIEWS.body.after = () => {
 };
 
 /* ---- Connections ---- */
-let strongPreview = null, strongSaving = false, strongReading = false, strongRead = 0, calPreview = null;
+let calPreview = null;
 VIEWS.connect = () => `<div class="stack connections-page"><header class="card planning-hero">
-  <h1>Connections</h1><p class="mute">Bring in your history, export your training schedule, or see what works with your iPhone.</p>
+  <h1>Connections</h1><p class="mute">Export your schedule, send a training summary to Alice, or manage Apple Health.</p>
   <nav class="builder-shortcuts" aria-label="Connection shortcuts">
-    ${[["connectStrong","Strong"],["connectCalendar","Calendar"],["connectFood","Lose It!"],["connectAlice","Alice"],["connectHealth","Apple Health"]].map(([id,label])=>`<button class="btn sm" type="button" data-connect-jump="${id}">${label}</button>`).join("")}
+    ${[["connectCalendar","Calendar"],["connectAlice","Alice"],["connectHealth","Apple Health"],["connectData","Workout data"]].map(([id,label])=>`<button class="btn sm" type="button" data-connect-jump="${id}">${label}</button>`).join("")}
   </nav></header>
-  <div class="card stack"><div class="row between"><h2 id="connectStrong" tabindex="-1">Strong</h2><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
-   <div class="row"><label class="btn" style="cursor:pointer">Choose Strong CSV<input type="file" accept=".csv,text/csv" id="strongCsv" ${strongSaving?"disabled":""} hidden></label><button class="btn" data-act="pastWorkout">Add past workout</button><button class="btn" data-act="exportStrong">Export Strong-format CSV</button></div>
-   <div id="strongPrev">${strongReading ? '<p role="status">Reading the selected Strong CSV…</p>' : strongPreview ? strongPrevHtml() : ""}</div></div>
   <div class="card stack"><div class="row between"><h2 id="connectCalendar" tabindex="-1">Calendar</h2><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
    <button class="btn pri" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
-  <div class="card stack"><div class="row between"><h2 id="connectFood" tabindex="-1">Lose It!</h2><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
   <div class="card stack"><div class="row between"><h2 id="connectAlice" tabindex="-1">Alice</h2><span class="tag">Training file export</span></div><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → BeyondRep → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
   <div class="card stack"><div class="row between"><h2 id="connectHealth" tabindex="-1">Apple Health</h2><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
     ? "This iPhone build can request read access to heart rate for a logged cardio session. It does not write workouts to Apple Health."
-    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p><div><a class="btn" href="#settings/health">Apple Health settings</a></div></div></div>`;
+    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p><div><a class="btn" href="#settings/health">Apple Health settings</a></div></div>
+  <section class="card stack"><h2 id="connectData" tabindex="-1">Workout data</h2><p class="small mute">Record a past session or restore a saved BeyondRep backup.</p>
+    <div class="row"><button class="btn" data-act="pastWorkout">Add past workout</button><a class="btn" href="#settings">Restore a backup</a></div>
+  </section></div>`;
 VIEWS.connect.after = () => {
   $$("[data-connect-jump]").forEach(button => button.onclick = () => {
     const heading = document.getElementById(button.dataset.connectJump);
     heading?.focus({preventScroll:true});
     heading?.scrollIntoView({block:"start"});
   });
-  $("#strongCsv").onchange = async e => {
-    const input=e.target, f=input.files[0];
-    input.value="";
-    if (!f||strongSaving) return;
-    const reading=++strongRead;
-    strongPreview=null;strongReading=true;render();
-    try {
-      const preview=parseStrongCsv(await f.text());
-      if (route()==="connect"&&!strongSaving&&reading===strongRead) strongPreview=preview;
-    } catch (er) {
-      if(route()==="connect"&&reading===strongRead)toast(er.message);
-    } finally {
-      if(reading===strongRead){
-        strongReading=false;
-        if(route()==="connect")render();
-      }
-    }
-  };
-  const strongUnit=$("#strongImportUnit");
-  if(strongUnit)strongUnit.onchange=()=>{
-    if(!strongPreview||strongSaving)return;
-    strongPreview.unit=["kg","lb"].includes(strongUnit.value)?strongUnit.value:"";
-    const confirm=$('[data-act="strongImport"]');
-    if(confirm)confirm.disabled=!strongPreview.unit||!strongPreview.fresh.length;
-  };
-  $("#foodCsv").onchange = async e => {
-    const input=e.currentTarget, file=input.files[0];
-    if(!file)return;
-    input.value="";
-    input.disabled=true;
-    try { toast(`Imported ${await importFoodCsv(await file.text())} food entries`); }
-    catch(error) { toast(error.message === "Need Date and Calories columns." ? error.message : "No food entries were imported. Try again."); }
-    finally { input.disabled=false; }
-  };
 };
 function parseCSV(t) {
   const first = t.split("\n")[0]; const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ";" : ",";
@@ -9802,120 +9781,6 @@ function parseCSV(t) {
   if (f || row.length) { row.push(f); rows.push(row); } return rows.filter(r => r.some(x => x.trim()));
 }
 function sessionKey(s) { return `${new Date(s.start).toISOString().slice(0, 16)}|${s.name}`; }
-function strongDurationSeconds(raw){
-  const text=String(raw??"").trim().toLowerCase();
-  let seconds=0;
-  if(/^\d{1,5}$/.test(text))seconds=+text;
-  else{
-    const clock=/^(\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(text);
-    const units=/^(?:(\d{1,2})\s*h(?:ours?)?\s*)?(?:(\d{1,4})\s*m(?:in(?:utes?)?)?\s*)?(?:(\d{1,5})\s*s(?:ec(?:onds?)?)?)?$/.exec(text);
-    if(clock)seconds=+clock[1]*3600+ +clock[2]*60+ +clock[3];
-    else if(units)seconds=Number(units[1]||0)*3600+Number(units[2]||0)*60+Number(units[3]||0);
-  }
-  return seconds>0&&seconds<=86400?seconds:0;
-}
-function parseStrongCsv(text) {
-  const rows = parseCSV(text); const hd = (rows.shift() || []).map(h => h.toLowerCase().trim());
-  const col = (...ks) => hd.findIndex(h => ks.some(k => h === k || h.startsWith(k)));
-  const weightColumns=hd.map((label,index)=>({label:label.replaceAll("_"," "),index}))
-    .filter(({label})=>/^weight$|^weight[ (\[]+ ?(?:kg|kilograms?|lb|lbs|pounds?)\b/.test(label));
-  const cD = col("date"), cN = col("workout name"), cE = col("exercise name"), cO = col("set order"), cW = weightColumns[0]?.index??-1, cR = col("reps"), cS = col("seconds"), cDi = col("distance"), cDur = col("duration"), cRpe = col("rpe"), cNote=hd.findIndex(label=>/^workout notes?$/.test(label));
-  if (cD < 0 || cE < 0) throw new Error("This doesn't look like a Strong export (no Date / Exercise Name columns).");
-  if(cW<0&&hd.some(label=>/^weight/.test(label)))throw Error("The Strong weight column could not be identified. Use a Weight column with one unit and try again.");
-  const weightLabel=weightColumns[0]?.label||"";
-  const kg=/\b(?:kg|kilograms?)\b/.test(weightLabel),lb=/\b(?:lb|lbs|pounds?)\b/.test(weightLabel);
-  if(weightColumns.length>1||kg&&lb)throw Error("This Strong export has more than one weight unit. Keep one weight column and try again.");
-  const unit=kg?"kg":lb?"lb":"";
-  const map = new Map();
-  for (const r of rows) {
-    if (!r[cE]?.trim() || /rest/i.test(r[cO] || "")) continue;
-    const d = new Date(String(r[cD]).replace(" ", "T")); if (isNaN(d)) continue;
-    const key = r[cD] + "|" + (r[cN] || "");
-    if(!map.has(key))map.set(key,{id:"strong-"+d.getTime()+"-"+slug(r[cN]||"w").slice(0,12),name:r[cN]||"Strong workout",start:d.getTime(),source:"strong",exercises:[]});
-    const w=map.get(key);
-    const duration=strongDurationSeconds(r[cDur]);
-    if(duration&&!w.end)w.end=w.start+duration*1000;
-    const note=String(r[cNote]||"").trim().slice(0,4000);
-    if(note&&!w.workoutNote)w.workoutNote=note;
-    const nm = r[cE].trim();
-    // Compare the original CSV label, not the canonical display name. Only
-    // the current block can receive another set; a later return stays in order.
-    let e = w.exercises.at(-1);
-    if (e?.origName !== nm) {
-      const x = byName(nm) || byName(RW.ALIASES[nm.toLowerCase()] || "");
-      e = {uid:uid(), exId:x ? x.id : "strong-" + slug(nm), name:x ? x.n : nm, origName:nm, matched:!!x,
-        kind:x ? kindOf(x) : (+r[cS] || +r[cDi] ? "cardio" : "strength"), sets:[]};
-      w.exercises.push(e);
-    }
-    e.sets.push({id:uid(), t:/^w/i.test(r[cO] || "") ? "w" : /^d/i.test(r[cO] || "") ? "d" : "n", w:+r[cW] ? +r[cW] : "", u:unit, r:+r[cR] ? +r[cR] : (+r[cS] ? +r[cS] + "s" : ""), rpe:cRpe >= 0 ? r[cRpe] || "" : "", min:+r[cS] && !+r[cR] ? Math.round(+r[cS] / 6) / 10 : "", dist:+r[cDi] || "", done:true});
-  }
-  const list = [...map.values()]; if(!list.length)throw Error("No valid dated workouts were found in this Strong export.");
-  const have = new Set(SESS.map(s => s.id)), haveKey = new Set(SESS.map(sessionKey));
-  const fresh = list.filter(s => !have.has(s.id) && !haveKey.has(sessionKey(s)));
-  const unmatched = [...new Set(list.flatMap(s => s.exercises.filter(e => !e.matched).map(e => e.origName)))];
-  const needsUnit=!unit&&fresh.some(s=>s.exercises.some(e=>e.sets.some(set=>Number.isFinite(set.w)&&set.w!==0)));
-  return {list, fresh, dupes:list.length - fresh.length, unmatched, unit, needsUnit};
-}
-function strongPrevHtml() {
-  const P=strongPreview, dates=P.list.map(s=>s.start).sort((a,b)=>a-b);
-  const units=P.needsUnit?`<label class="f">Weight unit for this CSV
-    <select id="strongImportUnit" ${strongSaving?"disabled":""}>
-      <option value="">Choose the unit used in Strong</option>
-      <option value="lb" ${P.unit==="lb"?"selected":""}>Pounds (lb)</option>
-      <option value="kg" ${P.unit==="kg"?"selected":""}>Kilograms (kg)</option>
-    </select></label><p class="small mute">The CSV doesn't label its weight unit. Check the original workouts before choosing.</p>`
-    :P.unit?`<p class="small mute">Weights in ${esc(P.unit)}, as labeled in the CSV.</p>`:"";
-  return `<div class="card" style="background:var(--card2)"><b>Preview</b><p class="small" style="margin:6px 0">${P.list.length} workouts found (${esc(fmtDate(dates[0]))} – ${esc(fmtDate(dates.at(-1)))}). <b>${P.fresh.length} new</b>, ${P.dupes} already imported (will be skipped).</p>
-    ${units}
-    ${P.unmatched.length ? `<p class="small" style="margin:6px 0"><b>${P.unmatched.length} exercise names aren't in the library</b> — they'll be kept under their Strong names: <span class="mute">${esc(P.unmatched.slice(0, 30).join(", "))}${P.unmatched.length > 30 ? "…" : ""}</span></p>` : `<p class="small mute">All exercise names matched the library.</p>`}
-    <div class="row"><button class="btn pri" data-act="strongImport" ${P.fresh.length&&!strongSaving&&(!P.needsUnit||P.unit)?"":"disabled"}>${strongSaving?"Saving workouts…":`Import ${P.fresh.length} workout${P.fresh.length===1?"":"s"}`}</button><button class="btn ghost" data-act="strongCancel" ${strongSaving?"disabled":""}>Cancel</button></div></div>`;
-}
-function strongSessionTotals(input,unit) {
-  const s=unit?{...input,exercises:input.exercises.map(e=>({...e,sets:e.sets.map(z=>({...z,u:unit}))}))}:input;
-  let vol=0, count=0;
-  for (const e of s.exercises) {
-    for (const z of e.sets) {
-      if(z.t==="w"||e.kind!=="strength")continue;
-      vol+=toLb(+z.w||0,z.u)*(parseInt(z.r)||0)*handsFor(e,z);
-      count++;
-    }
-  }
-  return {...s,volumeLb:Math.round(vol),setCount:count,prs:[]};
-}
-async function saveStrongPreview(){
-  const preview=strongPreview;
-  if(!preview?.fresh.length||strongSaving||strongReading||(preview.needsUnit&&!["lb","kg"].includes(preview.unit)))return;
-  strongSaving=true;render();
-  let stored=false;
-  try{
-    const result=await RWDB.savePastWorkouts(preview.fresh.map(s=>strongSessionTotals(s,preview.unit)),
-      (other,session)=>other.id===session.id||(Number.isFinite(+new Date(other.start))&&sessionKey(other)===sessionKey(session)));
-    stored=true;
-    const known=new Set(SESS.map(s=>s.id));
-    for(const s of [...result.added,...result.existing]){
-      if(!known.has(s.id)){SESS.push(s);known.add(s.id);}
-    }
-    let newExercises=false;
-    for(const s of result.added)for(const e of s.exercises){
-      if(EXI.has(e.exId))continue;
-      const exercise={id:e.exId,n:e.name,m:"custom",s:"",e:"",p:"",r:null,f:"",custom:true};
-      registerEx(exercise);S.customEx.push(exercise);newExercises=true;
-    }
-    SESS.sort((x,y)=>y.start-x.start);
-    if(newExercises)await saveState();
-    if(strongPreview===preview)strongPreview=null;
-    const duplicates=preview.dupes+result.existing.length;
-    toast(`Imported ${result.added.length} workout${result.added.length===1?"":"s"}${duplicates?` · skipped ${duplicates} duplicate${duplicates===1?"":"s"}`:""}`);
-  }catch{
-    if(stored){
-      if(strongPreview===preview)strongPreview=null;
-      toast("The workout import finished, but the view couldn’t refresh. Reopen History to check your workouts.");
-    }else toast("Couldn’t save the Strong workouts. Nothing was imported. You can retry from this preview.");
-  }finally{
-    strongSaving=false;
-    if(route()==="connect")render();
-  }
-}
 /* ---- Past workout intake ---- */
 function historicalDate(value) {
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -10142,7 +10007,7 @@ Return {"sections":[{"section":1,"unreadable":false,"workouts":[{"continuesPrevi
 
 Use cumulative only when the source identifies a running total and round only when it identifies a distance for each effort. Use mi, km, m or yd for a printed exercise-wide distance unit. Preserve explicit units on individual distance readings as printed. Leave a missing weight unit null.
 
-Copy a complete date as YYYY-MM-DD when the year is visible elsewhere in the screenshot or date heading, otherwise leave it null and retain dateLabel. Use 24-hour HH:MM, seconds for workout duration, minutes for each timed exercise or effort. Copy actual weight, unit, reps, duration, distance, average heart rate, and interval work and recovery seconds (as interval: {work, recovery, effort}) wherever shown. For a cardio exercise with one displayed effort, place the visible metrics on that effort. Use kind cardio, strength, time or carry. Workout title, workout duration, exercise name, and set count are separate fields. When Strong shows an exercise summary like '3 × Bench Press', put 'Bench Press' in name and 3 in completedSetCount if the prefix means completed sets. Keep sets empty when only the count is visible. Ignore planned sets and records or charts outside the workout. If a workout card is visible with its heading and date but no exercise rows, include the workout with an empty exercises array. Do not invent metrics or a year.`
+Copy a complete date as YYYY-MM-DD when the year is visible elsewhere in the screenshot or date heading, otherwise leave it null and retain dateLabel. Use 24-hour HH:MM, seconds for workout duration, minutes for each timed exercise or effort. Copy actual weight, unit, reps, duration, distance, average heart rate, and interval work and recovery seconds (as interval: {work, recovery, effort}) wherever shown. For a cardio exercise with one displayed effort, place the visible metrics on that effort. Use kind cardio, strength, time or carry. Workout title, workout duration, exercise name, and set count are separate fields. When a workout screenshot shows an exercise summary like '3 × Bench Press', put 'Bench Press' in name and 3 in completedSetCount if the prefix means completed sets. Keep sets empty when only the count is visible. Ignore planned sets and records or charts outside the workout. If a workout card is visible with its heading and date but no exercise rows, include the workout with an empty exercises array. Do not invent metrics or a year.`
     }, "reading workout screenshots", {interactive:false});
     return reply.json;
   }, progress);
@@ -10619,6 +10484,9 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
   <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</section>
+    <details class="card stack fuel-files"><summary>Food log files</summary><p class="small mute">Import a CSV with Date and Calories columns or download a copy of your food log.</p>
+      <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
+    </details>
   </section>
   <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" hidden>
     <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
@@ -10626,6 +10494,22 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </section></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
+  $("#foodCsv").onchange = async e => {
+    const input=e.currentTarget, file=input.files[0];
+    if(!file)return;
+    input.value="";
+    input.disabled=true;
+    try {
+      const added = await importFoodCsv(await file.text());
+      if (added && route() === "fuel" && input.isConnected) {
+        render();
+        $(".fuel-files").open = true;
+      }
+      toast(`Imported ${added} food entries`);
+    }
+    catch(error) { toast(error.message === "Need Date and Calories columns." ? error.message : "No food entries were imported. Try again."); }
+    finally { input.disabled=false; }
+  };
   const views = $$("[data-fuel-view]");
   for (const button of views) button.onclick = () => {
     for (const option of views) option.setAttribute("aria-pressed", String(option === button));
@@ -18183,7 +18067,6 @@ document.addEventListener("click", async e => {
     case "calcBump": calc.target = Math.max(0, (+calc.target || 0) + +b.dataset.d); $("#calcBody").innerHTML = calcBody(); break;
     case "exportCsv": download(`beyondrep-sets-${ymd()}.csv`, exportSetsCsv(), "text/csv"); break;
     case "exportFeedbackCsv": await exportPrivateTrainingNotes(b); break;
-    case "exportStrong": download(`beyondrep-strong-format-${ymd()}.csv`, exportStrongCsv(), "text/csv"); break;
     case "openAlice": native({type:"openAlice"}); break;
     case "aliceExport": {
       const p = prog();
@@ -18288,8 +18171,6 @@ document.addEventListener("click", async e => {
       break;
     }
     case "pastWorkout": pastWorkoutSheet(+b.dataset.offset || 0); break;
-    case "strongImport": await saveStrongPreview(); break;
-    case "strongCancel": if(!strongSaving){strongRead++;strongReading=false;strongPreview=null;render();} break;
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
     case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
     case "exportFood": {
