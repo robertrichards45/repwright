@@ -163,7 +163,8 @@ test("a cardio alternate never names a machine the plan does not have",()=>{
   const LIB=new Map(ctx.RW.EX_RAW.map(([n,m,s,e,p])=>[n,{id:n,n,e,p}]));
   const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
   const a=app.indexOf("const makePicker=profile=>(row)=>{");
-  const b=app.indexOf("const choose=makePicker(",a);
+  // Only the picker itself: the code after it reads the incoming request, which this harness does not build.
+  const b=app.indexOf("const profile=trainingProfile(program);",a);
   assert.ok(a>=0&&b>a);
   const kindOf=x=>x.p==="cardio"?"cardio":"strength";
   const makePicker=new Function("RWCoachActions","EXI","kindOf","hasEquip","allowed","trainingProfile","program",
