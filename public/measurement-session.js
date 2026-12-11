@@ -13,10 +13,15 @@
   function parseReading(key,raw,defaultUnit,method='unspecified') {
     if(typeof raw==='number')return B.normalize(key,raw,defaultUnit,method);
     if(typeof raw!=='string'||raw.length>80)throw Error('Enter one measurement value and unit');
-    const m=raw.trim().toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*(inches|inch|in|centimeters|centimetres|centimeter|centimetre|cm|kilograms|kilogram|kilos|kilo|kg|pounds|pound|lbs|lb|percent|%)?$/);
+    // Exact spoken/typed fractions only ("32 and a half inches", "32½ in", "32 1/4"); approximations stay rejected.
+    const fractions={'and a half':0.5,'and a quarter':0.25,'and three quarters':0.75,'½':0.5,'¼':0.25,'¾':0.75,'1/2':0.5,'1/4':0.25,'3/4':0.75};
+    const m=raw.trim().toLowerCase().replace(/\s+/g,' ').match(/^(\d+(?:[.,]\d+)?)(?:\s*(½|¼|¾)| (and a half|and a quarter|and three quarters|1\/2|1\/4|3\/4)(?= |$))?\s*(inches|inch|in|centimeters|centimetres|centimeter|centimetre|cm|kilograms|kilogram|kilos|kilo|kg|pounds|pound|lbs|lb|percent|%)?$/);
     if(!m)throw Error('Enter one number, optionally followed by its unit');
     const units={inches:'in',inch:'in',in:'in',centimeters:'cm',centimetres:'cm',centimeter:'cm',centimetre:'cm',cm:'cm',kilograms:'kg',kilogram:'kg',kilos:'kg',kilo:'kg',kg:'kg',pounds:'lb',pound:'lb',lbs:'lb',lb:'lb',percent:'%','%':'%'};
-    return B.normalize(key,m[1],m[2]?units[m[2]]:defaultUnit,method);
+    const part=m[2]||m[3];
+    if(part&&/[.,]/.test(m[1]))throw Error('Enter one number, optionally followed by its unit');
+    const value=part?String(Number(m[1])+fractions[part]):m[1];
+    return B.normalize(key,value,m[4]?units[m[4]]:defaultUnit,method);
   }
   function templateKeys(value) {
     return Array.isArray(value)&&value.length&&value.length<=Object.keys(B.fields).length&&new Set(value).size===value.length&&value.every(k=>has(B.fields,k)&&k!=='arm')?[...value]:null;
