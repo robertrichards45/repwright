@@ -92,6 +92,21 @@ async def main():
         # History, session detail, Progress milestones and the shared text agree.
         await page.goto(BASE + "/#history"); await page.wait_for_timeout(300)
         assert await page.get_by_role("link", name="Full body").count() >= 2
+        search = page.get_by_role("searchbox", name="Find a workout")
+        await search.fill("spin bike")
+        await expect(page.locator("#historyMatches")).to_have_text("1 workout found")
+        await expect(page.locator("[data-history-day]:visible")).to_have_count(1)
+        await search.fill("no matching workout")
+        await expect(page.locator("#historyMatches")).to_have_text("No workouts match your search.")
+        await search.clear()
+        old_day = page.locator("[data-history-day]").last
+        share_day = old_day.locator('[data-act="shareDay"]')
+        date = await share_day.get_attribute("data-date")
+        await share_day.click()
+        await expect(page.locator("#shareDayDate")).to_have_value(date)
+        text = await page.locator("#shareText").input_value()
+        assert "135 lb" in text and "140 lb" not in text, text
+        await page.locator("#sheet").get_by_role("button", name="Close", exact=True).click()
         await page.goto(BASE + f"/#session/{sess['id']}"); await page.wait_for_timeout(400)
         detail = await page.locator("main").inner_text()
         assert "140" in detail and "Spin bike" in detail, detail[:500]
