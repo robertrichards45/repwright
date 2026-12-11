@@ -3581,6 +3581,26 @@ window.RWGuidedSession = (() => {
       status(description,true);
       return true;
     }
+    async function speakGroundedSwapWithMusic(result,scope,visible,id){
+      const {ACTIVE:workout,restEnd:rest}=state(), expected=workoutTarget(workout), peer=remainingPeerEpoch;
+      const epoch=privateReviewEpoch, synth=window.speechSynthesis, until=Date.now()+12000;
+      if(!result.mixingCue||!synth||synth.speaking||synth.pending||rest&&rest-Date.now()<15000)return;
+      let controller;
+      const owned=()=>visible()&&state().ACTIVE===workout&&workoutTarget(workout)===expected&&
+        scope.status===result.text&&listenId===id&&privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&
+        !micMuted()&&!scope.quiet&&!scope.listening&&!scope.conversation&&!scope.localTurn&&!scope.applying&&!scope.pending&&
+        !currentPrompt()&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
+        scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&automaticEffortPhoneAllowed()&&
+        state().restEnd===rest&&(!rest||rest-Date.now()>5000)&&Date.now()<until&&
+        (!request||request===controller)&&(!audio||audio.paused)&&
+        api.restHandoffAudioReady?.()===true&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]');
+      if(!owned())return;
+      controller=request=new AbortController();
+      const watch=setInterval(()=>{if(!owned())controller.abort();},100);
+      try{await speakOnDevice(result.mixingCue,controller.signal,scope.style,true);}
+      finally{clearInterval(watch);if(request===controller)request=null;}
+    }
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false, preserveWakeMusic=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       if(state().ACTIVE?.interval&&plainMileageReport.test(text.trim())){
@@ -4507,6 +4527,8 @@ window.RWGuidedSession = (() => {
             if(!result.quiet&&!session.listening&&!currentPrompt()&&optionalWorkoutCueAudioReady?.()===true&&
                (!resting()||state().restEnd-Date.now()>7500))
               return say(result.text,true,false,true);
+            if(preserveWakeMusic&&!result.quiet&&optionalWorkoutCueAudioReady?.()===false)
+              await speakGroundedSwapWithMusic(result,owner,visible,id);
             return;
           }
         }

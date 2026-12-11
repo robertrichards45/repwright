@@ -741,12 +741,21 @@ async def grounded_swap(browser, mode="typed"):
         if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await r.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.swapMic=[];
-      window.RW_NATIVE={platform:'ios',guidedCoach:true};
-      window.ReactNativeWebView={postMessage:raw=>swapMic.push(JSON.parse(raw))};""")
+    await ctx.add_init_script("""window.swapMic=[];window.swapSpeech=[];window.swapMedia=[];
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){swapSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});
+      window.Audio=new Proxy(window.Audio,{construct(C,args){const a=new C(...args);swapMedia.push(a);return a;}});
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const m=JSON.parse(raw);swapMic.push(m);
+        if(window.swapTrack&&m.type==='guidedListen'&&m.source!=='wake')swapTrack.pause();
+      }};""")
     page=await ctx.new_page()
     page.on("pageerror",lambda e:errors.append(str(e)))
-    path="/#train" if mode in ("voice","guided") else "/#coach"
+    path="/#train" if mode in ("voice","guided","guided-music") else "/#coach"
     await page.goto(BASE+path)
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
@@ -757,7 +766,12 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(mode==='guided'){
+      if(mode==='guided'||mode==='guided-music'){
+        if(mode==='guided-music'){
+          s.voiceEngine='device';
+          Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true});
+          await RWDB.put('kv','state',s);
+        }
         const squat={uid:'squat',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:2,reps:'6',rest:90},
           sets:[{id:'squat-saved',t:'n',done:true,at:n-5000,r:'6',w:'135',u:'lb'},{id:'squat-open',t:'n',done:false}]};
         const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:90},
@@ -776,14 +790,38 @@ async def grounded_swap(browser, mode="typed"):
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
-    if mode=="guided":
+    if mode in ("guided","guided-music"):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         status=page.locator("#guidedStatus")
+        if mode=="guided-music":
+            import io, wave
+            buffer=io.BytesIO()
+            with wave.open(buffer,"wb") as wav:
+                wav.setparams((1,2,8000,0,"NONE","not compressed"))
+                wav.writeframes(bytes(2*8000*45))
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            music=page.get_by_role("dialog",name="Workout music",exact=True)
+            await music.locator("#rwAudioFile").set_input_files({"name":"Swap fixture.wav","mimeType":"audio/wav","buffer":buffer.getvalue()})
+            await music.get_by_role("button",name="Play",exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Swap fixture.wav")
+            await music.get_by_role("button",name="Done",exact=True).click()
+            await page.evaluate("""()=>{const a=window.swapTrack=swapMedia.find(m=>m.src.startsWith('blob:'));
+              window.swapPauses=0;a.addEventListener('pause',()=>swapPauses++);swapSpeech.length=0;
+            }""")
+        wake_epoch=0
         async def speak(words):
+            nonlocal wake_epoch
             n=await page.evaluate("()=>swapMic.filter(m=>m.type==='guidedListen').length")
-            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            if mode=="guided-music":
+                await page.wait_for_function("e=>swapMic.some(m=>m.type==='coachWakePoll'&&m.epoch>e)",arg=wake_epoch)
+                wake_epoch=await page.evaluate("""()=>{
+                  const {name,epoch}=swapMic.findLast(m=>m.type==='coachWakePoll');
+                  dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));return epoch;
+                }""")
+            else:
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
             await page.wait_for_function("n=>swapMic.filter(m=>m.type==='guidedListen').length===n+1",arg=n)
             await page.evaluate("""words=>{
               const {id}=swapMic.findLast(m=>m.type==='guidedListen');
@@ -791,12 +829,20 @@ async def grounded_swap(browser, mode="typed"):
             }""",words)
         await speak("Hey, swap out the bench press for something else")
         await expect(status).to_contain_text("Option 1:")
+        if mode=="guided-music":
+            assert await page.evaluate("()=>swapSpeech.some(x=>x.includes('Option 1:'))"),await page.evaluate("()=>swapSpeech")
+            assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0")
         assert await read()==before
         await speak("the first one")
         await expect(status).to_contain_text("For this workout only")
+        if mode=="guided-music":
+            assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
         await speak("yes")
         await expect(status).to_contain_text("Swapped only the remaining")
+        if mode=="guided-music":
+            assert await page.evaluate("""()=>swapSpeech.filter(x=>x==="Swap saved for this workout only.").length===1&&
+              !swapTrack.paused&&swapPauses===0&&swapMic.filter(m=>m.type==='guidedListen').every(m=>m.source==='wake')"""),await page.evaluate("()=>swapSpeech")
         after=await read()
         assert after[0]["exercises"][0]==before[0]["exercises"][0]
         assert after[0]["exercises"][1]["exId"]!="barbell-bench-press" and after[0]["exercises"][1]["sets"][0]["id"]=="bench-open"
@@ -2302,7 +2348,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","stale","voice","guided"):
+        for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-music"):
             await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)

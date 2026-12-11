@@ -14374,11 +14374,12 @@ function makeGroundedSwapConversation(visible){
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
-    const response=text=>({text,privateRead:true,quiet:S.settings.deviceRoutineReadback!==true});
+    const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,quiet:S.settings.deviceRoutineReadback!==true});
     const decline=text=>response(text+" Nothing changed.");
     function review(record,chosen) {
       record.chosen=chosen.id;
-      return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`);
+      return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`,
+        `Replace the remaining sets with ${chosen.n} for this workout only? Say yes or no.`);
     }
     if(!requested&&thread?.clarify){
       const clarification=thread;
@@ -14420,7 +14421,8 @@ function makeGroundedSwapConversation(visible){
       thread={workout,exercise,expected,request:requested,choices,ids:choices.map(x=>x.id),
         expires:Date.now()+45000,profile,programId,preferences};
       if(choices.length===1)return review(thread,choices[0]);
-      return response(choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it. Nothing has changed.");
+      const options=choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it.";
+      return response(options+" Nothing has changed.",options);
     }
     const record=thread;
     if(!record)return null;
@@ -14439,7 +14441,8 @@ function makeGroundedSwapConversation(visible){
     const result=await prepareRankedSubstitute({...record,trustedGear:()=>groundedSwapGear(record.workout,record.exercise,record.request.unavailable)},allowed,[],record.chosen,allowed);
     if(result.error)return decline(result.error);
     const saved=await result.apply(allowed);
-    return {...response(saved.ok?saved.message:(saved.message||"I couldn’t verify the swap. Check Train.")),undo:saved.ok?saved.undo:null};
+    return {...response(saved.ok?saved.message:(saved.message||"I couldn’t verify the swap. Check Train."),
+      saved.ok?"Swap saved for this workout only.":undefined),undo:saved.ok?saved.undo:null};
   };
 }
 const groundedGuidedSwaps=new WeakMap();
