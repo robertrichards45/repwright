@@ -4579,7 +4579,7 @@ function tickFn() {
       const receipt=phaseAlarm={key,controller,outcome:inApp?null:"hidden"};
       const stillOwned=()=>phaseAlarm===receipt&&phaseCueStamp(livePhaseCue())===key;
       if(controller){
-        const handoff=view.phase==="warmup"?guide.captureWarmupHandoff?.(stillOwned,deadline):null;
+        const handoff=guide.capturePhaseTimerHandoff?.(stillOwned,deadline);
         const afterChime=()=>{if(stillOwned())handoff?.();};
         const settle=outcome=>{
           if(!stillOwned()||receipt.outcome!==null)return;

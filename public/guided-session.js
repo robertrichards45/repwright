@@ -1668,21 +1668,21 @@ window.RWGuidedSession = (() => {
     }
     const describeStep = next => phaseCue(next)?.message || describe(next);
     const restNoticeKind = phase => phase?.phase || (phase ? "warning" : "set");
-    function captureWarmupHandoff(stillOwned,deadline){
+    function capturePhaseTimerHandoff(stillOwned,deadline){
       const scope=session,workout=state().ACTIVE,timer=workout?.phaseTimer,visit=routeEpoch;
-      const next=currentSet(),row=next?.e.sets[next.si];
-      if(!enabled()||!next||!row||timer?.phase!=="warmup"||scope.quiet)return null;
+      const next=currentSet(),row=next?.e.sets[next.si],cooldown=timer?.phase==="cooldown";
+      if(!enabled()||scope.quiet||(cooldown ? !!next : timer?.phase!=="warmup"||!next||!row))return null;
       const agrees=()=>{
         const live=currentSet(),t=Date.now();
         return enabled()&&session===scope&&state().ACTIVE===workout&&workout.phaseTimer===timer&&
           !workout.interval&&!workout.outdoorRun&&!resting()&&routeEpoch===visit&&
           window.location?.hash==="#train"&&!document.hidden&&t>=deadline&&t-deadline<7000&&
-          stillOwned()&&!scope.quiet&&live?.e===next.e&&live?.e?.sets[live.si]===row;
+          stillOwned()&&!scope.quiet&&(cooldown ? !live : live?.e===next.e&&live?.e?.sets[live.si]===row);
       };
       const prefix="Warm-up timer’s up. ";
-      const exact=prefix+describe(next);
-      const libraryName=api.cueExerciseName?.(next.e)||"your next exercise";
-      const local=prefix+"Next, "+libraryName+".";
+      const libraryName=next&&(api.cueExerciseName?.(next.e)||"your next exercise");
+      const local=cooldown?"Cool-down timer’s up. Review your time when you’re ready to finish.":prefix+"Next, "+libraryName+".";
+      const exact=cooldown?local:prefix+describe(next);
       const selectedKey=clipKey(local,scope);
       let consumed=false;
       return ()=>{
@@ -1697,7 +1697,8 @@ window.RWGuidedSession = (() => {
           api.warmupHandoffAudioReady?.()===true&&(!audio||audio.paused);
         if(!audioAllowed()||naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending)return;
         const selectedAllowed=()=>selectedEffortCacheAllowed(scope)&&clipKey(local,scope)===selectedKey;
-        const lookupAllowed=()=>selectedAllowed()&&preloadAllowed();
+        // The cool-down cue doesn't add automatic provider requests.
+        const lookupAllowed=()=>!cooldown&&selectedAllowed()&&preloadAllowed();
         const selected=selectedAllowed()&&clipCache.get(selectedKey);
         // No extra synthesis call just because a timer expired. The coach's
         // selected audio is used only if already cached; installed speech
@@ -4824,7 +4825,7 @@ window.RWGuidedSession = (() => {
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
     }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, captureWarmupHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
