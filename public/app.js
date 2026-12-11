@@ -1097,7 +1097,7 @@ VIEWS.today = () => {
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
-      <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start a blank workout</b><span>Log as you go. No plan needed.</span></button></div>
+      <button class="fp-qa" data-act="startEmpty" aria-label="Start blank workout">${ic("plus",20)}<b>Start blank workout</b><span>Log as you go. No plan needed.</span></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
@@ -1105,7 +1105,6 @@ VIEWS.today = () => {
   const wkStart = +RWDB.workoutBoundary(mondayOf(trainingDate()),S);
   const done = SESS.filter(s => s.start >= wkStart).length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
-  if (S.pause && !ACTIVE) return `<section class="hero"><div class="wk">PROGRAM PAUSED</div><h1>Paused since ${esc(fmtDate(S.pause.from))}</h1><div class="meta">${S.pause.why ? esc(S.pause.why) + " · " : ""}Nothing counts as missed while you're away.</div><div class="row"><a class="btn pri big" href="#pause">I'm back</a><button class="btn" data-act="startEmpty">Blank workout</button><button class="btn" data-act="liveCoach">Talk to Coach</button></div></section>${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>`;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
     <ul class="fp-missed-list">${missed.map(r => `<li><b>${esc(r.d.name)}</b><span>${DOW[r.d.dow]}</span></li>`).join("")}</ul>
@@ -1120,46 +1119,53 @@ VIEWS.today = () => {
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
   const photo = c => c && FP_PHOTOS[c] && !fpLowData() ? ` style="--photo:${FP_PHOTOS[c]}"` : "";
-  const dash = `<section class="fp-hero" aria-label="BeyondRep"><img class="fp-emb" src="brand/fp/shield-144.webp" srcset="brand/fp/shield-72.webp 1x, brand/fp/shield-144.webp 2x, brand/fp/shield-216.webp 3x" alt="" width="63" height="72"><img class="fp-word dk" loading="lazy" src="brand/fp/wordmark-slogan-900.webp" srcset="brand/fp/wordmark-slogan-900.webp 900w, brand/fp/wordmark-slogan-1350.webp 1350w" sizes="250px" alt="BeyondRep — Beyond the Workout." width="250" height="51"><img class="fp-word lt" loading="lazy" src="brand/fp/wordmark-light-slogan-900.webp" srcset="brand/fp/wordmark-light-slogan-900.webp 900w, brand/fp/wordmark-light-slogan-1350.webp 1350w" sizes="250px" alt="BeyondRep — Beyond the Workout." width="250" height="50"></section>
-  <div class="fp-greet"><div><h2>Good ${part}${firstName ? ", " + esc(firstName) : ""}.</h2><p>${ACTIVE ? "Pick up where you left off." : done && planned && done >= planned ? "Week complete. Recover well." : "Push further today."}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you", 22)}</a></div>`;
+  const dash = `<div class="fp-greet today-heading"><div><h1>Today</h1><p>${esc(fmtDate(Date.now()))} · Good ${part}${firstName ? ", " + esc(firstName) : ""}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></div>`;
   const pctTxt = pct % 1 ? pct.toFixed(1) : String(pct);
   const progress = `<section class="fp-card fp-prog" aria-label="Your progress this week"><div class="fp-card-hd"><h3>Your Progress</h3><a class="fp-link" href="#checkin">This week ${ic("chev",14)}</a></div>
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
     <div class="fp-prog-txt"><b>Workout Goal</b><span>${done} of ${planned} workouts</span><div class="fp-bar"><i style="width:${pct}%"></i></div></div></div>`
       : `<p class="fp-sub">${done} workout${done === 1 ? "" : "s"} logged this week. Choose a program to track a weekly goal.</p>`}</section>
   <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol.toLocaleString()}${weekVol ? `<small> ${esc(S.settings.units)}</small>` : ""}</b><span>Total Volume</span></div></div>`;
-  const lbl = ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
-  const cat = ACTIVE ? workoutCategory({items:ACTIVE.exercises.map(e => ({ex:e.id || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
-  const work = `<section class="hero fp-work" data-cat="${cat || "none"}"${photo(cat)} aria-label="Next session">
+  const lbl = S.pause && !ACTIVE ? "Program paused" : ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
+  const cat = S.pause && !ACTIVE ? "recovery" : ACTIVE ? workoutCategory({items:ACTIVE.exercises.map(e => ({ex:e.id || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
+  const work = `<section class="hero fp-work today-work" data-cat="${cat || "none"}"${photo(cat)} aria-label="Next session">
     <div class="fp-work-main"><span class="fp-kicker">${ic("train",18)} ${esc(lbl.toUpperCase())}</span>
-    ${ACTIVE ? `<h1 class="fp-work-title">${esc(ACTIVE.name)}</h1><p class="fp-work-meta">${ACTIVE.exercises.reduce((a, e) => a + e.sets.filter(s => s.done).length, 0)} sets logged</p></div>
-      <a class="fp-play" href="#train" aria-label="Resume workout">${ic("play",26)}</a>
-      <div class="fp-work-acts"><a class="fp-act" href="#train">Resume workout</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
-    : ns ? `<h1 class="fp-work-title">${esc(ns.name)}</h1><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">•</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p, nx.wk).name)}</p></div>
-      <button class="fp-play" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}" aria-label="Start workout: ${esc(ns.name)}">${ic("play",26)}</button>
-      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
-    : `<h1 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h1><p class="fp-work-meta">${p ? "Walk 8,000–10,000 steps, or start a blank workout." : "Import your program or log a blank workout."}</p></div>
-      <button class="fp-play" data-act="startEmpty" tabindex="-1" aria-hidden="true">${ic("plus",26)}</button>
-      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button></div>`}
+    ${S.pause && !ACTIVE ? `<h2 class="fp-work-title">Plan paused</h2><p class="fp-work-meta">Since ${esc(fmtDate(S.pause.from))}${S.pause.why ? " · " + esc(S.pause.why) : ""}</p></div>
+      <a class="fp-btn pri today-start" href="#pause">${ic("play",20)} Resume plan</a>
+      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button><a class="fp-act" href="#plan">View plans</a></div>`
+    : ACTIVE ? `<h2 class="fp-work-title">${esc(ACTIVE.name)}</h2><p class="fp-work-meta">${ACTIVE.exercises.reduce((total,e) => total + e.sets.filter(set => set.done).length,0)} sets logged</p></div>
+      <a class="fp-btn pri today-start" href="#train">${ic("play",20)} Resume workout</a>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">View plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
+    : ns ? `<h2 class="fp-work-title">${esc(ns.name)}</h2><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">·</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p,nx.wk).name)}</p></div>
+      <button class="fp-btn pri today-start" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("play",20)} Start workout</button>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
+    : `<h2 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h2><p class="fp-work-meta">${p ? "There’s no workout scheduled." : "Log a workout or choose a plan."}</p></div>
+      <button class="fp-btn pri today-start" data-act="startEmpty">${ic("plus",20)} Start blank workout</button>
+      <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  const coachLine = ACTIVE ? "I'm with you. Tell me how that last set felt." : ns && nx.inDays === 0 ? `${esc(ns.name)} is on deck. Want a quick warm-up plan?` : missed.length ? "Missed a session? I'll help you fit it in without overdoing it." : "Ask me anything about your plan, form or recovery.";
-  const coach = `<section class="fp-card fp-coach" aria-label="${esc(cname)}">
-    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational")} · ${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
-    <p class="fp-coach-msg">“${coachLine}”</p>
-    <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${esc(cname)}</button>
-    <div class="fp-chips"><a href="#coach">Chat with ${esc(cname)}</a><a href="#review">Weekly review</a>${p ? "" : `<a href="#build">Build a program</a><a href="#build/manual">Build my own</a>`}</div>
+  const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
+    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
+    <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
   </section>`;
-  return `${dash}
-  ${imp}
-  <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
-  ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
-  ${work}
-  ${todayNutritionShortcut()}
-  ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-  ${!ACTIVE&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
-  ${progress}
-  ${coach}
+  return `<div class="today-dashboard">${dash}
+  <div class="today-primary">
+    ${imp && !ACTIVE && !S.pause ? imp : work}
+    ${coach}
+    <nav class="today-shortcuts" aria-label="Workout shortcuts">
+      <a href="#plan">${ic("cal",18)} Plans</a>
+      <a href="#history">${ic("progress",18)} History</a>
+      <a href="#review">${ic("trend",18)} Weekly review</a>
+    </nav>
+  </div>
+  <div class="today-secondary">
+    <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
+    ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
+    ${todayNutritionShortcut()}
+    ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
+    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
+    ${progress}
+  </div>
   ${releaseNoticeCard()}
   ${missedHtml}
 
@@ -1172,7 +1178,7 @@ VIEWS.today = () => {
   </div>
   ${SESS[0] ? `<div class="fp-section-hd"><h3>Last session</h3><a class="fp-link" href="#history">All history ${ic("chev",14)}</a></div><a class="fp-card fp-last li" href="#session/${SESS[0].id}"><span class="grow"><b>${esc(SESS[0].name)}</b><span class="small mute">${esc(fmtDate(SESS[0].start))} · ${SESS[0].setCount || 0} sets${(SESS[0].prs || []).length ? ` · ${SESS[0].prs.length} PR` : ""}</span></span>›</a>` : ""}
   ${p && !ACTIVE && p.revisions && p.revisions.length ? `<p class="fp-foot"><a href="#revisions" style="color:inherit">Last plan edit: ${esc(p.revisions[0].label)}.</a></p>` : ""}
-  ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}`;
+  ${!SERVER.online ? `<p class="fp-foot">Offline — logging works normally and everything saves on this phone.</p>` : ""}</div>`;
 };
 
 VIEWS.today.after=()=>{
@@ -2728,9 +2734,10 @@ VIEWS.train = () => {
   const A = ACTIVE;
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
-    return `<div class="stack"><h1>Train</h1>
-    ${b ? `<div class="card"><div class="row between"><h3>Week ${wk} sessions</h3><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<button class="li" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("train")}</button>`).join("")}</div></div>` : ""}
-    <div class="row"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? `<a class="btn" href="#history">Repeat a past session</a>` : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    return `<div class="stack train-ready"><h1>Train</h1>
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
+    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
@@ -2738,11 +2745,24 @@ VIEWS.train = () => {
   const progression = busy.filter(e => e.kind === "strength").map(e => ({
     exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
   })).filter(x => x.evidence);
+  const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
+  const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `<div class="stack logger">
-  <div class="row between"><div><span class="tag">In progress</span><h2 style="margin-top:6px">${esc(A.name)}</h2></div>
-  ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}</div>
-  <div class="row">
-  <button class="btn sm" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button><a class="btn sm" href="#plan">Switch plan</a><button class="btn sm" data-act="adjust">Adjust today</button><button class="btn sm ghost" data-act="cancelW">Discard</button><button class="btn sm pri" data-act="finishW">Finish</button></div>
+  <section class="card train-overview" aria-label="Workout progress">
+    <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
+      <button class="btn pri" data-act="finishW">Finish</button></div>
+    ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged</label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
+    <div class="row train-tools">
+      <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
+      <button class="btn sm" data-act="adjust">Adjust today</button>
+      ${guide.enabled() ? "" : '<button class="btn sm" data-act="liveCoach">Talk to Coach</button>'}
+    </div>
+  </section>
+  <div class="row train-secondary">
+    <button class="btn sm ghost" data-act="workoutNotes">${A.workoutNote ? "Edit workout notes" : "Workout notes"}</button>
+    <a class="btn sm ghost" href="#plan">Switch plan</a>
+    <button class="btn sm ghost" data-act="cancelW">Discard</button>
+  </div>
   ${A.outdoorRun ? '<div class="card row between"><b>Outdoor GPS</b><button class="btn sm" data-act="resumeRun">Open run tracker</button></div>' : ""}
   ${A.equipmentToday?.version===1 ? `<p class="small mute">Equipment confirmed for this workout: ${esc(confirmedEquipment(A.equipmentToday.available).map(k=>RW.EQUIP[k]).join(", ")||"bodyweight only")}.</p>` : ""}
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
@@ -2758,10 +2778,9 @@ VIEWS.train = () => {
     return step ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${Math.round((Number(evidence[0].weight) + step) * 100) / 100} ${evidence[0].unit}.`
       : "Consider the smallest load increase your equipment allows."; })()} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
-  <button class="btn block" data-act="addEx">${ic("plus",18)} Add exercise</button>
   </div>
-  <div class="thumbbar" id="thumbbar">
-    <div class="row between"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
+  <div class="thumbbar train-dock" id="thumbbar">
+    <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
     ${premiumBridge?.musicRecoveryMarkup?.()||""}
     <p id="cardioCompletion" role="status" class="small mute" style="margin:0" ${cardioCompletionText(A)?"":"hidden"}>${esc(cardioCompletionText(A))}</p>
     <p id="restCompletion" role="status" class="small mute" style="margin:0" ${restCompletionText(A) ? "" : "hidden"}>${esc(restCompletionText(A))}</p>
@@ -7704,8 +7723,60 @@ VIEWS.progress.after = () => {
   const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
-VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><div class="row"><button class="btn sm" data-act="shareDay">Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div></div>
-  ${SESS.length ? `<div class="card list fp-hist">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none">${fpThumb(sessionCategory(s))}<span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end > s.start ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.completionOnly ? "Completion only" : esc(workoutRecapLoggedWork(s)||"No detailed entries")}${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or add a past workout.</div>`}</div>`;
+let historyQuery = "";
+VIEWS.history = () => {
+  const days = new Map();
+  for (const session of SESS.slice(0,300)) {
+    const date = ymd(new Date(session.start));
+    if (!days.has(date)) days.set(date,[]);
+    days.get(date).push(session);
+  }
+  return `<div class="stack history-view">
+    <div class="history-heading"><h1>History</h1>
+      <div class="row"><button class="btn sm" data-act="shareDay" ${days.size ? "" : "disabled"}>Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div>
+    </div>
+    ${days.size ? `<label class="f history-search">Find a workout<input id="historySearch" type="search" placeholder="Search workouts or exercises" value="${esc(historyQuery)}" autocomplete="off"></label>
+      <p class="small mute" id="historyMatches" role="status" hidden></p>
+      ${[...days].map(([date,sessions]) => {
+        const label = date === ymd() ? "Today" : fmtDate(parseYmd(date));
+        return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
+          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2><span class="small mute">${sessions.length} workout${sessions.length === 1 ? "" : "s"}</span></div>
+            <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share workouts from ${esc(label)}">Share day</button>
+          </div>
+          <div class="list fp-hist">${sessions.map(session => {
+            const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
+            const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
+            return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
+              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}${session.source === "strong" ? " · From Strong" : ""}</span></span>
+              ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
+          }).join("")}</div>
+        </section>`;
+      }).join("")}` : `<div class="card empty"><h2>No workouts yet</h2><p>Your completed workouts will appear here.</p><a class="btn" href="#train">Go to Train</a></div>`}
+  </div>`;
+};
+VIEWS.history.after = () => {
+  const field = $("#historySearch");
+  if (!field) return;
+  const status = $("#historyMatches");
+  const groups = $$("[data-history-day]").map(node => ({node, entries:$$("[data-history-search]",node)}));
+  const filter = () => {
+    historyQuery = field.value;
+    const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    let matches = 0;
+    for (const {node,entries} of groups) {
+      let visible = false;
+      for (const entry of entries) {
+        entry.hidden = !terms.every(term => entry.dataset.historySearch.includes(term));
+        if (!entry.hidden) { visible = true; matches++; }
+      }
+      node.hidden = !visible;
+    }
+    status.hidden = !terms.length;
+    status.textContent = matches ? `${matches} workout${matches === 1 ? "" : "s"} found` : "No workouts match your search.";
+  };
+  field.addEventListener("input",filter);
+  filter();
+};
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
@@ -9013,8 +9084,51 @@ const moreGroups = () => [
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: Strong, calendar, Lose It!, Alice"],["share","Share with a trainer"]]],
   ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
 ];
-VIEWS.more = () => `<div class="stack"><h1>More</h1>${moreGroups().map(([title, items]) => `<section class="stack" style="gap:6px" aria-labelledby="more-${slug(title)}"><h2 class="small mute" id="more-${slug(title)}" style="margin:0;text-transform:uppercase;letter-spacing:.06em;font-size:calc(12px * var(--ts,1))">${esc(title)}</h2><div class="card list">${items.map(([k, l]) => `<a class="li" href="#${k}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(l)}</b></span>›</a>`).join("")}</div></section>`).join("")}
-  <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p></div>`;
+VIEWS.more = () => {
+  const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
+  const groups = moreGroups();
+  const groupIcons = ["train","coach","heart","calc","you","spark"];
+  const quickKeys = new Set(shortcuts.map(([key])=>key));
+  return `<div class="stack more-hub">
+    <header class="more-heading"><h1>More</h1><label class="f">Find a feature<input id="moreSearch" type="search" placeholder="Search camera, backups, or Coach" autocomplete="off"></label></header>
+    <section class="more-quick" aria-label="Quick access">
+      ${shortcuts.map(([key,label,icon])=>`<a href="#${key}" data-more-search="${key === "settings" ? "settings backup backups restore voice appearance" : label.toLowerCase()}">${ic(icon,20)}<b>${label}</b></a>`).join("")}
+    </section>
+    <p class="small mute" id="moreMatches" role="status" hidden></p>
+    <div class="more-categories">
+      ${groups.map(([title,items],i)=>`<details class="card more-category" data-more-group>
+        <summary><h2>${ic(groupIcons[i],22)}<span>${esc(title)}</span>${ic("chev",18)}</h2></summary>
+        <div class="list">
+          ${items.filter(([key])=>!quickKeys.has(key)).map(([key,label])=>`<a class="li" href="#${key}" data-more-search="${esc((key+" "+label+" "+title).toLowerCase())}"><span class="grow">${esc(label)}</span>${ic("chev",15)}</a>`).join("")}
+        </div></details>`).join("")}
+    </div>
+    <p class="small mute">BeyondRep gives general training guidance, not medical advice. It doesn't diagnose injuries or decide what's safe for your condition — clear exercises with your doctor or physical therapist.</p>
+  </div>`;
+};
+VIEWS.more.after = () => {
+  const field = $("#moreSearch"), status = $("#moreMatches");
+  const links = $$("main [data-more-search]");
+  const groups = $$("[data-more-group]");
+  const opened = new Map();
+  let searching = false;
+  field.addEventListener("input", () => {
+    const terms = field.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (terms.length && !searching) for (const group of groups) opened.set(group,group.open);
+    let count = 0;
+    for (const link of links) {
+      link.hidden = !terms.every(term=>link.dataset.moreSearch.includes(term));
+      if (!link.hidden) count++;
+    }
+    for (const group of groups) {
+      group.hidden = !group.querySelector("a:not([hidden])");
+      if (terms.length) group.open = !group.hidden;
+      else if (searching) group.open = opened.get(group) || false;
+    }
+    searching = !!terms.length;
+    status.hidden = !searching;
+    status.textContent = count ? `${count} feature${count === 1 ? "" : "s"} found` : "No features match your search.";
+  });
+};
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
   <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
@@ -10358,27 +10472,57 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
   const labelForTotal = (key,unit="") => {
     const {sum,missing} = tot[key];
-    return missing && missing === items.length ? "Not recorded" : Math.round(sum) + unit;
+    return missing && missing === items.length ? "Not recorded" : Math.round(sum).toLocaleString() + unit;
   };
-  const formatMacroTotal = (key,label) => tot[key].missing && tot[key].missing === items.length
-    ? label[0].toUpperCase() + label.slice(1) + " not recorded"
-    : labelForTotal(key," g") + " " + label;
   const incomplete = Object.values(tot).some(row => row.missing);
-  return `<div class="stack"><div class="row between"><h1>Nutrition <span class="tag">Beta</span></h1><div class="row"><button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button><span class="num" style="font-size:calc(20px * var(--ts,1))">${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</span><button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button></div></div>
-  <div class="fp-card fp-macros" style="margin-top:0">${[["cal","Calories",t.cal,""],["protein","Protein",t.protein," g"]].map(([key,label,target,unit]) => { const {sum:logged,missing} = tot[key], hasAny = !items.length || missing < items.length, scope = missing && hasAny ? " · recorded only" : ""; const pc = target ? Math.min(100, Math.round(logged / target * 1000) / 10) : 0; return `<div class="fp-macro">${target && hasAny ? `<div class="fp-ring sm" role="img" aria-label="${esc(label)}${scope}: ${Math.round(logged)} of ${target}${unit}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pc} 100${pc ? "" : ";opacity:0"}"/></svg><b>${Math.round(pc)}%</b></div>` : ""}<div class="kpi"><span class="v">${labelForTotal(key,unit)}</span><span class="l">${label}${scope}${target ? ` · goal ${target}${unit}` : " · no goal set"}</span></div></div>`; }).join("")}<p class="small mute" style="grid-column:1/-1;margin:0">${formatMacroTotal("carbs","carbs")} · ${formatMacroTotal("fat","fat")}${items.length ? ` · ${items.length} item${items.length === 1 ? "" : "s"}` : ""}</p>
-  ${incomplete ? '<p class="small mute" style="grid-column:1/-1;margin:0">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}</div>
-  <div class="card stack"><b>Add food</b><div class="row" style="flex-wrap:nowrap"><input type="text" id="mealText" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" capture="environment" id="mealPhotoCamera" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoRetake" hidden><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" capture="environment" id="mealPhotoMoreCamera" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button class="fp-tool" data-premium="savedMeals">${ic("star",20)}<b>Saved meals</b></button></div>
-  <div class="fp-row" style="margin-top:0"><button class="fp-btn pri sm" data-premium="mealPlanner">Meal planner</button>${RWNutritionReview.mealClipFrame?'<button type="button" class="fp-btn sm" data-act="mealClipFrame">Choose meal clip</button>':""}<a class="fp-btn sm" href="#profile">Fitness profile</a></div>
-  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></div>
+  const metric = (key, label, target, unit) => {
+    const {sum,missing} = tot[key];
+    const known = !items.length || missing < items.length;
+    const pct = target && known ? Math.max(0,Math.min(100,Math.round(sum / target * 100))) : 0;
+    return `<div class="fuel-metric">
+      <span>${label}</span><strong>${labelForTotal(key,unit)}</strong>
+      ${target ? `<small>Goal ${target}${unit}${missing && known ? " · recorded only" : ""}</small>` : ""}
+      ${target && known ? `<progress value="${pct}" max="100" aria-label="${label} goal progress"></progress>` : ""}
+    </div>`;
+  };
+  return `<div class="stack fuel-view">
+  <header class="fuel-heading"><h1>Nutrition</h1><div class="fuel-date" aria-label="Journal date">
+    <button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button>
+    <b>${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</b>
+    <button class="btn sm" data-act="fuelDay" data-d="1" aria-label="Next day" ${fuelDate === ymd() ? "disabled" : ""}>›</button>
+  </div></header>
+  <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
+  <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
+  <section class="card fuel-dashboard" aria-label="Nutrition totals">
+    ${metric("cal","Calories",t.cal," kcal")}
+    <div class="fuel-macro-grid">
+      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g")}${metric("fat","Fat",null," g")}
+    </div>
+    ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
+  </section>
+  <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
+  <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
+  ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
+  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <div class="card list">${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</div></div>`; };
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.</div>`}</section>
+  </section>
+  <section class="stack fuel-panel" data-fuel-panel="planning" aria-label="Meal planning" hidden>
+    <section class="card fuel-planning stack"><div>${ic("cal",24)}<h2>Meal planner</h2></div><p class="mute">Build a plan around your schedule, food preferences, and nutrition targets.</p><button type="button" class="btn pri" data-premium="mealPlanner">Open meal planner</button></section>
+    <section class="card fuel-planning stack"><div>${ic("you",24)}<h2>Nutrition targets</h2></div><p class="mute">Update your fitness profile to choose calorie and protein targets.</p><a class="btn" href="#profile">Open fitness profile</a></section>
+  </section></div>`; };
 VIEWS.fuel.after = () => {
   if (!S.settings.nutritionOn) { clearFoodDraft();return; }
+  const views = $$("[data-fuel-view]");
+  for (const button of views) button.onclick = () => {
+    for (const option of views) option.setAttribute("aria-pressed", String(option === button));
+    for (const panel of $$("[data-fuel-panel]")) panel.hidden = panel.dataset.fuelPanel !== button.dataset.fuelView;
+  };
   // The system picker can return to an old input after the journal moves
   // to another day. Never attach that image to the new journal day.
   const photoDay=fuelDate, photoFromToday=fuelFollowsToday;
-  for(const [button,input] of [["#takeMealPhoto","#mealPhotoCamera"],["#chooseMealPhoto","#mealPhoto"]]){
+  for(const [button,input] of [["#chooseMealPhoto","#mealPhoto"]]){
     bindFoodPhotoPicker($(input),"primary",(picker,photo,lease,owned)=>{
         if(!photo||route()!=="fuel"||!S.settings.nutritionOn||(!lease&&(!picker.isConnected||picker.foodPickerStarted)))return;
         if(photoDay!==fuelDate||(photoFromToday&&photoDay!==ymd())){
@@ -10392,10 +10536,11 @@ VIEWS.fuel.after = () => {
     });
     $(button).onclick=()=>launchFoodPhotoPicker(input,"primary");
   }
-  bindFoodPhotoPicker($("#mealPhotoRetake"),"retake",(picker,photo,lease,owned)=>{
+  $("#takeMealPhoto").onclick=()=>openMealCamera("primary");
+  bindFoodPhotoPicker($("#mealPhotoReplacement"),"retake",(picker,photo,lease,owned)=>{
     if(photo&&picker.isConnected&&owned)void prepareFoodPhoto(photo,lease.draft);
   });
-  for(const selector of ["#mealPhotoMoreCamera","#mealPhotoMorePicker"]){
+  for(const selector of ["#mealPhotoMorePicker"]){
     bindFoodPhotoPicker($(selector),"append",(picker,photo,lease,owned)=>{
       if(!photo||!picker.isConnected)return;
       if(owned&&canChangeFoodPhotoViews(lease.draft))void prepareFoodPhoto(photo,null,lease.draft);
@@ -10403,7 +10548,7 @@ VIEWS.fuel.after = () => {
     });
   }
   renderFoodDraft();
-  const view = $("#view .stack"); if (!view) return;
+  const view = $("[data-fuel-panel=daily]"); if (!view) return;
   const host = document.createElement("div"); view.appendChild(host);
   RWNutritionReview.mount(host,{today:ymd(),age:S.profile.age,food:FOOD,body:S.settings.bodyOn?S.body:[],settings:S.settings,targets:targets(),workoutDates:SESS.filter(s=>!s.completionOnly&&Number.isFinite(s.start)).map(s=>ymd(new Date(s.start)))});
 };
@@ -10460,6 +10605,81 @@ function launchFoodPhotoPicker(selector,action){
   picker.foodPickerLease=foodPickerLease(action);
   picker.click();
 }
+async function openMealCamera(action) {
+  if (route() !== "fuel" || !S.settings.nutritionOn) return;
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") {
+    toast("In-app camera unavailable. Choose a photo or log the meal manually.");
+    return;
+  }
+  const lease = foodPickerLease(action);
+  const dialog = sheet(`<h3>Meal camera</h3>
+    <video class="fuel-camera" aria-label="Live meal camera" playsinline autoplay muted></video>
+    <p class="small mute" id="fuelCameraStatus" role="status">Opening camera…</p>
+    <div class="row"><button type="button" class="btn pri" id="fuelCameraCapture" disabled>Capture photo</button><button type="button" class="btn" data-act="close">Cancel</button></div>`);
+  const video = $("video",dialog), capture = $("#fuelCameraCapture",dialog), status = $("#fuelCameraStatus",dialog);
+  let stream, closed = false;
+  const current = () => !closed && dialog.isConnected && !document.hidden && ownsFoodPicker(lease,action);
+  function stop() {
+    if (closed) return;
+    closed = true;
+    stream?.getTracks().forEach(track=>track.stop());
+    video.srcObject = null;
+    capture.disabled = true;
+    observer.disconnect();
+    window.removeEventListener("hashchange",stop);
+    window.removeEventListener("pagehide",stop);
+    document.removeEventListener("visibilitychange",visibility);
+    if (latestFoodPicker === lease) latestFoodPicker = null;
+  }
+  function visibility() {
+    if (document.hidden) {
+      stop();
+      if (dialog.isConnected) status.textContent = "Camera off. Close this view and open the camera again.";
+    }
+  }
+  const observer = new MutationObserver(() => { if (!dialog.isConnected) stop(); });
+  observer.observe(document.body,{childList:true});
+  window.addEventListener("hashchange",stop);
+  window.addEventListener("pagehide",stop);
+  document.addEventListener("visibilitychange",visibility);
+  capture.onclick = () => {
+    if (!current()) {
+      stop();
+      if (dialog.isConnected) { closeSheet(); toast("The journal day changed. Choose the photo again."); }
+      return;
+    }
+    if (!video.videoWidth || !video.videoHeight) return;
+    capture.disabled = true;
+    const frame = document.createElement("canvas");
+    const scale = Math.min(1,1600 / Math.max(video.videoWidth,video.videoHeight));
+    frame.width = Math.max(1,Math.round(video.videoWidth*scale));
+    frame.height = Math.max(1,Math.round(video.videoHeight*scale));
+    const context = frame.getContext("2d");
+    if (!context) { status.textContent = "Couldn’t capture this frame."; capture.disabled = false; return; }
+    context.drawImage(video,0,0,frame.width,frame.height);
+    frame.toBlob(photo => {
+      if (!current()) { stop(); return; }
+      if (!photo) { status.textContent = "Couldn’t capture this frame. Try again."; capture.disabled = false; return; }
+      stop();
+      closeSheet();
+      if (action === "append") {
+        if (canChangeFoodPhotoViews(lease.draft)) void prepareFoodPhoto(photo,null,lease.draft);
+      } else void prepareFoodPhoto(photo,action === "retake" ? lease.draft : null);
+    },"image/jpeg",.9);
+  };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+    if (!current()) { stream.getTracks().forEach(track=>track.stop()); stop(); return; }
+    video.srcObject = stream;
+    await video.play();
+    if (!current()) { stop(); return; }
+    status.textContent = "Frame your meal, then capture a photo to review.";
+    capture.disabled = false;
+  } catch {
+    if (current()) status.textContent = "Camera unavailable. Allow camera access or choose an existing photo.";
+    stop();
+  }
+}
 function setFoodPhotoViews(draft,views,fingerprints=views.map(view=>view.fingerprint).filter(Boolean)){
   mealPhotoRevision++;
   const keep=new Set(views.map(view=>view.url));
@@ -10513,7 +10733,7 @@ function renderFoodDraft(){
     }
     if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
     if(draft.source==="photo"){
-      body+=`<p class="small mute">For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p><button type="button" class="btn" data-act="retakeFoodPhoto">${views.length>1?"Replace all meal views":"Retake meal photo"}</button>`;
+      body+=`<p class="small mute">For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p><button type="button" class="btn" data-act="retakeFoodPhoto">${views.length>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`;
       if(views.length&&views.length<maxMealPhotoViews&&RWNutritionReview.composeMealPhotoViews)
         body+='<div class="row"><button type="button" class="btn sm" data-add-meal-photo="camera">Take another meal photo</button><button type="button" class="btn sm" data-add-meal-photo="picker">Choose another meal photo</button></div>';
       else if(views.length===maxMealPhotoViews)
@@ -10534,14 +10754,15 @@ function renderFoodDraft(){
       <p class="small" id="foodDraftStatus" role="status">${esc(draft.error||(!draft.rows.length?"No items left to save. Undo the removal or discard this estimate.":""))}</p>
       ${draft.rows.length?`<button type="button" class="btn pri" data-act="addPending" ${draft.saving?"disabled":""}>Save ${draft.rows.length} item${draft.rows.length===1?"":"s"}</button>`:""}
       ${draft.source==="photo"?`<p class="small mute">A replacement photo starts a new preview. Nothing is sent until you ask for another estimate.</p>
-      <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>${draft.estimatedViewCount>1?"Replace all meal views":"Retake meal photo"}</button>`:""}`;
+      <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>${draft.estimatedViewCount>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`:""}`;
   }
   out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
   const details=$("#mealPhotoDetails",out);
   if(details)details.oninput=()=>{if(currentFoodDraft(draft)&&!draft.saving)draft.details=details.value.slice(0,180);};
   for(const button of $$("[data-add-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft)||foodPhotoViews(draft).length>=maxMealPhotoViews)return;
-    launchFoodPhotoPicker(button.dataset.addMealPhoto==="camera"?"#mealPhotoMoreCamera":"#mealPhotoMorePicker","append");
+    if(button.dataset.addMealPhoto==="camera")openMealCamera("append");
+    else launchFoodPhotoPicker("#mealPhotoMorePicker","append");
   };
   for(const button of $$("[data-remove-meal-photo]",out))button.onclick=()=>{
     if(!out.contains(button)||!canChangeFoodPhotoViews(draft))return;
@@ -17809,7 +18030,7 @@ document.addEventListener("click", async e => {
       if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
       break;
     }
-    case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
+    case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || ymd()); break;
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
@@ -17875,8 +18096,9 @@ document.addEventListener("click", async e => {
       break;
     }
     case "mealClipFrame": openMealClipFrame(); break;
+    case "replaceFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving) launchFoodPhotoPicker("#mealPhotoReplacement","retake"); break;
     case "retakeFoodPhoto": if(currentFoodDraft(foodDraft)&&!foodDraft.saving){
-      launchFoodPhotoPicker("#mealPhotoRetake","retake");
+      openMealCamera("retake");
     } break;
     case "estimateFoodDraft": void estimateFoodDraft(foodDraft); break;
     case "addPending": void saveFoodDraft(); break;

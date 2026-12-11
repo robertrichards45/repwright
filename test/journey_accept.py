@@ -28,11 +28,33 @@ async def main():
         await page.goto(BASE + "/#today"); await page.wait_for_timeout(400)
         await page.evaluate(SEED); await page.reload(); await page.wait_for_timeout(700)
 
+        # A client can identify the next action immediately, with preview
+        # and the Coach entry point ahead of the supplemental dashboard.
+        hero = page.get_by_role("region", name="Next session")
+        start = hero.get_by_role("button", name="Start workout", exact=True)
+        await expect(start).to_be_visible()
+        assert (await start.bounding_box())["y"] < 500
+        await expect(hero.get_by_role("link", name="Preview plan")).to_be_visible()
+        await expect(page.get_by_role("navigation", name="Workout shortcuts")).to_be_visible()
+        for width in (320, 390, 430):
+            await page.set_viewport_size({"width": width, "height": 844})
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert (await start.bounding_box())["height"] >= 44
+        await page.set_viewport_size({"width": 390, "height": 844})
+
         # PG.01: one tap starts today's workout; the check-in is optional.
         await page.locator("[data-act=startDay]").first.click()
         await expect(page.locator(".sheet h3")).to_have_text("Quick check-in")
         await page.locator("#rcSkip").click(); await page.wait_for_timeout(400)
         active = await page.evaluate("() => window.__rw.state.ACTIVE")
+        await page.goto(BASE + "/#today")
+        await page.get_by_role("link", name="Resume workout", exact=True).click()
+        await expect(page.locator("[data-act=finishW]").first).to_be_visible()
+        assert await page.evaluate("() => window.__rw.state.ACTIVE.id") == active["id"]
+        overview = page.get_by_role("region", name="Workout progress")
+        await expect(overview.get_by_role("progressbar", name="0 of 5 sets logged")).to_have_attribute("value", "0")
+        await expect(overview.get_by_role("button", name="Add exercise")).to_be_visible()
+        await expect(page.locator("#thumbbar").get_by_role("button", name="Log set")).to_be_visible()
         names = [e["name"] for e in active["exercises"]]
         assert names[0] == "Barbell bench press" and len(names) == 3, names
         cardio = next(i for i, e in enumerate(active["exercises"]) if e["kind"] == "cardio")
@@ -46,6 +68,7 @@ async def main():
             if await sk.count(): await sk.first.click(); await page.wait_for_timeout(100)
         # Bench: both sets at a heavier weight; curl untouched; cardio minutes logged with no distance.
         await strength(0, 0, "140", "8"); await strength(0, 1, "140", "7")
+        await expect(overview.get_by_role("progressbar", name="2 of 5 sets logged")).to_have_attribute("value", "2")
         await page.locator(f'input[data-ei="{cardio}"][data-si="0"][data-in="min"]').fill("10")
         await page.locator(f'[data-act=doneSet][data-ei="{cardio}"][data-si="0"]').click(); await page.wait_for_timeout(300)
         sk = page.get_by_role("button", name="Skip", exact=True)
@@ -69,6 +92,21 @@ async def main():
         # History, session detail, Progress milestones and the shared text agree.
         await page.goto(BASE + "/#history"); await page.wait_for_timeout(300)
         assert await page.get_by_role("link", name="Full body").count() >= 2
+        search = page.get_by_role("searchbox", name="Find a workout")
+        await search.fill("spin bike")
+        await expect(page.locator("#historyMatches")).to_have_text("1 workout found")
+        await expect(page.locator("[data-history-day]:visible")).to_have_count(1)
+        await search.fill("no matching workout")
+        await expect(page.locator("#historyMatches")).to_have_text("No workouts match your search.")
+        await search.clear()
+        old_day = page.locator("[data-history-day]").last
+        share_day = old_day.locator('[data-act="shareDay"]')
+        date = await share_day.get_attribute("data-date")
+        await share_day.click()
+        await expect(page.locator("#shareDayDate")).to_have_value(date)
+        text = await page.locator("#shareText").input_value()
+        assert "135 lb" in text and "140 lb" not in text, text
+        await page.locator("#sheet").get_by_role("button", name="Close", exact=True).click()
         await page.goto(BASE + f"/#session/{sess['id']}"); await page.wait_for_timeout(400)
         detail = await page.locator("main").inner_text()
         assert "140" in detail and "Spin bike" in detail, detail[:500]
