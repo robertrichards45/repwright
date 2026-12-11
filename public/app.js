@@ -11540,7 +11540,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     }:undefined,
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
-    changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
+    changeTurn:previewOnly || !canAsk ? null : async (words,options)=>{
       const requestedSetting=parseCoachSettingRequest(words);
       if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
       if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
@@ -11577,11 +11577,10 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return {text:"Use the exact on-screen correction review in BeyondRep. No set was corrected here.",saved:false};
       if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip||recentWorkingSetSkipNoWrite(words)!==null)
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
-      const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
+      const planReview=await stageLivePlanReview(words,options);
+      if(planReview)return planReview;
       if(scopedCardioApprovalFence(words,parsed)!==null)return {text:scopedCardioNoWriteCopy,saved:false};
-      if(coachFutureLiftRequest(words)||pendingCoachChange()?.scheduledPlan)return {text:"Review the future lift targets in BeyondRep before saving.",saved:false};
-      if(coachBulkCardioRequest(words)||cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
-        return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
+      if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
       if(actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
@@ -13945,6 +13944,21 @@ function offerActiveP(q, P, say, label = "This workout only") {
 // Voice turns run one at a time and collect their own replies, so two near-simultaneous answers can't both claim
 // a save or read each other's text (the merged chat list is rewritten underneath them).
 let coachVoiceQueue = Promise.resolve(), coachCapture = null;
+async function stageLivePlanReview(words,{confirm=false}={}){
+  const pending=pendingCoachChange();
+  const cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+  const requested=coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
+  const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
+  const approval=confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words));
+  if(approval&&(planPending||requested))
+    return {text:"Nothing has been saved. Open the plan review in Coach and tap Confirm or Cancel.",saved:false,pending:!!planPending};
+  if(!requested)return null;
+  const result=await coachVoiceChange(words);
+  const review=pendingCoachChange();
+  if(review&&review.id!==pending?.id&&(review.scheduledPlan||review.recurringCardioTiming))
+    return {text:result.text+" Nothing has been saved. Open the review in Coach and tap Confirm or Cancel.",saved:false,pending:true};
+  return result??{text:"I couldn’t prepare a review for that plan change. Nothing was saved.",saved:false};
+}
 function coachVoiceChange(words, options = {}) {
   const run = coachVoiceQueue.then(() => coachVoiceTurn(words, options));
   coachVoiceQueue = run.catch(() => null);
@@ -15415,18 +15429,33 @@ function coachFutureLiftRequest(words){
   const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
   const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(m[3]);
-  if(!prescription)return null;
   const number=value=>{
     const words=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"];
     return Number(value)||words.indexOf(value);
   };
+  if(!prescription){
+    const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
+    const reps=/^(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+reps?$/.exec(m[3]);
+    if(reps){
+      const value=number(reps[1]);
+      return {name,changes:{reps:String(value)},invalid:value<1};
+    }
+    const weight=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)$/.exec(m[3]);
+    if(weight)return {name,changes:{load:weight[1]+" "+weight[2]},invalid:Number(weight[1])<=0||Number(weight[1])>2000};
+    const rest=/^(\d{1,3})\s*(sec(?:ond)?s?|min(?:ute)?s?)\s+(?:of\s+)?rest$/.exec(m[3]);
+    if(rest){
+      const value=Number(rest[1])*(rest[2].startsWith("min")?60:1);
+      return {name,changes:{rest:value},invalid:value>600};
+    }
+    return null;
+  }
   const [,set,reps,load,unit]=prescription;
   const count=number(set), repCount=reps?number(reps):null;
   return {name:m[2],changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
 }
 async function coachFutureLiftTargets(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Choose one to ten sets, a positive rep target and a weight such as 185 lb.");
+  if(request.invalid)return scopedCardioNoWrite(q,"Use 1–10 sets, positive reps, a weight such as 185 lb, or up to 10 minutes of rest.");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
   const key=value=>RWCoachActions.normalize(value).replace(/\bpresses\b/g,"press").replace(/\b(squat|deadlift|curl|row|lunge|raise)s\b/g,"$1");
@@ -15441,7 +15470,7 @@ async function coachFutureLiftTargets(q,request){
     ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
     :"I couldn’t match that lift in your saved plan. Use its exercise name from Plan.");
   const [[id,name]]=available;
-  const describe=item=>item.sets+" × "+item.reps+(item.load?" at "+item.load:"");
+  const describe=item=>item.sets+" × "+item.reps+(item.load?" at "+item.load:"")+" · "+(Number(item.rest)||0)+" sec rest";
   const plan=coachReviewFuturePlanRows(program,new Date(),row=>{
     if(row.exId!==id||!["main","strength","accessory"].includes(row.kind))return null;
     const after={...row,...request.changes};
@@ -15451,7 +15480,7 @@ async function coachFutureLiftTargets(q,request){
   if(plan.invalid||!plan.rows.length)return scopedCardioNoWrite(q,plan.invalid||"I found no eligible future workouts that still need that change.");
   return offerProgramPlan(q,plan,{title:"Update "+name+" in "+plan.rows.length+" future "+(plan.rows.length===1?"workout":"workouts"),
     label:"Upcoming workouts in this plan",showAllRows:true,scheduledPlan:true,scheduleGuard:plan.scheduleGuard,
-    reason:"Review the sets, reps and load before saving. Your current workout and training history stay intact.",
+    reason:"Review the sets, reps, load and rest before saving. Your current workout and training history stay intact.",
     revalidate:()=>prog()?.id===program.id});
 }
 
@@ -15491,7 +15520,7 @@ async function coachBulkCardioSplit(q,request){
   }};
   return offerProgramPlan(q,plan,{
     title:"Split "+plan.rows.length+" future cardio "+(plan.rows.length===1?"block":"blocks"),
-    label:"Upcoming workouts in this plan",cardioSection:true,showAllRows:true,scheduleGuard,
+    label:"Upcoming workouts in this plan",cardioSection:true,scheduledPlan:true,showAllRows:true,scheduleGuard,
     reason:"The reviewed splits keep each block’s total time. Today, completed workouts and intervals are excluded.",
     revalidate:()=>prog()?.id===program.id
   });
