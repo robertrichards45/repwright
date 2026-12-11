@@ -14141,7 +14141,8 @@ function groundedSwapCandidates(workout,exercise,request){
 function makeGroundedSwapConversation(visible){
   let thread=null, turn=0;
   return async (words, current=()=>true)=>{
-    const requested=groundedSwapRequest(words), text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
+    let requested=groundedSwapRequest(words);
+    const text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
       yes=/^(?:yes|yeah|yep|(?:yes|yeah|yep) that sounds good|that sounds good|sounds good|sure|confirm|do it|go ahead)$/.test(text),
       no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
@@ -14153,6 +14154,16 @@ function makeGroundedSwapConversation(visible){
       record.chosen=chosen.id;
       return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`);
     }
+    if(!requested&&thread?.clarify){
+      const clarification=thread;
+      thread=null;
+      if(!alive()||Date.now()>=clarification.expires||ACTIVE!==clarification.workout||
+         guidedWorkoutKey(ACTIVE)!==clarification.expected)return decline("That exercise question expired. Ask again.");
+      if(no)return decline("Okay.");
+      if(yes||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
+      if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedSwapMatch(ACTIVE,text))return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
+      requested={name:text,unavailable:false,backLimit:false};
+    }
     if(!requested&&!thread)return null;
     if(!requested&&!yes&&!no&&index===null){thread=null;return null;}
     if(!alive()){thread=null;return decline("That Coach review changed.");}
@@ -14162,6 +14173,10 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
+      if(!requested.name){
+        thread={clarify:true,workout,expected:guidedWorkoutKey(workout),expires:Date.now()+45000};
+        return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
+      }
       const exercise=groundedSwapMatch(workout,requested.name);
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");

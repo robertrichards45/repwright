@@ -788,8 +788,13 @@ async def grounded_swap(browser, mode="typed"):
             await field.press("Enter")
             await expect(msgs.nth(n)).to_be_visible()
             return msgs.nth(n)
-    reply=await say("Give me alternatives for Romanian deadlift" if mode=="back" else
-                    "I don't want to do leg curls on a cable machine because it's not available")
+    if mode=="clarify":
+        await expect(await say("I wanna change an exercise")).to_contain_text("Which exercise do you want to swap?")
+        assert await read()==before
+        reply=await say("cable leg curls")
+    else:
+        reply=await say("Give me alternatives for Romanian deadlift" if mode=="back" else
+                        "I don't want to do leg curls on a cable machine because it's not available")
     if mode=="back":
         await expect(reply).to_contain_text("couldn’t verify a same-movement option")
         assert "dumbbell" not in (await reply.inner_text()).lower()
@@ -2259,7 +2264,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","back","stale","voice"):
+        for mode in ("typed","multi","clarify","back","stale","voice"):
             await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
