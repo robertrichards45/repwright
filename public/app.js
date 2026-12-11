@@ -215,11 +215,11 @@ function redrawAfterConnectionChange(){
   // Connection changes only need to update the header while this field is focused.
   if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
-    $("#netDot").hidden=SERVER.online;
+    $("#netDot").hidden=navigator.onLine!==false;
     return;
   }
   if (route() === "photos" && $("#ppFile")) {
-    $("#netDot").hidden = SERVER.online;
+    $("#netDot").hidden = navigator.onLine !== false;
     premiumBridge.refreshPhotoJournal();
     return;
   }
@@ -288,6 +288,10 @@ async function checkServer() {
 }
 window.addEventListener("online", () => { SERVER.online = true; checkServer(); });
 window.addEventListener("offline", () => { SERVER.online = false; redrawAfterConnectionChange(); });
+// A load that starts while offline can have the connection back before this code runs, and the browser then fires
+// no "online" event: trust the current state and ask the server, instead of keeping the offline notice and failing
+// the first requests. The offline event is never ignored; only a load that is already online skips it. The check is
+// deferred so a start-up that renders immediately is not disturbed, and tests that stub the network opt out.
 
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
@@ -328,6 +332,10 @@ function needConsent(what, provider) {
   });
 }
 async function aiCall(body, what, {interactive = true, signal} = {}) {
+  // BR-QA-006: a load that started offline can be online again with no "online" event, so ask the server once
+  // before refusing the request; a refused or failed check keeps the offline answer. Tests that stub the network
+  // get no check, so their request counts stay exact.
+  if (!SERVER.online && navigator.onLine !== false && !window.__rwNoServerCheck) await checkServer().catch(() => {});
   if (!SERVER.online) throw new Error("You're offline — AI features need a connection. Everything else works offline.");
   const provider = SERVER.provider;
   if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
@@ -872,7 +880,9 @@ function render() {
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
-  $("#netDot").hidden = SERVER.online;
+  // The notice follows the reported connection state, not the last server answer, so a dropped connection
+  // shows at once and a restored one never leaves a stale notice behind.
+  $("#netDot").hidden = navigator.onLine !== false;
   // This editor has no live server content. A status refresh must not discard a reviewed import
   // or detach the file input while a local file is being read.
   if(r==="planimport"&&lastRoute==="planimport"&&$("#pastedPlanText")){fpHeaderWatch();return;}
