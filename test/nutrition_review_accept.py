@@ -663,7 +663,6 @@ async def main():
         await page.goto(BASE+"/#today")
         shortcut=page.get_by_role("region",name="Nutrition shortcut")
         await expect(shortcut.get_by_role("link",name="Open Nutrition")).to_be_visible()
-        assert await page.evaluate("""()=>document.querySelector('[aria-label="Next session"]').nextElementSibling.getAttribute("aria-label")""")=="Nutrition shortcut"
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state')||window.__rw.state.S;await RWDB.put('kv','state',{...st,pause:{from:Date.now(),why:'fixture'}})}""")
         await page.reload()

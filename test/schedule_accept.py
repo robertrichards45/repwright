@@ -44,11 +44,11 @@ async def coach_night_shift_move(browser, mode):
         }""",voiced)
         await page.reload()
         hero=page.locator(".hero")
-        await expect(hero.locator("h1")).to_have_text("Wednesday strength session")
+        await expect(hero.get_by_role("heading")).to_have_text("Wednesday strength session")
         await page.goto(BASE+"/#settings")
         await expect(page.get_by_label("Start of workout day",exact=True)).to_have_value("03:00")
         await page.goto(BASE+"/#today")
-        await expect(hero.locator("h1")).to_have_text("Wednesday strength session")
+        await expect(hero.get_by_role("heading")).to_have_text("Wednesday strength session")
         read=lambda:page.evaluate("""async()=>({
           state:await RWDB.get('kv','state'), plan:await RWDB.get('programs','night-shift'),
           active:await RWDB.get('kv','active')??null, history:await RWDB.all('sessions')})""")
@@ -294,7 +294,7 @@ async def coach_night_shift_move(browser, mode):
             await page.clock.set_fixed_time("2026-12-10T03:00:01Z")
             await page.goto(BASE+"/#today")
             await page.reload()
-            await expect(hero.locator("h1")).to_have_text("Wednesday strength session")
+            await expect(hero.get_by_role("heading")).to_have_text("Wednesday strength session")
             assert await read()==after
         assert not blocked and not errors,(blocked,errors)
     finally:
@@ -320,7 +320,7 @@ async def main():
         }""", [TODAY, TOMORROW])
         await page.reload()
         hero = page.locator(".hero")
-        await expect(hero.locator("h1")).to_have_text("Day A")
+        await expect(hero.get_by_role("heading")).to_have_text("Day A")
         await page.locator("[data-act=notToday]").click()
         await page.locator("[data-act=moveTomorrow]").click()
         sheet = page.locator("#sheet")
@@ -331,21 +331,21 @@ async def main():
         await sheet.get_by_role("button", name="Move this workout", exact=True).click()
         moved_to = datetime.date.fromisoformat(options[0])
         await expect(page.locator(".toast")).to_contain_text(f"Day A moved to {moved_to.strftime('%a, %b')} {moved_to.day}")
-        await expect(hero.locator("h1")).to_have_text("Day B")
+        await expect(hero.get_by_role("heading")).to_have_text("Day B")
         await expect(hero).to_contain_text("TOMORROW")
         await expect(hero).to_contain_text("Today’s session was moved.")
         assert await page.evaluate("async () => (await window.RWDB.all('sessions')).length") == 0
         await hero.locator("[data-act=undoToday]").click()
-        await expect(hero.locator("h1")).to_have_text("Day A")
+        await expect(hero.get_by_role("heading")).to_have_text("Day A")
         await expect(hero).not_to_contain_text("was moved")
         await page.locator("[data-act=notToday]").click()
         await page.locator("[data-act=restToday]").click()
-        await expect(hero.locator("h1")).to_have_text("Day B")
+        await expect(hero.get_by_role("heading")).to_have_text("Day B")
         await expect(hero).to_contain_text("Rest day by choice.")
         prog = await page.evaluate("async () => (await window.RWDB.get('programs','sched-plan')).blocks[0].days.map(d => d.dow)")
         assert prog == [TODAY, TOMORROW], prog
         await page.reload()
-        await expect(hero.locator("h1")).to_have_text("Day B")
+        await expect(hero.get_by_role("heading")).to_have_text("Day B")
         assert not errors, errors
         for mode in ("named","tomorrow","rollover","queued-rollover","daytime","other-active","other-done","destination","destination-marked",
                      "undo-active","undo-finished","undo-unrelated",
