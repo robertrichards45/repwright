@@ -656,7 +656,7 @@ async def local_countdown_tick_fallback(browser):
     assert not blocked,blocked
     await ctx.close()
 
-async def spoken_steady_early_stop(browser, *, refusal=None):
+async def spoken_steady_early_stop(browser, *, refusal=None, request="stop the current cardio timer"):
     """A spoken early stop saves actual cardio time only for the reviewed steady row."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -683,23 +683,27 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async refusal=>{
       const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
       Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,guideSpoken:false,guideCardio:false,guideEffort:false,
         guideConfirmationMic:true,deviceVoiceFallback:true,deviceRoutineReadback:true,intervalCountdown:false,guidedWarmupOffer:false,
         coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'spoken-steady-stop',name:'BPM review fixture',start:Date.now(),swaps:[],
-        exercises:[{uid:'review-bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
+        exercises:refusal==='no-clock-old-review'?[{uid:'fixture-bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:20},sets:[{id:'bench-1',t:'n',done:false,r:'',w:'',u:'lb'}]}]:[{uid:'review-bike',exId:'spin-bike-steady',name:'Spin bike',kind:'cardio',
           target:{sets:1,reps:'10 min',rest:0},sets:[{id:'review-first',t:'n',done:false,hr:'137',dist:'1.2 mi'}]}]});
-    }""")
+    }""",refusal)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
-    await page.locator('[data-act=startIntervals]').first.click()
-    await page.clock.fast_forward(180000)
+    if refusal not in ("no-clock","no-clock-old-review"):
+        await page.locator('[data-act=startIntervals]').first.click()
+        await page.clock.fast_forward(180000)
+    if refusal=="paused":
+        await page.get_by_role("button",name="Pause steady cardio",exact=True).click()
+        await expect(page.get_by_role("button",name="Resume steady cardio",exact=True)).to_be_visible()
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     calls=lambda:page.evaluate("()=>cardioBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
     async def answer(id,text):
@@ -714,10 +718,34 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
         await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
         await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval.steady===false")
     before=await read()
+    if refusal=="no-clock-old-review":
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await answer((await calls())[-1],"I did 8 reps at 95 pounds")
+        await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===2")
+        await page.evaluate("id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Voice check-in was interrupted. Try again or type it.'}}))",(await calls())[-1])
+        await expect(page.locator('[data-act="guideConfirm"]')).to_be_visible()
+        assert await read()==before
     await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
     old_id=(await calls())[-1]
-    await answer(old_id,"stop the current cardio timer")
+    await answer(old_id,request)
     status=page.locator("#guidedStatus")
+    if refusal=="no-clock-old-review":
+        await expect(status).to_contain_text("No cardio was stopped")
+        await expect(page.locator('[data-act="guideConfirm"]')).to_have_count(0)
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await answer((await calls())[-1],"yes")
+        await page.clock.run_for(250)
+        assert await read()==before and len(await calls())==4 and not errors and not unexpected
+        assert await page.evaluate("()=>RWDB.all('sessions')")==[]
+        await ctx.close()
+        return
+    if refusal in ("no-clock","paused"):
+        await expect(status).to_contain_text("No cardio was stopped")
+        await expect(page.locator('[data-act="guideCancel"]')).to_have_count(0)
+        assert await read()==before and len(await calls())==1 and not errors and not unexpected
+        assert await page.evaluate("()=>RWDB.all('sessions')")==[]
+        await ctx.close()
+        return
     if refusal=="interval":
         await expect(status).to_contain_text("steady cardio")
         assert await read()==before and len(await calls())==1 and not unexpected
@@ -775,10 +803,11 @@ async def spoken_steady_early_stop(browser, *, refusal=None):
     assert (row["hr"],row["dist"])==("137","1.2 mi")
     assert "interval" not in saved and saved["exercises"][0]["feedback"]["stoppedEarly"] is True
     assert len(await calls())==2 and not errors and not unexpected,(errors,unexpected)
+    assert await page.evaluate("()=>RWDB.all('sessions')")==[]
     await ctx.close()
 
 
-async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycle=False):
+async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycle=False, request="stop the current interval block"):
     """Stopping a live interval preserves exactly recorded rounds and elapsed recovery."""
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -835,12 +864,22 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
     ids=lambda:page.evaluate("()=>cardioBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
     async def reply(id,text):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+    if refusal=="paused":
+        await page.get_by_role("button",name="Pause cardio intervals",exact=True).click()
+        await expect(page.get_by_role("button",name="Resume cardio intervals",exact=True)).to_be_visible()
     before=await read()
     await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
     old=(await ids())[-1]
-    await reply(old,"Pause the cardio intervals" if clock_cycle else "stop the current interval block")
+    await reply(old,"Pause the cardio intervals" if clock_cycle else request)
     approval="confirm" if clock_cycle else "confirm this interval stop"
     status=page.locator("#guidedStatus")
+    if refusal=="paused":
+        await expect(status).to_contain_text("No supported running interval block")
+        await expect(page.locator('[data-act="guideCancel"]')).to_have_count(0)
+        assert await read()==before and len(await ids())==1 and not errors and not unexpected
+        assert await page.evaluate("()=>RWDB.all('sessions')")==[]
+        await ctx.close()
+        return
     if refusal=="draft":
         await expect(status).to_contain_text("unsaved heart rate")
         assert await read()==before and len(await ids())==1 and not unexpected
@@ -865,8 +904,8 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
         assert await read()==before and not unexpected and not errors
         await ctx.close()
         return
-    if refusal=="bare":
-        await reply(confirm,"yes")
+    if refusal in ("bare","request-is-not-approval"):
+        await reply(confirm,"yes" if refusal=="bare" else request)
         await reply(confirm,approval)
         await expect(status).to_contain_text("No interval block was stopped")
         assert await read()==before and not unexpected
@@ -956,6 +995,7 @@ async def spoken_interval_early_stop(browser, phase, *, refusal=None, clock_cycl
         assert recovery==60-((before["interval"]["end"]-after[1]["at"]+999)//1000)
         assert not after[1].get("intervalClockId")
     assert len(await ids())==2 and not errors and not unexpected,(errors,unexpected)
+    assert await page.evaluate("()=>RWDB.all('sessions')")==[]
     await ctx.close()
 
 
@@ -2022,6 +2062,14 @@ async def main():
         await spoken_steady_early_stop(browser,refusal="changed")
         await spoken_steady_early_stop(browser,refusal="replacement")
         await spoken_steady_early_stop(browser,refusal="interval")
+        await spoken_steady_early_stop(browser,request="I’m done with cardio.")
+        await spoken_steady_early_stop(browser,request="I'm done with cardio",refusal="bare")
+        for refusal in ("no-clock","paused","no-clock-old-review"):
+            await spoken_steady_early_stop(browser,request="I am done with cardio",refusal=refusal)
+        await spoken_interval_early_stop(browser,"work",request="I'm done with cardio")
+        await spoken_interval_early_stop(browser,"recovery",request="I am done with cardio")
+        for refusal in ("paused","draft","request-is-not-approval"):
+            await spoken_interval_early_stop(browser,"recovery",request="I’m done with cardio",refusal=refusal)
         for current in ("saved","bare","hidden","expired","older-db","older-guided","wrong-round","wrong-name","existing-draft"):
             await successive_spoken_interval_readings(browser,current_review=current)
         await successive_spoken_interval_readings(browser)

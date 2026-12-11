@@ -28,6 +28,7 @@ window.RWGuidedSession = (() => {
     const steadyStopWrite=type=>type==="stop_reviewed_steady_cardio";
     const intervalStopWrite=type=>type==="stop_reviewed_interval_block";
     const scopedCardioWrite=type=>plannedCardioWrite(type)||steadyClockWrite(type)||steadyStopWrite(type)||intervalStopWrite(type);
+    const doneWithCardioRequest=text=>/^i(?:['’]m| am) done with cardio[.!]?$/i.test(text.trim());
     const intervalStopNoWrite="No interval block was stopped. Check the exact timer in Train.";
     const steadyStopNoWrite="No cardio was stopped. Use the steady cardio timer in Train or request a fresh review.";
     const plannedIntervalNoWrite="Start the planned interval block in Train, or request a new spoken review. No interval timer started.";
@@ -1150,6 +1151,7 @@ window.RWGuidedSession = (() => {
     const skipFeedbackReply = text => /^(?:skip|cancel|never mind)[.!?]?$/i.test(text.trim());
     async function answerPrompt(text, target = prompted, explicit = false, spokenSkip = false, nativeAnswer = false, nativeReview = false) {
       if (!currentPrompt(target)) return status("That check-in expired. Your answer wasn’t saved.");
+      if(doneWithCardioRequest(text))return status("This check-in is for a different question. No cardio was stopped and no answer was saved.");
       if(RWGuided.parse(text).separateActions)return rejectSeparateSetRest(session);
       if(target.type!=="effort"&&RWGuided.isUnscopedPresentPain?.(text))return showUnscopedPain();
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
@@ -3529,8 +3531,20 @@ window.RWGuidedSession = (() => {
         if(session.localTurn)session.localTurn.quiet=true;
         return status(intervalStopApproval?intervalStopNoWrite:steadyStopNoWrite);
       }
-      const intervalStop=/^stop the current interval block[.!]?$/i.test(text.trim());
-      if(intervalStop||/^stop the current cardio timer[.!]?$/i.test(text.trim())){
+      // “Done with cardio” requests a review of the owned timer, never Finish.
+      const doneWithCardio=doneWithCardioRequest(text);
+      const cardioClock=doneWithCardio?state().ACTIVE?.interval:null;
+      if(doneWithCardio&&!cardioClock){
+        // A fresh deliberate check-in may have no scoped origin precisely
+        // because an unrelated written review is already pending.
+        if(nativeReview&&!expectedPrompt&&!currentPrompt()&&window.location?.hash==="#train"&&
+           !document.hidden&&!micMuted()&&!session.conversation)
+          invalidateUnscopedPainReview(session);
+        return status("No cardio was stopped. There’s no running cardio timer to review.");
+      }
+      const intervalStop=/^stop the current interval block[.!]?$/i.test(text.trim())||
+        !!cardioClock&&cardioClock.steady!==true;
+      if(doneWithCardio||intervalStop||/^stop the current cardio timer[.!]?$/i.test(text.trim())){
         const scope=session, origin=scopedReviewOrigin, noChange=intervalStop?intervalStopNoWrite:steadyStopNoWrite;
         if(scope.localTurn)scope.localTurn.quiet=true;
         if(expectedPrompt||currentPrompt()||!origin||!canSpeakWorkoutReview(origin)||
