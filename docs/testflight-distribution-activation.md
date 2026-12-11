@@ -1,6 +1,6 @@
 # BeyondRep internal TestFlight distribution — staged, not enabled
 
-**Current GitHub Actions setup:** Follow [BeyondRep TestFlight from Windows and iPhone](testflight-github-actions.md). The Codemagic steps below describe the older inactive alternative.
+**Current GitHub Actions setup:** Follow [BeyondRep TestFlight from Windows and iPhone](testflight-github-actions.md). The Codemagic steps below describe the older inactive alternative. A static review of the GitHub Actions pipeline, its remaining owner gates and the runner-cost caveat is in [testflight-pipeline-review.md](testflight-pipeline-review.md).
 
 This is a distribution-only change. Keep the existing Expo native shell, bundle identifier `com.robert.repwright`, URL scheme, Railway origin, native bridge, HealthKit capability, app icon, and existing unsigned GitHub/Codemagic validation workflows. No new Capacitor application, backend migration, Coach rewrite, or production deployment is required by this change.
 

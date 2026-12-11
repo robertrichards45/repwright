@@ -57,3 +57,19 @@ test('unavailable or failing browser digest cannot claim a checked or newly seal
   await assert.rejects(add(record(),async()=>''),/create a backup checksum/);
   await assert.rejects(verify(valid,async()=>{throw Error('digest unavailable');}),/digest unavailable/);
 });
+
+test('restore rejects ambiguous duplicate IDs in checksummed and legacy backups',async()=>{
+  for(const collection of ['programs','sessions']){
+    const input=record();
+    input[collection]=[{id:'duplicate',name:'First'},{id:'duplicate',name:'Second'}];
+    const saved=await add(input,digest);
+    for(const backup of [input,saved]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/duplicate (workout|plan) records/i);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const input=record();
+  input.programs.push({id:input.sessions[0].id});
+  assert.equal(await verify(input,digest),'legacy','Different collections have independent IDs');
+});

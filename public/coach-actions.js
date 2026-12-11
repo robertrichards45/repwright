@@ -1502,6 +1502,30 @@
     return !request||request.unsupported?reject:{request};
   }
 
+  // A first-person body measurement report. Only a single named measurement with
+  // its own unit counts; questions, lists, other days and implied numbers stay out
+  // so the caller can ask instead of guessing what to save.
+  function parseBodyMeasurementReport(text){
+    if(typeof text!=="string"||!text.trim()||text.length>160)return null;
+    const raw=text.normalize("NFKC").trim();
+    if(/[?]/.test(raw)||/[;\r\n]/.test(raw))return null;
+    const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"")
+      .replace(/^(?:today|this morning|tonight|just now)\s+/,"").replace(/[.!]+$/,"").trim();
+    if(!t||/\b(?:and|or|but|then|also|except|maybe|probably|not|only|yesterday|tomorrow|last week|next week|should|goal|target)\b/.test(t))return null;
+    const weight=/^(?:(?:i |we )?(?:just )?(?:weighed|measured)(?: (?:myself|in))?(?: at)?|(?:my |the )?weight(?: is| was|:)?|i(?:'m| am)|i weigh|today(?:'s)? weight(?: is|:)?) (\d{2,4}(?:\.\d{1,2})?) ?(pounds?|lbs?|kilograms?|kgs?)(?: today| now)?$/.exec(t);
+    const fat=/^(?:(?:i |we )?(?:measured|checked)(?: my)?(?: body ?fat)?(?: at|:)?|(?:my |the )?body ?fat(?: is| was|:)?|today(?:'s)? body ?fat(?: is|:)?) (\d{1,2}(?:\.\d{1,2})?) ?(?:percent|%)(?: today| now)?$/.exec(t);
+    const hit=weight||fat;
+    if(!hit)return null;
+    const value=Number(hit[1]), unit=fat?"%":(/^k/.test(hit[2])?"kg":"lb");
+    if(!Number.isFinite(value)||value<=0)return null;
+    // Same plausible ranges the measurement screen enforces, so an impossible
+    // number is never offered as a save.
+    const key=weight?"weight":"bodyFatPct";
+    const bounds=key==="weight"?(unit==="kg"?[9,680]:[20,1500]):[1,80];
+    if(value<bounds[0]||value>bounds[1])return null;
+    return {key,value,unit};
+  }
+
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
   function parseNutrition(text, exclusions = []) {
     const t = normalize(text);
@@ -1584,6 +1608,6 @@
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
-    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
+    parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

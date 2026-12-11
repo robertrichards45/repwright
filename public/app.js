@@ -215,11 +215,11 @@ function redrawAfterConnectionChange(){
   // Connection changes only need to update the header while this field is focused.
   if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
-    $("#netDot").hidden=SERVER.online;
+    $("#netDot").hidden=navigator.onLine!==false;
     return;
   }
   if (route() === "photos" && $("#ppFile")) {
-    $("#netDot").hidden = SERVER.online;
+    $("#netDot").hidden = navigator.onLine !== false;
     premiumBridge.refreshPhotoJournal();
     return;
   }
@@ -288,6 +288,10 @@ async function checkServer() {
 }
 window.addEventListener("online", () => { SERVER.online = true; checkServer(); });
 window.addEventListener("offline", () => { SERVER.online = false; redrawAfterConnectionChange(); });
+// A load that starts while offline can have the connection back before this code runs, and the browser then fires
+// no "online" event: trust the current state and ask the server, instead of keeping the offline notice and failing
+// the first requests. The offline event is never ignored; only a load that is already online skips it. The check is
+// deferred so a start-up that renders immediately is not disturbed, and tests that stub the network opt out.
 
 /* ================= native iPhone shell bridge (no-ops in a browser) ================= */
 const NATIVE = () => !!window.ReactNativeWebView;
@@ -328,6 +332,10 @@ function needConsent(what, provider) {
   });
 }
 async function aiCall(body, what, {interactive = true, signal} = {}) {
+  // BR-QA-006: a load that started offline can be online again with no "online" event, so ask the server once
+  // before refusing the request; a refused or failed check keeps the offline answer. Tests that stub the network
+  // get no check, so their request counts stay exact.
+  if (!SERVER.online && navigator.onLine !== false && !window.__rwNoServerCheck) await checkServer().catch(() => {});
   if (!SERVER.online) throw new Error("You're offline — AI features need a connection. Everything else works offline.");
   const provider = SERVER.provider;
   if (SERVER.paused) throw new Error("AI is paused. Manual workouts and logging still work.");
@@ -872,7 +880,9 @@ function render() {
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
-  $("#netDot").hidden = SERVER.online;
+  // The notice follows the reported connection state, not the last server answer, so a dropped connection
+  // shows at once and a restored one never leaves a stale notice behind.
+  $("#netDot").hidden = navigator.onLine !== false;
   // This editor has no live server content. A status refresh must not discard a reviewed import
   // or detach the file input while a local file is being read.
   if(r==="planimport"&&lastRoute==="planimport"&&$("#pastedPlanText")){fpHeaderWatch();return;}
@@ -4962,6 +4972,29 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
+// A zero-rest final lifting set has no rest clock to signal its finish.
+// Play one completion cue after the saved set, not a second rest alarm.
+function finishExerciseWithoutRest(workout,exercise,set,onDone){
+  const at=set.at,visit=timerAudioVisit;
+  const active=()=>ACTIVE===workout&&route()==="train"&&!document.hidden&&timerAudioVisit===visit&&
+    workout.exercises.includes(exercise)&&!exercise.skipped&&exercise.sets.includes(set)&&
+    set.done===true&&set.at===at&&exercise.sets.every(row=>row.done===true);
+  if(exercise.kind!=="strength"||set.t==="w"||exercise.group||!Number.isFinite(at)||!active()||
+     workout.interval||workout.outdoorRun||workout.phaseTimer||restEnd>Date.now()||
+     pausedLiftingRestMs(workout)||nativeGuidedCaptureId!=null||privateWorkoutDictation)return false;
+  const controller=new AbortController();
+  let finished=false, timeout;
+  const done=()=>{
+    if(finished)return;
+    finished=true;clearTimeout(timeout);
+    if(active())onDone();
+  };
+  timeout=setTimeout(done,1800);
+  void timerSignal(740,controller.signal,false,active,done,workoutChimePeerPolicy).then(result=>{
+    if(!["started","media"].includes(result))done();
+  },done);
+  return true;
+}
 async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
@@ -5061,7 +5094,10 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   if(strict&&ACTIVE===workout&&!z.done&&Number.isFinite(unmarkedAt))
     guide.reconcileAfterSetUndo?.(workout,e,z,unmarkedAt);
   render();
-  if (z.done && notifyGuide) guide.afterSet(z, e,{suppressFallbackCue});
+  if(z.done&&notifyGuide){
+    const after=()=>guide.afterSet(z,e,{suppressFallbackCue});
+    if(!finishExerciseWithoutRest(workout,e,z,after))after();
+  }
   const committedSet=JSON.stringify(z);
   const undo = async () => {
     await waitForLocalActiveWrites();
@@ -9344,7 +9380,7 @@ VIEWS.more.after = () => {
 };
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
   const sections = [["settingsTraining","Training","train"],["coachSettingsHeading","Coach & voice","coach"],
-    ["settingsAppearance","Appearance","spark"],["settingsAppleHealth","Apple Health","heart"],
+    ["settingsMusic","Workout music","music"],["settingsAppearance","Appearance","spark"],["settingsAppleHealth","Apple Health","heart"],
     ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
   return `<div class="stack settings-page"><header class="card settings-overview">
     <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
@@ -9361,8 +9397,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <p class="small mute">Profile units only affect how you enter and see height and weight in Fitness profile. They don’t change saved measurements, lifting units, or the units on the Body screen.</p>
   <b>Plates you own (lb)</b><div class="checks">${[55,45,35,25,15,10,5,2.5,1.25].map(p => `<label><input type="checkbox" data-plate="${p}" ${st.plates.includes(p) ? "checked" : ""}> ${p}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
-  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
+  <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when workout timers end")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
+  ${premiumBridge.musicSourceSettingsMarkup()}
   <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
@@ -9515,7 +9552,7 @@ VIEWS.settings.after = () => {
     try{await saveState();}catch(error){warnSave(error);}
   };
   const section = routeArg();
-  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : "";
+  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : section === "music" ? "settingsMusic" : "";
   if (requested && lastRoute !== "settings") {
     requestAnimationFrame(() => {
       if (route() === "settings" && routeArg() === section) focusSection(requested);
@@ -14054,6 +14091,20 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  async body(u) {
+    let after, before;
+    try { after = JSON.parse(u.after); before = JSON.parse(u.before); }
+    catch { return {ok:false, message:"That measurement change can’t be read back. Check Body measurements."}; }
+    if (JSON.stringify(S.body) !== u.after) return {ok:false, message:"Your measurements changed after that save. Check Body measurements before editing."};
+    let result;
+    try { result = await RWDB.compareAndPutBody(u.after, before, u.weight != null ? {weight:u.profileWeightLb, expectedWeight:u.weight} : {}, S); }
+    catch { return {ok:false, message:"The undo couldn’t be written on this device."}; }
+    if (!result?.saved) return {ok:false, reason:"unverified", message:"I couldn’t verify the undo. Check Body measurements before trying again."};
+    S.body = before;
+    if (result.weightChanged) S.profile.weightLb = result.weight;
+    if (route() === "body" || route() === "progress") render();
+    return {ok:true, message:"The measurement Coach added today was removed."};
+  },
   async foodIntake(u) {
     if(!localFoodIntakeDay(u.day)||!u.entry?.id||!coachIntakeLabel(u.entry))
       return {ok:false,message:"That diary entry can’t be identified. Check Nutrition."};
@@ -15453,6 +15504,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  const bodyReading = C.parseBodyMeasurementReport(q);
+  if (bodyReading) { await coachBodyMeasurement(q, bodyReading); return true; }
   const liftTargets=coachFutureLiftRequest(q);
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   const bulkCardio=coachBulkCardioRequest(q);
@@ -16048,11 +16101,11 @@ async function coachBulkCardioSplit(q,request){
   const makePicker=profile=>(row)=>{
     const sourceMachine=RWCoachActions.cardioMachine(row.ex||EXI.get(row.exId)?.n);
     if(!sourceMachine)return null;
-    const machines=new Set(["treadmill","bike","elliptical","rowing","stairs"]);
+    const machines={treadmill:"tm",bike:"bk",elliptical:"el",rowing:"rw",stairs:"st"};
     return [...EXI.values()].find(item=>{
       const machine=RWCoachActions.cardioMachine(item.n);
-      return machines.has(machine)&&machine!==sourceMachine&&!!item.e&&kindOf(item)==="cardio"&&
-        hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
+      return !!machines[machine]&&machine!==sourceMachine&&!!item.e&&kindOf(item)==="cardio"&&
+        hasEquip(item.e,profile.equipment||[])&&(profile.equipment||[]).includes(machines[machine])&&allowed(item,profile);
     })||null;
   };
   const choose=makePicker(trainingProfile(program)), added=new Set();
@@ -16854,6 +16907,39 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles, spokenGymLeas
   }, say);
 }
 // Nutrition targets in the fitness profile (calories, protein, foods to avoid). Same card, confirm, verify, undo.
+// A typed measurement report becomes a review card, not a silent save: the
+// athlete confirms the number and unit the app is about to record.
+async function coachBodyMeasurement(q, reading) {
+  if (!S.settings.bodyOn) return coachPost(q, "Body tracking is off. Turn it on in Settings, then tell me the measurement again. Nothing was saved.");
+  const label = RWBody.fields[reading.key][0], unit = reading.unit === "%" ? "%" : reading.unit === "kg" ? "kg" : "lb";
+  let entries;
+  try {
+    const n = RWBody.normalize(reading.key, reading.value, unit, "unspecified");
+    entries = {[reading.key]: {value: n.original, unit: n.unit, method: n.method}};
+  } catch (error) { return coachPost(q, error.message + ". Nothing was saved."); }
+  const date = ymd(), expected = JSON.stringify(S.body);
+  return offerCoachChange(q, {title: "Save today’s measurement",
+    rows: [{label: `${label} for ${fmtDate(date)}`, before: "", after: `${reading.value} ${unit}`}],
+    scopeLabel: "Today’s body measurements",
+    reason: "This adds one measurement for today. Your other measurements, training and nutrition don’t change.", major: false},
+    async () => {
+      if (ymd() !== date || JSON.stringify(S.body) !== expected) return {ok: false, stale: true, message: "The date or your saved measurements changed. Tell me the measurement again."};
+      const previous = S.body, previousWeight = S.profile.weightLb;
+      let next;
+      try { next = RWBody.mergeDay(previous, date, entries, ymd()); }
+      catch (error) { return {ok: false, message: error.message + ". Nothing was saved."}; }
+      const weight = reading.key === "weight" ? next.find(r => r.date === date).weight : null;
+      let result;
+      try { result = await RWDB.compareAndPutBody(JSON.stringify(previous), next, weight != null ? {weight} : {}, S); }
+      catch { return {ok: false, message: "I couldn’t save that measurement on this device. Nothing was saved."}; }
+      if (!result?.saved) return {ok: false, stale: true, message: "Your measurements changed in another tab. Tell me the measurement again."};
+      S.body = next;
+      if (result.weightChanged) S.profile.weightLb = result.weight;
+      if (route() === "body" || route() === "progress") render();
+      return {ok: true, message: `Saved: ${label.toLowerCase()} ${reading.value} ${unit} for ${fmtDate(date)}.`,
+        undo: {type: "body", before: JSON.stringify(previous), after: JSON.stringify(next), profileWeightLb: previousWeight, weight}};
+    }, `I’ll record your ${label.toLowerCase()} today as ${reading.value} ${unit}. Save it?`);
+}
 async function coachNutrition(q, request) {
   const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);
   if (plan.invalid) return coachPost(q, plan.invalid);
@@ -18212,9 +18298,9 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting';
-  if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus")||
-     target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting"))return;
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
+     target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);

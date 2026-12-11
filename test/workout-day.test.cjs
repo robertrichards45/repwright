@@ -1,4 +1,4 @@
-const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs");
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
 const window={};new Function("window","BroadcastChannel",fs.readFileSync(require.resolve("../public/db.js"),"utf8"))(window,undefined);
 const D=window.RWDB;
 const state=value=>({settings:{workoutDayStart:value}});
@@ -131,22 +131,51 @@ test("future phase and recurring cardio scopes use the configured training day, 
   const b=app.indexOf("const now=new Date(), firstWeek=firstFor(now);",a);
   assert.ok(a>=0&&b>a);
   const paired=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","mondayOrder","dow",app.slice(a,b)+";return firstFor;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,mondayOrder,4);
-  const c=app.indexOf("const firstFor=now=>{\n    const day=trainingDate(now);");
-  const d=app.indexOf("const now=new Date(),firstWeek=firstFor(now);",c);
-  assert.ok(c>=0&&d>c);
+  // The single-phase block is the last routine in the file, so it owns the final
+  // firstFor declaration; an earlier routine repeats the same text.
+  const c=app.lastIndexOf("const firstFor=now=>{");
+  const fw=app.indexOf("const now=new Date(),firstWeek=firstFor(now);",c);
+  // Bound the scope at the next statement, so the extracted block stays self-contained
+  // and does not reach into the Coach action module.
+  const d=app.indexOf("const scheduleGuard=coachCardioScheduleGuard(now);",fw);
+  assert.ok(c>=0&&fw>c&&d>fw);
   const single=new Function("trainingDate","programWeekAt","start","mondayOrder","request",app.slice(c,d)+";return firstFor;")(trainingDate,programWeekAt,start,mondayOrder,request);
   const e=app.indexOf("const tomorrow=addDays(trainingDate(now),1),firstDate=");
-  const f=app.indexOf("const groups=",e);
-  assert.ok(e>=0&&f>e);
-  const cardio=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","dow","program","now",app.slice(e,f)+";return first;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,4,{weeksTotal:12},new Date(2026,11,10,2,59));
+  // Bound the cardio scope by the next same-level declaration in that function.
+  const fEnd=e<0?-1:e+app.slice(e).search(/\r?\n  const [A-Za-z_$][\w$]*=programWeekAt\(/);
+  assert.ok(e>=0&&fEnd>e);
+  const cardio=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","dow","program","now",app.slice(e,fEnd)+";return firstDate;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,4,{weeksTotal:12},new Date(2026,11,10,2,59));
   assert.equal(paired(new Date(2026,11,10,2,59)),1);
   assert.equal(paired(new Date(2026,11,10,3,0)),2);
   assert.equal(single(new Date(2026,11,10,2,59)),1);
   assert.equal(single(new Date(2026,11,10,3,0)),2);
-  assert.equal(cardio,1);
-  assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
+  // firstDate is the first eligible training day, not a week number: it must be the
+  // training day after now (2:59 AM on Dec 10 with a 3 AM rollover is still Dec 9).
+  assert.equal(+cardio,+(new Date(2026,11,10)));
+  // Line endings differ between the Linux checkout and a Windows CRLF working copy.
+  assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\r?\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
 });
 
+test("a cardio alternate never names a machine the plan does not have",()=>{
+  const C=require("../public/coach-actions.js");
+  const ctx={};ctx.window=ctx;vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require.resolve("../public/data.js"),"utf8"),ctx);
+  const LIB=new Map(ctx.RW.EX_RAW.map(([n,m,s,e,p])=>[n,{id:n,n,e,p}]));
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const a=app.indexOf("const makePicker=profile=>(row)=>{");
+  const b=app.indexOf("const choose=makePicker(",a);
+  assert.ok(a>=0&&b>a);
+  const kindOf=x=>x.p==="cardio"?"cardio":"strength";
+  const makePicker=new Function("RWCoachActions","EXI","kindOf","hasEquip","allowed","trainingProfile","program",
+    app.slice(a,b)+";return makePicker;")(C,LIB,kindOf,()=>true,()=>true,()=>({}),{});
+  const pick=equipment=>{const item=makePicker({equipment})({ex:"Elliptical — steady"});return item?item.e:null;};
+  // A gym without a rower never gets a rower proposed, and one with a rower can.
+  assert.equal(pick(["el"]),null);
+  assert.equal(pick(["el","bk"]),"bk");
+  assert.equal(pick(["el","rw"]),"rw");
+  assert.equal(pick(["el","tm"]),"tm");
+  assert.equal(pick(["el","st"]),"st");
+});
 test("an unrelated save from another tab cannot reset the configured workout-day boundary",async()=>{
   const src=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
   let disk={settings:{workoutDayStart:"04:00",sound:true},profile:{age:42},body:[]};
