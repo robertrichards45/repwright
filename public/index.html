@@ -95,7 +95,7 @@ h1{font-size:calc(clamp(34px,7vw,48px) * var(--ts,1));font-weight:700}
 h2{font-size:calc(28px * var(--ts,1));font-weight:700}
 h3{font-size:calc(21px * var(--ts,1));font-weight:600}
 .mute{color:var(--mute)}.small{font-size:calc(13px * var(--ts,1))}.num{font-family:var(--fd);font-variant-numeric:tabular-nums}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--shadow)}
+.card{background:var(--surf,var(--card));border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--shadow)}
 .stack{display:grid;gap:14px}.stack>.tag,.card>.tag{justify-self:start;width:max-content}
 .card+.hero,.hero+.card{margin-top:14px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row.between{justify-content:space-between}
 .rw-photo-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.rw-photo-pair figure{margin:0;min-width:0}.rw-photo-pair img{width:100%;height:clamp(160px,47vw,370px);object-fit:contain;background:var(--card2);border-radius:10px}.rw-photo-pair figcaption{font-size:.875rem;color:var(--mute)}.rw-photo-thumb{width:52px;height:64px;object-fit:cover;border-radius:8px}.rw-photo-entry .btn{min-height:40px;padding-inline:10px}
@@ -136,6 +136,29 @@ label.f{display:grid;gap:6px;font-size:calc(14px * var(--ts,1));font-weight:600}
 .sheet{background:var(--bg);width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(24px + env(safe-area-inset-bottom));border:1px solid var(--line)}
 @media(min-width:720px){.sheet-bg{align-items:center}.sheet{border-radius:22px}}
 .sheet .grab{width:44px;height:5px;border-radius:9px;background:var(--line);margin:0 auto 12px}
+.sheet{box-shadow:0 18px 50px #0005}
+.sheet.exercise-guide-sheet{display:flex;flex-direction:column;overflow:hidden;padding:12px 0 0}
+.exercise-guide-sheet .grab{flex:none}
+.exercise-guide-content{display:grid;gap:12px;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 16px}
+.exercise-guide-content p{margin:0}
+.exercise-guide-hero{display:grid;gap:10px;padding:18px;border:1px solid color-mix(in srgb,var(--acc) 35%,var(--line));border-radius:var(--r);background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 16%,transparent),transparent 70%),var(--card)}
+.exercise-guide-hero h2{margin:0;font-size:calc(27px * var(--ts,1));line-height:1.15;overflow-wrap:anywhere}
+.exercise-guide-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:10px 14px;margin:0}
+.exercise-guide-facts:empty{display:none}
+.exercise-guide-facts dt{font-size:calc(12px * var(--ts,1));font-weight:650;color:var(--mute)}
+.exercise-guide-facts dd{margin:1px 0 0;overflow-wrap:anywhere}
+.exercise-guide-note{padding:10px 12px;border-inline-start:3px solid var(--line);background:var(--card);border-radius:8px}
+.exercise-guide-note[data-risk=bad],.exercise-guide-note[data-risk=warn]{border-inline-start-color:var(--warn)}
+.exercise-guide-section{display:grid;gap:8px;overflow-wrap:anywhere}
+.exercise-guide-section h3,.exercise-guide-section ol,.exercise-guide-section ul{margin:0}
+.exercise-guide-section ol,.exercise-guide-section ul{padding-inline-start:1.35em}
+.exercise-guide-section li+li{margin-top:6px}
+.exercise-guide-section li::marker{font-weight:700;color:var(--ink)}
+.exercise-guide-section .li{min-height:44px}
+.exercise-guide-actions{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px max(12px,env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.exercise-guide-actions .btn{flex:1 0 auto;max-width:100%;white-space:normal;text-align:center;justify-content:center}
+.exercise-guide-actions .btn[aria-pressed=true]{border-color:var(--gold)}
+
 .ai{border:1px solid color-mix(in srgb,var(--acc) 35%,var(--line));background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 8%,var(--card)),var(--card))}
 .spin{width:18px;height:18px;border-radius:50%;border:2.5px solid currentColor;border-right-color:transparent;animation:sp .8s linear infinite;display:inline-block}
 @keyframes sp{to{transform:rotate(360deg)}}
