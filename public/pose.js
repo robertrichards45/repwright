@@ -23,6 +23,14 @@ const GUIDE = `<svg class="guide-fig" viewBox="0 0 420 150" role="img" aria-labe
 <text x="186" y="76" text-anchor="middle" font-size="13" fill="var(--ink)" font-weight="700">6–10 ft · side view</text>
 <text x="48" y="146" text-anchor="middle" font-size="11" fill="var(--mute)">hip height</text></svg>`;
 
+const framingTips = {
+  "bodyweight-squat":"Place the phone at hip height and keep your full side in frame.",
+  "push-up":"Place the phone close to floor level. Keep your shoulders, elbows and feet visible from the side.",
+  "plank":"Use a floor-level side view that shows your shoulders, hips and feet.",
+  "barbell-bench-press":"Film from bench height with your near arm and torso visible. Keep the phone clear of the lifter and equipment.",
+  "conventional-deadlift":"Film from the side. Keep your shoulders, hips, knees and ankles visible from setup through lockout."
+};
+
 async function loadModel(status) {
   if (landmarker) return landmarker;
   status("Loading the on-device pose model (first time only, about 6 MB)…");
@@ -61,20 +69,32 @@ export function mountCoach(root, ctx) {
   intro();
   function intro() {
     stop();
-    root.innerHTML = `<h1>Camera coach</h1>
-    <p class="mute" style="margin:0">Counts your reps and measures lowering time, pauses and depth consistency. Camera footage and analysis stay on this device. If you allow OpenAI voice, BeyondRep sends the short cue text, not footage or clips.</p>
-    <div class="card">${SUPPORT}</div>
-    <div class="card stack"><h3>Set up</h3>${GUIDE}<ul class="small" style="margin:0"><li>Phone at hip height, 6–10 ft away, your <b>side</b> facing it</li><li>Whole body in frame, head to feet, with a little space</li><li>Even light from the front, nothing bright behind you</li><li>Fitted clothes help it find your hips and knees</li></ul></div>
-    <div class="card stack"><label class="f">Exercise<select id="camExercise">${Object.entries(exerciseNames).map(([id,name])=>`<option value="${id}" ${opt.exercise === id ? "selected" : ""}>${name}</option>`).join("")}</select></label><fieldset class="fs"><legend>Camera</legend><label class="radio"><input type="radio" name="fc" value="user" checked> Front (selfie) camera — see yourself</label><label class="radio"><input type="radio" name="fc" value="environment"> Rear camera — better quality</label></fieldset>
-    <label class="switch"><input type="checkbox" id="optVoice" ${opt.voice ? "checked" : ""}> Voice countdown and short cues</label>
-    <label class="switch"><input type="checkbox" id="optRec"> Save a clip of this set on this phone (for slow-motion review)</label>
-    <button class="btn pri big" id="go">Open camera</button>
-    <p class="small mute" style="margin:0">The camera is only requested when you tap this. If you'd rather not, you can still log your set by hand.</p></div>
+    root.innerHTML = `<header class="card camera-coach-hero"><h1>Camera coach</h1>
+      <span class="tag ok">Video stays on this phone</span>
+    </header>
+    <section class="card stack camera-setup" aria-labelledby="cameraSetupTitle">
+      <h2 id="cameraSetupTitle">Prepare your set</h2>
+      <label class="f">Exercise<select id="camExercise">${Object.entries(exerciseNames).map(([id,name])=>`<option value="${id}" ${opt.exercise === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+      <p class="camera-framing" id="cameraFraming"></p>
+      <fieldset class="fs camera-lens"><legend>Camera</legend>
+        <label class="radio"><input type="radio" name="fc" value="user" ${opt.facing === "user" ? "checked" : ""}> Front</label>
+        <label class="radio"><input type="radio" name="fc" value="environment" ${opt.facing === "environment" ? "checked" : ""}> Rear</label>
+      </fieldset>
+      <button class="btn pri big" id="go">Open camera</button>
+      <label class="switch"><input type="checkbox" id="optVoice" ${opt.voice ? "checked" : ""}> Voice countdown and short cues</label>
+      <label class="switch"><input type="checkbox" id="optRec"> Save a clip on this phone</label>
+      <p class="small mute">Camera footage and analysis stay on this device. If you allow OpenAI voice, BeyondRep sends the short cue text, not footage or clips.</p>
+    </section>
+    <details class="card stack camera-details"><summary>Camera placement and supported lifts</summary>
+      ${GUIDE}<p class="small mute">Leave room around your full body and use even light. For bench press, push-ups and planks, use the height shown in the exercise tip above.</p>
+      <div class="camera-table">${SUPPORT}</div>
+    </details>
     <div id="clips"></div>`;
     root.querySelector("#go").onclick = () => { opt.exercise = root.querySelector("#camExercise").value; opt.facing = root.querySelector("input[name=fc]:checked").value; opt.voice = root.querySelector("#optVoice").checked; opt.record = root.querySelector("#optRec").checked; say("Camera coach ready.", opt.voice); openCam(); };
     const exercisePicker = root.querySelector("#camExercise");
     const clipOption = root.querySelector("#optRec");
     const refreshOptions = () => {
+      root.querySelector("#cameraFraming").textContent = framingTips[exercisePicker.value];
       clipOption.disabled = exercisePicker.value === "plank";
       if (clipOption.disabled) clipOption.checked = false;
     };
@@ -84,8 +104,8 @@ export function mountCoach(root, ctx) {
   }
   async function openCam() {
     stop();
-    root.innerHTML = `<h1>Camera coach</h1><div class="cam-stage" id="stage"><video id="vid" playsinline muted autoplay class="${opt.facing === "user" ? "mirror" : ""}"></video><canvas id="cv" class="${opt.facing === "user" ? "mirror" : ""}"></canvas><div class="cam-hud"><span class="cam-pill" id="viewPill">Checking…</span><span class="cam-pill" id="repPill" hidden>0 reps</span></div><div class="cam-msg" id="msg">Starting camera…</div><div class="cam-big" id="big" hidden></div></div>
-    <div class="row" style="margin-top:12px"><button class="btn pri big" id="startSet" disabled>Start set (5 s countdown)</button><button class="btn" id="flip">Switch camera</button><button class="btn ghost" id="cancel">Close</button></div>
+    root.innerHTML = `<header class="camera-live-heading"><h1>Camera coach</h1><span class="tag">${exerciseNames[opt.exercise]}</span></header><div class="cam-stage" id="stage"><video id="vid" playsinline muted autoplay class="${opt.facing === "user" ? "mirror" : ""}"></video><canvas id="cv" class="${opt.facing === "user" ? "mirror" : ""}"></canvas><div class="cam-hud"><span class="cam-pill" id="viewPill">Checking…</span><span class="cam-pill" id="repPill" hidden>0 reps</span></div><div class="cam-msg" id="msg">Starting camera…</div><div class="cam-big" id="big" hidden></div></div>
+    <div class="row camera-live-actions"><button class="btn pri big" id="startSet" disabled>Start set (5 s countdown)</button><button class="btn" id="flip">Switch camera</button><button class="btn ghost" id="cancel">Close</button></div>
     <p class="small mute" id="hint">The set ends by itself after you stand still for 6 seconds, or tap End set.</p>`;
     const msg = t => { const m = root.querySelector("#msg"); if (m) m.textContent = t; };
     if (isPlank()) root.querySelector("#hint").textContent = "Use a floor-level side view. Tap End set when you finish the hold.";
@@ -96,7 +116,7 @@ export function mountCoach(root, ctx) {
     try {
       stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:opt.facing, width:{ideal:720}, height:{ideal:1280}}, audio:false});
     } catch (e) {
-      root.innerHTML = `<h1>Camera coach</h1><div class="card stack"><b>${e && e.name === "NotAllowedError" ? "Camera access wasn't allowed." : "The camera couldn't start."}</b><p class="small" style="margin:0">That's fine — your workout log works without it. To use the coach later on iPhone: Settings → Safari (or the BeyondRep home-screen app) → Camera → Allow.</p><div class="row"><a class="btn pri" href="#train">Back to my workout</a><button class="btn" id="retry">Try again</button></div></div>`;
+      root.innerHTML = `<header class="card camera-coach-hero"><h1>Camera coach</h1></header><div class="card stack"><h2>${e && e.name === "NotAllowedError" ? "Camera access wasn't allowed." : "The camera couldn't start."}</h2><p class="small" style="margin:0">That's fine — your workout log works without it. To use the coach later on iPhone: Settings → Safari (or the BeyondRep home-screen app) → Camera → Allow.</p><div class="row"><a class="btn pri" href="#train">Back to my workout</a><button class="btn" id="retry">Try again</button></div></div>`;
       root.querySelector("#retry").onclick = intro; return;
     }
     const vid = root.querySelector("#vid"); vid.srcObject = stream; await vid.play().catch(() => {});
@@ -200,21 +220,21 @@ export function mountCoach(root, ctx) {
     const focus = reliable ? s.focus || (slowing ? {rep:good.at(-1).n, cue:"Reset before the next rep and aim for a repeatable pace."} : null) : null;
     const flagged = good.find(rep => rep.n === focus?.rep);
     const timeLabel = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2,"0")}`;
-    root.innerHTML = `<h1>Set review</h1>
-    <div class="card"><div class="row between"><div class="kpi"><span class="cam-reps">${s.reps.length}</span><span class="l">reps counted${s.partials ? ` · ${s.partials} partial movement${s.partials > 1 ? "s" : ""} not counted` : ""}</span></div><span class="tag ${s.view === "side" ? "ok" : "warn"}">${s.view === "side" ? "Side view" : "Front view · count only"}</span></div></div>
+    root.innerHTML = `<header class="camera-live-heading"><h1>Set review</h1><span class="tag">${exerciseNames[opt.exercise]}</span></header>
+    <div class="card camera-coach-hero"><div class="row between"><div class="kpi"><span class="cam-reps">${s.reps.length}</span><span class="l">reps counted${s.partials ? ` · ${s.partials} partial movement${s.partials > 1 ? "s" : ""} not counted` : ""}</span></div><span class="tag ${s.view === "side" ? "ok" : "warn"}">${s.view === "side" ? "Side view" : "Front view · count only"}</span></div></div>
     <div class="card ai stack"><b>${isPlank() ? "Hold review" : "Next-set feedback"}</b>
     ${flagged ? `<p style="margin:0"><b>${esc(focus.cue)}</b></p><span class="small mute">Rep ${flagged.n} · ${timeLabel(flagged.t0)} into the set</span>` : ""}
     ${!isPlank() && !reliable ? '<p class="small mute">The camera needs a clearer side view before it can give a form correction.</p>' : ""}
     ${(reliable || isPlank() ? s.pointers : []).map((p, i) => `<div class="row between" style="flex-wrap:nowrap;align-items:start"><p style="margin:0">${esc(p)}</p>${s.reps.length >= 2 && ctx.onSaveCue ? `<button class="btn sm" data-save="${i}">Save as reminder</button>` : ""}</div>`).join("")}${s.lowConfReps.length ? `<p class="small mute" style="margin:0">Rep ${s.lowConfReps.join(", ")} ${s.lowConfReps.length > 1 ? "were" : "was"} partly out of view, so I didn't use ${s.lowConfReps.length > 1 ? "them" : "it"} for pointers.</p>` : ""}${s.trackedPct < 70 ? `<p class="small" style="color:var(--warn);margin:0">I could only see you clearly ${s.trackedPct}% of the time. Move the camera back and keep your whole side in frame for better feedback.</p>` : ""}</div>
-    ${s.reps.length ? `<div class="card"><b>Rep by rep</b><table class="reptable"><thead><tr><th>Rep</th><th>Lowering</th><th>Pause</th><th>Rising</th><th>Knee angle at bottom</th></tr></thead><tbody>${s.reps.map(r => `<tr><td>${r.n}${r.lowConf ? " *" : ""}<br><span class="small mute">${timeLabel(r.t0)}</span></td><td>${r.descent.toFixed(1)} s</td><td>${r.pause.toFixed(1)} s</td><td>${r.ascent.toFixed(1)} s</td><td>${s.view === "side" ? r.minAngle + "°" : "—"}</td></tr>`).join("")}</tbody></table><p class="small mute">Times are measured from the camera at about 25 frames a second. Knee angle: smaller = deeper. These describe your movement; they can't tell whether a lift is safe for you.</p></div>` : ""}
+    ${s.reps.length ? `<div class="card"><h2>Rep by rep</h2><div class="camera-table"><table class="reptable"><thead><tr><th>Rep</th><th>Lowering</th><th>Pause</th><th>Rising</th><th>Knee angle at bottom</th></tr></thead><tbody>${s.reps.map(r => `<tr><td>${r.n}${r.lowConf ? " *" : ""}<br><span class="small mute">${timeLabel(r.t0)}</span></td><td>${r.descent.toFixed(1)} s</td><td>${r.pause.toFixed(1)} s</td><td>${r.ascent.toFixed(1)} s</td><td>${s.view === "side" ? r.minAngle + "°" : "—"}</td></tr>`).join("")}</tbody></table></div><p class="small mute">Times are measured from the camera at about 25 frames a second. Knee angle: smaller = deeper. These describe your movement; they can't tell whether a lift is safe for you.</p></div>` : ""}
     ${clipId ? `<div class="card stack" id="clipBox"></div>` : ""}
-    <div class="row"><button class="btn pri" id="useReps" ${s.reps.length ? "" : "disabled"}>${ctx.hasActive ? `Log ${s.reps.length} reps to my workout` : "Done"}</button><button class="btn" id="again">Another set</button></div>`;
+    <div class="row camera-live-actions"><button class="btn pri" id="useReps" ${s.reps.length ? "" : "disabled"}>${ctx.hasActive ? `Log ${s.reps.length} reps to my workout` : "Done"}</button><button class="btn" id="again">Another set</button></div>`;
     root.querySelector("#again").onclick = intro;
     if (isPushup() || isBench() || isDeadlift()) {
       const table = [...root.querySelectorAll("table")].find(t => t.querySelector("th"));
       if (table) {
         table.querySelector("th:last-child").textContent = isDeadlift() ? "Starting torso angle" : "Elbow angle at bottom";
-        table.parentElement.querySelector("p").textContent = "Compare only reps filmed from the same fixed side view. The camera does not track bar path or determine lift safety.";
+        table.closest(".card").querySelector("p").textContent = "Compare only reps filmed from the same fixed side view. The camera does not track bar path or determine lift safety.";
         for (const row of table.rows) {
           row.deleteCell(2);
           if (isDeadlift()) row.deleteCell(1);
