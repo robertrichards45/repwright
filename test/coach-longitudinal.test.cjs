@@ -9,3 +9,35 @@ test("restrictions, equipment caps, stale and planned records",()=>{assert.equal
 test("units and duplicate evidence",()=>{const x=C.strength([...rows,...rows],{...options,unit:"kg",increment:2.5});assert.ok(x.load>=60&&x.load<=85);assert.equal(x.evidenceIds.length,4);});
 test("cardio modality and incomplete sessions",()=>{const r={id:"bike",at:now-day,completed:true,modality:"bike",minutes:45};assert.equal(C.cardio([r],{modality:"bike",now}).minutes,38);assert.equal(C.cardio([r],{modality:"run",now}),null);assert.equal(C.cardio([{...r,stoppedEarly:true}],{modality:"bike",now}),null);});
 test("nutrition is observed intake, not a prescription",()=>{const r=Array.from({length:7},(_,i)=>({id:String(i),day:new Date(now-i*day).toISOString().slice(0,10),at:now-i*day,completed:true,fullDay:true,calories:2200}));assert.equal(C.nutrition(r,{now}).observedAverageCalories,2200);assert.equal(C.nutrition(r,{now}).isPrescription,false);assert.equal(C.nutrition(r.slice(0,6),{now}),null);assert.equal(C.nutrition(r.map(x=>({...x,fullDay:false})),{now}),null);});
+
+const sets=(rows)=>rows.map(([w,r,t="n",extra={}])=>({w:String(w),r:String(r),u:"lb",t,done:true,...extra}));
+const saved=(id,daysAgo,exercises,extra={})=>({id,start:now-daysAgo*day,exercises,...extra});
+test("saved workouts become working-set evidence without warm-ups, unfinished, timed, assisted or completion-only entries",()=>{
+ const sessions=[
+  saved("s1",2,[{exId:"bench",kind:"strength",sets:[...sets([[95,10,"w"],[165,8],[165,8],[165,8],[165,8]]),{w:"185",r:"3",u:"lb",t:"n",done:false}]}]),
+  saved("s2",3,[{exId:"bench",kind:"strength",timed:true,sets:sets([[200,8]])},{exId:"pullup",kind:"strength",assisted:true,sets:sets([[50,8]])},{exId:"run",kind:"cardio",sets:[{min:"20",done:true}]}]),
+  saved("s3",4,[{exId:"bench",kind:"strength",sets:sets([[300,5]])}],{completionOnly:true}),
+  saved("s4",5,[{exId:"bench",kind:"strength",skipped:true,sets:sets([[300,5]])}]),
+  saved("s5",6,[{exId:"bench",kind:"strength",sets:sets([[175,6,"n",{feedback:{effort:"pain",note:"shoulder hurt"}}],[175,"",],["",8]])}])
+ ],before=structuredClone(sessions);
+ const rows=C.strengthObservations(sessions);
+ assert.deepEqual(rows.map(r=>[r.id,r.load,r.reps,r.pain]),[["s1:0:1",165,8,false],["s1:0:2",165,8,false],["s1:0:3",165,8,false],["s1:0:4",165,8,false],["s5:0:0",175,6,true]]);
+ assert.deepEqual(sessions,before);
+ const x=C.strength(rows,options);
+ // 165 x 8 for four sets supports a conservative multi-set four-rep baseline, never 285 or even the illustrative 185.
+ assert.ok(x.load>=140&&x.load<185,String(x.load));
+ assert.deepEqual(x.evidenceIds,["s1:0:1","s1:0:2","s1:0:3","s1:0:4"]);
+ assert.equal(C.strengthObservations(null).length,0);
+});
+test("per-hand dumbbell loads never mix with total loads",()=>{
+ const sessions=[saved("d",1,[{exId:"db-press",kind:"strength",loadBasis:"each",sets:sets([[60,8],[60,8]])}]),saved("t",2,[{exId:"db-press",kind:"strength",sets:sets([[120,8]])}])];
+ const rows=C.strengthObservations(sessions),base={...options,exerciseId:"db-press"};
+ assert.deepEqual(C.strength(rows,{...base,loadBasis:"each"}).evidenceIds,["d:0:0","d:0:1"]);
+ assert.deepEqual(C.strength(rows,base).evidenceIds,["t:0:0"]);
+ assert.ok(C.strength(rows,{...base,loadBasis:"each"}).load<60);
+});
+test("logged RIR and early stops are carried as evidence facts",()=>{
+ const rows=C.strengthObservations([saved("r",1,[{exId:"bench",kind:"strength",sets:sets([[165,8,"n",{rir:2}],[165,5,"n",{feedback:{effort:"hard",stoppedEarly:true}}]])}])]);
+ assert.equal(rows[0].rir,2);assert.equal(rows[1].failed,true);
+ assert.deepEqual(C.strength(rows,options).evidenceIds,["r:0:0"]);
+});
