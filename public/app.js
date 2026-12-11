@@ -14125,7 +14125,7 @@ async function stageLivePlanReview(words,{confirm=false}={}){
   const revision=coachLiftReviewRevision(words);
   const requested=revision||coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
   const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
-  const approval=confirm||(!revision&&!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)));
+  const approval=!revision&&(confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)));
   if(approval&&(planPending||requested))
     return {text:"Nothing has been saved. Open the plan review in Coach and tap Confirm or Cancel.",saved:false,pending:!!planPending};
   if(!requested)return null;
