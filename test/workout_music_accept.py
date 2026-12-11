@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -391,9 +391,46 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         print("PASS installed bridge: exact feedback, recovery, and rest handoff")
         return
     epoch,first=await wake(0,1)
-    await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Mic off.'}}))""",first)
-    await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
-    epoch,second=await wake(epoch,2)
+    if early_guided_retry:
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
+          notice:'I didn’t hear a clear command. Check in again or type it.'
+        }}))""",first)
+        if early_guided_retry=="hidden":
+            await page.evaluate("""()=>{
+              window.hiddenBeforeWakeRetry=true;
+              Object.defineProperty(document,'hidden',{configurable:true,get:()=>hiddenBeforeWakeRetry});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            await page.wait_for_timeout(850)
+            await page.evaluate("""()=>{
+              hiddenBeforeWakeRetry=false;document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==1
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+            assert not outside,outside
+            await ctx.close()
+            return
+        await page.wait_for_function("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===2",timeout=3200)
+        retry=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert retry["id"]!=first and retry["source"]=="wake"
+        if early_guided_retry=="exhausted":
+            await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
+              notice:'I didn’t hear a clear command. Check in again or type it.'
+            }}))""",retry["id"])
+            await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
+            await page.wait_for_timeout(850)
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==2
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+            assert not outside,outside
+            await ctx.close()
+            return
+        second=retry["id"]
+    else:
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Mic off.'}}))""",first)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
+        epoch,second=await wake(epoch,2)
     assert second!=first
     await page.evaluate("""([old,id])=>{
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:old,text:'Skip this exercise'}}));
@@ -1316,6 +1353,9 @@ async def run():
         await wake_local_music_handoff(browser)
         await wake_local_music_handoff(browser,early_retry=True)
         await guided_wake_while_music_plays(browser)
+        await guided_wake_while_music_plays(browser,early_guided_retry=True)
+        await guided_wake_while_music_plays(browser,early_guided_retry="exhausted")
+        await guided_wake_while_music_plays(browser,early_guided_retry="hidden")
         await guided_wake_while_music_plays(browser,warmup=True)
         await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await guided_wake_while_music_plays(browser,working_rest=True)
