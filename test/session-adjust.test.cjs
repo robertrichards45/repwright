@@ -29,6 +29,31 @@ test('check-in text maps to answers without guessing missing fields', () => {
   assert.deepEqual(A.parseCheckIn(''), {sleep:null, energy:null, soreness:null, pain:null, minutes:null, motivation:null, urgent:false});
 });
 
+test('spoken negations are not read as the opposite signal', () => {
+  const p = A.parseCheckIn;
+  // Energy: a denied symptom is not low energy, and nothing better is guessed.
+  for (const t of ["I'm not tired", 'not exhausted, slept 8 hours', 'I am not feeling tired']) assert.equal(p(t).energy, null, t);
+  assert.equal(p("I don't feel great").energy, null);
+  assert.equal(p('no energy today').energy, 'low');
+  assert.equal(p('tired, not motivated').energy, 'low');
+  // Soreness: denials are none, softened denials are some, and only an affirmed intensifier is high.
+  for (const t of ['I am not sore', 'not sore at all', 'not really sore', "legs aren't sore"]) assert.equal(p(t).soreness, 'none', t);
+  assert.equal(p('not very sore').soreness, 'some');
+  assert.equal(p('not stiff but my quads are sore').soreness, 'some');
+  assert.equal(p('really sore').soreness, 'high');
+  // Pain: a direct denial clears it; any affirmed mention still reports it, in its own clause's area.
+  for (const t of ['my knee does not hurt today', "knee doesn't hurt anymore", 'not in pain', 'no pain', 'pain-free', 'no injury'])
+    assert.equal(p(t).pain, null, t);
+  assert.deepEqual(p('no pain but my shoulder is tweaked').pain, {reported:true, area:'shoulder'});
+  assert.deepEqual(p("my knee doesn't hurt but my shoulder aches").pain, {reported:true, area:'shoulder'});
+  assert.deepEqual(p("my knee won't stop hurting").pain, {reported:true, area:'knee'});
+  assert.deepEqual(p('it hurts, not badly').pain, {reported:true, area:''});
+  // Safety signals are never negated away.
+  assert.equal(p('not dizzy but my chest pain is back').urgent, true);
+  // The readiness proposal follows the corrected answers.
+  assert.equal(A.proposeReadiness(workout(), p("I'm not tired and I'm not sore, slept great")).level, 'keep');
+});
+
 test('readiness never increases work and reduces it only with clear signals', () => {
   const w = workout();
   const none = A.proposeReadiness(w, {});

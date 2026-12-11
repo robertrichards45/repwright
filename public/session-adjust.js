@@ -25,6 +25,20 @@
   const AREAS = ["lower back","upper back","back","neck","shoulder","elbow","wrist","hand","hip","knee","ankle","foot","chest","hamstring","groin","glute","calf","quad","spine","arm","leg"];
   const URGENT = /\bchest (?:pain|pressure|tightness)\b|\bdizz(?:y|iness)\b|\bfaint|\blight ?headed|\bshort(?:ness)? of breath\b|\bcan'?t (?:catch my )?breath|\bnumb(?:ness)?\b|\btingl|\bpins and needles\b|\b(?:lost|losing) (?:feeling|strength|control)\b|\bshooting (?:pain )?down\b|\bradiat|\bblack(?:ed)? out\b/;
 
+  // A word counts as negated only when a negator sits directly before it, allowing up to two
+  // softeners ("not really sore", "not in pain"). "won't stop hurting" is still affirmed.
+  const NEGATED = /\b(?:not|no|never|isn'?t|aren'?t|wasn'?t|weren'?t|doesn'?t|don'?t|didn'?t|no longer)(?:\s+(?:really|very|that|too|even|feeling|so|particularly|at all|overly|super|in|any))*\s+$/;
+  const matchesOf = (t, re) => [...t.matchAll(new RegExp(re.source, "g"))];
+  const isNegated = (t, m) => NEGATED.test(t.slice(Math.max(0, m.index - 60), m.index));
+  const affirmed = (t, re) => matchesOf(t, re).find(m => !isNegated(t, m)) || null;
+  const denied = (t, re) => matchesOf(t, re).some(m => isNegated(t, m));
+  const clauseAt = (t, index) => {
+    const start = Math.max(...[".", ",", ";", "!", "?"].map(c => t.lastIndexOf(c, index)), t.lastIndexOf(" but ", index));
+    const ends = [".", ",", ";", "!", "?", " but "].map(c => t.indexOf(c, index)).filter(i => i >= 0);
+    return t.slice(start + 1, ends.length ? Math.min(...ends) : t.length);
+  };
+  const PAIN = /\b(?:pain|hurts?|hurting|painful|tweaked|strained|pulled|injur(?:ed|y)|aches?|aching|flare(?:d)? ?up|pinch(?:ed|ing)?)\b/;
+
   // Free text or dictation -> answers. Unknown fields stay null; nothing is guessed.
   function parseCheckIn(input) {
     const t = String(input || "").toLowerCase().replaceAll("’", "'");
@@ -34,17 +48,21 @@
     if (sleepHours) { const h = Number(sleepHours[1] || sleepHours[2]); out.sleep = h < 6 ? "poor" : h < 7 ? "ok" : "good"; }
     else if (/\b(?:slept|sleep was|sleep) (?:badly|poorly|bad|terrible|awful|horribly|like crap)\b|\b(?:didn'?t|did not|couldn'?t) sleep\b|\bno sleep\b|\bbarely slept\b/.test(t)) out.sleep = "poor";
     else if (/\b(?:slept|sleep was) (?:great|well|good|fine|amazing)\b/.test(t)) out.sleep = "good";
-    if (/\b(?:exhausted|drained|wiped|tired|fatigued|low energy|no energy|sluggish|run down|burnt out|burned out)\b/.test(t)) out.energy = "low";
-    else if (/\b(?:energi[sz]ed|fresh|feel (?:great|good|strong)|feeling (?:great|good|strong)|lots of energy|ready to go)\b/.test(t)) out.energy = "high";
-    if (/\b(?:very|really|super|extremely) sore\b|\bsore (?:everywhere|all over)\b/.test(t)) out.soreness = "high";
-    else if (/\bsore\b|\bdoms\b|\bstiff\b/.test(t)) out.soreness = "some";
-    else if (/\bnot sore\b|\bno soreness\b/.test(t)) out.soreness = "none";
+    // "low energy"/"no energy" are themselves the signal, so they are matched before negation.
+    if (/\b(?:low energy|no energy)\b/.test(t) || affirmed(t, /\b(?:exhausted|drained|wiped|tired|fatigued|sluggish|run down|burnt out|burned out)\b/)) out.energy = "low";
+    else if (affirmed(t, /\b(?:energi[sz]ed|fresh|feel (?:great|good|strong)|feeling (?:great|good|strong)|lots of energy|ready to go)\b/)) out.energy = "high";
+    const SORE = /\bsore\b|\bdoms\b|\bstiff\b/;
+    if (affirmed(t, /\b(?:very|really|super|extremely) sore\b|\bsore (?:everywhere|all over)\b/) && affirmed(t, SORE)) out.soreness = "high";
+    else if (/\bnot (?:very|super|extremely|too|that) sore\b/.test(t) || affirmed(t, SORE)) out.soreness = "some";
+    else if (denied(t, SORE) || /\bno soreness\b/.test(t)) out.soreness = "none";
     if (/\bnot (?:feeling )?(?:motivated|into it)\b|\bdon'?t feel like\b|\bunmotivated\b|\bno motivation\b/.test(t)) out.motivation = "low";
-    else if (/\b(?:motivated|pumped|fired up|excited)\b/.test(t)) out.motivation = "high";
-    if (/\b(?:pain|hurts?|hurting|painful|tweaked|strained|pulled|injur(?:ed|y)|aches?|aching|flare(?:d)? ?up|pinch(?:ed|ing)?)\b/.test(t) &&
-        !/\bno (?:pain|injur)|\bnothing hurts\b|\bpain[- ]free\b/.test(t)) {
-      const area = AREAS.find(a => new RegExp(`\\b${a}s?\\b`).test(t)) || "";
-      out.pain = {reported:true, area};
+    else if (affirmed(t, /\b(?:motivated|pumped|fired up|excited)\b/)) out.motivation = "high";
+    // Pain is reported unless every mention is directly denied ("doesn't hurt", "not in pain", "no pain").
+    const painText = t.replace(/\bnothing hurts\b|\bpain[- ]free\b/g, " ");
+    const pain = affirmed(painText, PAIN);
+    if (pain) {
+      const findArea = s => AREAS.find(a => new RegExp(`\\b${a}s?\\b`).test(s)) || "";
+      out.pain = {reported:true, area:findArea(clauseAt(painText, pain.index)) || findArea(painText)};
     }
     out.urgent = URGENT.test(t);
     const time = /\b(?:only (?:have|got)|i'?ve (?:only )?got|i have|got|leave in|need to leave in|about|just) [^.]*?\b/.test(t) || /\bmin(?:ute)?s?\b|\bhour\b/.test(t);
