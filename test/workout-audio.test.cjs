@@ -238,7 +238,8 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
     window,document:{hidden:false},setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
   const pending=h.request('search',{kind:'playlist',term:'Workout'});
-  const msg=messages[0];assert.equal(msg.type,'appleMusic');assert.equal(msg.kind,'playlist');assert.equal(msg.term,'Workout');
+  assert.equal(messages[0].type,'guidedReady');
+  const msg=messages[1];assert.equal(msg.type,'appleMusic');assert.equal(msg.kind,'playlist');assert.equal(msg.term,'Workout');
   listeners.get('rw-apple-music')({detail:{id:'stale',ok:true}});
   assert.equal(listeners.size,1);
   listeners.get('rw-apple-music')({detail:{id:msg.id,ok:true,state:'starting'}});
@@ -249,7 +250,7 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   const timeout=h.request('pause');for(const fn of [...timers.values()])fn();
   assert.equal((await timeout).reason,'timeout');assert.equal(listeners.size,0);
   window.RW_NATIVE.appleMusic=false;assert.equal((await h.request('play')).ok,false);
-  assert.equal(messages.length,3);
+  assert.deepEqual(messages.map(x=>x.type),['guidedReady','appleMusic','guidedReady','appleMusic','guidedReady','appleMusic']);
 });
 
 test('startup marks audio ownership until intro is dismissed',async()=>{
