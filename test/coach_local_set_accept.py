@@ -3377,7 +3377,8 @@ async def same_weight_shortcut_receipt(browser,mode):
     await page.goto(BASE+"/#train")
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async mode=>{const S=window.__rw.state.S,now=Date.now(),ai=mode==='cached';
-      S.voiceEngine='coral';S.voiceStyle='calm';
+      // This fixture expects an audible device-effort question with AI unavailable.
+      S.voiceEngine=mode==='effort'?'device':'coral';S.voiceStyle='calm';
       Object.assign(S.settings,{aiConsent:ai,aiConsentProvider:'openai',guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout'});
       await RWDB.put('kv','state',S);
