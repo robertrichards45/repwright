@@ -15619,34 +15619,53 @@ function coachFutureLiftRequest(words){
   const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
   const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
-  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(m[3]);
+  const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
+  const clauses=m[3].split(/\s+and\s+/);
+  if(clauses.length===1){
+    const target=coachReadLiftTargetClause(clauses[0]);
+    return target?{name,...target}:null;
+  }
+  const changes={};
+  if(clauses.length>4)return {name,changes,invalid:true};
+  for(const clause of clauses){
+    const value=clause.replace(/^(?:(?:set|change|make|keep)\s+)?(?:the\s+)?(?:reps|weight|load|rest|sets)\s+(?:to|at)\s+/,"");
+    const parsed=coachReadLiftTargetClause(value)||coachReadLiftTargetClause(
+      /^(?:set|change|make|keep)?\s*(?:the\s+)?rest\s+(?:to|at)\s+/.test(clause)?value+" rest":value
+    );
+    if(!parsed||parsed.invalid||Object.keys(parsed.changes).some(key=>Object.hasOwn(changes,key)))
+      return {name,changes:{},invalid:true};
+    Object.assign(changes,parsed.changes);
+  }
+  return {name,changes,invalid:false};
+}
+function coachReadLiftTargetClause(value){
+  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(value);
   const number=value=>{
     const words=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"];
     return Number(value)||words.indexOf(value);
   };
   if(!prescription){
-    const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
-    const reps=/^(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+reps?$/.exec(m[3]);
+    const reps=/^(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+reps?$/.exec(value);
     if(reps){
-      const value=number(reps[1]);
-      return {name,changes:{reps:String(value)},invalid:value<1};
+      const repTarget=number(reps[1]);
+      return {changes:{reps:String(repTarget)},invalid:repTarget<1};
     }
-    const weight=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)$/.exec(m[3]);
-    if(weight)return {name,changes:{load:weight[1]+" "+weight[2]},invalid:Number(weight[1])<=0||Number(weight[1])>2000};
-    const rest=/^(\d{1,3})\s*(sec(?:ond)?s?|min(?:ute)?s?)\s+(?:of\s+)?rest$/.exec(m[3]);
+    const weight=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)$/.exec(value);
+    if(weight)return {changes:{load:weight[1]+" "+weight[2]},invalid:Number(weight[1])<=0||Number(weight[1])>2000};
+    const rest=/^(\d{1,3})\s*(sec(?:ond)?s?|min(?:ute)?s?)\s+(?:of\s+)?rest$/.exec(value);
     if(rest){
-      const value=Number(rest[1])*(rest[2].startsWith("min")?60:1);
-      return {name,changes:{rest:value},invalid:value>600};
+      const restSeconds=Number(rest[1])*(rest[2].startsWith("min")?60:1);
+      return {changes:{rest:restSeconds},invalid:restSeconds>600};
     }
     return null;
   }
   const [,set,reps,load,unit]=prescription;
   const count=number(set), repCount=reps?number(reps):null;
-  return {name:m[2],changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
+  return {changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
 }
 async function coachFutureLiftTargets(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Use 1–10 sets, positive reps, a weight such as 185 lb, or up to 10 minutes of rest.");
+  if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
   const key=value=>RWCoachActions.normalize(value).replace(/\bpresses\b/g,"press").replace(/\b(squat|deadlift|curl|row|lunge|raise)s\b/g,"$1");
