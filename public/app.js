@@ -11377,7 +11377,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const pending=pendingCoachChange(), cardio=coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+      const pending=pendingCoachChange(), cardio=coachFutureLiftRequest(words)||pending?.scheduledPlan||coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -11500,6 +11500,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
       const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
       if(scopedCardioApprovalFence(words,parsed)!==null)return {text:scopedCardioNoWriteCopy,saved:false};
+      if(coachFutureLiftRequest(words)||pendingCoachChange()?.scheduledPlan)return {text:"Review the future lift targets in BeyondRep before saving.",saved:false};
       if(coachBulkCardioRequest(words)||cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
         return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
@@ -13442,7 +13443,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, proposal.showAllRows ? undefined : 8), reason:proposal.reason || "",
-    scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
+    scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),...(proposal.scheduledPlan?{scheduledPlan:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
     ...(proposal.intervalTimer?{intervalTimer:true}:{}),...(proposal.equipmentCapScope?{equipmentCapScope:true}:{}),...(proposal.equipmentCapReview?{equipmentCapReview:true}:{}),...(proposal.spokenGymReview?{spokenGymReview:true}:{}),...(proposal.namedSetCorrection?{namedSetCorrection:true}:{}),...(proposal.recurringCardioTiming?{recurringCardioTiming:true}:{}),...(proposal.singleWorkingSetSkip?{singleWorkingSetSkip:true}:{}),...(proposal.activeReplacement?{activeReplacement:true}:{}),...(proposal.rankedSubstitute?{rankedSubstitute:true}:{}),...(proposal.coachSetting?{coachSetting:true}:{})};
@@ -13723,11 +13724,11 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, showAllRows = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, scheduledPlan = false, showAllRows = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,showAllRows,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
@@ -14829,6 +14830,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  const liftTargets=coachFutureLiftRequest(q);
+  if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
@@ -15277,6 +15280,95 @@ function bulkCardioParts(row, request, chooseAlternate){
     return index%2&&alternate?{exId:alternate.id,ex:alternate.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
   });
 }
+function coachReviewFuturePlanRows(program,now,reviewRow){
+  const start=parseYmd(S.startDate);
+  if(!program||S.pause||!Number.isFinite(+start)||ymd(start)!==S.startDate)
+    return {invalid:"Start or resume a scheduled plan to review changes to future workouts."};
+  const first=calendarDay(addDays(trainingDate(now),1));
+  const next=[], rows=[], checked=[], weeks=new Set();
+  for(const block of program.blocks)for(const week of block.weeks){
+    if(weeks.has(week))return {invalid:"This plan has overlapping weeks. Open Plan to resolve the schedule before making a plan-wide edit."};
+    weeks.add(week);
+    const days=block.days.map(day=>{
+      const date=addDays(mondayOf(start),(week-1)*7+(day.dow+6)%7);
+      if(calendarDay(date)<first||S.dayOverrides?.[ymd(date)]||
+         Object.values(S.dayOverrides||{}).some(o=>o?.type==="moved"&&o.wk===week&&o.dow===day.dow))return day;
+      const occurrence=coachCardioDay(program,date,S,SESS,ACTIVE);
+      if(occurrence?.week!==week||occurrence.dow!==day.dow)return day;
+      let changed=false;
+      const items=day.items.flatMap(row=>{
+        const edit=reviewRow(row);
+        if(!edit)return [row];
+        changed=true;
+        rows.push({...edit.review,label:"Week "+week+" · "+(day.name||DOWL[day.dow])+" · "+row.ex});
+        return edit.items;
+      });
+      if(!changed)return day;
+      checked.push({date,week,dow:day.dow});
+      return {...day,items};
+    });
+    const previous=next.at(-1);
+    if(previous?.source===block&&sameJson(previous.value.days,days))previous.value.weeks.push(week);
+    else next.push({source:block,value:{...block,weeks:[week],days}});
+  }
+  const scheduleGuard={...coachCardioScheduleGuard(now),matchesOccurrence:(p,settings,history,active)=>{
+    return checked.every(({date,week,dow})=>{
+      const slot=coachCardioDay(p,date,settings,history,active);
+      return slot?.week===week&&slot.dow===dow;
+    });
+  }};
+  return {next:{blocks:next.map(entry=>entry.value)},rows,scheduleGuard};
+}
+
+function coachFutureLiftRequest(words){
+  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/, "");
+  const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
+  if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
+  const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts)$/.exec(text);
+  const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
+  const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
+  if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
+  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(m[3]);
+  if(!prescription)return null;
+  const number=value=>{
+    const words=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"];
+    return Number(value)||words.indexOf(value);
+  };
+  const [,set,reps,load,unit]=prescription;
+  const count=number(set), repCount=reps?number(reps):null;
+  return {name:m[2],changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
+    invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
+}
+async function coachFutureLiftTargets(q,request){
+  if(request.invalid)return scopedCardioNoWrite(q,"Choose one to ten sets, a positive rep target and a weight such as 185 lb.");
+  const program=prog();
+  if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
+  const key=value=>RWCoachActions.normalize(value).replace(/\bpresses\b/g,"press").replace(/\b(squat|deadlift|curl|row|lunge|raise)s\b/g,"$1");
+  const requested=key(request.name);
+  const available=new Map();
+  for(const block of program.blocks)for(const day of block.days)for(const item of day.items){
+    if(!["main","strength","accessory"].includes(item.kind)||!item.exId)continue;
+    const label=key(item.ex||EXI.get(item.exId)?.n);
+    if(label===requested||label.endsWith(" "+requested))available.set(item.exId,item.ex||EXI.get(item.exId)?.n);
+  }
+  if(available.size!==1)return scopedCardioNoWrite(q,available.size>1
+    ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
+    :"I couldn’t match that lift in your saved plan. Use its exercise name from Plan.");
+  const [[id,name]]=available;
+  const describe=item=>item.sets+" × "+item.reps+(item.load?" at "+item.load:"");
+  const plan=coachReviewFuturePlanRows(program,new Date(),row=>{
+    if(row.exId!==id||!["main","strength","accessory"].includes(row.kind))return null;
+    const after={...row,...request.changes};
+    if(sameJson(row,after))return null;
+    return {items:[after],review:{before:describe(row),after:describe(after)}};
+  });
+  if(plan.invalid||!plan.rows.length)return scopedCardioNoWrite(q,plan.invalid||"I found no eligible future workouts that still need that change.");
+  return offerProgramPlan(q,plan,{title:"Update "+name+" in "+plan.rows.length+" future "+(plan.rows.length===1?"workout":"workouts"),
+    label:"Upcoming workouts in this plan",showAllRows:true,scheduledPlan:true,scheduleGuard:plan.scheduleGuard,
+    reason:"Review the sets, reps and load before saving. Your current workout and training history stay intact.",
+    revalidate:()=>prog()?.id===program.id});
+}
+
 async function coachBulkCardioSplit(q,request){
   if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For an exact machine sequence, include the workout day.");
   const program=prog(), now=new Date(), start=parseYmd(S.startDate);
@@ -15292,51 +15384,27 @@ async function coachBulkCardioSplit(q,request){
         hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
     })||null;
   };
-  const choose=makePicker(trainingProfile(program)), first=calendarDay(addDays(trainingDate(now),1));
-  const next=[], rows=[], checked=[], added=new Set(), weeks=new Set();
-  for(const block of program.blocks)for(const week of block.weeks){
-    if(weeks.has(week))return scopedCardioNoWrite(q,"This plan has overlapping weeks. Open Plan to resolve the schedule before making a plan-wide edit.");
-    weeks.add(week);
-    const days=block.days.map(day=>{
-      const date=addDays(mondayOf(start),(week-1)*7+(day.dow+6)%7);
-      if(calendarDay(date)<first||S.dayOverrides?.[ymd(date)]||
-         Object.values(S.dayOverrides||{}).some(o=>o?.type==="moved"&&o.wk===week&&o.dow===day.dow))return day;
-      const occurrence=coachCardioDay(program,date,S,SESS,ACTIVE);
-      if(occurrence?.week!==week||occurrence.dow!==day.dow)return day;
-      let changed=false;
-      const items=day.items.flatMap(row=>{
-        const parts=bulkCardioParts(row,request,choose);
-        if(!parts)return [row];
-        changed=true;
-        for(const part of parts)if(part.exId!==row.exId)added.add(part.exId);
-        rows.push({label:"Week "+week+" · "+(day.name||DOWL[day.dow])+" · "+row.ex,
-          before:coachCardioTimingText(row),after:cardioSplitLabel(parts)});
-        return parts;
-      });
-      if(!changed)return day;
-      checked.push({date,week,dow:day.dow});
-      return {...day,items};
-    });
-    const previous=next.at(-1);
-    if(previous?.source===block&&sameJson(previous.value.days,days))previous.value.weeks.push(week);
-    else next.push({source:block,value:{...block,weeks:[week],days}});
-  }
-  if(!rows.length)return scopedCardioNoWrite(q,request.alternate&&!request.optionalAlternate
+  const choose=makePicker(trainingProfile(program)), added=new Set();
+  const plan=coachReviewFuturePlanRows(program,now,row=>{
+    const parts=bulkCardioParts(row,request,choose);
+    if(!parts)return null;
+    for(const part of parts)if(part.exId!==row.exId)added.add(part.exId);
+    return {items:parts,review:{before:coachCardioTimingText(row),after:cardioSplitLabel(parts)}};
+  });
+  if(plan.invalid)return scopedCardioNoWrite(q,plan.invalid);
+  if(!plan.rows.length)return scopedCardioNoWrite(q,request.alternate&&!request.optionalAlternate
     ?"I found no eligible future cardio blocks with a different machine available. Try the same machine or check your equipment settings."
     :"I found no matching future steady cardio blocks long enough to split. Running workouts, intervals and completed sessions are excluded.");
-  const scheduleGuard={...coachCardioScheduleGuard(now),matchesOccurrence:(p,settings,history,active)=>{
-    if(!checked.every(({date,week,dow})=>{
-      const slot=coachCardioDay(p,date,settings,history,active);
-      return slot?.week===week&&slot.dow===dow;
-    }))return false;
+  const scheduleGuard={...plan.scheduleGuard,matchesOccurrence:(p,settings,history,active)=>{
+    if(!plan.scheduleGuard.matchesOccurrence(p,settings,history,active))return false;
     const profile=trainingProfile(p,settings.profile??{});
     return [...added].every(id=>{
       const item=EXI.get(id);
       return item&&hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
     });
   }};
-  return offerProgramPlan(q,{next:{blocks:next.map(entry=>entry.value)},rows},{
-    title:"Split "+rows.length+" future cardio "+(rows.length===1?"block":"blocks"),
+  return offerProgramPlan(q,plan,{
+    title:"Split "+plan.rows.length+" future cardio "+(plan.rows.length===1?"block":"blocks"),
     label:"Upcoming workouts in this plan",cardioSection:true,showAllRows:true,scheduleGuard,
     reason:"The reviewed splits keep each block’s total time. Today, completed workouts and intervals are excluded.",
     revalidate:()=>prog()?.id===program.id
@@ -16177,7 +16245,7 @@ async function ask(q,{typedHere=false}={}) {
       return;
     }
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
