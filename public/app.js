@@ -11537,7 +11537,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     }:undefined,
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
-    changeTurn:previewOnly || !canAsk ? null : (words,options)=>{
+    changeTurn:previewOnly || !canAsk ? null : async (words,options)=>{
       const requestedSetting=parseCoachSettingRequest(words);
       if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
       if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
@@ -11574,11 +11574,10 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return {text:"Use the exact on-screen correction review in BeyondRep. No set was corrected here.",saved:false};
       if(coachWorkingSetSkipRequest(words)||pendingCoachChange()?.singleWorkingSetSkip||recentWorkingSetSkipNoWrite(words)!==null)
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
-      const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
+      const planReview=await stageLivePlanReview(words,options);
+      if(planReview)return planReview;
       if(scopedCardioApprovalFence(words,parsed)!==null)return {text:scopedCardioNoWriteCopy,saved:false};
-      if(coachFutureLiftRequest(words)||pendingCoachChange()?.scheduledPlan)return {text:"Review the future lift targets in BeyondRep before saving.",saved:false};
-      if(coachBulkCardioRequest(words)||cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
-        return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
+      if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
       if(actualRirIntent(words)||coachCardioMetricPairRequested(words)||coachSetPairRequested(words)||pendingCoachChange()?.localSetCorrection)
@@ -13942,6 +13941,21 @@ function offerActiveP(q, P, say, label = "This workout only") {
 // Voice turns run one at a time and collect their own replies, so two near-simultaneous answers can't both claim
 // a save or read each other's text (the merged chat list is rewritten underneath them).
 let coachVoiceQueue = Promise.resolve(), coachCapture = null;
+async function stageLivePlanReview(words,{confirm=false}={}){
+  const pending=pendingCoachChange();
+  const cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+  const requested=coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
+  const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
+  const approval=confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words));
+  if(approval&&(planPending||requested))
+    return {text:"Nothing has been saved. Open the plan review in Coach and tap Confirm or Cancel.",saved:false,pending:!!planPending};
+  if(!requested)return null;
+  const result=await coachVoiceChange(words);
+  const review=pendingCoachChange();
+  if(review&&review.id!==pending?.id&&(review.scheduledPlan||review.recurringCardioTiming))
+    return {text:result.text+" Nothing has been saved. Open the review in Coach and tap Confirm or Cancel.",saved:false,pending:true};
+  return result??{text:"I couldn’t prepare a review for that plan change. Nothing was saved.",saved:false};
+}
 function coachVoiceChange(words, options = {}) {
   const run = coachVoiceQueue.then(() => coachVoiceTurn(words, options));
   coachVoiceQueue = run.catch(() => null);
@@ -15488,7 +15502,7 @@ async function coachBulkCardioSplit(q,request){
   }};
   return offerProgramPlan(q,plan,{
     title:"Split "+plan.rows.length+" future cardio "+(plan.rows.length===1?"block":"blocks"),
-    label:"Upcoming workouts in this plan",cardioSection:true,showAllRows:true,scheduleGuard,
+    label:"Upcoming workouts in this plan",cardioSection:true,scheduledPlan:true,showAllRows:true,scheduleGuard,
     reason:"The reviewed splits keep each block’s total time. Today, completed workouts and intervals are excluded.",
     revalidate:()=>prog()?.id===program.id
   });
