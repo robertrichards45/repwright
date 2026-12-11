@@ -8,7 +8,8 @@ function app({aiCall} = {}) {
   let markup = '';
   const RW = {}, VIEWS = {};
   const window = {RW, addEventListener() {}};
-  const document = {addEventListener(type, fn) { if (type === 'click') listeners.push(fn); }};
+  const document = {addEventListener(type, fn) { if (type === 'click') listeners.push(fn); },
+    getElementById(id) { return elements.get('#'+id) ?? null; }};
   const context = vm.createContext({RW, VIEWS, window, document, FormData, navigator:{onLine:true},
     RWGuidedSession:{install() {}}, RWPremium:{install() {}},
   });
