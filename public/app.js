@@ -9207,7 +9207,7 @@ VIEWS.settings.after = () => {
     }
     if (coachWakeBackend()==="browser") { void enableBrowserCoachWake(toggle,epoch); return; }
     // Save the user's choice even when WKWebView has not attached its native bridge yet.
-    const request={id:Math.floor(Math.random()*Number.MAX_SAFE_INTEGER),epoch,posted:false,saved:null};
+    const request={id:Math.floor(Math.random()*Number.MAX_SAFE_INTEGER),epoch,postedAt:null,granted:null,saved:null};
     nativeWakePermission=request;
     setNativeWakeCheckUnconfirmed(false);
     request.saved=saveCoachWakeIntent(true,toggle,epoch);
@@ -18455,8 +18455,20 @@ function pollBrowserWake(name,epoch){
     r.start();
   }catch{browserWakeFailed();}
 }
+function nativeWakePermissionOwnsStart(){
+  const request=nativeWakePermission;
+  if(!request||request.epoch!==coachWakePermissionEpoch)return false;
+  if(request.granted!==null)return request.granted===false;
+  // Don't let the native poll race the operating-system permission sheet.
+  // A poll checks permission without prompting and backs off after denial.
+  // If an older wrapper loses the result on foregrounding, allow that
+  // permission-checked poll after a bounded wait, without asking again.
+  return request.postedAt===null||performance.now()-request.postedAt<20000;
+}
 function coachWakeAllowed(){
-  return appLoaded && !window.__brIntroPending && !browserMusicPriority() && coachWakeSupported() && S.settings.coachWakeEnabled===true &&
+  const backend=coachWakeBackend();
+  return appLoaded && !window.__brIntroPending && !browserMusicPriority() && backend!==null &&
+    !(backend==="native"&&nativeWakePermissionOwnsStart()) && S.settings.coachWakeEnabled===true &&
     !peerWakeMuted && !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
@@ -18468,9 +18480,9 @@ function stopCoachWakeBridge(){
 }
 function postPendingNativeWakePermission(backend){
   const request=nativeWakePermission;
-  if(backend!=="native"||document.hidden||!request||request.posted||
+  if(backend!=="native"||document.hidden||!request||request.postedAt!==null||
      request.epoch!==coachWakePermissionEpoch||S.settings.coachWakeEnabled!==true||!postGuidedReady())return;
-  request.posted=native({type:"coachWakePermission",epoch:request.id});
+  if(native({type:"coachWakePermission",epoch:request.id}))request.postedAt=performance.now();
 }
 function syncCoachWake(){
   const backend=coachWakeBackend();
@@ -18498,7 +18510,9 @@ window.addEventListener("rw-coach-wake-permission",async event=>{
   if(!valid())return;
   const saved=await RWDB.get("kv","state").catch(()=>null);
   if(!valid()||saved?.settings?.coachWakeEnabled!==true||S.settings.coachWakeEnabled!==true)return;
-  if(typeof event.detail.granted==="boolean")setNativeWakeCheckUnconfirmed(!event.detail.granted);
+  if(typeof event.detail.granted!=="boolean")return;
+  request.granted=event.detail.granted;
+  setNativeWakeCheckUnconfirmed(!request.granted);
   if(route()==="settings")render();
   if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
   syncCoachWake();
