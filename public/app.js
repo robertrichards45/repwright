@@ -15599,11 +15599,15 @@ async function prepareGuidedFutureCardioSplit(request,workout,visible){
   }};
 }
 function coachBulkCardioRequest(words){
-  const t=RWCoachActions.normalize(words);
-  if(/^(?:why|what|when|should i|is it|would it|how (?:do|should|can) i)\b/.test(t))return null;
+  const text=RWCoachActions.normalize(words);
+  if(/^(?:why|what|when|should i|is it|would it|how (?:do|should|can) i)\b/.test(text))return null;
+  const trimmed=text.replace(/\s+(?:going forward|from now on|in (?:all )?future workouts)$/,"");
+  const named=/\b(?:between|across)\s+(?:the\s+)?((?:spin |stationary |exercise )?(?:bike|bicycle)|treadmill|elliptical|rower|rowing machine|stair climber|stepmill)\s+and\s+(?:the\s+)?((?:spin |stationary |exercise )?(?:bike|bicycle)|treadmill|elliptical|rower|rowing machine|stair climber|stepmill)$/.exec(trimmed);
+  const machines=named?named.slice(1).map(RWCoachActions.cardioMachine):null;
+  const t=named?trimmed.slice(0,named.index):trimmed;
   if(!/\b(?:split|break(?: it| them)? up|shorter|smaller|divide|spread out)\b/.test(t)||
      !/\bcardio\b/.test(t)||
-     !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(t)||
+     !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(text)||
      /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/.test(t))return null;
   if(/\b(?:don't|do not|never|except|excluding|instead of)\b/.test(t))return {invalid:true};
   const amount=String.raw`(\d+(?:\.\d+)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))`;
@@ -15619,14 +15623,16 @@ function coachBulkCardioRequest(words){
   const count=countMatch?seconds(countMatch)/60:null;
   const alternate=/\b(?:different|multiple|several|another|two)\s+(?:cardio\s+)?machines?\b|\b(?:switch|rotate|alternate) (?:between )?machines?\b/.test(t);
   const sourceMachine=RWCoachActions.cardioMachine(t);
-  return {maxSeconds,sourceSeconds,count,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
-    invalid:/\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
+  return {maxSeconds,sourceSeconds,count,sourceMachine,machines,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
+    invalid:(machines&&(!machines.every(Boolean)||machines[0]===machines[1]))||
+      (!machines&&/\b(?:between|across)\b.+\band\b/.test(t))||
+      /\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
       (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
       durations.length>Number(!!chunk)+Number(!!source)||
       (count!==null&&(!Number.isSafeInteger(count)||count<2||count>12||maxSeconds!==null))||
       [maxSeconds,sourceSeconds].some(x=>x!==null&&(!Number.isSafeInteger(x)||x<60||x>10800))};
 }
-function bulkCardioParts(row, request, chooseAlternate){
+function bulkCardioParts(row, request, chooseAlternate, machinePair=null){
   const seconds=cardioSeconds(row.reps);
   if(row.kind!=="cardio"||row.coachCardioSplit===true||Number(row.sets)!==1||row.group||Number(row.rest||0)!==0||
      (request.sourceMachine&&RWCoachActions.cardioMachine(row.ex)!==request.sourceMachine)||
@@ -15635,12 +15641,14 @@ function bulkCardioParts(row, request, chooseAlternate){
      (request.sourceSeconds!==null&&seconds!==request.sourceSeconds))return null;
   const count=request.count??(request.maxSeconds===null?2:Math.ceil(seconds/request.maxSeconds));
   if(count<2||count>12||Math.floor(seconds/count)<60)return null;
-  const alternate=request.alternate?chooseAlternate(row):null;
-  if(request.alternate&&!alternate&&!request.optionalAlternate)return null;
+  if(request.machines&&!machinePair)return null;
+  const alternate=!machinePair&&request.alternate?chooseAlternate(row):null;
+  if(!machinePair&&request.alternate&&!alternate&&!request.optionalAlternate)return null;
   const each=Math.floor(seconds/count), extra=seconds%count;
   return Array.from({length:count},(_,index)=>{
     const reps=cardioSplitTime(each+(index<extra?1:0));
-    return index%2&&alternate?{exId:alternate.id,ex:alternate.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
+    const machine=machinePair?machinePair[index%2]:index%2?alternate:null;
+    return machine&&machine.id!==row.exId?{exId:machine.id,ex:machine.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
   });
 }
 function coachReviewFuturePlanRows(program,now,reviewRow){
@@ -15748,7 +15756,7 @@ async function coachFutureLiftTargets(q,request){
 }
 
 async function coachBulkCardioSplit(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For an exact machine sequence, include the workout day.");
+  if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For two named machines, try “split all my cardio between the bike and rower.”");
   const program=prog(), now=new Date(), start=parseYmd(S.startDate);
   if(!program||S.pause||!Number.isFinite(+start)||ymd(start)!==S.startDate)
     return scopedCardioNoWrite(q,"Start or resume a scheduled plan so I can review its upcoming cardio.");
@@ -15762,9 +15770,15 @@ async function coachBulkCardioSplit(q,request){
         hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
     })||null;
   };
-  const choose=makePicker(trainingProfile(program)), added=new Set();
+  const profile=trainingProfile(program);
+  const machinePair=request.machines?.map(machine=>[...EXI.values()].find(item=>
+    RWCoachActions.cardioMachine(item.n)===machine&&!!item.e&&kindOf(item)==="cardio"&&
+      hasEquip(item.e,profile.equipment||[])&&allowed(item,profile)));
+  if(machinePair?.some(item=>!item))
+    return scopedCardioNoWrite(q,"Both named machines must be available in your current plan equipment. Update the equipment or name a different pair.");
+  const choose=makePicker(profile), added=new Set(machinePair?.map(item=>item.id));
   const plan=coachReviewFuturePlanRows(program,now,row=>{
-    const parts=bulkCardioParts(row,request,choose);
+    const parts=bulkCardioParts(row,request,choose,machinePair);
     if(!parts)return null;
     for(const part of parts)if(part.exId!==row.exId)added.add(part.exId);
     return {items:parts,review:{before:coachCardioTimingText(row),after:cardioSplitLabel(parts)}};
