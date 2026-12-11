@@ -577,7 +577,7 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
           RWDB.compareAndPutActive=async(...args)=>{await cas(...args); throw Error('lost ack');};}""")
     second=await wake(2)
     await reply(first,"Confirm this occupied substitute")
-    await reply(second+123,"Confirm this occupied substitute")
+    await reply("unowned-occupied-token","Confirm this occupied substitute")
     assert await read()==before
     await reply(second,"Yes" if mode=="bare" else "Confirm this occupied substitute")
     if mode=="hidden":
@@ -839,7 +839,7 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
         await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
         await music.get_by_role("button",name="Done",exact=True).click()
     final=await wake(2)
-    await reply(final+1000,"confirm this warm-up set")
+    await reply("unowned-warmup-token","confirm this warm-up set")
     assert await read()==before
     await reply(final,"confirm this warm-up set")
     if mode=="hidden":
