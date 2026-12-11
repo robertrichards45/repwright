@@ -4663,13 +4663,17 @@ async def guided_superset_set_order(browser, voice_case=None):
     """Typed Guided reviews alternate two supported adjacent lifts, one rested pair at a time."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     unexpected=[]
+    selected_failures=[]
     async def local(route):
         url=route.request.url
+        if voice_case=="selected-failure" and url==BASE+"/api/guided-voice":
+            selected_failures.append(route.request.post_data_json)
+            return await route.fulfill(status=503,json={"error":"fixture selected voice unavailable"})
         if not url.startswith(BASE+"/") or route.request.method!="GET":
             unexpected.append((route.request.method,url))
             return await route.abort()
         if url.endswith("/api/health"):
-            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            return await route.fulfill(json={"ok":True,"ai":voice_case=="selected-failure","passcode":False,"provider":"openai"})
         await route.continue_()
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.supersetBridge=[];window.pairedSpeech=[];window.pairedVoice=true;window.pairedBusy=false;window.pairedCancels=0;window.pairedPlayers=[];
@@ -4690,6 +4694,10 @@ async def guided_superset_set_order(browser, voice_case=None):
           const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
             guidedWarmupOffer:false,guideConfirmationMic:!!voiceCase,deviceRoutineReadback:voiceCase&&voiceCase!=="off",deviceVoiceFallback:voiceCase!=="off"});
+          if(voiceCase==='selected-failure'){
+            Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceRoutineReadback:false,deviceVoiceFallback:true});
+            s.voiceEngine='coral';
+          }
           await RWDB.put('kv','state',s);
           const now=Date.now(),set=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
           const a=[set('a1'),set('a2')];
@@ -4742,6 +4750,30 @@ async def guided_superset_set_order(browser, voice_case=None):
     if voice_case:
         await setup()
         await page.clock.run_for(400)
+        if voice_case=="selected-failure":
+            initial=await read()
+            ids=lambda:page.evaluate("()=>supersetBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+            async def fresh(text):
+                count=len(await ids())
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+1)
+                await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[(await ids())[-1],text])
+            await page.evaluate("()=>pairedSpeech.length=0")
+            await fresh("I did 8 reps at 95 pounds")
+            await expect(confirm).to_be_visible()
+            await expect(status).to_contain_text("Nothing was saved yet.")
+            assert len(await ids())==1 and await read()==initial and await page.evaluate("()=>pairedSpeech")==[]
+            assert any(x["voice"]=="coral" and "95 pounds" in x["text"] for x in selected_failures)
+            await fresh("confirm")
+            await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+            finished=await read()
+            assert finished[0]["exercises"][0]["sets"][0]["w"]=="95" and finished[0]["exercises"][1]==initial[0]["exercises"][1]
+            assert len(await ids())==2 and not await page.evaluate("()=>pairedSpeech")
+            assert await page.evaluate("()=>window.__rw.state.S.voiceEngine")=="coral"
+            assert not unexpected and not errors
+            await ctx.close()
+            print("PASS selected voice failure leaves an exact written review, no unauthorized phone speech/mic, fresh explicit confirmation saves once")
+            return
         peer=None
         if voice_case=="music":
             import wave
@@ -5019,7 +5051,7 @@ async def main():
         await voiced_timed_hold_review(browser,mute_word="mute my microphone")
         await current_pain_is_not_retroactive_feedback(browser)
         await guided_superset_set_order(browser)
-        for voice_case in ("normal","off","custom","unavailable","busy","music","peer","typed-origin"):
+        for voice_case in ("normal","off","custom","unavailable","busy","music","peer","typed-origin","selected-failure"):
             await guided_superset_set_order(browser,voice_case)
         for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route"):
             await guided_superset_set_order(browser,mode)
