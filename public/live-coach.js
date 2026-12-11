@@ -367,14 +367,14 @@ window.RWLiveCoach = (() => {
     }
     let wakeReadyCuePlayed = false;
     function wakeCaptureVisible() {
-      return wakeStart && dialog.isConnected && !document.hidden && location.hash === openerRoute &&
+      return wakeStart && dialog.isConnected && !document.hidden && window.location?.hash === openerRoute &&
         !locallyMuted && !peerMutedMic && !call;
     }
     function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null, wakeRetry = false) {
       if (!onDeviceCheckIn || locallyMuted || peerMutedMic || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, wakeRetry, openedAt:performance.now(), id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, wakeRetry, openedAt:fromWake?Date.now():null, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
       // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
@@ -767,7 +767,8 @@ window.RWLiveCoach = (() => {
         // Older installed builds can end on short initial silence. Try once
         // on that exact unrecognized-command result, never on an interruption,
         // permission problem, timeout, route change, or deliberate mic stop.
-        if(current.fromWake&&!current.wakeRetry&&performance.now()-current.openedAt<2800&&
+        const wakeAge=Date.now()-current.openedAt;
+        if(current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
            event.detail.notice==="I didn’t hear a clear command. Check in again or type it."&&wakeCaptureVisible()){
           status.textContent="Trying the microphone once more…";
           current.timeout=setTimeout(()=>{
