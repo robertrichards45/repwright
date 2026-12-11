@@ -128,20 +128,29 @@ test("future phase and recurring cardio scopes use the configured training day, 
   const b=app.indexOf("const now=new Date(), firstWeek=firstFor(now);",a);
   assert.ok(a>=0&&b>a);
   const paired=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","mondayOrder","dow",app.slice(a,b)+";return firstFor;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,mondayOrder,4);
-  const c=app.indexOf("const firstFor=now=>{\n    const day=trainingDate(now);");
-  const d=app.indexOf("const now=new Date(),firstWeek=firstFor(now);",c);
-  assert.ok(c>=0&&d>c);
+  // The single-phase block is the last routine in the file, so it owns the final
+  // firstFor declaration; an earlier routine repeats the same text.
+  const c=app.lastIndexOf("const firstFor=now=>{");
+  const fw=app.indexOf("const now=new Date(),firstWeek=firstFor(now);",c);
+  // Bound the scope at the next statement, so the extracted block stays self-contained
+  // and does not reach into the Coach action module.
+  const d=app.indexOf("const scheduleGuard=coachCardioScheduleGuard(now);",fw);
+  assert.ok(c>=0&&fw>c&&d>fw);
   const single=new Function("trainingDate","programWeekAt","start","mondayOrder","request",app.slice(c,d)+";return firstFor;")(trainingDate,programWeekAt,start,mondayOrder,request);
   const e=app.indexOf("const tomorrow=addDays(trainingDate(now),1),firstDate=");
-  const f=app.indexOf("const groups=",e);
-  assert.ok(e>=0&&f>e);
-  const cardio=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","dow","program","now",app.slice(e,f)+";return first;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,4,{weeksTotal:12},new Date(2026,11,10,2,59));
+  // Bound the cardio scope by the next same-level declaration in that function.
+  const fEnd=e<0?-1:e+app.slice(e).search(/\r?\n  const [A-Za-z_$][\w$]*=programWeekAt\(/);
+  assert.ok(e>=0&&fEnd>e);
+  const cardio=new Function("trainingDate","addDays","calendarDay","starts","programWeekAt","start","dow","program","now",app.slice(e,fEnd)+";return firstDate;")(trainingDate,addDays,calendarDay,starts,programWeekAt,start,4,{weeksTotal:12},new Date(2026,11,10,2,59));
   assert.equal(paired(new Date(2026,11,10,2,59)),1);
   assert.equal(paired(new Date(2026,11,10,3,0)),2);
   assert.equal(single(new Date(2026,11,10,2,59)),1);
   assert.equal(single(new Date(2026,11,10,3,0)),2);
-  assert.equal(cardio,1);
-  assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
+  // firstDate is the first eligible training day, not a week number: it must be the
+  // training day after now (2:59 AM on Dec 10 with a 3 AM rollover is still Dec 9).
+  assert.equal(+cardio,+(new Date(2026,11,10)));
+  // Line endings differ between the Linux checkout and a Windows CRLF working copy.
+  assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\r?\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
 });
 
 test("an unrelated save from another tab cannot reset the configured workout-day boundary",async()=>{

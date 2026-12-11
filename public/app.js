@@ -16048,11 +16048,11 @@ async function coachBulkCardioSplit(q,request){
   const makePicker=profile=>(row)=>{
     const sourceMachine=RWCoachActions.cardioMachine(row.ex||EXI.get(row.exId)?.n);
     if(!sourceMachine)return null;
-    const machines=new Set(["treadmill","bike","elliptical","rowing","stairs"]);
+    const machines={treadmill:"tm",bike:"bk",elliptical:"el",rowing:"rw",stairs:"st"};
     return [...EXI.values()].find(item=>{
       const machine=RWCoachActions.cardioMachine(item.n);
-      return machines.has(machine)&&machine!==sourceMachine&&!!item.e&&kindOf(item)==="cardio"&&
-        hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
+      return !!machines[machine]&&machine!==sourceMachine&&!!item.e&&kindOf(item)==="cardio"&&
+        hasEquip(item.e,profile.equipment||[])&&(profile.equipment||[]).includes(machines[machine])&&allowed(item,profile);
     })||null;
   };
   const choose=makePicker(trainingProfile(program)), added=new Set();
