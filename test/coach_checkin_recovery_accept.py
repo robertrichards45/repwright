@@ -44,6 +44,7 @@ async def paired_automatic_feedback(browser):
     await page.locator("#pickQ").fill("Barbell bench press")
     await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
     await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.get_by_role("button",name="Add set",exact=True).click()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideEffort").check()
     await page.locator("#guideSpoken").check()

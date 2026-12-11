@@ -17472,7 +17472,7 @@ function replaceWorkoutExercise(workout,exercise,x) {
 function manualRestDefault(exercise, rounds=1){
   if(exercise.kind==="cardio")return rounds>1?60:0;
   const preferred=Number(S.settings.restDefault);
-  if(Number.isInteger(preferred)&&preferred>=0&&preferred<=600&&preferred!==SETTINGS0.restDefault)return preferred;
+  if(Number.isInteger(preferred)&&preferred>=0&&preferred<=600&&(S.settings.restDefaultExplicit===true||preferred!==SETTINGS0.restDefault))return preferred;
   return COMPOUND.has(exOf(exercise.exId).p)?120:60;
 }
 function newManualExercise(id){
@@ -18898,7 +18898,9 @@ document.addEventListener("change", async e => {
     const result=await writeCoachSetting("workoutDayStart",coachSettingValue("workoutDayStart"),t.value);
     if(!result.ok)toast(result.message);render();return;
   }
-  if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value; await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
+  if (t.dataset.setv) { const k = t.dataset.setv; S.settings[k] = ["bar","restDefault"].includes(k) ? +t.value || 0 : t.value;
+    if(k==="restDefault")S.settings.restDefaultExplicit=true;
+    await saveState(); render(); if (k === "aiPass") resumeWorkoutReviews(); }
   if (t.dataset.travel) { S.equipProfiles = S.equipProfiles || {}; const cur = equipFor("travel"); S.equipProfiles.travel = t.checked ? [...new Set([...cur, t.dataset.travel])] : cur.filter(k => k !== t.dataset.travel); await saveState(); }
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }
   if (t.id==="edScope"&&editBuf) { editBuf.scope=t.value==="week"?"week":"phase"; return; }
