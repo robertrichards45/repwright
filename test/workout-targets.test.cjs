@@ -78,3 +78,12 @@ test('adding or removing workout targets never silently drops damaged existing r
  assert.equal(G.add({targets:[]},raw,[],now).targets.length,1);
  assert.deepEqual(G.remove(valid,entry.id),{targets:[]});
 });
+
+
+test('invalid device dates cannot report a workout target as met or in progress',()=>{
+ const now=at(12,7), [goal]=G.add(null,raw,[],now).targets;
+ for(const invalid of [new Date(NaN),new Date(1999,11,31),new Date(2100,0,1)]){
+   assert.throws(()=>G.progress(goal,[session('done',12,7)],invalid),/device date is not valid/);
+ }
+ assert.equal(G.progress(goal,[],now).status,'In progress');
+});

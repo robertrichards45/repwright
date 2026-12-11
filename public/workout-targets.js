@@ -59,6 +59,7 @@
   }
   function progress(target,sessions,now){
     const t=normalized(target),today=dateKey(now);
+    if(ordinal(today)===null)throw Error('The device date is not valid.');
     const logged=countWorkouts(sessions,t.start,t.end,now);
     const status=today<t.start?'Scheduled':logged>=t.count?'Met':today>t.end?'Deadline passed':'In progress';
     return {...t,logged,status};
