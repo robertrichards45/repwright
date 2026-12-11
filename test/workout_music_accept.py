@@ -1264,7 +1264,7 @@ async def run():
                 await page.goto(BASE+"/#today")
                 await page.reload()
                 selected=page.get_by_role("region",name="Next session",exact=True)
-                await expect(selected.get_by_role("button",name="Start workout",exact=True)).to_be_visible()
+                await expect(selected.get_by_role("button",name="Start workout: Preview workout",exact=True)).to_be_visible()
                 await selected.get_by_role("button",name="Workout music",exact=True).click()
                 await expect(music).to_be_visible()
                 assert not await page.evaluate("()=>RWDB.get('kv','active')")
