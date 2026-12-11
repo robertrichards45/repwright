@@ -1019,7 +1019,7 @@ window.RWGuidedSession = (() => {
             exerciseRecoveryNoWrite:earlierBpm(target.scopedWorkoutReview?.command?.type)?earlierBpmNoWrite:exactStrengthVoice(target.scopedWorkoutReview?.command?.type)?strengthNoWrite(target.scopedWorkoutReview?.command?.type):target.scopedWorkoutReview?.repeatVoice?"Use the written same-load review. Nothing was logged.":cardioNoWrite(target.scopedWorkoutReview?.command?.type));}
         }
         else if (spoken) listen(target.explicitFeedback === true, target.type === "effort" && !target.explicitFeedback,
-          target.scopedWorkoutReview ? scopedReviewPlaybackProof : null);
+          target.scopedWorkoutReview ? scopedReviewPlaybackProof : null,false,null,null,target.preserveWakeMusic===true);
         else if(scopedCardioWrite(target.scopedWorkoutReview?.command?.type)){
           endPrompt(target,false);
           scope.pending=null;
@@ -2658,7 +2658,7 @@ window.RWGuidedSession = (() => {
         if (prompt.type === "effort" || deliberateLocalCheckIn || localRestCommand(kind)||["pause_coach","resume_coach","mute_coach_mic"].includes(kind)) void submit(text, prompt, explicitFeedback);
         else void answerPrompt(text, prompt, false, false, true,!notice);
       }
-      else if (!prompt && text && target === targetKey(currentSet())) void submit(text,undefined,false,notice?null:scopedReviewOrigin,!notice&&deliberateNativeReview===true);
+      else if (!prompt && text && target === targetKey(currentSet())) void submit(text,undefined,false,notice?null:scopedReviewOrigin,!notice&&deliberateNativeReview===true,!notice&&preserveWakeMusic===true);
       else {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
         status(preserveWakeMusic&&!text?
@@ -2995,6 +2995,9 @@ window.RWGuidedSession = (() => {
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,standardSetVoice:change.kind==="set"&&Object.hasOwn(change.values??{},"r"),
+          // An exact ordinary set review opened by installed wake keeps the
+          // same music-compatible capture route for its automatic confirmation.
+          preserveWakeMusic:change.kind==="set"&&change.preserveWakeMusic===true&&window.location?.hash==="#train"&&window.RW_NATIVE?.platform==="ios",
           ...(timerEdit(change.command?.type)?{timerConfirmation:pending}:{}),
           ...(change.command?.type==="finish_workout"?{finishConfirmation:pending}:{}),
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
@@ -3484,7 +3487,7 @@ window.RWGuidedSession = (() => {
       status(description,true);
       return true;
     }
-    async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false) {
+    async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false, preserveWakeMusic=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
       if(state().ACTIVE?.interval&&plainMileageReport.test(text.trim())){
         if(session.localTurn)session.localTurn.quiet=true;
@@ -4700,6 +4703,7 @@ window.RWGuidedSession = (() => {
         const usingHistory = command.load === null && !command.bodyweight && z.w === "";
         return propose({kind:"set", set:targetKey(n), target:actionTarget(ACTIVE,n), workoutTarget:workoutTarget?.(ACTIVE),
           values:{w:String(load), r:String(command.reps), u:unit},...(feedback?{privateRead:true,setEffort:feedback.note}:{}),
+          ...(preserveWakeMusic&&!n.e.group&&!n.e.sides&&!n.e.assisted&&!n.e.timed&&z.t==="n"?{preserveWakeMusic:true}:{}),
           ...(n.e.group&&nativeReview&&scopedReviewOrigin?.shortcut===true?{pairedOrigin:scopedReviewOrigin}:{}),
           ...(withRir?{setRir:command.setRir,
             retryVoiceOrigin:scopedReviewOrigin&&scopedReviewOrigin.workoutKey===workoutTarget(ACTIVE)&&
