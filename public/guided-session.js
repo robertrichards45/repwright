@@ -2364,7 +2364,7 @@ window.RWGuidedSession = (() => {
         await speakOnDevice("I didn’t hear your feedback. Say your wake phrase to try again.",controller.signal,scope.style,true);
       }finally{clearInterval(watchdog);if(request===controller)request=null;}
     }
-    function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null, browserGpsAction = null, preserveWakeMusic = false) {
+    function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null, browserGpsAction = null, preserveWakeMusic = false, wakeRetry = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       if(prompted?.shortcutOnly&&!currentPrompt()){
         if(session.pending===prompted.scopedWorkoutReview)session.pending=null;
@@ -2388,7 +2388,10 @@ window.RWGuidedSession = (() => {
         !explicitFeedback&&source===null&&window.RW_NATIVE?.platform==="ios";
       if(mixHeartRate)prompt.mixedBpmCapture=id;
       session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort};
-      if(preserveWakeMusic)session.listening.preserveWakeMusic=true;
+      if(preserveWakeMusic){
+        session.listening.preserveWakeMusic=true;
+        if(!prompt&&!wakeRetry&&!session.pending)session.listening.wakeFirstAt=Date.now();
+      }
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
       if(browserGpsAction)session.listening.browserGpsAction=browserGpsAction;
       if(deliberateScopedReview)session.listening.deliberateNativeReview=true;
@@ -2583,18 +2586,42 @@ window.RWGuidedSession = (() => {
       try{await speakOnDevice(line,controller.signal,scope.style,true);}
       finally{clearInterval(watch);if(request===controller)request=null;}
     }
+    function retryBriefInitialWakeSilence(opened,id,origin,notice){
+      const age=Date.now()-opened;
+      if(!Number.isFinite(opened)||age<0||age>=2800||
+         notice!=="I didn’t hear a clear command. Check in again or type it."||!origin?.workout)return false;
+      const {scope,workout,visit,reviewEpoch,workoutKey}=origin, peer=remainingPeerEpoch;
+      const waiting="Trying the microphone once more…";
+      const current=()=>session===scope&&available()&&state().ACTIVE===workout&&
+        workoutTarget(workout)===workoutKey&&
+        routeEpoch===visit&&privateReviewEpoch===reviewEpoch&&remainingPeerEpoch===peer&&listenId===id&&
+        window.location?.hash==="#train"&&!document.hidden&&!micMuted()&&!scope.quiet&&
+        !scope.pending&&!scope.listening&&!scope.localTurn&&!scope.conversation&&!scope.applying&&!currentPrompt()&&
+        state().S.settings.coachWakeEnabled===true&&api.restHandoffAudioReady?.()!==false&&
+        (!request||request===finishedRoutineSay)&&(!audio||audio.paused)&&
+        !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]');
+      if(!current())return false;
+      status(waiting);
+      setTimeout(()=>{
+        if(!current()||scope.status!==waiting)return;
+        if(!listenFromNativeWake(true))status("Mic off. Say your wake phrase again or tap Voice check-in.");
+      },700);
+      return true;
+    }
     const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, mixEffort, interruptedSetReview: repeatOwner} = session.listening;
+      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, wakeFirstAt, mixEffort, interruptedSetReview: repeatOwner} = session.listening;
       session.listening = null;
       // Release only this matched one-shot capture, before any slow save
       // or following question. Stale native IDs cannot stop newer audio.
       if(mixEffort)native({type:"guidedStop"});
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
+      if(!text&&preserveWakeMusic&&!prompt&&retryBriefInitialWakeSilence(wakeFirstAt,recognizedCapture,scopedReviewOrigin,notice))return;
       if(!text&&notice==="Voice check-in was interrupted. Try again or type it."&&
          prompt?.type==="confirmation"&&currentPrompt(prompt)&&
          interruptedSetReview(session,session.pending))
@@ -2782,12 +2809,12 @@ window.RWGuidedSession = (() => {
       }catch{/* No verified active workout; no mic. */}
       finally{checkingShortcutResume=false;}
     }
-    function listenFromNativeWake(){
+    function listenFromNativeWake(wakeRetry=false){
       if(!available()||window.location?.hash!=="#train"||document.hidden||state().ACTIVE.guidanceOff||
          state().S.settings.coachWakeEnabled!==true||!window.RW_NATIVE?.coachWake||window.RW_NATIVE?.platform!=="ios"||
          micMuted()||session.quiet||!canListen()||session.localTurn||session.conversation||session.listening||session.applying||
          prompted?.awaitingAudio||document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]'))return false;
-      listen(true,false,null,true,null,null,true);
+      listen(true,false,null,true,null,null,true,wakeRetry===true);
       return session.listening?.preserveWakeMusic===true;
     }
     window.addEventListener("rw-guided-wake", () => {
