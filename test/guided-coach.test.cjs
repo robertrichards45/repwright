@@ -235,14 +235,16 @@ test("heart-rate dictation accepts common number formats and ignores unrelated s
 });
 
 test("cardio heart rate accepts a complete answer without salvaging ambiguous number words", () => {
-  for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute"]) {
+  for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute",
+      "My heart rate was at 148 BPM", "My pulse is at one forty-eight"]) {
     assert.equal(RWGuided.parseHeartRate(phrase), 148, phrase);
   }
   assert.deepEqual(RWGuided.parse("Record my heart rate as a hundred and forty-eight BPM"),
     {type:"record_heart_rate",value:"148"});
   for (const phrase of ["one hundred one four eight", "two hundred and one four eight",
       "one forty zero", "one hundred and zero", "it was 148 then 155", "my pulse was -148",
-      "is my pulse 148", "it was about 148"]) {
+      "is my pulse 148", "it was about 148", "my heart rate was at about 148",
+      "my pulse was at -148", "my heart rate was at 148 and I did point three miles", "my heart rate was at 148 then 155"]) {
     assert.equal(RWGuided.parseHeartRate(phrase), null, phrase);
   }
   assert.deepEqual(RWGuided.parse("Start rest for forty-five seconds"),{type:"start_rest_timer",seconds:45});

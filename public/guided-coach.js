@@ -656,7 +656,7 @@
   function parseHeartRate(input) {
     if (typeof input !== "string") return null;
     const text = input.trim().toLowerCase().replace(/[.!?]+$/, "")
-      .replace(/^(?:(?:my )?(?:average )?(?:heart rate|pulse)(?: is| was| of)?|(?:it|that) (?:is|was))[,:]?\s+/, "")
+      .replace(/^(?:(?:my )?(?:average )?(?:heart rate|pulse)(?:(?: is| was)(?: at)?| of)?|(?:it|that) (?:is|was))[,:]?\s+/, "")
       .replace(/\s+(?:b\.?p\.?m|beats per minute)\.?$/, "");
     return parseBpmNumber(text);
   }

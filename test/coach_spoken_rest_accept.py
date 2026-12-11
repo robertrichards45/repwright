@@ -138,6 +138,7 @@ async def natural_rest(browser, scenario='normal'):
         deviceRoutineReadback:!selected&&!['optout','wake-handoff'].includes(kind),sound:kind!=='disabled',guideQuiet:false});
       if(kind==='wake-handoff')Object.assign(s.settings,{coachWakeEnabled:true,coachName:'Steve'});
       if(selected){s.settings.deviceVoiceFallback=false;s.voiceEngine='coral';s.voiceStyle='calm';}
+      if(kind==='offline-selected')s.voiceEngine='coral';
       await RWDB.put('kv','state',s);w.restEnd=Date.now()+25000;await RWDB.put('kv','active',w);
     }""",[scenario,selected])
     await page.reload()
@@ -972,7 +973,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
         print("PASS: offline spoken rest readback, reviewed early skip, stale deadline and timer isolation")
         await context.close()
         if not combined_only and voice_pair is None:
-            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held","peer-unrelated-held-read"):
+            for scenario in ("normal","fallback","disabled","optout","left","hidden","selected","selected-fallback","offline-selected","cold","changed","style","consent","held-change","failed","wake-handoff","peer-off","peer-unrelated","peer-held","peer-unrelated-held-read"):
                 await natural_rest(browser,scenario)
         await trusted_timer_confirm_releases_capture(browser)
         await trusted_timer_confirm_releases_capture(browser,interval=True)
