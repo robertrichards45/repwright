@@ -29,6 +29,45 @@ test('check-in text maps to answers without guessing missing fields', () => {
   assert.deepEqual(A.parseCheckIn(''), {sleep:null, energy:null, soreness:null, pain:null, minutes:null, motivation:null, urgent:false});
 });
 
+test('combined hours and minutes, quarters and sleep durations are read as the right training time', () => {
+  const cases = {'an hour and 15 minutes':75, '1 hour 30 minutes':90, 'one hour and twenty minutes':80, 'quarter of an hour':15,
+    'three quarters of an hour':45, 'an hour and a half':90, 'two and a half hours':150, '1.5 hours':90, 'half an hour':30,
+    'I have 2 hours':120, 'an hour':60, '45 min':45, 'twenty five minutes':25, '90 mins':90};
+  for (const [t, want] of Object.entries(cases)) assert.equal(A.minutesFrom(t), want, t);
+  // Sleep is never training time, but the time stated alongside it still counts.
+  assert.equal(A.parseCheckIn('I slept 8 hours and have 30 minutes').minutes, 30);
+  assert.equal(A.parseCheckIn('6 hours of sleep, got an hour').minutes, 60);
+  assert.equal(A.parseCheckIn('I slept 8 hours and have 30 minutes').sleep, 'good');
+  assert.equal(A.parseCheckIn('slept five hours').minutes, null);
+  // Nothing is guessed from a bare number.
+  assert.equal(A.minutesFrom('leave in 20'), null);
+});
+
+test('spoken negations are not read as the opposite signal', () => {
+  const p = A.parseCheckIn;
+  // Energy: a denied symptom is not low energy, and nothing better is guessed.
+  for (const t of ["I'm not tired", 'not exhausted, slept 8 hours', 'I am not feeling tired']) assert.equal(p(t).energy, null, t);
+  assert.equal(p("I don't feel great").energy, null);
+  assert.equal(p('no energy today').energy, 'low');
+  assert.equal(p('tired, not motivated').energy, 'low');
+  // Soreness: denials are none, softened denials are some, and only an affirmed intensifier is high.
+  for (const t of ['I am not sore', 'not sore at all', 'not really sore', "legs aren't sore"]) assert.equal(p(t).soreness, 'none', t);
+  assert.equal(p('not very sore').soreness, 'some');
+  assert.equal(p('not stiff but my quads are sore').soreness, 'some');
+  assert.equal(p('really sore').soreness, 'high');
+  // Pain: a direct denial clears it; any affirmed mention still reports it, in its own clause's area.
+  for (const t of ['my knee does not hurt today', "knee doesn't hurt anymore", 'not in pain', 'no pain', 'pain-free', 'no injury'])
+    assert.equal(p(t).pain, null, t);
+  assert.deepEqual(p('no pain but my shoulder is tweaked').pain, {reported:true, area:'shoulder'});
+  assert.deepEqual(p("my knee doesn't hurt but my shoulder aches").pain, {reported:true, area:'shoulder'});
+  assert.deepEqual(p("my knee won't stop hurting").pain, {reported:true, area:'knee'});
+  assert.deepEqual(p('it hurts, not badly').pain, {reported:true, area:''});
+  // Safety signals are never negated away.
+  assert.equal(p('not dizzy but my chest pain is back').urgent, true);
+  // The readiness proposal follows the corrected answers.
+  assert.equal(A.proposeReadiness(workout(), p("I'm not tired and I'm not sore, slept great")).level, 'keep');
+});
+
 test('readiness never increases work and reduces it only with clear signals', () => {
   const w = workout();
   const none = A.proposeReadiness(w, {});
@@ -71,6 +110,17 @@ test('equipment and time commands are understood', () => {
   assert.deepEqual(A.parseEquipment("I've only got 25 minutes today"), {type:'time_budget', minutes:25});
   assert.deepEqual(A.parseEquipment('I need to leave in ten minutes'), {type:'time_budget', minutes:10});
   assert.equal(A.parseEquipment('what is next'), null);
+  // The equipment name excludes trailing time/place words and any later clause; broken kit is unavailable.
+  const eq = (t, type, equipment) => assert.deepEqual(A.parseEquipment(t), {type, equipment}, t);
+  eq('no barbell today', 'equipment_missing', 'barbell');
+  eq('no cables but dumbbells are fine', 'equipment_missing', 'cables');
+  eq('Hey Coach, there are no dumbbells at this gym', 'equipment_missing', 'dumbbells');
+  eq("I don't have any kettlebells", 'equipment_missing', 'kettlebells');
+  eq('the cable machine is broken', 'equipment_missing', 'cable machine');
+  eq("leg press is out of order", 'equipment_missing', 'leg press');
+  eq('the squat racks are taken right now', 'equipment_busy', 'squat racks');
+  eq('the bench is free now', 'equipment_free', 'bench');
+  assert.equal(A.parseEquipment('the squat rack is not taken'), null);
 });
 
 test('deferring moves an unstarted exercise to the end once', () => {
