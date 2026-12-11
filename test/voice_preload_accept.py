@@ -619,6 +619,7 @@ async def failed_checkin_voice(browser):
     await page.evaluate("""async()=>{
       const w=await RWDB.get('kv','active'), state=await RWDB.get('kv','state');
       state.settings.deviceRoutineReadback=true;
+      state.voiceEngine='device';
       await RWDB.put('kv','state',state);
       const old=w.exercises[0].sets[0],{at,feedback,...unlogged}=old;
       w.id='approved-device-effort';w.start+=1;w.exercises[0].sets[0]={...unlogged,done:false};

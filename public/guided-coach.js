@@ -754,7 +754,7 @@
     if (pain) effort = "pain";
     else if (/\b(?:too hard|too long|very hard|struggled|exhausted|tough|hard|gassed)\b/.test(text)) effort = "hard";
     else if (/\b(?:too easy|very easy|easy|too light|lighter)\b/.test(text.replace(/\b(?:not|wasn't|isn't|weren't)\s+(?:too easy|very easy|easy|too light|lighter)\b/g,""))) effort = "easy";
-    else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b/.test(text)) effort = "right";
+    else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b|^(?:(?:it|that|this (?:set|exercise)|that set|the set|my last set) (?:felt|was) )?(?:okay|ok)[.!]?$/.test(text)) effort = "right";
     const minutesEarly = text.match(/\b(\d+(?:\.\d+)?|[a-z]+)\s+minutes? early\b/);
     const minutesDone = text.match(/\b(?:stopped at|stopped after|did|finished)\s+(\d+(?:\.\d+)?|[a-z]+)\s+minutes?\b(?!\s+early)/);
     return {note, effort, stoppedEarly:stopped || !!minutesEarly,
@@ -916,11 +916,12 @@
   ]);
   // This fixed foreground prompt may be cached, but is never preloaded.
   const heartRateCue = "What was your average heart rate? Say the number, or say skip.";
+  const feedbackCheckCue = "Check Train to confirm your feedback.";
   const isRecurringCue = value => {
     const text=String(value || "").trim();
-    return text===heartRateCue || recurringCues.includes(text);
+    return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

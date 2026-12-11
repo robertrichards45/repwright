@@ -1993,7 +1993,7 @@ window.RWPremium = (() => {
         permission:"Allow Apple Music access in Workout music first.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
-        "empty-queue":"No Apple Music track is selected. Choose music first.",
+        "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
         query:"Enter a song, artist, album or playlist name.",
         busy:"Apple Music is handling another request. Try again.",
         timeout:action==="authorize"?"Apple Music access didn’t respond. If iPhone shows a permission prompt, answer it, then try again.":"Apple Music didn’t respond. Check playback before trying again.",
@@ -2003,6 +2003,9 @@ window.RWPremium = (() => {
       if(result.state==="starting")return "Apple Music playback requested.";
       const track=[result.title,result.artist].filter(Boolean).join(" — ");
       if(result.state==="playing")return track?"Playing: "+track:"Apple Music is playing.";
+      // The installed resume command takes a system state snapshot right
+      // after play(), before iOS necessarily reports the new state.
+      if(action==="play"||action==="resume")return "Apple Music resume requested. Check Now playing.";
       if(result.state==="paused")return track?"Paused: "+track:"Apple Music is paused.";
       if(result.state==="stopped")return "Apple Music is stopped.";
       return "Apple Music request sent. Check playback status.";
@@ -2013,7 +2016,10 @@ window.RWPremium = (() => {
         const {action:appleAction,kind,term}=options;
         if(!appleMusicAvailable())return {text:"In-app Apple Music requires the installed native iPhone build. Your music app was not opened.",quiet:true};
         if(!["search","play","resume","pause","stop","next","previous","status"].includes(appleAction))return null;
-        const result=await requestAppleMusic(appleAction,{kind,term},signal);
+        // Plain Play continues the shared Apple Music queue. The installed
+        // bridge's old Play command may create a random library queue.
+        const result=await requestAppleMusic(appleAction==="play"?"resume":appleAction,
+          appleAction==="search"?{kind,term}:{},signal);
         if(signal?.aborted||document.hidden)return null;
         if(result.ok&&["search","play","resume"].includes(appleAction)){
           appleMusicSelected=true;
@@ -2029,7 +2035,7 @@ window.RWPremium = (() => {
       // Keep the existing file player authoritative when one is selected.
       // Otherwise let ordinary Coach playback commands control Apple Music.
       if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
-        const result=await requestAppleMusic(action,{},signal);
+        const result=await requestAppleMusic(action==="play"?"resume":action,{},signal);
         return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,action),quiet:true};
       }
       if(action==="status"){
@@ -2104,18 +2110,20 @@ window.RWPremium = (() => {
       const panelLife=new AbortController();
       const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
         ${apple?`<section class="card"><h4>Apple Music</h4>
-        <p class="small mute">Play from your iPhone library. One-time access is required; full catalog search isn’t available here.</p>
-        <div class="row"><button class="btn pri" data-apple-music="play">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
+        <p class="small mute">Play resumes what you were listening to in Apple Music. No song selection needed.</p>
+        <div class="row"><button class="btn pri" data-apple-music="resume">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
+        <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
-        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></section>`:""}
+        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></details></section>`:""}
+        ${apple?`<details><summary>Play audio files instead</summary>`:""}
         <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
         <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
         </div>
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>`,{onDismiss:()=>panelLife.abort()});
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>${apple?"</details>":""}`,{onDismiss:()=>panelLife.abort()});
       if(apple){
         const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
         const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
@@ -2129,7 +2137,7 @@ window.RWPremium = (() => {
           appleStatus.textContent=action==="authorize"?"Waiting for iPhone music permission…":
             action==="search"?"Looking in your music library…":action==="status"?"Checking playback…":"Contacting Apple Music…";
           try{
-            const result=await requestAppleMusic(action,{kind,term},panelLife.signal);
+            const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},panelLife.signal);
             if(dialog.isConnected&&!panelLife.signal.aborted){
               if(result.ok&&["search","play","resume"].includes(action)){
                 appleMusicSelected=true;
