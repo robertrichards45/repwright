@@ -18,8 +18,16 @@ async def main():
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
 
         await p.goto(base + "#build")
+        sections = p.get_by_role("navigation", name="Builder sections")
+        await sections.get_by_role("button", name="Equipment", exact=True).click()
+        await expect(p.get_by_role("heading", name="Equipment", exact=True)).to_be_focused()
         await p.locator("[data-premium=buildRules]").click()
-        await p.locator("[data-premium=applyPlan]").wait_for()  # label is now "Save & start plan"
+        await expect(p.get_by_role("heading", name="Review your plan", exact=True)).to_be_focused()
+        await p.locator("#rwBuildOutcome").fill("Build a repeatable routine")
+        await expect(sections.get_by_role("button", name="Build preview", exact=True)).to_be_visible()
+        await expect(p.locator("[data-premium=applyPlan]")).to_have_count(0)
+        await p.locator("[data-premium=buildRules]").click()
+        await p.locator("[data-premium=applyPlan]").wait_for()
         await p.locator("[data-premium=applyPlan]").click()
         await p.get_by_text("New plan is active").wait_for()  # saving now opens Today
         await p.goto(base + "#plan")

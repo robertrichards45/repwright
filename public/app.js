@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "45";
+const WEB_BUILD = "46";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -7815,13 +7815,15 @@ VIEWS.history.after = () => {
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
-  return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
+  return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></header>
+  <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${overallWorkoutFeedbackHtml(s)}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
+  ${s.exercises.length ? '<h2 id="sessionExerciseLog" tabindex="-1">Exercise log</h2>' : ""}
   ${s.exercises.map((e,ei)=>{
     const positions=verifiedFinishedSetPositions(e);
     const labels=(positions||deriveSetPositions(e)).map((order,i)=>ordinarySetLabel(e.sets[i],order));
@@ -7830,7 +7832,7 @@ VIEWS.session = () => {
       const label=shareRowOrder(set,positions[i]);
       return esc(e.kind==="cardio"&&set.interval?label.replace(/^Set /,"Round "):label)+" · ";
     };
-    return `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
+    return `<div class="card session-exercise"><h3>${esc(e.name)}</h3>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,labels[i])).join("")}
@@ -7856,12 +7858,18 @@ VIEWS.session = () => {
   }).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
-  <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
+  <div><button class="btn ghost" data-act="delSession" data-id="${esc(s.id)}">Delete</button></div></div>`;
 };
 let focusOverallFeedbackId=null;
 VIEWS.session.after=()=>{
   const id=routeArg(), root=$("#view"), session=SESS.find(s=>s.id===id);
   bindOverallWorkoutFeedback(root,session);
+  const jump = $("#sessionJump");
+  if (jump) jump.onclick = () => {
+    const log = $("#sessionExerciseLog");
+    log?.focus({preventScroll:true});
+    log?.scrollIntoView({block:"start"});
+  };
   if(!focusOverallFeedbackId)return;
   const focus=focusOverallFeedbackId===id;
   focusOverallFeedbackId=null;

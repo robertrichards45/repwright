@@ -359,7 +359,7 @@ window.RWPremium = (() => {
     let reviewMetric = "";
     VIEWS.review = () => {
       const {S, SESS} = state(), p = prog();
-      if (!p) return `<h1>Program review</h1><p>Activate a program to compare its start and latest logged weeks.</p>${goLink("build", "Build a program")}`;
+      if (!p) return `<div class="stack"><header class="card planning-hero"><h1>Program review</h1><p class="mute">Activate a program to compare its first and latest logged weeks.</p><div class="row">${goLink("plan","View plans")}${goLink("build","Build a program")}</div></header></div>`;
       const metric = reviewMetric || S.reviewMetric || S.profile.goals?.[0] || "strength";
       const start = parseYmd(S.startDate);
       const end = new Date(start);
@@ -414,10 +414,10 @@ window.RWPremium = (() => {
         for (const x of counts) outcomes.push(`<div class="li row between"><span>Week ${x.week}</span><b>${x.completed} logged · ${x.planned} scheduled so far</b></div>`);
         guidance = "Review the weeks where the plan and your schedule diverged. Change the time or days if that makes training easier to repeat.";
       }
-      return `<div class="stack"><div><h1>Program review</h1><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></div>${weeklyCoachReview(p)}<div class="card stack"><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
+      return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Program review</h1>${goLink("plan","View plan")}</div><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></header><div class="card stack"><h2>Progress evidence</h2><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
         <p class="small mute">Performance compares the first two weeks with the latest two available non-overlapping weeks. Extra workouts outside this program are excluded.</p></div>
         <div class="card list">${outcomes.join("") || "<h3>Not enough comparable evidence</h3><p class='small mute'>Keep logging repeat sessions or measurements for your chosen goal.</p>"}</div>
-        <div class="card"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div></div>`;
+        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview(p)}</div>`;
     };
     VIEWS.review.after = () => { const input = $("#rwReviewMetric"); if (input) input.onchange = async e => {
       reviewMetric = e.target.value; state().S.reviewMetric = reviewMetric; await saveState(); render();
@@ -521,15 +521,23 @@ window.RWPremium = (() => {
       const manual = routeArg() === "manual";
       if (planDraft && (planDraft.source === "Manually built") !== manual) { planDraft = null; draftPhaseValues={}; }
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
-      return `<div class="stack"><div><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
-        ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
-        <div class="row"><a class="btn" href="#build">Coach builder</a><a class="btn" href="#build/manual">Manual builder</a>${goLink("profile", "Fitness profile")}</div>
-        <div class="card stack"><div class="grid2">
+      return `<div class="stack program-builder"><header class="card planning-hero">
+        <div class="row between"><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1>${goLink("profile","Fitness profile")}</div>
+        <nav class="builder-modes" aria-label="Builder mode">
+          <a class="btn" href="#build" ${manual ? "" : 'aria-current="page"'}>Coach builder</a>
+          <a class="btn" href="#build/manual" ${manual ? 'aria-current="page"' : ""}>Manual builder</a>
+        </nav>
+      </header>
+      ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
+      <nav class="builder-shortcuts" aria-label="Builder sections">
+        <button type="button" class="btn sm" data-builder-jump="rwBuildSchedule">Schedule</button>
+        <button type="button" class="btn sm" data-builder-jump="rwBuildEquipment">Equipment</button>
+        <button type="button" class="btn sm" data-builder-jump="rwBuildRestrictions">Exclusions</button>
+        <button type="button" class="btn sm" data-builder-jump="${planDraft ? "rwBuildPreview" : "rwBuildActions"}">${planDraft ? "Review your plan" : "Build preview"}</button>
+      </nav>
+      <section class="card stack builder-section"><h2>Goals and preferences</h2><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal">${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
-          <label class="f">Sessions per week<select id="rwBuildDays">${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
-          <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
-          <label class="f">Program length<select id="rwBuildWeeks">${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
         </div><label class="f">What do you want to accomplish?<input id="rwBuildOutcome" maxlength="220" placeholder="Example: do my first pull-up" value="${esc(cfg.outcome)}"></label>
         <p class="small mute">Type your goal or tap the microphone on your iPhone keyboard to dictate it.</p>
         <label class="f">Exercises you want to prioritize<input id="rwBuildPrefer" maxlength="180" placeholder="Exercise names, separated by commas" value="${esc(cfg.prefer)}"></label>
@@ -548,23 +556,33 @@ window.RWPremium = (() => {
           <label class="switch"><input type="checkbox" id="rwNoWeights" ${cfg.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
           <label class="f">Tell Coach what you like or avoid<input id="rwBuildActivities" maxlength="320" placeholder="I enjoy cycling, interval workouts, and bands. I don’t like lifting weights." value="${esc(cfg.activityNotes)}"></label>
         </fieldset>
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildSchedule" tabindex="-1">Schedule and time</h2><div class="grid2">
+          <label class="f">Sessions per week<select id="rwBuildDays">${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
+          <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
+          <label class="f">Program length<select id="rwBuildWeeks">${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
+      </div>
         <fieldset class="fs"><legend>Available days</legend><div class="checks">${weekdays.map((name, i) => `<label><input type="checkbox" data-rw-weekday value="${i}" ${days.includes(i) ? "checked" : ""}> ${name}</label>`).join("")}</div></fieldset>
-        <fieldset class="fs"><legend>Equipment to use</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div>
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildEquipment" tabindex="-1">Equipment</h2>
+        <fieldset class="fs"><legend>Equipment to use in this plan</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div>
           <details id="rwBuildGymDetails"><summary>Use a saved gym preset</summary>
             <p class="small mute">Copies equipment into this draft only. Your fitness profile, saved programs, and current workout stay unchanged. Rebuild any old preview after changing gear.</p>
             <label class="f">Gym preset for this draft<select id="rwBuildGymChoice" disabled><option value="">Choose a saved gym</option></select></label>
             <button type="button" id="rwBuildGymUse" class="btn sm" disabled>Use this gym’s equipment</button>
             <p class="small mute" id="rwBuildGymStatus" role="status"></p>
           </details></fieldset>
-        <fieldset class="fs"><legend>Movement exclusions</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildRestrictions" tabindex="-1">Movement exclusions</h2><fieldset class="fs"><legend>Exclude from this plan</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
           <label><input type="checkbox" id="rwNoBodyweight" ${cfg.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label></div>
           <label class="f">Avoid these exercise names (comma separated)<input id="rwBuildAvoid" type="text" maxlength="220" value="${esc(cfg.avoid)}"></label>
           <p class="small mute">Exclusions filter the catalog. They don’t determine whether a movement is suitable for a particular injury.</p></fieldset>
-        <div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
-        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</div>
+      </section>
+      <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
+        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
-        ${planDraft ? `<div class="card stack"><h3>Review your plan</h3><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
-        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<div class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</div></div>` : ""}</div>`;
+        ${planDraft ? `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(planDraft.source)}</p></header><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
+        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
     };
     function evidenceReview(plan) {
       const days = plan.blocks[0].days;
@@ -652,17 +670,30 @@ window.RWPremium = (() => {
           const gear=new Set(fresh.equipment);
           for(const box of $$("[data-rw-gear]"))box.checked=gear.has(box.value);
           builder=readBuilder();
-          if(planDraft){
-            planDraft=null;draftPhaseValues={};
-            $("[data-premium=applyPlan]")?.closest(".card")?.remove();
-          }
+          if(planDraft) clearBuilderPreview();
           status.textContent=`Gear from ${fresh.label} copied to this draft only. Check what's available before building.`;
         }catch{
           if(active())status.textContent="The gym preset could not be checked. Your draft is unchanged.";
         }finally{busy=false;if(active())buttons();}
       };
     }
+    function clearBuilderPreview() {
+      planDraft = null;
+      draftPhaseValues = {};
+      const shortcut = $('[data-builder-jump="rwBuildPreview"]');
+      if (shortcut) {
+        shortcut.dataset.builderJump = "rwBuildActions";
+        shortcut.textContent = "Build preview";
+      }
+      $("#rwBuildPreview")?.closest(".builder-preview")?.remove();
+    }
+    function focusBuilderSection(id) {
+      const heading = document.getElementById(id);
+      heading?.focus({preventScroll:true});
+      heading?.scrollIntoView({block:"start"});
+    }
     VIEWS.build.after = () => {
+      $$("[data-builder-jump]").forEach(button => button.onclick = () => focusBuilderSection(button.dataset.builderJump));
       mountBuilderGymPresets();
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
       for (const input of $$("[data-manual-name], [data-manual-key]")) input.addEventListener("input", () => {
@@ -674,8 +705,7 @@ window.RWPremium = (() => {
         if(input.dataset.rwPhaseContext==="builder"){draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;return;}
         draftPhaseValues={};
         builder = readBuilder(input.id === "rwBuildDays");
-        planDraft = null;
-        $("[data-premium=applyPlan]")?.closest(".card")?.remove();
+        clearBuilderPreview();
       });
     };
     const patternsByRole = [
@@ -712,7 +742,7 @@ window.RWPremium = (() => {
       return notes;
     }
     function manualPanel() {
-      return `<section id="rwManualEditor" class="card stack"><h3>Choose your exercises</h3>
+      return `<section id="rwManualEditor" class="card stack builder-section"><h2 id="rwManualHeading" tabindex="-1">Choose your exercises</h2>
         ${manualDays.map((day, i) => `<div class="card stack"><h4>${weekdays[day.dow]}</h4>
         <label class="f">Session name<input data-manual-name="${i}" maxlength="40" value="${esc(day.name)}"></label>
         ${day.items.map((item,j) => `<div class="grid2"><label class="f">Exercise<select data-manual-day="${i}" data-manual-item="${j}" data-manual-key="exId">${buildCandidates(withActivityPreferences(builder)).map(x=>option(x.id,x.n,item.exId)).join("")}</select></label>
@@ -743,6 +773,7 @@ window.RWPremium = (() => {
       planDraft = {id:uid(),name:"My training program",weeksTotal:weeks,source:"Manually built",desc:`${days.length} sessions per week`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,tradeoffs:activityTradeoffs(cfg,[...candidates.values()])};
       render();
+      focusBuilderSection("rwBuildPreview");
     }
     const foundational = cfg => ["new","returning"].includes(cfg.experience);
     const timedIntervals = x => x.p === "cardio" && /interval|circuit/i.test(x.n);
@@ -911,6 +942,7 @@ window.RWPremium = (() => {
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,preferenceSummary,tradeoffs};
       render();
+      focusBuilderSection("rwBuildPreview");
     }
     const meals = [
       ["lentils","Lentil quinoa bowl","lentils, quinoa, spinach, tomato, olive oil","vegan",""],
@@ -2054,7 +2086,7 @@ window.RWPremium = (() => {
           if (builder.weekdays.length !== +builder.days) return toast(`Choose exactly ${builder.days} weekdays.`);
           if (!buildCandidates(withActivityPreferences(builder)).length) return toast("No exercises match your equipment and exclusions.");
           manualDays = builder.weekdays.map((dow,i)=>({dow,name:`Workout ${i+1}`,items:[]}));
-          planDraft = null; render(); $("#rwManualEditor")?.scrollIntoView(); return;
+          planDraft = null; render(); focusBuilderSection("rwManualHeading"); return;
         }
         if (action === "manualAdd" || action === "manualRemove") {
           const day = manualDays?.[+button.dataset.day];
