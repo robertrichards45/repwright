@@ -2112,6 +2112,10 @@ window.RWGuidedSession = (() => {
       if(authoredPhaseStep)session.listening.authoredPhaseStep=authoredPhaseStep;
       if(browserGpsAction)session.listening.browserGpsAction=browserGpsAction;
       if(deliberateScopedReview)session.listening.deliberateNativeReview=true;
+      const interrupted=session.interruptedSetReview;
+      if(interrupted&&interrupted.pending!==session.pending)delete session.interruptedSetReview;
+      if(deliberateScopedReview&&source===null&&!prompt&&interrupted?.pending===session.pending)
+        session.listening.interruptedSetReview=interrupted;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
       if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&session.pending.kind==="cooldown-routine-voice")&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
@@ -2242,15 +2246,76 @@ window.RWGuidedSession = (() => {
       native({type:"guidedStop"});
       if(enabled())status("Mic off. Check in again when ready.");
     }
+    const repeatInterruptedSetWords=text=>/^repeat the current review[.!?]?$/i.test(text);
+    function interruptedSetReview(scope, pending){
+      const {ACTIVE}=state(), next=currentSet(), e=next?.e, row=e?.sets[next.si], values=pending?.values;
+      if(!ACTIVE||pending?.kind!=="set"||pending.privateRead||pending.repeatSameLoad||pending.setEffort||
+         pending.nextStationBusy||Object.hasOwn(pending,"setRir")||!pending.target||!pending.workoutTarget||
+         !Number.isSafeInteger(pending.expiry)||pending.expiry<=Date.now()||
+         e?.kind!=="strength"||e.assisted||e.timed||e.sides||e.skipped||row?.t!=="n"||row.side||row.done!==false||
+         !row.id||!/^\d+$/.test(values?.r)||+values.r<1||+values.r>200||!["lb","kg"].includes(values.u)||
+         !(values.w===""||/^\d+(?:\.\d+)?$/.test(values.w)&&+values.w<=2000)||
+         scope.pending!==pending||resting()||ACTIVE.phaseTimer||ACTIVE.interval||ACTIVE.outdoorRun||
+         workoutTarget(ACTIVE)!==pending.workoutTarget||actionTarget(ACTIVE,next)!==pending.target)return null;
+      const basis=e.loadBasis==="each"?" each":e.loadBasis==="total"?" total":"";
+      const load=values.w===""?" at bodyweight":` at ${values.w} ${values.u==="kg"?"kilograms":"pounds"}${basis}`;
+      return `Reviewed: ${values.r} reps${load}.`;
+    }
+    async function repeatInterruptedSetReview(owner, recognized){
+      const noChange="There’s no current interrupted set review I can repeat. Nothing was logged.";
+      if(!owner)return status(noChange,true);
+      const {scope,pending,workout,visit,epoch}=owner, peer=remainingPeerEpoch;
+      const owned=()=>session===scope&&enabled()&&state().ACTIVE===workout&&routeEpoch===visit&&
+        privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&listenId===recognized&&window.location?.hash==="#train"&&!document.hidden&&
+        !micMuted()&&!scope.quiet&&!scope.conversation&&!scope.localTurn&&!scope.listening&&!scope.applying&&
+        !currentPrompt()&&!document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        !!interruptedSetReview(scope,pending);
+      if(!owned())return status(noChange,true);
+      let timeout, verified;
+      try{
+        verified=await Promise.race([
+          Promise.all([window.RWDB?.get("kv","active"),window.RWDB?.get("kv","state")]),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})
+        ]);
+      }catch{}finally{clearTimeout(timeout);}
+      if(!owned())return;
+      const [saved, app]=verified??[], prefs=app?.settings;
+      if(workoutTarget(saved)!==pending.workoutTarget||!prefs||prefs.coachMicMuted===true||prefs.guideQuiet===true)
+        return status(noChange,true);
+      const line=interruptedSetReview(scope,pending);
+      const guidance="Say confirm in a fresh check-in, or use the review buttons.";
+      const phoneApproved=()=>restPhoneReadbackEnabled()&&prefs.deviceRoutineReadback===true&&prefs.deviceVoiceFallback!==false;
+      status((phoneApproved()?line:"The exact review is still on screen.")+" "+guidance,true);
+      const synth=window.speechSynthesis;
+      let controller;
+      const canSpeak=()=>owned()&&scope.spoken&&state().S.settings.guideSpoken===true&&phoneApproved()&&
+        prefs.guideSpoken===true&&
+        optionalWorkoutCueAudioReady?.()===true&&(!request||request===controller)&&(!audio||audio.paused);
+      if(!canSpeak()||!synth||synth.speaking||synth.pending)return;
+      controller=request=new AbortController();
+      const until=Date.now()+6000;
+      const watch=setInterval(()=>{if(!canSpeak()||Date.now()>=until)controller.abort();},100);
+      try{await speakOnDevice(line,controller.signal,scope.style,true);}
+      finally{clearInterval(watch);if(request===controller)request=null;}
+    }
     const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || session.listening.id !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview} = session.listening;
+      const {target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, interruptedSetReview: repeatOwner} = session.listening;
       session.listening = null;
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
+      if(!text&&notice==="Voice check-in was interrupted. Try again or type it."&&
+         prompt?.type==="confirmation"&&currentPrompt(prompt)&&
+         interruptedSetReview(session,session.pending))
+        session.interruptedSetReview={scope:session,pending:session.pending,workout:state().ACTIVE,
+          visit:routeEpoch,epoch:privateReviewEpoch};
+      if(!notice&&!prompt&&repeatInterruptedSetWords(text)){
+        void repeatInterruptedSetReview(repeatOwner,event.detail.id);
+        return;
+      }
       if(browserGpsAction){
         if(!notice&&browserGpsAction.authorized()){
           if(exactMicOptOut(text)){setMicMuted(true);return;}

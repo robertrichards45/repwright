@@ -6755,11 +6755,17 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
     if(i>=0&&JSON.stringify(SESS[i])===expected)SESS[i]=latest;
     else queueOtherWindowRefresh();
   };
+  let recapAdoptSaved=null;
   if(spokenRecap&&root===$("#sheet")&&location.hash==="#train"&&recapVoiceOptIn()){
     const until=Date.now()+120000;
     const hint=document.createElement("p");
     hint.className="small mute";
-    hint.textContent="Optional: use Workout Coach Check-in and ask “How did I do?” or say “Workout felt hard”, “Workout felt about right”, or “Workout felt easy”.";
+    const recapHint="Optional: use Workout Coach Check-in and ask “How did I do?”";
+    const updateRecapHint=()=>{hint.textContent=recapHint+(summaryOnly?"":" Or say “Workout felt hard”, “Workout felt about right”, or “Workout felt easy”.");};
+    let exactRecapKey=JSON.stringify(session), summaryOnly=Object.hasOwn(session,"overallFeedback");
+    const factsKey=value=>JSON.stringify({...value,overallFeedback:undefined});
+    const originalFacts=factsKey(session);
+    updateRecapHint();
     form.before(hint);
     const offer={root,start};
     completedRecapVoice=offer;
@@ -6769,17 +6775,24 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
     const isCurrent=()=>completedRecapVoice===offer&&sameView();
     if(!recordSpeechIssued)speakCompletedRecapCue(root,
       "How did the whole workout feel? Optionally run Workout Coach Check-in to say how it felt.",isCurrent);
-    const empty=()=>overallFeedbackSignature(session)==="[]"&&!effort.value&&!note.value&&!draftFor()?.busy&&!draftFor()?.conflict;
-    const matches=latest=>sameEntry(latest)&&latest.end===session.end&&!Object.hasOwn(latest,"overallFeedback");
-    const exactRecapKey=JSON.stringify(session);
+    const mayCapture=()=>!draftFor()?.busy&&!draftFor()?.conflict&&(summaryOnly||!effort.value&&!note.value);
+    const matches=latest=>sameEntry(latest)&&latest.end===session.end&&JSON.stringify(latest)===exactRecapKey;
+    recapAdoptSaved=latest=>{
+      if(!isCurrent()||!sameEntry(latest)||factsKey(latest)!==originalFacts)return;
+      exactRecapKey=JSON.stringify(latest);
+      summaryOnly=Object.hasOwn(latest,"overallFeedback");
+      updateRecapHint();
+    };
     function start(){
       if(!root.isConnected||$("#sheet")!==root||Date.now()>=until){if(completedRecapVoice===offer)completedRecapVoice=null;return false;}
-      if(!isCurrent()||!empty()||privateWorkoutDictation||nativeGuidedCaptureId!=null)return true;
+      if(!isCurrent()||!mayCapture()||privateWorkoutDictation||nativeGuidedCaptureId!=null)return true;
       const arrived=Date.now(), preflightLimit=2500;
       const allowSummaryVoice=S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false;
+      const expectedRecap=exactRecapKey, readOnly=summaryOnly;
       const capture={id:`recap-effort-${arrived}-${++privateWorkoutDictationNonce}`,form,status,update:updateDictation,received:false};
       privateWorkoutDictation=capture;
-      const owns=()=>privateWorkoutDictation===capture&&isCurrent()&&empty();
+      const ownsView=()=>isCurrent()&&mayCapture()&&exactRecapKey===expectedRecap;
+      const owns=()=>privateWorkoutDictation===capture&&ownsView();
       let dispatched=false;
       const stopOwn=(message,stopNative=dispatched)=>{if(privateWorkoutDictation===capture)stopPrivateWorkoutDictation(message,stopNative);};
       // Expire the storage-only reservation silently. It never owned the mic.
@@ -6789,20 +6802,21 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
         const transcript=typeof detail.text==="string"&&!detail.notice&&detail.text.length<=80?detail.text.trim():"";
         if(/^how did i do[?.!]?$/i.test(transcript)){
           const asked=Date.now();
-          const current=()=>isCurrent()&&empty()&&Date.now()>=asked&&Date.now()-asked<2500;
+          const current=()=>ownsView()&&Date.now()>=asked&&Date.now()-asked<2500;
           const verified=await RWDB.readExactCompletedRecap?.(id).catch(()=>null);
           if(!owns()||!current())return stopOwn("",false);
           const prefs=verified?.settings;
-          if(!verified||verified.active||!matches(verified.session)||JSON.stringify(verified.session)!==exactRecapKey||
+          if(!verified||verified.active||!matches(verified.session)||
              prefs?.guideSpoken!==true||prefs.guideConfirmationMic!==true||prefs.guideQuiet||prefs.coachMicMuted)
             return stopOwn("I couldn’t verify this exact saved workout. Open History to check it.",false);
           const facts=exactWakeRecapSpeech(verified.session,{thisWorkout:true});
           if(!facts)return stopOwn("Open History for the details of this saved workout.",false);
           stopOwn(facts,false);
           if(allowSummaryVoice&&prefs.deviceRoutineReadback===true&&prefs.deviceVoiceFallback!==false&&current())
-            speakCompletedRecapCue(root,facts,()=>isCurrent()&&empty(),{readback:true});
+            speakCompletedRecapCue(root,facts,ownsView,{readback:true});
           return;
         }
+        if(readOnly)return stopOwn("Ask “How did I do?” for the recap. Use the feedback editor to change the saved rating. Nothing was changed.",false);
         const rating=/^(?:this |the )?workout felt (hard|about right|easy)[.!]?$/i.exec(transcript)?.[1]?.toLowerCase();
         if(!rating)return stopOwn("Say only how the whole workout felt. Nothing was saved.",false);
         const expected=JSON.stringify(SESS.find(row=>row.id===id));
@@ -6817,9 +6831,8 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
             return stopOwn("Couldn’t verify that feedback was saved. Check History.",false);
           cache(verified,expected);
           if(!owns())return stopOwn("",false);
-          completedRecapVoice=null;
           stopOwn("",false);
-          hint.remove();
+          recapAdoptSaved(verified);
           const data=draft();
           base=data.base=overallFeedbackSignature(verified);
           Object.assign(data,storedOverallFeedback(verified),{conflict:false,status:"Workout feedback saved on this device."});
@@ -6837,7 +6850,7 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
           return stopOwn("Couldn’t start on-device dictation. Nothing was saved.",false);
         dispatched=true;
         capture.timeout=setTimeout(()=>stopOwn("No workout feedback was saved."),15000);
-        status.textContent="Listening once for whole-workout effort.";
+        status.textContent=readOnly?"Listening once for the workout recap.":"Listening once for the workout recap or whole-workout effort.";
       }).catch(()=>stopOwn("Couldn’t verify this workout. Nothing was saved.",false));
       if(typeof MutationObserver==="function"){
         capture.observer=new MutationObserver(()=>{if(!isCurrent())stopOwn();});
@@ -6952,6 +6965,7 @@ function bindOverallWorkoutFeedback(root,session,{spokenRecap=false,recordSpeech
         data.status="Couldn’t verify the save. Your draft is still here.";return;
       }
       cache(verified,expected);
+      recapAdoptSaved?.(verified);
       base=data.base=wanted;
       Object.assign(data,storedOverallFeedback(verified),{conflict:false,
         status:value?"Workout feedback saved.":version===wanted?"No workout feedback saved.":"Workout feedback cleared."});
