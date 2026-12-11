@@ -829,6 +829,7 @@ async def grounded_swap(browser, mode="typed"):
             }""",words)
         await speak("Hey, swap out the bench press for something else")
         await expect(status).to_contain_text("Option 1:")
+        listed=await status.inner_text()
         if mode=="guided-music":
             assert await page.evaluate("()=>swapSpeech.some(x=>x.includes('Option 1:'))"),await page.evaluate("()=>swapSpeech")
             assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0")
@@ -838,7 +839,26 @@ async def grounded_swap(browser, mode="typed"):
         if mode=="guided-music":
             assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
-        await speak("yes")
+        first_review=await status.inner_text()
+        if mode=="guided-music":
+            await speak("Can you give me another option?")
+            await expect(status).to_contain_text("For this workout only")
+            second_review=await status.inner_text()
+            assert second_review!=first_review
+            assert await read()==before
+            if "Option 3:" in listed:
+                await speak("Could you show me a different option?")
+                await expect(status).to_contain_text("For this workout only")
+                assert await status.inner_text() not in (first_review,second_review)
+            await speak("What else?")
+            await expect(status).to_contain_text("I don’t have another verified option")
+            assert await read()==before
+            await speak("yes")
+            await expect(status).to_contain_text("No option is waiting for approval")
+            assert await read()==before
+            await speak("the second one")
+            await expect(status).to_have_text(second_review)
+        await speak("yeah, that sounds good")
         await expect(status).to_contain_text("Swapped only the remaining")
         if mode=="guided-music":
             assert await page.evaluate("""()=>swapSpeech.filter(x=>x==="Swap saved for this workout only.").length===1&&
@@ -846,6 +866,10 @@ async def grounded_swap(browser, mode="typed"):
         after=await read()
         assert after[0]["exercises"][0]==before[0]["exercises"][0]
         assert after[0]["exercises"][1]["exId"]!="barbell-bench-press" and after[0]["exercises"][1]["sets"][0]["id"]=="bench-open"
+        if mode=="guided-music":
+            chosen=after[0]["exercises"][1]["name"]
+            assert chosen in second_review and chosen not in first_review
+
         assert all(after[0][k]==before[0][k] for k in ("restEnd","restFor","restSource"))
         assert after[1:]==before[1:] and not traffic and not errors,(traffic,errors)
         await ctx.close()
