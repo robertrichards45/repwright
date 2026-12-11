@@ -365,11 +365,16 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null) {
+    let wakeReadyCuePlayed = false;
+    function wakeCaptureVisible() {
+      return wakeStart && dialog.isConnected && !document.hidden && window.location?.hash === openerRoute &&
+        !locallyMuted && !peerMutedMic && !call;
+    }
+    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null, wakeRetry = false) {
       if (!onDeviceCheckIn || locallyMuted || peerMutedMic || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, wakeRetry, openedAt:fromWake?Date.now():null, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
       // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
@@ -378,7 +383,8 @@ window.RWLiveCoach = (() => {
         current.assistanceLease={id:current.id,path:location.hash,started,expires:started+18000};
       }
       controls();
-      status.textContent = feedbackKey ? "Listening for your feedback…" : "Listening for one check-in…";
+      status.textContent = feedbackKey ? "Listening for your feedback…" :
+        fromWake ? "Hey Coach heard. Getting the microphone ready…" : "Listening for one check-in…";
       current.timeout = setTimeout(() => {
         if (speech !== current) return;
         stopSpeech(); controls();
@@ -741,6 +747,15 @@ window.RWLiveCoach = (() => {
         if (speech === current) { speech = null; controls(); }
       }
     }
+    function receiveWakeReady(event) {
+      const current=speech;
+      if(!current?.listening||!current.fromWake||current.id!==event.detail?.id||!wakeCaptureVisible())return;
+      status.textContent="I’m listening. Say one short command.";
+      if(!wakeReadyCuePlayed){
+        wakeReadyCuePlayed=true;
+        native({type:"haptic",style:"listening"});
+      }
+    }
     async function receiveSpeech(event) {
       const current = speech;
       if (!current?.listening || current.id !== event.detail?.id) return;
@@ -749,6 +764,22 @@ window.RWLiveCoach = (() => {
       const assistanceLease=current.assistanceLease;
       delete current.assistanceLease;
       if (!event.detail.text && event.detail.notice) {
+        // Older installed builds can end on short initial silence. Try once
+        // on that exact unrecognized-command result, never on an interruption,
+        // permission problem, timeout, route change, or deliberate mic stop.
+        const wakeAge=Date.now()-current.openedAt;
+        if(current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
+           event.detail.notice==="I didn’t hear a clear command. Check in again or type it."&&wakeCaptureVisible()){
+          status.textContent="Trying the microphone once more…";
+          current.timeout=setTimeout(()=>{
+            if(speech!==current)return;
+            current.controller.abort();
+            speech=null;
+            if(wakeCaptureVisible())listenOnce(undefined,false,false,true,null,null,true);
+            else controls();
+          },700);
+          return;
+        }
         status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
         speech = null;
         controls();
@@ -1504,6 +1535,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
+      window.removeEventListener("rw-guided-ready", receiveWakeReady);
       window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
       window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
@@ -1521,6 +1553,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
+    if(wakeStart)window.addEventListener("rw-guided-ready", receiveWakeReady);
     window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
     if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
