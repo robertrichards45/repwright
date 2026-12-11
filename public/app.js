@@ -18466,9 +18466,8 @@ function nativeWakePermissionOwnsStart(){
   return request.postedAt===null||performance.now()-request.postedAt<20000;
 }
 function coachWakeAllowed(){
-  const backend=coachWakeBackend();
-  return appLoaded && !window.__brIntroPending && !browserMusicPriority() && backend!==null &&
-    !(backend==="native"&&nativeWakePermissionOwnsStart()) && S.settings.coachWakeEnabled===true &&
+  return appLoaded && !window.__brIntroPending && !browserMusicPriority() && coachWakeSupported() &&
+    !(window.RW_NATIVE?.coachWake&&nativeWakePermissionOwnsStart()) && S.settings.coachWakeEnabled===true &&
     !peerWakeMuted && !S.settings.coachMicMuted && !document.hidden && !$("#sheet") && !nativeGuidedCaptureId &&
     !privateWorkoutDictation && !completedRecapSpeech && !timerMedia && !deviceMicCheck && !quickBodyListen &&
     !window.speechSynthesis?.speaking &&
