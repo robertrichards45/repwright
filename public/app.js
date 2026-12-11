@@ -804,10 +804,12 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 // RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
 document.addEventListener("keydown", e => { if (e.key === "Escape") dismissSheet(e); });
+const backRestrictionRecorded=prof=>/\b(?:bad back|back pain|back limitations?|back restrictions?|back issues?|lower back|lumbar|spine loading|spinal loading)\b/i
+  .test([prof.limitNotes,prof.avoid,prof.limits?.join(" ")].join(" "));
 function riskFor(x, prof = trainingProfile()) {
   const L = prof.limits || []; let r = "ok";
   const bump = v => { if (v === "bad" || (v === "warn" && r === "ok")) r = v; };
-  if (L.includes("spine")) { if (x.r >= 3 || /F/.test(x.f)) bump("bad"); else if (x.r === 2 || /X|I/.test(x.f)) bump("warn"); }
+  if (L.includes("spine")||backRestrictionRecorded(prof)) { if (x.r >= 3 || /F/.test(x.f)) bump("bad"); else if (x.r === 2 || /X|I/.test(x.f)) bump("warn"); }
   if (L.includes("knee") && /K/.test(x.f)) bump(/I/.test(x.f) ? "bad" : "warn");
   if (L.includes("shoulder") && /H/.test(x.f)) bump("warn");
   if (L.includes("wrist") && /W/.test(x.f)) bump("warn");
@@ -11502,6 +11504,8 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
   releaseIdleWorkoutAudio();
   const openedWorkout = !previewOnly ? ACTIVE : null;
   const talkRoute=location.hash,talkVisit=exactSidedHistoryVisit,talkForeground=timerAudioVisit;
+  const talkSwap=makeGroundedSwapConversation(()=>location.hash===talkRoute&&timerAudioVisit===talkForeground&&
+    exactSidedHistoryVisit===talkVisit&&!S.settings.coachMicMuted&&document.querySelector("#liveCoachStatus")?.isConnected===true);
   const localLastSet = () => openedWorkout && ACTIVE === openedWorkout ? lastStrengthSet(openedWorkout) : null;
   const readLivePolicy=async()=>{
     const settings=(await RWDB.get("kv","state").catch(()=>null))?.settings;
@@ -11595,6 +11599,8 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return move?prepareWakeMoveToday(move,current,visible):
           {text:"Give one date for today’s workout only. Nothing was moved.",quiet:true};
       }
+      const swap=await talkSwap(words,()=>!signal.aborted);
+      if(swap){releaseGuidance.revokeUnrelatedReview?.();return swap;}
       const resume=coachResumeActiveWorkout(words,()=>!signal.aborted);
       if(resume){const result=await resume;return signal.aborted?null:{text:result.text,quiet:true};}
       const start=coachStartTodayWorkout(words,()=>!signal.aborted);
@@ -14086,6 +14092,132 @@ function coachSubstitutes(exercise, limit = 3, busy = false) {
   return rankSwaps(exercise, coachSubstituteGear(exercise,busy), ACTIVE.exercises).filter(({x}) => equipmentModeFit(exercise, x) && x.id !== exercise.exId)
     .slice(0, limit).map(({x}) => x);
 }
+// Local exercise choices are suggestions constrained by saved rules, not
+// medical clearance. In particular, planned equipment is not inventory.
+function groundedSwapRequest(words){
+  const text=RWCoachActions.normalize(words).replace(/[.!?]+$/,"");
+  if(!text||text.length>240)return null;
+  if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(text))
+    return {name:"",unavailable:false,backLimit:false};
+  const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(text);
+  const m=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (.+?) (?:for something else|with something else|to something else|for another exercise|with another exercise)$/.exec(text)||
+    /^(?:give me|show me|suggest|what are) (?:(?:some|the|my) )?(?:options|alternatives|substitutes) (?:for|to) (.+)$/.exec(text)||
+    (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(text))||
+    (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(text));
+  if(!m||/\b(?:all (?:future|my)|entire|whole program|moving forward|going forward|from now on)\b/.test(text))return null;
+  return {name:m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,""),
+    unavailable,backLimit:/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text)};
+}
+function groundedSwapMatch(workout,source){
+  const normalize=raw=>RWCoachActions.normalize(raw).replace(/[^a-z0-9 ]/g," ").replace(/\bcurls\b/g,"curl").trim().split(/\s+/)
+    .filter(w=>!["the","my","on","a","an","with","machine","exercise"].includes(w));
+  if(/^(?:this|that)(?: (?:exercise|one|movement))?$/.test(source))return guidedNextOpenSet()?.e||null;
+  const want=normalize(source);
+  if(!want.length)return null;
+  const rows=workout.exercises.filter(e=>!e.skipped&&Array.isArray(e.sets)&&e.sets.some(z=>!recordedSet(e,z))&&
+    [e.name,EXI.get(e.exId)?.n].filter(Boolean).some(name=>{const got=normalize(name);return want.every(w=>got.includes(w));}));
+  return rows.length===1?rows[0]:null;
+}
+function groundedSwapGear(workout,exercise,unavailable){
+  const profile=trainingProfile();
+  const eq=workout.equipmentToday?.version===1&&Array.isArray(workout.equipmentToday.available)
+    ?workout.equipmentToday.available:profile.equipment;
+  const original=exOf(exercise.exId), omit=unavailable?String(original.e||"").split(/[+|]/):[];
+  return confirmedEquipment(eq||[]).filter(key=>!omit.includes(key));
+}
+function groundedSwapCandidates(workout,exercise,request){
+  const profile=trainingProfile(), original=EXI.get(exercise.exId);
+  if(!original||original.custom||workout.readiness?.level==="urgent"||
+     workout.exercises.some(e=>e.skipped==="pain"||exerciseReportedPain(e)))return [];
+  const gear=groundedSwapGear(workout,exercise,request.unavailable);
+  const back=request.backLimit||(profile.limits||[]).includes("spine")||backRestrictionRecorded(profile);
+  const bounded=back?{...profile,limits:[...new Set([...(profile.limits||[]),"spine"])]}:profile;
+  return rankSwaps(exercise,gear,workout.exercises,{...bounded,equipment:gear})
+    .filter(({x})=>!x.custom&&!/\b(?:stability ball|swiss ball|exercise ball|slider|towel|suspension trainer)\b/i.test(x.n)&&
+      equipmentModeFit(exercise,x)&&(!back||
+      !["hinge","squat","carry","hpull"].includes(x.p)&&!/\b(?:deadlift|good morning|bent over|back extension)\b/i.test(x.n)))
+    .slice(0,3).map(({x})=>x);
+}
+function makeGroundedSwapConversation(visible){
+  let thread=null, turn=0;
+  return async (words, current=()=>true)=>{
+    const requested=groundedSwapRequest(words), text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
+      yes=/^(?:yes|yeah|yep|(?:yes|yeah|yep) that sounds good|that sounds good|sounds good|sure|confirm|do it|go ahead)$/.test(text),
+      no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
+      option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
+      index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null;
+    const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
+    const response=text=>({text,privateRead:true,quiet:S.settings.deviceRoutineReadback!==true});
+    const decline=text=>response(text+" Nothing changed.");
+    function review(record,chosen) {
+      record.chosen=chosen.id;
+      return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`);
+    }
+    if(!requested&&!thread)return null;
+    if(!requested&&!yes&&!no&&index===null){thread=null;return null;}
+    if(!alive()){thread=null;return decline("That Coach review changed.");}
+    if(requested){
+      thread=null;
+      const workout=ACTIVE;
+      if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
+      if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
+        return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
+      const exercise=groundedSwapMatch(workout,requested.name);
+      if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
+        return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
+      const expected=guidedWorkoutKey(workout),programId=rankedProgramId(workout),profile=rankedProfileStamp(S),
+        preferences=JSON.stringify(programId?PROGS[programId]?.preferences??null:null);
+      const [saved,savedState,savedProgram]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
+        programId?RWDB.get("programs",programId):null]).catch(()=>[]);
+      if(!alive()||ACTIVE!==workout||guidedWorkoutKey(saved)!==expected||guidedWorkoutKey(ACTIVE)!==expected||
+         rankedProfileStamp(savedState)!==profile||rankedProfileStamp(S)!==profile||rankedProgramId(workout)!==programId||
+         JSON.stringify(savedProgram?.preferences??null)!==preferences||
+         JSON.stringify(programId?PROGS[programId]?.preferences??null:null)!==preferences)
+        return decline("The workout, equipment or restrictions changed. Ask for the options again.");
+      const choices=groundedSwapCandidates(workout,exercise,requested);
+      if(!choices.length)return decline("I couldn’t verify a same-movement option with the saved equipment and restrictions. Skip this movement or review your equipment and restrictions.");
+      thread={workout,exercise,expected,request:requested,choices,ids:choices.map(x=>x.id),
+        expires:Date.now()+45000,profile,programId,preferences};
+      if(choices.length===1)return review(thread,choices[0]);
+      return response(choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it. Nothing has changed.");
+    }
+    const record=thread;
+    if(!record)return null;
+    const fits=()=>alive()&&ACTIVE===record.workout&&guidedWorkoutKey(ACTIVE)===record.expected&&Date.now()<record.expires&&
+      rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
+      JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
+    if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
+    if(index!==null){
+      const choice=record.choices[index];
+      return choice?review(record,choice):decline("Choose one of the options I just listed.");
+    }
+    if(!record.chosen)return decline("More than one option is open. Say the option number first.");
+    thread=null;
+    const allowed=()=>fits()&&groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===record.chosen);
+    if(!allowed())return decline("That option no longer fits the workout rules. Ask for new options.");
+    const result=await prepareRankedSubstitute({...record,trustedGear:()=>groundedSwapGear(record.workout,record.exercise,record.request.unavailable)},allowed,[],record.chosen,allowed);
+    if(result.error)return decline(result.error);
+    const saved=await result.apply(allowed);
+    return {...response(saved.ok?saved.message:(saved.message||"I couldn’t verify the swap. Check Train.")),undo:saved.ok?saved.undo:null};
+  };
+}
+let groundedTypedSwapVisit=null, groundedTypedSwap=null;
+async function coachGroundedTypedSwap(words){
+  if(groundedTypedSwapVisit!==coachSwapVisit){
+    const visit=groundedTypedSwapVisit=coachSwapVisit;
+    groundedTypedSwap=makeGroundedSwapConversation(()=>route()==="coach"&&coachSwapVisit===visit);
+  }
+  const result=await groundedTypedSwap(words);
+  if(!result)return false;
+  // Never let an unrelated older generic approval ride on this new topic.
+  coachChangeQuestion=null;
+  for(const {change} of CHAT)if(change?.activeReplacement&&change.status==="pending"){
+    change.status="stale";coachChangeHandlers.delete(change.id);
+  }
+  const undo=result.undo?{change:{id:coachChangeId(),status:"saved",title:"Workout substitution",rows:[],undo:result.undo}}:null;
+  await coachPost(words,result.text,{...undo,movementNoWriteAt:Date.now()});
+  return true;
+}
 function refusedNamedActiveReplacement(q,message){
   if(["replace","substitute","swapScope"].includes(coachChangeQuestion?.kind))coachChangeQuestion=null;
   for(const {change} of CHAT){
@@ -15421,7 +15553,7 @@ async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null
     return refused("The workout, equipment or restrictions changed. Ask again.");
   const allowedNow=to=>valid()&&rankedProfileStamp(S)===profile&&rankedProgramId(workout)===programId&&
     JSON.stringify(programId?PROGS[programId]?.preferences??null:null)===preferences&&
-    !namedActiveSwapIssue(workout,exercise,to)&&hasEquip(to.e,coachSubstituteGear(exercise,true));
+    !namedActiveSwapIssue(workout,exercise,to)&&hasEquip(to.e,offer.trustedGear?offer.trustedGear():coachSubstituteGear(exercise,true));
   const to=offer.ids.filter(id=>!excluded.includes(id)&&(!requiredId||requiredId===id))
     .map(id=>EXI.get(id)).find(candidate=>candidate&&!candidate.custom&&allowedNow(candidate));
   if(!to)return refused("No other substitute from this offer fits what’s available.");
@@ -16806,6 +16938,7 @@ async function ask(q,{typedHere=false}={}) {
       finally {coachBusy=false;if(route()==="coach")render();}
       return;
     }
+    if(await coachGroundedTypedSwap(q))return;
     if(await coachChangeTurn(q,"answers"))return;
     if((coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
