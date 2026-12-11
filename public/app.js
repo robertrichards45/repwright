@@ -15628,11 +15628,13 @@ function coachFutureLiftRequest(words){
   const changes={};
   if(clauses.length>4)return {name,changes,invalid:true};
   for(const clause of clauses){
-    const value=clause.replace(/^(?:(?:set|change|make|keep)\s+)?(?:the\s+)?(?:reps|weight|load|rest|sets)\s+(?:to|at)\s+/,"");
-    const parsed=coachReadLiftTargetClause(value)||coachReadLiftTargetClause(
-      /^(?:set|change|make|keep)?\s*(?:the\s+)?rest\s+(?:to|at)\s+/.test(clause)?value+" rest":value
-    );
-    if(!parsed||parsed.invalid||Object.keys(parsed.changes).some(key=>Object.hasOwn(changes,key)))
+    const labeled=/^(?:(?:set|change|make|keep)\s+)?(?:the\s+)?(reps|weight|load|rest|sets)\s+(?:to|at)\s+(.+)$/.exec(clause);
+    const field=labeled?.[1]==="weight"?"load":labeled?.[1];
+    const value=labeled?.[2]??clause;
+    const parsed=coachReadLiftTargetClause(value)||
+      (field&&field!=="load"?coachReadLiftTargetClause(value+" "+field):null);
+    if(!parsed||parsed.invalid||(field&&!Object.hasOwn(parsed.changes,field))||
+       Object.keys(parsed.changes).some(key=>Object.hasOwn(changes,key)))
       return {name,changes:{},invalid:true};
     Object.assign(changes,parsed.changes);
   }
