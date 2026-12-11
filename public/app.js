@@ -11377,7 +11377,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const pending=pendingCoachChange(), cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+      const pending=pendingCoachChange(), cardio=coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -11500,7 +11500,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return {text:"Use the exact on-screen set review in BeyondRep. Nothing was skipped here.",saved:false};
       const cardioScope=(RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words))?.scope;
       if(scopedCardioApprovalFence(words,parsed)!==null)return {text:scopedCardioNoWriteCopy,saved:false};
-      if(cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
+      if(coachBulkCardioRequest(words)||cardioScope==="program"||cardioScope==="date"||pendingCoachChange()?.recurringCardioTiming||recentFutureCardioNoWrite(words)!==null)
         return {text:"Use the on-device cardio timing review in BeyondRep. Nothing was changed here.",saved:false};
       if(coachUnscopedPhaseRequest(words)||pairedPhaseQuestion())
         return {text:"Choose the workout scope in BeyondRep. Nothing was changed here.",saved:false};
@@ -13441,7 +13441,7 @@ function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
   coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline});
   coachChangeQuestion = null;
-  const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, 8), reason:proposal.reason || "",
+  const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, proposal.showAllRows ? undefined : 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),
     ...(proposal.phaseTarget?{phaseTarget:true}:{}),...(proposal.localSetCorrection?{localSetCorrection:true}:{}),
     ...(proposal.foodIntake?{foodIntake:true}:{}),...(proposal.restTimer?{restTimer:true}:{}),
@@ -13723,11 +13723,11 @@ function coachPlanTarget(scope, q) {
   if (scope === "phase") return {scope:"phase", week:curWeek(), dow:null, label:"Rest of this phase"};
   return {scope:"program", week:curWeek(), dow:null, label:"All future workouts in this program"};
 }
-function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
+function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true, phaseTarget = false, cardioSection = false, showAllRows = false, revalidate = null, revalidateFailure = "", scheduleGuard = null, evidenceGuard = null}) {
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,showAllRows,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
@@ -14829,6 +14829,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  const bulkCardio=coachBulkCardioRequest(q);
+  if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
   if (cardio) { await coachCardioSection(q, cardio); return true; }
   const replace = C.parseReplace(q);
@@ -15237,6 +15239,110 @@ async function prepareGuidedFutureCardioSplit(request,workout,visible){
       matchesOccurrence:(p,s,history,active)=>guidedWorkoutKey(active)===expectedWorkout&&guard.matchesOccurrence(p,s,history,active)});
   }};
 }
+function coachBulkCardioRequest(words){
+  const t=RWCoachActions.normalize(words);
+  if(/^(?:why|what|when|should i|is it|would it|how (?:do|should|can) i)\b/.test(t))return null;
+  if(!/\b(?:split|break(?: it| them)? up|shorter|smaller|divide|spread out)\b/.test(t)||
+     !/\bcardio\b/.test(t)||
+     !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(t)||
+     /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/.test(t))return null;
+  const durations=[...t.matchAll(/\b(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\b/g)];
+  const chunk=/\b(?:into|in)\s+(\d+(?:\.\d+)?)\s*[- ]?\s*(?:mins?|minutes?)\s+(?:chunks?|blocks?|segments?|parts?|pieces?)\b/.exec(t);
+  const chunkIndex=chunk ? chunk.index+chunk[0].indexOf(chunk[1]) : -1;
+  const desiredSource=durations.find(m=>m.index!==chunkIndex);
+  const source=desiredSource&&/\b(?:cardio|sessions?|blocks?|stretches?|workouts?|on)\b/.test(t.slice(desiredSource.index+desiredSource[0].length).trim().split(" ").slice(0,3).join(" ")),
+    maxSeconds=chunk?Number(chunk[1])*60:null, sourceSeconds=source?Number(desiredSource[1])*60:null;
+  const alternate=/\b(?:different|multiple|several|another|two)\s+(?:cardio\s+)?machines?\b|\b(?:switch|rotate|alternate) (?:between )?machines?\b/.test(t);
+  const sourceMachine=RWCoachActions.cardioMachine(t);
+  return {maxSeconds,sourceSeconds,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
+    invalid:/\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
+      (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
+      durations.length>Number(!!chunk)+Number(!!source)||
+      [maxSeconds,sourceSeconds].some(x=>x!==null&&(!Number.isSafeInteger(x)||x<60||x>10800))};
+}
+function bulkCardioParts(row, request, chooseAlternate){
+  const seconds=cardioSeconds(row.reps);
+  if(row.kind!=="cardio"||row.coachCardioSplit===true||Number(row.sets)!==1||row.group||Number(row.rest||0)!==0||
+     (request.sourceMachine&&RWCoachActions.cardioMachine(row.ex)!==request.sourceMachine)||
+     !/^\s*(?:\d+:[0-5]\d|\d+(?:\.\d+)?\s*[-–]?\s*(?:seconds?|secs?|s|minutes?|mins?|m))\s*$/i.test(String(row.reps))||
+     !Number.isSafeInteger(seconds)||seconds<120||seconds>10800||
+     (request.sourceSeconds!==null&&seconds!==request.sourceSeconds))return null;
+  const count=request.maxSeconds===null?2:Math.ceil(seconds/request.maxSeconds);
+  if(count<2||count>12||Math.floor(seconds/count)<60)return null;
+  const alternate=request.alternate?chooseAlternate(row):null;
+  if(request.alternate&&!alternate&&!request.optionalAlternate)return null;
+  const each=Math.floor(seconds/count), extra=seconds%count;
+  return Array.from({length:count},(_,index)=>{
+    const reps=cardioSplitTime(each+(index<extra?1:0));
+    return index%2&&alternate?{exId:alternate.id,ex:alternate.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
+  });
+}
+async function coachBulkCardioSplit(q,request){
+  if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For an exact machine sequence, include the workout day.");
+  const program=prog(), now=new Date(), start=parseYmd(S.startDate);
+  if(!program||S.pause||!Number.isFinite(+start)||ymd(start)!==S.startDate)
+    return scopedCardioNoWrite(q,"Start or resume a scheduled plan so I can review its upcoming cardio.");
+  const makePicker=profile=>(row)=>{
+    const sourceMachine=RWCoachActions.cardioMachine(row.ex||EXI.get(row.exId)?.n);
+    if(!sourceMachine)return null;
+    const machines=new Set(["treadmill","bike","elliptical","rowing","stairs"]);
+    return [...EXI.values()].find(item=>{
+      const machine=RWCoachActions.cardioMachine(item.n);
+      return machines.has(machine)&&machine!==sourceMachine&&!!item.e&&kindOf(item)==="cardio"&&
+        hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
+    })||null;
+  };
+  const choose=makePicker(trainingProfile(program)), first=calendarDay(addDays(trainingDate(now),1));
+  const next=[], rows=[], checked=[], added=new Set(), weeks=new Set();
+  for(const block of program.blocks)for(const week of block.weeks){
+    if(weeks.has(week))return scopedCardioNoWrite(q,"This plan has overlapping weeks. Open Plan to resolve the schedule before making a plan-wide edit.");
+    weeks.add(week);
+    const days=block.days.map(day=>{
+      const date=addDays(mondayOf(start),(week-1)*7+(day.dow+6)%7);
+      if(calendarDay(date)<first||S.dayOverrides?.[ymd(date)]||
+         Object.values(S.dayOverrides||{}).some(o=>o?.type==="moved"&&o.wk===week&&o.dow===day.dow))return day;
+      const occurrence=coachCardioDay(program,date,S,SESS,ACTIVE);
+      if(occurrence?.week!==week||occurrence.dow!==day.dow)return day;
+      let changed=false;
+      const items=day.items.flatMap(row=>{
+        const parts=bulkCardioParts(row,request,choose);
+        if(!parts)return [row];
+        changed=true;
+        for(const part of parts)if(part.exId!==row.exId)added.add(part.exId);
+        rows.push({label:"Week "+week+" · "+(day.name||DOWL[day.dow])+" · "+row.ex,
+          before:coachCardioTimingText(row),after:cardioSplitLabel(parts)});
+        return parts;
+      });
+      if(!changed)return day;
+      checked.push({date,week,dow:day.dow});
+      return {...day,items};
+    });
+    const previous=next.at(-1);
+    if(previous?.source===block&&sameJson(previous.value.days,days))previous.value.weeks.push(week);
+    else next.push({source:block,value:{...block,weeks:[week],days}});
+  }
+  if(!rows.length)return scopedCardioNoWrite(q,request.alternate&&!request.optionalAlternate
+    ?"I found no eligible future cardio blocks with a different machine available. Try the same machine or check your equipment settings."
+    :"I found no matching future steady cardio blocks long enough to split. Running workouts, intervals and completed sessions are excluded.");
+  const scheduleGuard={...coachCardioScheduleGuard(now),matchesOccurrence:(p,settings,history,active)=>{
+    if(!checked.every(({date,week,dow})=>{
+      const slot=coachCardioDay(p,date,settings,history,active);
+      return slot?.week===week&&slot.dow===dow;
+    }))return false;
+    const profile=trainingProfile(p,settings.profile??{});
+    return [...added].every(id=>{
+      const item=EXI.get(id);
+      return item&&hasEquip(item.e,profile.equipment||[])&&allowed(item,profile);
+    });
+  }};
+  return offerProgramPlan(q,{next:{blocks:next.map(entry=>entry.value)},rows},{
+    title:"Split "+rows.length+" future cardio "+(rows.length===1?"block":"blocks"),
+    label:"Upcoming workouts in this plan",cardioSection:true,showAllRows:true,scheduleGuard,
+    reason:"The reviewed splits keep each block’s total time. Today, completed workouts and intervals are excluded.",
+    revalidate:()=>prog()?.id===program.id
+  });
+}
+
 async function coachCardioSplit(q,request,ctx){
   const {active,p,planned,date,key,e,i,name}=ctx, {segments,error}=request.split;
   const C=RWCoachActions, target=active?e.target:e, title=`Split only ${name}`;
@@ -16071,7 +16177,7 @@ async function ask(q,{typedHere=false}={}) {
       return;
     }
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
