@@ -711,8 +711,12 @@ async def main():
         await page.reload()
         async def ask(question, answer, local=True):
             field = page.get_by_role("textbox", name="Message")
+            # Wait for this turn’s own reply, not whichever assistant message
+            # happened to be last when Enter was pressed.
+            before = await page.locator("#chat .msg.a").count()
             await field.fill(question)
             await field.press("Enter")
+            await page.wait_for_function("n => document.querySelectorAll('#chat .msg.a').length > n", arg=before)
             reply = page.locator("#chat .msg.a").last
             await expect(reply).to_contain_text(answer)
             if local:
