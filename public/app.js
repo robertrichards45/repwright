@@ -19207,9 +19207,11 @@ function openCoachAfterWake(){
     setTimeout(()=>{
       try{
         if(valid()){
-          // In a workout with Guided Coach already on, hands-free wake
-          // belongs to Train, not a modal that blocks the next wake.
-          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()){
+          // During in-app music, keep an opted-in Guided wake in Train
+          // instead of acquiring the conversation panel's music lease.
+          // Without a music lease, preserve the full existing wake workflow.
+          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()&&
+             premiumBridge?.optionalCoachCueCanPlay?.()===false){
             guide.listenFromNativeWake?.();
             return;
           }
