@@ -1033,7 +1033,7 @@ window.RWGuidedSession = (() => {
           status("Coach voice unavailable. Nothing was saved yet. Use a fresh Workout Coach Check-in or confirm on screen.");
         } else if (stableReviewVoice(target)) {
           target.quietHandoff=true;
-          status("Coach couldn’t play that check-in. Nothing was saved yet. Tap Voice check-in or type how it felt.");
+          status("Coach couldn’t play that check-in. Nothing was saved yet. Tap Voice check-in or type how this set or exercise felt.");
         } else if (target.type==="heartRate") {
           target.quietHandoff=true;
           status(target.question+" Tap Heart rate or Voice check-in and say your BPM, or skip.");
