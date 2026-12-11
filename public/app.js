@@ -11907,7 +11907,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const pending=pendingCoachChange(), cardio=coachLiftReviewRevision(words)||coachFutureLiftRequest(words)||pending?.scheduledPlan||coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
+      const pending=pendingCoachChange(), cardio=coachBulkLiftRequest(words)||coachLiftReviewRevision(words)||coachFutureLiftRequest(words)||pending?.scheduledPlan||coachBulkCardioRequest(words)||RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
       if(recentFutureCardioNoWrite(words)!==null)return {text:futureCardioNoWriteCopy,quiet:true};
       // Scoped cardio edits work locally even when there is no paid Coach
       // connection or Guided Coach is not currently listening.
@@ -14573,7 +14573,7 @@ async function stageLivePlanReview(words,{confirm=false}={}){
   const pending=pendingCoachChange();
   const cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
   const revision=coachLiftReviewRevision(words);
-  const requested=revision||coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
+  const requested=revision||coachBulkLiftRequest(words)||coachFutureLiftRequest(words)||coachBulkCardioRequest(words)||cardio?.scope==="program"||cardio?.scope==="date";
   const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
   const approval=!revision&&(confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words)));
   if(approval&&(planPending||requested))
@@ -15569,6 +15569,8 @@ async function coachChangeTurn(q, stage = "all") {
   if (food) { await coachNutrition(q, food); return true; }
   const bodyReading = C.parseBodyMeasurementReport(q);
   if (bodyReading) { await coachBodyMeasurement(q, bodyReading); return true; }
+  const bulkLift=coachBulkLiftRequest(q);
+  if(bulkLift){await coachBulkLiftTargets(q,bulkLift);return true;}
   const liftTargets=coachFutureLiftRequest(q);
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   const bulkCardio=coachBulkCardioRequest(q);
@@ -16074,6 +16076,45 @@ function coachReviewFuturePlanRows(program,now,reviewRow){
   return {next:{blocks:next.map(entry=>entry.value)},rows,scheduleGuard};
 }
 
+function plannedLiftRow(row){
+  return ["main","strength","acc","accessory"].includes(row.kind);
+}
+function coachBulkLiftRequest(words){
+  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/,"");
+  if(/\b(?:today|tomorrow|this workout|this week|except|excluding|instead of|without|not)\b/.test(text))return null;
+  const scope="(?:all|every)\\s+(?:my\\s+|the\\s+)?(accessory|main|strength)\\s+(?:lifts?|exercises?|movements?)";
+  const number="(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)";
+  const future="(?:\\s+(?:going forward|from now on|(?:in|for) (?:all )?future workouts))?$";
+  const absolute=new RegExp("^(?:set|change|make|adjust|update)\\s+"+scope+"\\s+to\\s+"+number+"\\s+sets?"+future).exec(text);
+  const relative=new RegExp("^(?:reduce|cut|drop|lower)\\s+"+scope+"\\s+by\\s+"+number+"\\s+sets?"+future).exec(text);
+  const hit=absolute||relative;
+  if(!hit)return null;
+  const wordsToNumbers=["","one","two","three","four","five","six","seven","eight","nine","ten"];
+  const sets=/^\d+$/.test(hit[2])?Number(hit[2]):wordsToNumbers.indexOf(hit[2]);
+  return {scope:hit[1],sets,relative:!!relative,invalid:!Number.isSafeInteger(sets)||sets<1||sets>10};
+}
+function bulkLiftSetChange(row,request){
+  const sets=Number(row.sets);
+  if(!plannedLiftRow(row)||!Number.isSafeInteger(sets)||sets<1||sets>10||
+     (request.scope==="main"&&row.kind!=="main")||
+     (request.scope==="accessory"&&!["acc","accessory"].includes(row.kind)))return null;
+  const next=request.relative?Math.max(1,sets-request.sets):request.sets;
+  return next===sets?null:{...row,sets:next};
+}
+async function coachBulkLiftTargets(q,request){
+  if(request.invalid)return scopedCardioNoWrite(q,"Choose a set count between 1 and 10.");
+  const program=prog();
+  const plan=coachReviewFuturePlanRows(program,new Date(),row=>{
+    const after=bulkLiftSetChange(row,request);
+    return after?{items:[after],review:{before:row.sets+" sets · "+row.reps,after:after.sets+" sets · "+after.reps}}:null;
+  });
+  if(plan.invalid||!plan.rows.length)return scopedCardioNoWrite(q,plan.invalid||"No eligible future lifts need that change.");
+  const title="Update sets for "+plan.rows.length+" future "+request.scope+" "+(plan.rows.length===1?"lift":"lifts");
+  return offerProgramPlan(q,plan,{title,label:"Upcoming workouts in this plan",scheduledPlan:true,showAllRows:true,
+    scheduleGuard:plan.scheduleGuard,revalidate:()=>prog()?.id===program.id,
+    reason:"Only the reviewed set counts change. Reductions keep at least one set per lift."});
+}
+
 function coachFutureLiftRequest(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/, "");
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
@@ -16166,7 +16207,7 @@ async function coachFutureLiftTargets(q,request){
   const requested=key(request.name);
   const available=new Map();
   for(const block of program.blocks)for(const day of block.days)for(const item of day.items){
-    if(!["main","strength","accessory"].includes(item.kind)||!item.exId)continue;
+    if(!plannedLiftRow(item)||!item.exId)continue;
     const label=key(item.ex||EXI.get(item.exId)?.n);
     if(request.reviewContext?item.exId===request.reviewContext.exerciseId:label===requested||label.endsWith(" "+requested))
       available.set(item.exId,item.ex||EXI.get(item.exId)?.n);
@@ -16177,7 +16218,7 @@ async function coachFutureLiftTargets(q,request){
   const [[id,name]]=available;
   const describe=item=>item.sets+" × "+item.reps+(item.load?" at "+item.load:"")+" · "+(Number(item.rest)||0)+" sec rest";
   const plan=coachReviewFuturePlanRows(program,new Date(),row=>{
-    if(row.exId!==id||!["main","strength","accessory"].includes(row.kind))return null;
+    if(row.exId!==id||!plannedLiftRow(row))return null;
     const after={...row,...request.changes};
     if(sameJson(row,after))return null;
     return {items:[after],review:{before:describe(row),after:describe(after)}};
@@ -17262,7 +17303,7 @@ async function ask(q,{typedHere=false}={}) {
     }
     if(await coachGroundedTypedSwap(q))return;
     if(await coachChangeTurn(q,"answers"))return;
-    if((coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    if((coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkLiftRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
