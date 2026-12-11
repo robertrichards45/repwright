@@ -310,7 +310,7 @@ async def apple_music_stays_in_train(browser):
 
 async def delayed_native_wake_handoff(browser):
     """Late native readiness takes exclusive ownership of one saved wake."""
-    for mode in ("native","late-both","late-capability","late-no-backend"):
+    for mode in ("native","late-both","late-capability","late-no-backend","lost-permission-reply"):
         ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
         blocked=[]
         async def route(r):
@@ -354,6 +354,7 @@ async def delayed_native_wake_handoff(browser):
           "native":"installBrowser();installNative();",
           "late-both":"installBrowser();",
           "late-capability":"installBrowser();installTransport();",
+          "lost-permission-reply":"installBrowser();installTransport();",
           "late-no-backend":"Object.defineProperty(window,'SpeechRecognition',{value:undefined,configurable:true});Object.defineProperty(window,'webkitSpeechRecognition',{value:undefined,configurable:true});"
         }[mode])
         page=await ctx.new_page()
@@ -366,15 +367,32 @@ async def delayed_native_wake_handoff(browser):
             epoch=await page.evaluate("()=>wakeTrace.find(m=>m.type==='coachWakePermission').epoch")
             await page.evaluate("""epoch=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:false}}))""",epoch)
             await expect(wake).to_be_checked()
+            await expect(page.locator("#coachWakeSettingsStatus")).to_contain_text("couldn’t confirm")
+            await page.wait_for_timeout(1200)
+            assert not await page.evaluate("()=>wakeTrace.some(m=>m.type==='coachWakePoll')")
             await page.reload()
             await expect(wake).to_be_checked()
-        elif mode=="late-capability":
+        elif mode in ("late-capability","lost-permission-reply"):
+            if mode=="lost-permission-reply":
+                await page.clock.install()
             await wake.check()
             await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===true")
             await expect(page.locator("#coachWakeSettingsStatus")).to_contain_text("Waiting for the iPhone connection")
             assert not await page.evaluate("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
             await page.evaluate("()=>installNative()")
             await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
+            # A real installed wrapper checks permissions before starting.
+            # Polling while iOS is still showing the grant dialog triggers its
+            # 15-second retry backoff and makes the wake setting appear broken.
+            await page.wait_for_timeout(1300)
+            assert not await page.evaluate("()=>wakeTrace.some(m=>m.type==='coachWakePoll')")
+            if mode=="lost-permission-reply":
+                await page.clock.fast_forward(21000)
+            else:
+                await page.evaluate("""()=>{
+                    const {epoch}=wakeTrace.findLast(m=>m.type==='coachWakePermission');
+                    dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted:true}}));
+                }""")
         elif mode=="late-both":
             await wake.check()
             await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='browser-start')")
@@ -395,6 +413,9 @@ async def delayed_native_wake_handoff(browser):
         order=await page.evaluate("()=>wakeTrace.map(m=>m.type)")
         assert order.count("guidedReady")==1 and order.index("guidedReady")<order.index("coachWakePoll"),(mode,order)
         assert "rejected-not-ready" not in order,(mode,order)
+        if mode in ("late-capability","lost-permission-reply"):
+            assert order.count("coachWakePermission")==1,(mode,order)
+            assert order.index("coachWakePermission")<order.index("coachWakePoll"),(mode,order)
         if mode=="late-both":
             assert order.index("browser-start")<order.index("browser-abort")<order.index("coachWakePoll"),order
             await page.evaluate("()=>deliverOldBrowser()")
