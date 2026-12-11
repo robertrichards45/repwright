@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -105,21 +105,21 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest,effortMusic])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice])=>{
       const s=window.__rw.state.S,n=Date.now();
-      s.voiceEngine='device';
+      s.voiceEngine=chosenWithoutDevice?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
-        deviceRoutineReadback:spoken,deviceVoiceFallback:true,vibrate:workingRest});
+        deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:true,vibrate:workingRest});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:workingRest?30:60},
-        sets:[{id:'bench-set',t:'n',done:false},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
+        sets:[{id:'bench-set',t:'n',done:cooldown,...(cooldown?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music or journey,working_rest or journey,effort_music or journey])
+    }""",[warmup or working_rest or effort_music or journey or cooldown,working_rest or journey,effort_music or journey,cooldown,chosen_without_device])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey)
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown)
     if journey:
         await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout").click()
@@ -136,6 +136,39 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
       playingTestMusic.addEventListener('pause',()=>testMusicPauses++);
     }""")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if cooldown:
+        await page.clock.install()
+        await page.locator("#phaseTarget_cooldown").fill("1")
+        await page.get_by_role("button",name="Start cool-down timer").click()
+        await expect(page.locator("#phaseClock")).to_be_visible()
+        snapshot=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert snapshot["phaseTimer"]["phase"]=="cooldown" and snapshot["phaseTimer"]["target"]==60
+        await page.evaluate("()=>{musicWarmupSpeech.length=0;wakeGuidedTrace.length=0;}")
+        if leave_train:
+            await page.evaluate("()=>{location.hash='today'}")
+            await page.clock.run_for(200)
+        await page.clock.fast_forward(60500)
+        await page.clock.run_for(1800)
+        spoken="Cool-down timer’s up. Review your time when you’re ready to finish."
+        if leave_train:
+            await page.evaluate("()=>{location.hash='train'}")
+            await page.clock.run_for(2200)
+            assert not await page.evaluate("text=>musicWarmupSpeech.includes(text)",spoken)
+        else:
+            await expect(page.locator("#phaseReached")).to_contain_text("Cool-down time reached")
+            if chosen_without_device:
+                await expect(page.locator("#guidedStatus")).to_contain_text(spoken)
+                assert not await page.evaluate("()=>musicWarmupSpeech.length")
+            else:
+                await page.wait_for_function("text=>musicWarmupSpeech.includes(text)",arg=spoken,timeout=6000)
+                assert await page.evaluate("text=>musicWarmupSpeech.filter(x=>x===text).length",spoken)==1
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==snapshot
+        assert await page.evaluate("async()=>!(await RWDB.all('sessions')).length")
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+        assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
+        assert not outside,outside
+        await ctx.close()
+        return
     if effort_music:
         await page.clock.install()
         await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;wakeGuidedTrace.length=0;musicWarmupSpeech.length=0;}")
@@ -1230,6 +1263,9 @@ async def run():
         await guided_wake_while_music_plays(browser,working_rest=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,journey=True)
+        await guided_wake_while_music_plays(browser,cooldown=True)
+        await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True)
+        await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)
         await apple_music_stays_in_train(browser)
         await default_music_source_in_settings(browser)
         for width in (320, 390):
