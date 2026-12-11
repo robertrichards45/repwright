@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "44";
+const WEB_BUILD = "49";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -216,6 +216,11 @@ function redrawAfterConnectionChange(){
   if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
     $("#netDot").hidden=SERVER.online;
+    return;
+  }
+  if (route() === "photos" && $("#ppFile")) {
+    $("#netDot").hidden = SERVER.online;
+    premiumBridge.refreshPhotoJournal();
     return;
   }
   // This view has its own editable drafts and explicit offline checks, so don't remount it mid-task.
@@ -874,7 +879,13 @@ function render() {
   const composer = r === "coach" && lastRoute === "coach" ? $("#coachIn") : null;
   const coachDraft = composer ? {value:composer.value,focused:document.activeElement===composer,
     start:composer.selectionStart,end:composer.selectionEnd} : null;
+  const priorChat = composer ? $("#chat") : null;
+  const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
   $("#view").innerHTML = v();
+  if (r === "coach") {
+    const log = $("#chat");
+    if (log) log.scrollTop = chatScroll ?? log.scrollHeight;
+  }
   if (v.after) v.after();
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   if (coachDraft) {
@@ -1097,7 +1108,7 @@ VIEWS.today = () => {
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Import a Strong CSV or a BeyondRep backup.</span></a>
-      <button class="fp-qa" data-act="startEmpty" aria-label="Start blank workout">${ic("plus",20)}<b>Start blank workout</b><span>Log as you go. No plan needed.</span></button></div>
+      <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
   const ns = nx ? nx.day : null;
@@ -1144,7 +1155,19 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
-  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard"><header class="today-heading"><h1>Today</h1></header><div class="today-primary">${imp}<button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button></div><div class="today-secondary">${todayNutritionShortcut()}<div id="fitnessGoalToday"></div></div>${releaseNoticeCard()}</div>`;
+  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
+    <header class="today-heading"><h1>Today</h1></header>
+    <div class="today-primary">${imp}<section class="fp-coach today-first-coach">
+      <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
+      <span class="small mute">${micTxt}</span>
+    </section></div>
+    <div class="today-secondary">
+      <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
+      ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
+      ${todayNutritionShortcut()}<div id="fitnessGoalToday"></div>
+      ${releaseNoticeCard()}
+      <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
+    </div></div>`;
   const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
@@ -7809,13 +7832,15 @@ VIEWS.history.after = () => {
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
-  return `<div class="stack"><div class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></div>
+  return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></header>
+  <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}
   ${overallWorkoutFeedbackHtml(s)}
   ${["repwright","past-workout","strong"].includes(s.source) ? workoutReviewHtml(s) : ""}
+  ${s.exercises.length ? '<h2 id="sessionExerciseLog" tabindex="-1">Exercise log</h2>' : ""}
   ${s.exercises.map((e,ei)=>{
     const positions=verifiedFinishedSetPositions(e);
     const labels=(positions||deriveSetPositions(e)).map((order,i)=>ordinarySetLabel(e.sets[i],order));
@@ -7824,7 +7849,7 @@ VIEWS.session = () => {
       const label=shareRowOrder(set,positions[i]);
       return esc(e.kind==="cardio"&&set.interval?label.replace(/^Set /,"Round "):label)+" · ";
     };
-    return `<div class="card"><b>${esc(e.name)}</b>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
+    return `<div class="card session-exercise"><h3>${esc(e.name)}</h3>${e.skipped ? ` <span class="tag warn">${e.skipped === "pain" ? "stopped — pain" : "skipped"}</span>` : ""}${e.kind==="cardio"?cardioDistanceHeadlineHtml(e):""}<div class="small mute" style="margin-top:4px">${e.sets.map((z,i) => `${caption(z,i)}${e.kind === "cardio" ? `${esc(cardioShareDetails(e,z).join(" · "))}
     ${z.run?.meters > 0 ? ` · Avg. pace ${runClock(z.run.seconds / (z.run.meters / (z.run.unit === "km" ? 1000 : 1609.344)))}/${esc(z.run.unit)}
       ${z.run.splits?.length ? `<div>Splits: ${z.run.splits.map((time,i) => `${i+1} ${esc(z.run.unit)} · ${runClock(time - (z.run.splits[i-1] || 0))}`).join(" | ")}</div>` : ""}` : ""}
     ${!z.hr && z.at && Number(z.min) > 0 && window.RW_NATIVE?.heartRateImport ? `<button class="btn sm" data-act="importHeartRate" data-ei="${ei}" data-si="${i}">Import Apple Watch heart rate</button>` : ""}` : `${z.t === "a" ? "AMRAP " : ""}${z.side ? z.side + " " : ""}${z.w !== "" && z.w != null ? (e.assisted ? "assist " : "") + fmtW(z.w, z.u) + "×" : ""}${builtInTimedHold(e,z) ? esc(timedHoldLogLabel(e,z)) : e.timed ? esc(z.sec ?? "") + "s" : esc(z.r)}`}${z.rpe ? " @" + esc(z.rpe) : ""}`).join(" · ")}</div>${e.sets.map((set,i) => setFeedbackSummary(set,labels[i])).join("")}
@@ -7850,12 +7875,18 @@ VIEWS.session = () => {
   }).join("")}
   ${s.exercises.some(e => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run)) ? `<details class="card"><summary>Cardio distance settings</summary>${s.exercises.map((e,i) => e.kind === "cardio" && e.sets.some(z => z.dist && !z.run) ? `<div class="stack"><b>${esc(e.name)}</b>${cardioDistanceFields(e,i,s.id)}</div>` : "").join("")}</details>` : ""}
   ${s.source === "repwright" ? `<div class="card stack"><h3>Exercise feedback</h3>${s.exercises.map((e,i) => `<div class="row"><b>${esc(e.name)}</b>${exerciseFeedbackButton(s,e,i)}</div>`).join("")}</div>` : ""}
-  <div class="row"><button class="btn pri" data-act="repeat" data-id="${s.id}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${s.id}">Share workout</button><button class="btn ghost" data-act="delSession" data-id="${s.id}">Delete</button></div></div>`;
+  <div><button class="btn ghost" data-act="delSession" data-id="${esc(s.id)}">Delete</button></div></div>`;
 };
 let focusOverallFeedbackId=null;
 VIEWS.session.after=()=>{
   const id=routeArg(), root=$("#view"), session=SESS.find(s=>s.id===id);
   bindOverallWorkoutFeedback(root,session);
+  const jump = $("#sessionJump");
+  if (jump) jump.onclick = () => {
+    const log = $("#sessionExerciseLog");
+    log?.focus({preventScroll:true});
+    log?.scrollIntoView({block:"start"});
+  };
   if(!focusOverallFeedbackId)return;
   const focus=focusOverallFeedbackId===id;
   focusOverallFeedbackId=null;
@@ -9181,8 +9212,15 @@ VIEWS.more.after = () => {
   });
 };
 VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label class="switch"><input type="checkbox" data-set="${k}" ${st[k] ? "checked" : ""}> ${l}</label>`;
-  return `<div class="stack"><div class="row between"><h1>Settings</h1><a class="btn" href="#profile">Fitness profile</a></div>
-  <div class="card stack"><h3>Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
+  const sections = [["settingsTraining","Training","train"],["coachSettingsHeading","Coach & voice","coach"],
+    ["settingsAppearance","Appearance","spark"],["settingsAppleHealth","Apple Health","heart"],
+    ["settingsAI","AI & privacy","you"],["settingsData","Backups","more"]];
+  return `<div class="stack settings-page"><header class="card settings-overview">
+    <div class="row between"><h1>Settings</h1><a class="btn sm" href="#profile">Fitness profile</a></div>
+    <div class="row between settings-version"><span class="small mute">Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span><button class="btn sm ghost" data-act="reloadBuild">Reload app update</button></div>
+  </header>
+  <nav class="settings-shortcuts" aria-label="Settings sections">${sections.map(([id,label,icon])=>`<button type="button" class="btn" data-settings-jump="${id}">${ic(icon,18)} ${label}</button>`).join("")}</nav>
+  <div class="card stack"><h3 id="settingsTraining" tabindex="-1">Workout day</h3><label class="f">Start of workout day<input type="time" id="workoutDayStartSetting" value="${RWDB.workoutDayStart(S)}"></label><p class="small mute">Defaults to midnight. For night shifts, set 03:00 to keep the previous workout day until 3 AM local time. You can also ask Coach to change this setting. This does not change nutrition dates, logged timestamps or reminder times.</p></div>
   <div class="card stack"><h3>Units & equipment</h3><div class="grid2"><label class="f">Display units<select data-setv="units"><option ${st.units === "lb" ? "selected" : ""}>lb</option><option ${st.units === "kg" ? "selected" : ""}>kg</option></select></label><label class="f">Bar weight (lb)<input type="text" inputmode="decimal" data-setv="bar" value="${st.bar}"></label><label class="f">Default rest (s)<input type="text" inputmode="numeric" data-setv="restDefault" value="${st.restDefault}"></label></div>
   <p class="small mute" style="margin:0">Changing units only changes how weights are shown — every set keeps the unit it was logged in.</p>
   <label class="f">Default cardio machine distance unit<select id="cardioDistanceDefault">${CARDIO_DISTANCE_UNITS.map(([value,label])=>`<option value="${value}" ${value===(st.cardioDistanceDefault||"")?"selected":""}>${label}</option>`).join("")}</select></label>
@@ -9194,7 +9232,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3>Travel / hotel equipment</h3><div class="checks">${["db","bd","kb","bk","tm","el","cb","mc","pb"].map(k => `<label><input type="checkbox" data-travel="${k}" ${equipFor("travel").includes(k) ? "checked" : ""}> ${esc(RW.EQUIP[k])}</label>`).join("")}</div></div>
   <div class="card stack"><h3>Logger</h3>${tg("showRpe", "Show RPE column")}${tg("sound", "Timer chimes")}${tg("intervalCountdown", "Count down the last 3 seconds of cardio intervals out loud")}<p class="small mute">Quiet, On demand, or a selected Coach voice without phone readback use countdown ticks instead of spoken numbers. Timer chimes must be on for ticks.</p>${tg("announceRecords", "Say new records out loud when I finish")}<p class="small mute">Record announcements follow your phone voice settings. New records still appear in the workout recap.</p>${tg("vibrate", "Vibrate when rest ends (Android)")}${(NATIVE() ? `<p class="small mute" style="margin:0">The iPhone app can send rest alerts while locked if notifications are allowed. Check BeyondRep in iPhone Settings if an alert is silent.</p>` : tg("notify", "Rest notification when the app is in the background (where supported)"))}${tg("voiceCues", "Voice cues in camera coach")}</div>
   ${workoutReminderSettings()}
-  <div class="card stack"><h3>Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+  <div class="card stack"><h3 id="settingsAppearance" tabindex="-1">Appearance</h3><label class="f">Theme<select id="appearanceSetting">${[["system","Match my phone"],["dark","Dark (Forged)"],["light","Light (Platinum)"]].map(([v, l]) => `<option value="${v}" ${(S.settings.appearance || "system") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="f">Text size<select id="textSizeSetting">${TEXT_SIZES.map(([v, l]) => `<option value="${v}" ${(S.settings.textSize || "standard") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <p class="small mute" style="margin:0">Plays when your device permits it without interrupting other audio. Separate from workout timer chimes.</p>
     <a class="btn" href="forged-intro.html">Preview launch intro</a></div>
@@ -9221,7 +9259,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <label class="switch"><input id="guideAutoStartSetting" type="checkbox" ${(guide.autoStartEnabled?.() ?? (st.guideEffort === true)) ? "checked" : ""}> Start Guided Coach automatically</label><p class="small mute" style="margin:0">Applies when a workout begins. This does not change your effort prompts or microphone permissions.</p>
   <label class="switch"><input id="readinessCheckIn" type="checkbox" ${st.readinessCheckIn !== false ? "checked" : ""}> Quick check-in before planned workouts</label>
   <label class="switch"><input id="coachAdultLanguage" type="checkbox" ${st.coachAdultLanguage === true ? "checked" : ""}> I’m 18 or older — allow occasional casual profanity</label><p class="small mute" style="margin:0">Off by default. Never insults, slurs or pressure, and never used about pain or injury.</p><label class="switch"><input id="coachMicMuted" type="checkbox" ${st.coachMicMuted ? "checked" : ""}> Mute Coach microphone</label><p class="small mute">Voice changes apply to the next conversation. Match the delivery style lets each style use its own default voice.</p><div class="row"><button class="btn" data-act="previewCoachVoice">Compare voice samples</button><button class="btn" data-premium="voiceCoach">Voice set logging</button></div></div>
-  <div class="card stack"><h3>Apple Health</h3>
+  <div class="card stack"><h3 id="settingsAppleHealth" tabindex="-1">Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
     <p class="small mute">${window.RW_NATIVE?.heartRateAuto
       ? "After cardio, BeyondRep checks Apple Health for heart rate during your logged set. It checks again when you reopen BeyondRep, for up to seven days."
@@ -9229,14 +9267,13 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
   </div>
-  <div class="card stack"><h3>AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
+  <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
   ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
-  <div class="card row between"><span><b>App version</b><span class="small mute"> Web build ${WEB_BUILD}${window.RW_NATIVE?.version ? " · iPhone app " + esc(window.RW_NATIVE.version) : ""}</span></span><button class="btn" data-act="reloadBuild">Reload app update</button></div>
-  <div class="card stack"><h3>Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
+  <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
 // Owner model check: hear and read the current OpenAI models next to their replacements before the shutdowns.
 let MODEL_CHECK = null;
 const modelCheckPicks = () => (S.modelCheck && typeof S.modelCheck === "object" ? S.modelCheck : (S.modelCheck = {voice:{}, text:{}}));
@@ -9317,6 +9354,12 @@ function modelCheckSummary() {
     `Answers: ${c.text.current} vs ${c.text.replacement}`, ...c.textQuestions.map((q, i) => `  Q${i + 1}. ${name(picks.text[i])}`)].join("\n");
 }
 VIEWS.settings.after = () => {
+  const focusSection = id => {
+    const heading = document.getElementById(id);
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:"start"});
+  };
+  $$("[data-settings-jump]").forEach(button => button.onclick = () => focusSection(button.dataset.settingsJump));
   const reminderTone=$("#workoutReminderTone"), reminderTonePreview=$("#workoutReminderTonePreview");
   if(reminderTone&&reminderTonePreview) reminderTone.onchange=() => {
     reminderTonePreview.textContent=RWWorkoutReminders.message(reminderTone.value,S.voiceStyle);
@@ -9338,7 +9381,13 @@ VIEWS.settings.after = () => {
     S.settings.cardioDistanceDefault=value;
     try{await saveState();}catch(error){warnSave(error);}
   };
-  if (routeArg() === "coach") $("#coachSettingsHeading").focus();
+  const section = routeArg();
+  const requested = section === "coach" ? "coachSettingsHeading" : section === "health" ? "settingsAppleHealth" : "";
+  if (requested && lastRoute !== "settings") {
+    requestAnimationFrame(() => {
+      if (route() === "settings" && routeArg() === section) focusSection(requested);
+    });
+  }
   $("#coachMicMuted").onchange = e => guide.setMicMuted(e.target.checked);
   $("#coachStyleSetting").onchange = e => { S.voiceStyle = e.target.value; void saveState(); };
   $("#appearanceSetting").onchange = e => { S.settings.appearance = e.target.value; applyAppearance(); void saveState(); render(); };
@@ -9686,19 +9735,28 @@ VIEWS.body.after = () => {
 
 /* ---- Connections ---- */
 let strongPreview = null, strongSaving = false, strongReading = false, strongRead = 0, calPreview = null;
-VIEWS.connect = () => `<div class="stack"><div><h1>Connections</h1><p class="mute" style="margin:4px 0 0">What each connection can actually do today.</p></div>
-  <div class="card stack"><div class="row between"><h3>Strong</h3><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
+VIEWS.connect = () => `<div class="stack connections-page"><header class="card planning-hero">
+  <h1>Connections</h1><p class="mute">Bring in your history, export your training schedule, or see what works with your iPhone.</p>
+  <nav class="builder-shortcuts" aria-label="Connection shortcuts">
+    ${[["connectStrong","Strong"],["connectCalendar","Calendar"],["connectFood","Lose It!"],["connectAlice","Alice"],["connectHealth","Apple Health"]].map(([id,label])=>`<button class="btn sm" type="button" data-connect-jump="${id}">${label}</button>`).join("")}
+  </nav></header>
+  <div class="card stack"><div class="row between"><h2 id="connectStrong" tabindex="-1">Strong</h2><span class="tag">One-way import · export</span></div><p class="small mute" style="margin:0">Strong has no public API, so there's no live sync. Import your history from Strong's CSV export (Profile → Settings → Export Strong Data) or paste a shared workout.</p>
    <div class="row"><label class="btn" style="cursor:pointer">Choose Strong CSV<input type="file" accept=".csv,text/csv" id="strongCsv" ${strongSaving?"disabled":""} hidden></label><button class="btn" data-act="pastWorkout">Add past workout</button><button class="btn" data-act="exportStrong">Export Strong-format CSV</button></div>
    <div id="strongPrev">${strongReading ? '<p role="status">Reading the selected Strong CSV…</p>' : strongPreview ? strongPrevHtml() : ""}</div></div>
-  <div class="card stack"><div class="row between"><h3>Calendar</h3><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
+  <div class="card stack"><div class="row between"><h2 id="connectCalendar" tabindex="-1">Calendar</h2><span class="tag">Export (.ics)</span></div><p class="small mute" style="margin:0">Creates a calendar file you open on your iPhone (adds to Apple Calendar) or import into Outlook/Google. Times are your local time (${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}).</p>
    <div class="grid2"><label class="f">From<input type="date" id="calStart" value="${esc(ymd())}"></label><label class="f">Time<input type="time" id="calTime" value="18:00"></label><label class="f">Weeks<select id="calWeeks">${[1,2,4,8,12].map(w => `<option ${w === 4 ? "selected" : ""}>${w}</option>`).join("")}</select></label></div>
-   <button class="btn" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
-  <div class="card stack"><div class="row between"><h3>Lose It!</h3><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
-  <div class="card stack"><h3>Alice</h3><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → BeyondRep → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
-  <div class="card stack"><div class="row between"><h3>Apple Health</h3><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
+   <button class="btn pri" data-act="calPreview">Review events</button><div id="calPrev">${calPreview ? calPrevHtml() : ""}</div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectFood" tabindex="-1">Lose It!</h2><span class="tag">One-way import</span></div><p class="small mute" style="margin:0">Lose It! doesn't offer a public API for other apps. If you have a CSV export from Lose It!, import it here; your BeyondRep food log can be exported as CSV.</p><div class="row"><label class="btn" style="cursor:pointer">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectAlice" tabindex="-1">Alice</h2><span class="tag">Training file export</span></div><p class="small mute" style="margin:0">Save your training summary to Files, then open Alice → Settings → BeyondRep → Import training file.</p><div class="row"><button class="btn" data-act="aliceExport">Export for Alice</button>${window.RW_NATIVE?.alice ? '<button class="btn" data-act="openAlice">Open Alice</button>' : ''}</div></div>
+  <div class="card stack"><div class="row between"><h2 id="connectHealth" tabindex="-1">Apple Health</h2><span class="tag ${window.RW_NATIVE?.heartRateImport?'':'warn'}">${window.RW_NATIVE?.heartRateImport?"Heart-rate import available":"Needs the native iPhone app"}</span></div><p class="small mute" style="margin:0">${window.RW_NATIVE?.heartRateImport
     ? "This iPhone build can request read access to heart rate for a logged cardio session. It does not write workouts to Apple Health."
-    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p></div></div>`;
+    : "BeyondRep in a browser can’t read or write Apple Health. Open the supported iPhone app to import heart rate."}</p><div><a class="btn" href="#settings/health">Apple Health settings</a></div></div></div>`;
 VIEWS.connect.after = () => {
+  $$("[data-connect-jump]").forEach(button => button.onclick = () => {
+    const heading = document.getElementById(button.dataset.connectJump);
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:"start"});
+  });
   $("#strongCsv").onchange = async e => {
     const input=e.target, f=input.files[0];
     input.value="";
@@ -11890,21 +11948,34 @@ VIEWS.coach = () => {
   const style = esc(RWGuided.styleLabels[S.voiceStyle] || "Motivational");
   const inten = esc(RWPersonalities.intensityLabels[RWPersonalities.intensityKey(S.settings.coachIntensity)] || "");
   const quick = [["timer","Short on time","I only have 25 minutes today — what should I keep?"],["swap","Equipment taken","The cable tower is taken. What do I swap?"],["cal","Missed a session","I missed Tuesday. What now?"],["heart","Something feels tight","My lower back feels tight — what should I change today?"]];
-  return `<div class="stack fp-coachpage" style="padding-bottom:80px">
-  <section class="fp-card fp-coach-hero" aria-label="${cname}">
+  return `<div class="stack fp-coachpage">
+  <header class="fp-card fp-coach-hero">
     <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted ? "off" : "on"}"></i></span>
-      <div class="grow"><span class="fp-kicker">YOUR TRAINER <span class="tag">Beta</span></span><h1>${cname}</h1><span class="fp-sub">${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
-      ${CHAT.length ? `<button class="btn sm ghost" data-act="clearChat">New chat</button>` : ""}</div>
-    <div class="fp-pills"><span class="fp-pill ${muted ? "" : "ok"}">${ic("mic",14)} ${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</span><span class="fp-pill">${ic("spark",14)} Learns your plan and history</span></div>
-    <p class="small mute" style="margin:0">${cname} is an AI coach. Replies can be wrong and aren’t medical advice; workout commands run on this phone.</p>
-    <div><button class="btn sm ghost" data-act="coachFeedback">Give ${esc(cname)} feedback</button></div>
-    <button class="fp-btn pri block" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
+      <div class="grow"><h1>${cname}</h1><span class="fp-sub">AI coach · ${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
+      <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)} Settings</a>
+    </div>
+    <div class="coach-primary-actions">
+      <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
+      <a class="fp-btn ghost" href="#build">Build a program with Coach</a>
+    </div>
+    <div class="coach-status">
+      <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
+      <p class="small mute">${cname} is an AI coach. Replies aren’t medical advice and can use up to ${COACH_RECENT_SESSION_LIMIT} recent workouts.</p>
+    </div>
+  </header>
+  <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
+    <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
+      ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
+  </section>
+  ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
+  <section class="card coach-tools"><h2>Training tools</h2>
     ${ACTIVE?`<div class="stack" role="group" aria-label="Workout in progress"><b class="small">Workout in progress</b>
       <div class="row wrap"><button type="button" class="btn sm" data-act="ask" data-q="Resume my workout">Resume workout</button>
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What comes after this exercise?">Following exercise</button></div></div>`:""}
-    <div class="fp-row"><button type="button" class="fp-btn sm" data-act="workoutEditPicker">Edit a workout</button><a class="fp-btn sm" href="#settings/coach">Coach settings and voice previews</a></div>
+    <div class="row wrap"><button type="button" class="btn sm" data-act="workoutEditPicker">Edit a workout</button><a class="btn sm" href="#build/manual">Build my own</a><a class="btn sm" href="#review">Weekly review</a></div>
   </section>
-  ${CHAT.length ? "" : `<div class="fp-section-hd"><h3>Quick coaching</h3></div><div class="fp-quick">${quick.map(([i, t, q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b><span>${esc(q)}</span></button>`).join("")}</div>`}
   <details class="fp-card stack" aria-label="On-device Coach shortcuts">
     <summary>Coach shortcuts that work offline</summary>
     <p class="small mute">These answers come from this device. They don’t need an AI call or change your records.</p>
@@ -11918,11 +11989,11 @@ VIEWS.coach = () => {
       <button type="button" class="btn sm ghost" data-act="ask" data-q="What equipment is confirmed for this workout?">Confirmed workout equipment</button>
     </div>
   </details>
-  <div class="fp-section-hd"><h3>Plan with ${cname}</h3></div>
-  <div class="fp-chips"><a href="#build">Build a program with Coach</a><a href="#build/manual">Build my own</a><a href="#review">Weekly review</a></div>
-  <div class="chatlog" id="chat">${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
-  <p class="fp-foot">${cname} is an AI trainer (opt-in). AI replies use your messages, plan, avoidance rules, relevant saved Coach notes and up to ${COACH_RECENT_SESSION_LIMIT} recent workouts. Chat and Live voice use structured workout results, not the written notes in your workout log. Separate AI workout reviews can use written feedback. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a> · <button class="fp-link" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></p>
-  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form></div>`;
+  <details class="fp-card stack coach-about"><summary>Data used by Coach</summary>
+    <p class="fp-foot">When you opt in, AI replies use your messages, plan, avoidance rules and relevant saved Coach notes. Chat and Live voice use structured workout results. Separate AI workout reviews can use written feedback from your log. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a></p>
+  </details>
+  <div class="row"><button class="btn sm ghost" data-act="coachFeedback">Give ${cname} feedback</button>
+    <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></div></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   e.preventDefault();
