@@ -56,6 +56,7 @@ window.RWGuidedSession = (() => {
     let nativeRoutineCueUntil = 0, finishedRoutineSay = null;
     const {remainingWorkRequested,readRemainingWork,remainingAudioWindow}=api;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
+    let phaseCueVisitStarted=Date.now();
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
     const scopedReviewPlaybackProof=Symbol("completed private workout review summary");
     function revokeTypedPortionLease() {
@@ -1671,11 +1672,15 @@ window.RWGuidedSession = (() => {
     function capturePhaseTimerHandoff(stillOwned,deadline){
       const scope=session,workout=state().ACTIVE,timer=workout?.phaseTimer,visit=routeEpoch;
       const next=currentSet(),row=next?.e.sets[next.si],cooldown=timer?.phase==="cooldown";
-      if(!enabled()||scope.quiet||(cooldown ? !!next : timer?.phase!=="warmup"||!next||!row))return null;
+      // A deferred clock tick can discover expiry after Train is reopened.
+      // The timer review remains, but only this foreground visit may speak.
+      if(!enabled()||scope.quiet||document.hidden||window.location?.hash!=="#train"||
+         !Number.isFinite(deadline)||deadline<phaseCueVisitStarted||
+         (cooldown ? !!next : timer?.phase!=="warmup"||!next||!row))return null;
       const agrees=()=>{
         const live=currentSet(),t=Date.now();
         return enabled()&&session===scope&&state().ACTIVE===workout&&workout.phaseTimer===timer&&
-          !workout.interval&&!workout.outdoorRun&&!resting()&&routeEpoch===visit&&
+          !workout.interval&&!workout.outdoorRun&&!resting()&&routeEpoch===visit&&deadline>=phaseCueVisitStarted&&
           window.location?.hash==="#train"&&!document.hidden&&t>=deadline&&t-deadline<7000&&
           stillOwned()&&!scope.quiet&&(cooldown ? !live : live?.e===next.e&&live?.e?.sets[live.si]===row);
       };
@@ -2752,6 +2757,7 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("hashchange",event=>{
       clearPhysicalReadback();
+      phaseCueVisitStarted=Date.now();
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
@@ -2772,6 +2778,7 @@ window.RWGuidedSession = (() => {
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
+      phaseCueVisitStarted=Date.now();
       if(document.hidden)clearPhysicalReadback();
       if (!document.hidden) return;
       routeEpoch++;

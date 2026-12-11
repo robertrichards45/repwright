@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -146,12 +146,22 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await page.evaluate("()=>{musicWarmupSpeech.length=0;wakeGuidedTrace.length=0;}")
         if leave_train:
             await page.evaluate("()=>{location.hash='today'}")
-            await page.clock.run_for(200)
-        await page.clock.fast_forward(60500)
+            await expect(page.locator("#guidedStatus")).to_have_count(0)
+        if late_phase_tick:
+            # Resume the app clock on Train only after the deadline passes.
+            await page.clock.pause_at((await page.evaluate("()=>Date.now()"))+250)
+            await page.clock.set_system_time(snapshot["phaseTimer"]["startedAt"] + 60500)
+            await page.evaluate("()=>{window.__rw.state.S.settings.sound=false;location.hash='train';}")
+            await expect(page.locator("#guidedStatus")).to_be_visible()
+        else:
+            await page.clock.fast_forward(60500)
         await page.clock.run_for(1800)
         spoken="Cool-down timer’s up. Review your time when you’re ready to finish."
         if leave_train:
-            await page.evaluate("()=>{location.hash='train'}")
+            if not late_phase_tick:
+                await page.evaluate("()=>{location.hash='train'}")
+                await expect(page.locator("#guidedStatus")).to_be_visible()
+            await expect(page.locator("#phaseReached")).to_contain_text("Cool-down time reached")
             await page.clock.run_for(2200)
             assert not await page.evaluate("text=>musicWarmupSpeech.includes(text)",spoken)
         else:
@@ -1302,6 +1312,7 @@ async def run():
         await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True)
         await guided_wake_while_music_plays(browser,cooldown=True)
         await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True)
+        await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True,late_phase_tick=True)
         await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)
         await apple_music_stays_in_train(browser)
         await default_music_source_in_settings(browser)
