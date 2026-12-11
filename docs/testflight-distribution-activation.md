@@ -1,5 +1,7 @@
 # BeyondRep internal TestFlight distribution — staged, not enabled
 
+**Current GitHub Actions setup:** Follow [BeyondRep TestFlight from Windows and iPhone](testflight-github-actions.md). The Codemagic steps below describe the older inactive alternative.
+
 This is a distribution-only change. Keep the existing Expo native shell, bundle identifier `com.robert.repwright`, URL scheme, Railway origin, native bridge, HealthKit capability, app icon, and existing unsigned GitHub/Codemagic validation workflows. No new Capacitor application, backend migration, Coach rewrite, or production deployment is required by this change.
 
 ## Owner activation (only when ready for internal beta)
