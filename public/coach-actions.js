@@ -928,7 +928,12 @@
     if (ADVICE.test(t)) return null;
     const m = /\b(?:replace|swap|switch|sub(?:stitute)?) (?:out )?(?:the |my |all )?(.+?) (?:with|for|to) (?:a |an |the )?(.+?)(?: (?:in|for|on|from) (?:my|the|this|all|every|today|tomorrow|next|rest).*| (?:today|tomorrow|this week|next week|permanently|from now on|for good|going forward).*)?$/.exec(t)
       || /\b(?:use|do) (?:a |an |the )?(.+?) instead of (?:the |my )?(.+?)(?: (?:in|for|on) .*| (?:today|tomorrow|this week|next week|permanently|from now on).*)?$/.exec(t);
-    if (!m) return null;
+    if (!m) {
+      // Explicit alternative preferences are actionable too, but keep advice and conditional clauses out.
+      const preference = /^(?:(?:hey |ok |okay )?coach[:,]? )?(?:i\x27d rather|i would rather|i\x27d prefer to|i would prefer to) (?:do|use) (?:the |my |a |an )?(.+?) (?:rather than|instead of|than) (?:the |my )?(.+?)(?: (?:today|tomorrow|this week|next week|permanently|from now on|going forward|in my program|in my plan))?$/.exec(t);
+      if (!preference || /\b(?:if|unless|maybe|whether|should|could|not|never|and then)\b/.test(t) || String(text).includes("?")) return null;
+      return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
+    }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
     return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
   }
