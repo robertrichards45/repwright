@@ -14091,6 +14091,20 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  async body(u) {
+    let after, before;
+    try { after = JSON.parse(u.after); before = JSON.parse(u.before); }
+    catch { return {ok:false, message:"That measurement change can’t be read back. Check Body measurements."}; }
+    if (JSON.stringify(S.body) !== u.after) return {ok:false, message:"Your measurements changed after that save. Check Body measurements before editing."};
+    let result;
+    try { result = await RWDB.compareAndPutBody(u.after, before, u.weight != null ? {weight:u.profileWeightLb, expectedWeight:u.weight} : {}, S); }
+    catch { return {ok:false, message:"The undo couldn’t be written on this device."}; }
+    if (!result?.saved) return {ok:false, reason:"unverified", message:"I couldn’t verify the undo. Check Body measurements before trying again."};
+    S.body = before;
+    if (result.weightChanged) S.profile.weightLb = result.weight;
+    if (route() === "body" || route() === "progress") render();
+    return {ok:true, message:"The measurement Coach added today was removed."};
+  },
   async foodIntake(u) {
     if(!localFoodIntakeDay(u.day)||!u.entry?.id||!coachIntakeLabel(u.entry))
       return {ok:false,message:"That diary entry can’t be identified. Check Nutrition."};
@@ -15490,6 +15504,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  const bodyReading = C.parseBodyMeasurementReport(q);
+  if (bodyReading) { await coachBodyMeasurement(q, bodyReading); return true; }
   const liftTargets=coachFutureLiftRequest(q);
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   const bulkCardio=coachBulkCardioRequest(q);
@@ -16891,6 +16907,39 @@ async function coachSwitchGym(q, where, gyms, expectedGymProfiles, spokenGymLeas
   }, say);
 }
 // Nutrition targets in the fitness profile (calories, protein, foods to avoid). Same card, confirm, verify, undo.
+// A typed measurement report becomes a review card, not a silent save: the
+// athlete confirms the number and unit the app is about to record.
+async function coachBodyMeasurement(q, reading) {
+  if (!S.settings.bodyOn) return coachPost(q, "Body tracking is off. Turn it on in Settings, then tell me the measurement again. Nothing was saved.");
+  const label = RWBody.fields[reading.key][0], unit = reading.unit === "%" ? "%" : reading.unit === "kg" ? "kg" : "lb";
+  let entries;
+  try {
+    const n = RWBody.normalize(reading.key, reading.value, unit, "unspecified");
+    entries = {[reading.key]: {value: n.original, unit: n.unit, method: n.method}};
+  } catch (error) { return coachPost(q, error.message + ". Nothing was saved."); }
+  const date = ymd(), expected = JSON.stringify(S.body);
+  return offerCoachChange(q, {title: "Save today’s measurement",
+    rows: [{label: `${label} for ${fmtDate(date)}`, before: "", after: `${reading.value} ${unit}`}],
+    scopeLabel: "Today’s body measurements",
+    reason: "This adds one measurement for today. Your other measurements, training and nutrition don’t change.", major: false},
+    async () => {
+      if (ymd() !== date || JSON.stringify(S.body) !== expected) return {ok: false, stale: true, message: "The date or your saved measurements changed. Tell me the measurement again."};
+      const previous = S.body, previousWeight = S.profile.weightLb;
+      let next;
+      try { next = RWBody.mergeDay(previous, date, entries, ymd()); }
+      catch (error) { return {ok: false, message: error.message + ". Nothing was saved."}; }
+      const weight = reading.key === "weight" ? next.find(r => r.date === date).weight : null;
+      let result;
+      try { result = await RWDB.compareAndPutBody(JSON.stringify(previous), next, weight != null ? {weight} : {}, S); }
+      catch { return {ok: false, message: "I couldn’t save that measurement on this device. Nothing was saved."}; }
+      if (!result?.saved) return {ok: false, stale: true, message: "Your measurements changed in another tab. Tell me the measurement again."};
+      S.body = next;
+      if (result.weightChanged) S.profile.weightLb = result.weight;
+      if (route() === "body" || route() === "progress") render();
+      return {ok: true, message: `Saved: ${label.toLowerCase()} ${reading.value} ${unit} for ${fmtDate(date)}.`,
+        undo: {type: "body", before: JSON.stringify(previous), after: JSON.stringify(next), profileWeightLb: previousWeight, weight}};
+    }, `I’ll record your ${label.toLowerCase()} today as ${reading.value} ${unit}. Save it?`);
+}
 async function coachNutrition(q, request) {
   const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);
   if (plan.invalid) return coachPost(q, plan.invalid);
