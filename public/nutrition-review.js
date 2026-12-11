@@ -183,12 +183,15 @@
   function mealTimeAnswer(question,state){
     if(typeof question!=="string"||question.length>100)return null;
     const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]+$/,"");
-    const all=/^(?:saved meal times|my saved meal times|(?:show me |show |list )my (?:saved )?meal times|what(?:'re| are) my (?:saved )?meal times|what(?:'s| is) my saved meal schedule)$/.test(q);
-    const one=/^(?:what time is|when is) (?:my )?meal (one|two|three|four|five|six|[1-6])$/.exec(q);
+    const ask=q.replace(/^(?:hey coach|coach)[,:]? /,"").replace(/^(?:can|could) you /,"").replace(/,? please$/,"");
+    const all=/^(?:saved meal times|my saved meal times|(?:show me |show |list |tell me |read )my (?:saved )?meal (?:times|schedule)|what(?:'re| are) my (?:saved )?meal times|what(?:'s| is) my (?:saved )?meal schedule|what times? (?:are|is) my meals?(?: set for| at)?|when (?:are|do i (?:eat|have)) my meals)$/.test(ask);
+    const ord="one|two|three|four|five|six|[1-6]|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th";
+    const lead="(?:what time(?: is|'s)|when(?: is|'s)|what time do i (?:eat|have)|when do i (?:eat|have))";
+    const one=new RegExp("^"+lead+" (?:my )?meal (?:number |#)?("+ord+")$").exec(ask)||new RegExp("^"+lead+" (?:my )?("+ord+") meal$").exec(ask);
     if(!all&&!one)return null;
     const times=savedMealTimes(state);
     if(one){
-      const n=+one[1]||["","one","two","three","four","five","six"].indexOf(one[1]);
+      const n=parseInt(one[1],10)||Math.max(["","one","two","three","four","five","six"].indexOf(one[1]),["","first","second","third","fourth","fifth","sixth"].indexOf(one[1]));
       if(!times[n-1])return `There’s no time saved for meal ${n} on this device. Set it in Nutrition → Meal planner.`;
       return `Meal ${n} is set for ${times[n-1]} local time in your saved outline. It isn’t a reminder.`;
     }

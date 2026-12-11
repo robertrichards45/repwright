@@ -67,15 +67,26 @@
   function readback(question,state,sessions,now){
     if(typeof question!=='string'||question.length>155)return null;
     const words=question.replace(/[’‘]/g,"'").trim().replace(/\?+$/,"").trim();
-    const all=/^(?:show|list) my (?:saved )?workout targets$|^what are my (?:saved )?workout targets$/i.test(words.replace(/[.!]+$/,""));
-    const specific=/^how many workouts (?:are left|do i have left) for (?:my target )?(.+)$/i.exec(words);
+    const bare=words.replace(/[.!]+$/,"").replace(/^(?:hey coach|coach)[,:]?\s+/i,"").replace(/,?\s+please$/i,"").replace(/^(?:can|could) you\s+/i,"").trim();
+    const all=/^(?:show|list|read|give)(?: me)? (?:all )?my (?:saved |current )?workout targets$|^what(?: are|'re) my (?:saved |current )?workout targets$|^what workout targets do i have(?: saved)?$|^do i have any (?:saved )?workout targets$|^how am i doing (?:on|with) (?:all )?my workout targets$|^how are my workout targets (?:going|looking)$/i.test(bare);
+    const specific=/^how many (?:more )?workouts (?:are left|are still left|left|remain|do i (?:still )?have left|do i (?:still )?need|are still needed|are needed) (?:for|to (?:meet|hit|reach|finish|complete)) (?:my )?(?:workout )?(?:target )?(.+)$/i.exec(bare)||
+      /^how am i doing (?:on|with) (?:my )?workout target (.+)$/i.exec(bare)||
+      /^how am i doing (?:on|with) (?:my )?(.+?) workout target$/i.exec(bare);
+    const classic=/^how many workouts (?:are left|do i have left) for /i.test(words);
     if(!all&&!specific)return null;
+    // Broader phrasings ("how many workouts do I need to hit 200 lb") answer only when they name a saved target
+    // or say "target"; anything else stays with the Coach instead of a "no target" reply.
+    const named=all||classic||/\btarget\b/i.test(bare);
     const targets=list(state).map(t=>progress(t,sessions,now));
+    if(!targets.length&&!named)return null;
     if(!targets.length)return "No workout targets are saved on this device. Add one in Progress.";
     if(specific){
       const name=specific[1].trim().replace(/\s+/g," ").toLowerCase();
-      const exact=targets.filter(t=>t.name.toLowerCase()===name);
-      const found=exact.length?exact:targets.filter(t=>t.name.toLowerCase()===name.replace(/[.!]+$/,""));
+      const unquoted=name.replace(/^["']+|["']+$/g,"").trim();
+      const candidates=[name,name.replace(/[.!]+$/,""),unquoted,unquoted.replace(/ (?:workout )?target$/,""),unquoted.replace(/^the /,"").replace(/ (?:workout )?target$/,"")];
+      let found=[];
+      for(const c of candidates){found=targets.filter(t=>t.name.toLowerCase()===c);if(found.length)break;}
+      if(!found.length&&!named)return null;
       if(!found.length)return "There’s no workout target saved with that exact name. Check the names in Progress.";
       if(found.length>1)return "More than one workout target uses that name. Compare their dates in Progress.";
       const t=found[0],left=Math.max(0,t.count-t.logged),what=left===1?"workout":"workouts";
