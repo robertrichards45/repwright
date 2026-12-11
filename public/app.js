@@ -14371,6 +14371,7 @@ function makeGroundedSwapConversation(visible){
     const text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
       yes=/^(?:yes|yeah|yep|(?:yes|yeah|yep) that sounds good|that sounds good|sounds good|sure|confirm|do it|go ahead)$/.test(text),
       no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
+      another=/^(?:(?:(?:can|could|would) you )?(?:give|show|suggest|offer) (?:me )?)?(?:another option|a different option|the next option|next option|another alternative|a different alternative|what else)(?: please)?$/.test(text),
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
@@ -14378,6 +14379,7 @@ function makeGroundedSwapConversation(visible){
     const decline=text=>response(text+" Nothing changed.");
     function review(record,chosen) {
       record.chosen=chosen.id;
+      record.reviewed.add(chosen.id);
       return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`,
         `Replace the remaining sets with ${chosen.n} for this workout only? Say yes or no.`);
     }
@@ -14387,12 +14389,12 @@ function makeGroundedSwapConversation(visible){
       if(!alive()||Date.now()>=clarification.expires||ACTIVE!==clarification.workout||
          guidedWorkoutKey(ACTIVE)!==clarification.expected)return decline("That exercise question expired. Ask again.");
       if(no)return decline("Okay.");
-      if(yes||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
+      if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
       if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedSwapMatch(ACTIVE,text))return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
       requested={name:text,unavailable:false,backLimit:false};
     }
     if(!requested&&!thread)return null;
-    if(!requested&&!yes&&!no&&index===null){thread=null;return null;}
+    if(!requested&&!yes&&!no&&!another&&index===null){thread=null;return null;}
     if(!alive()){thread=null;return decline("That Coach review changed.");}
     if(requested){
       thread=null;
@@ -14418,7 +14420,7 @@ function makeGroundedSwapConversation(visible){
         return decline("The workout, equipment or restrictions changed. Ask for the options again.");
       const choices=groundedSwapCandidates(workout,exercise,requested);
       if(!choices.length)return decline("I couldn’t verify a same-movement option with the saved equipment and restrictions. Skip this movement or review your equipment and restrictions.");
-      thread={workout,exercise,expected,request:requested,choices,ids:choices.map(x=>x.id),
+      thread={workout,exercise,expected,request:requested,choices,ids:choices.map(x=>x.id),reviewed:new Set(),
         expires:Date.now()+45000,profile,programId,preferences};
       if(choices.length===1)return review(thread,choices[0]);
       const options=choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it.";
@@ -14430,11 +14432,23 @@ function makeGroundedSwapConversation(visible){
       rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
     if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
+    if(another){
+      // Asking for a different option withdraws the old choice. If no
+      // unused safe choice remains, a later “yes” must not revive it.
+      record.chosen=null;
+      const valid=new Set(groundedSwapCandidates(record.workout,record.exercise,record.request).map(x=>x.id));
+      const choice=record.choices.find(x=>!record.reviewed.has(x.id)&&valid.has(x.id));
+      if(choice)return review(record,choice);
+      const refusal="I don’t have another verified option. Say an earlier option number to review it again.";
+      return response(refusal+" Nothing changed.",refusal);
+    }
     if(index!==null){
       const choice=record.choices[index];
       return choice?review(record,choice):decline("Choose one of the options I just listed.");
     }
-    if(!record.chosen)return decline("More than one option is open. Say the option number first.");
+    if(!record.chosen)return decline(record.reviewed.size
+      ?"No option is waiting for approval. Say an earlier option number to review it."
+      :"More than one option is open. Say the option number first.");
     thread=null;
     const allowed=()=>fits()&&groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===record.chosen);
     if(!allowed())return decline("That option no longer fits the workout rules. Ask for new options.");
