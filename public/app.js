@@ -15625,7 +15625,7 @@ function coachBulkCardioRequest(words){
   const sourceMachine=RWCoachActions.cardioMachine(t);
   return {maxSeconds,sourceSeconds,count,sourceMachine,machines,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
     invalid:(machines&&(!machines.every(Boolean)||machines[0]===machines[1]))||
-      (!machines&&/\b(?:between|across)\b.+\band\b/.test(t))||
+      (!machines&&/\b(?:between|across)\s+(?:the\s+)?(?:(?:spin|stationary|exercise)\s+)?(?:bike|bicycle|treadmill|elliptical|rower|rowing|stair|stepmill)\b/.test(t))||
       /\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
       (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
       durations.length>Number(!!chunk)+Number(!!source)||
