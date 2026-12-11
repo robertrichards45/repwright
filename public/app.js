@@ -7751,8 +7751,60 @@ VIEWS.progress.after = () => {
   const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
   if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
 };
-VIEWS.history = () => `<div class="stack"><div class="row between"><h1>History</h1><div class="row"><button class="btn sm" data-act="shareDay">Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div></div>
-  ${SESS.length ? `<div class="card list fp-hist">${SESS.slice(0, 300).map(s => `<a class="li" href="#session/${s.id}" style="color:inherit;text-decoration:none">${fpThumb(sessionCategory(s))}<span class="grow"><b>${esc(s.name)}</b><span class="small mute">${esc(fmtDate(s.start))}${s.end > s.start ? " · " + workoutDuration(s.end - s.start) : ""} · ${s.completionOnly ? "Completion only" : esc(workoutRecapLoggedWork(s)||"No detailed entries")}${s.source === "strong" ? " · from Strong" : ""}</span></span>${(s.prs || []).length ? `<span class="tag gold">${s.prs.length} PR</span>` : ""}›</a>`).join("")}</div>` : `<div class="card empty">No workouts yet. Finish a session or add a past workout.</div>`}</div>`;
+let historyQuery = "";
+VIEWS.history = () => {
+  const days = new Map();
+  for (const session of SESS.slice(0,300)) {
+    const date = ymd(new Date(session.start));
+    if (!days.has(date)) days.set(date,[]);
+    days.get(date).push(session);
+  }
+  return `<div class="stack history-view">
+    <div class="history-heading"><h1>History</h1>
+      <div class="row"><button class="btn sm" data-act="shareDay" ${days.size ? "" : "disabled"}>Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div>
+    </div>
+    ${days.size ? `<label class="f history-search">Find a workout<input id="historySearch" type="search" placeholder="Search workouts or exercises" value="${esc(historyQuery)}" autocomplete="off"></label>
+      <p class="small mute" id="historyMatches" role="status" hidden></p>
+      ${[...days].map(([date,sessions]) => {
+        const label = date === ymd() ? "Today" : fmtDate(parseYmd(date));
+        return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
+          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2><span class="small mute">${sessions.length} workout${sessions.length === 1 ? "" : "s"}</span></div>
+            <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share workouts from ${esc(label)}">Share day</button>
+          </div>
+          <div class="list fp-hist">${sessions.map(session => {
+            const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
+            const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
+            return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
+              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}${session.source === "strong" ? " · From Strong" : ""}</span></span>
+              ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
+          }).join("")}</div>
+        </section>`;
+      }).join("")}` : `<div class="card empty"><h2>No workouts yet</h2><p>Your completed workouts will appear here.</p><a class="btn" href="#train">Go to Train</a></div>`}
+  </div>`;
+};
+VIEWS.history.after = () => {
+  const field = $("#historySearch");
+  if (!field) return;
+  const status = $("#historyMatches");
+  const groups = $$("[data-history-day]").map(node => ({node, entries:$$("[data-history-search]",node)}));
+  const filter = () => {
+    historyQuery = field.value;
+    const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    let matches = 0;
+    for (const {node,entries} of groups) {
+      let visible = false;
+      for (const entry of entries) {
+        entry.hidden = !terms.every(term => entry.dataset.historySearch.includes(term));
+        if (!entry.hidden) { visible = true; matches++; }
+      }
+      node.hidden = !visible;
+    }
+    status.hidden = !terms.length;
+    status.textContent = matches ? `${matches} workout${matches === 1 ? "" : "s"} found` : "No workouts match your search.";
+  };
+  field.addEventListener("input",filter);
+  filter();
+};
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
@@ -18035,7 +18087,7 @@ document.addEventListener("click", async e => {
       if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
       break;
     }
-    case "shareDay": shareTextSheet("Daily workout recap", "", ymd()); break;
+    case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || ymd()); break;
     case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
