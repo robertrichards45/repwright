@@ -434,6 +434,29 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
   .today-dashboard>.today-primary{grid-column:1}
   .today-dashboard>.today-secondary{grid-column:2}
 }
+
+.today-photo-surface{
+  color:#f5f5f6;border:1px solid #7f3a45;background:
+    linear-gradient(90deg,#111115 4%,rgba(15,15,18,.9) 46%,rgba(15,15,18,.32) 100%),
+    var(--photo,radial-gradient(ellipse at right,#4c202a,#141416 76%)) right 38%/cover no-repeat,#151518
+}
+.today-photo-surface .fp-sub,.today-photo-surface .mute{color:#e3e3e7}
+.today-coach.today-photo-surface .fp-btn.ghost,.today-coach.today-photo-surface .fp-icon{background:#18181c;color:#f5f5f6;border-color:#6b6167}
+.today-first-coach.today-photo-surface{padding:14px;border-radius:16px}
+.today-welcome{background:linear-gradient(90deg,var(--card) 10%,transparent 100%),var(--surf,var(--card))}
+.today-welcome .fp-card-hd{margin:0;padding:12px 8px;background:linear-gradient(90deg,#121216 10%,#12121690),var(--photo,linear-gradient(120deg,#17171b,#481b26)) right 34%/cover no-repeat;border-radius:12px;color:#fff}
+.today-welcome .fp-card-hd .fp-link{color:#fff;padding-inline:8px}
+.today-feature-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.today-feature{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:end;align-items:end;gap:6px;min-height:112px;padding:11px;border-radius:14px;text-decoration:none;overflow-wrap:anywhere}
+.today-feature>svg:first-child{grid-column:1/-1;color:#ffb8c2}
+.today-feature>span{display:grid;gap:2px;line-height:1.2}
+.today-feature b{font-size:calc(14px * var(--ts,1))}
+.today-feature small{color:#e3e3e7;font-size:calc(11px * var(--ts,1))}
+.today-dashboard .fp-prog .fp-tiles{gap:5px}
+.today-dashboard .fp-prog .fp-tile{padding-inline:3px}
+.today-dashboard .fp-prog .fp-tile b{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:275px){.today-feature-grid{grid-template-columns:1fr}.today-welcome .fp-card-hd{flex-wrap:wrap}}
+
 /* progress */
 .fp-card-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .fp-card-hd h3{display:flex;align-items:center;gap:8px;margin:0;font:600 calc(16px * var(--ts,1))/1.2 var(--ft)}.fp-card-hd h3 svg{color:var(--acc)}
