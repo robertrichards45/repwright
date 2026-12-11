@@ -34,6 +34,15 @@ test('quick body entry requires named units, rejects guesses, and returns only r
   });
   assert.deepEqual(p("weight 100.5 kg"),{weight:{value:100.5,unit:'kg',method:'unspecified'}});
   assert.deepEqual(p("body fat 24.5%"),{bodyFatPct:{value:24.5,unit:'%',method:'unspecified'}});
+  const lb=v=>({weight:{value:v,unit:'lb',method:'unspecified'}});
+  assert.deepEqual(p('I weighed 210 pounds this morning'),lb(210));
+  assert.deepEqual(p('weighed in at 210 lbs'),lb(210));
+  assert.deepEqual(p("I'm 210 pounds"),lb(210));
+  assert.deepEqual(p('I weigh 95 kilos'),{weight:{value:95,unit:'kg',method:'unspecified'}});
+  assert.deepEqual(p('weight 210 lb. body fat 24%'),{...lb(210),bodyFatPct:{value:24,unit:'%',method:'unspecified'}});
+  assert.deepEqual(p('weight 210 lb; body fat 24%'),{...lb(210),bodyFatPct:{value:24,unit:'%',method:'unspecified'}});
+  for(const text of ["I'm 210","I am 30 years old","I was 210 pounds last week","I was 210 pounds","I weighed 210","weighed in at 210 pounds yesterday"])
+    assert.throws(()=>p(text),/measurement/,text);
   for(const text of ["weight 210","body fat 24 kilograms","I want to get down to 210 pounds","weight 210 pounds yesterday","weight 210 lb and weight 200 lb","weight 210 lb and body fat 240 percent"])
     assert.throws(()=>p(text),/measurement/);
 });
