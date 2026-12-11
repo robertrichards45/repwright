@@ -1239,19 +1239,37 @@ window.RWPremium = (() => {
       const sizeLimit=25*1024*1024;
       const accepted=/^(?:\d{8}|\d{12,14})$/;
       const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
-      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Center the entire barcode in the photo, avoid glare, or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
-        ${canScanLive?`<div class="stack"><div class="row">
-          <button type="button" class="btn" id="rwBarcodeLive">Use live camera</button>
-          <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button></div>
-          <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden style="width:100%;max-height:240px;object-fit:contain;border-radius:10px"></video></div>`:""}
-        <div class="row"><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
-        <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
+      const dialog = sheet(`<div class="barcode-flow">
+        <header class="barcode-head"><div><h3>Scan a food barcode</h3><p class="small mute">Food log · ${esc(day)}</p></div><button type="button" class="btn sm ghost" data-act="close">Cancel</button></header>
+        <section class="card stack barcode-capture" aria-label="Barcode capture">
+          ${canScanLive?`<div class="barcode-stage" id="rwBarcodeStage" hidden>
+            <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden></video>
+            <div class="barcode-aim" aria-hidden="true"><span></span></div>
+            <p>Fit the entire barcode inside the frame</p>
+          </div>`:""}
+          <div class="barcode-actions">
+            ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
+            <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
+            <button type="button" class="btn" id="rwBarcodeTorch" aria-pressed="false" hidden>Flashlight</button>`:""}
+            <label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label>
+          </div>
+          <div class="barcode-entry"><label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Enter digits" maxlength="24"></label>
+            <button type="button" class="btn ${canScanLive ? "" : "pri"}" id="rwBarcodeLookup">Look up product</button></div>
+          <p class="small mute">Only the barcode number goes to Open Food Facts. Check the result against the package.</p>
+          <button type="button" class="btn sm ghost barcode-manual" data-act="manualFood">Manual entry</button>
+        </section>
+        <p id="rwBarcodeStatus" class="barcode-status small" role="status"></p>
+        <div id="rwBarcodeResult"></div>
+      </div>`,{focusFirst:false});
+      dialog.firstElementChild.classList.add("barcode-sheet");
       const input = $("#rwBarcodeCode", dialog);
-      const panel = $("#rwBarcodeResult", dialog);
+      const panel = $("#rwBarcodeResult", dialog), status = $("#rwBarcodeStatus",dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
       let version=0, request=null, reading=false,camera=null;
       const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
+      const stage=$("#rwBarcodeStage",dialog),torch=$("#rwBarcodeTorch",dialog);
+      const barcodeNumber=()=>input.value.replace(/[\s-]+/g,"");
       const stopTracks=stream=>{for(const track of stream?.getTracks?.()||[]){try{track.stop();}catch{}}};
       const stopCamera=()=>{
         const running=camera;camera=null;
@@ -1260,7 +1278,8 @@ window.RWPremium = (() => {
           stopTracks(running.stream);
           if(running.canvas)running.canvas.width=running.canvas.height=1;
         }
-        if(view){view.pause();view.srcObject=null;view.hidden=true;}
+        if(view){view.pause();view.srcObject=null;view.hidden=true;stage.hidden=true;}
+        if(torch){torch.hidden=true;torch.disabled=false;torch.setAttribute("aria-pressed","false");}
         if(startCamera)startCamera.disabled=false;
         if(stopCameraButton)stopCameraButton.hidden=true;
       };
@@ -1271,6 +1290,7 @@ window.RWPremium = (() => {
         reading=false;
         lookup.disabled=false;
         panel.replaceChildren();
+        status.textContent="";
         return version;
       };
       const startReplacement=()=>{
@@ -1281,13 +1301,30 @@ window.RWPremium = (() => {
         return stamp;
       };
       input.oninput=invalidate;
+      input.onkeydown=event=>{
+        if(event.key==="Enter"){event.preventDefault();lookup.click();}
+      };
       $("[data-act=close]",dialog).addEventListener("click",invalidate);
-      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
+      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)status.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
       if(canScanLive){
+        torch.onclick=async()=>{
+          const running=camera, track=running?.stream?.getVideoTracks?.()[0];
+          if(!track?.applyConstraints || torch.disabled)return;
+          const on=torch.getAttribute("aria-pressed")!=="true";
+          torch.disabled=true;
+          try {
+            await track.applyConstraints({advanced:[{torch:on}]});
+            if(camera===running)torch.setAttribute("aria-pressed",String(on));
+          } catch {
+            if(camera===running)status.textContent="Couldn’t change the flashlight. Try more light or use a photo.";
+          } finally {
+            torch.disabled=false;
+          }
+        };
         function finishCamera(message,code){
           stopCamera();reading=false;lookup.disabled=false;
           if(code)input.value=code;
-          if(currentDay()&&message)panel.textContent=message;
+          if(currentDay()&&message)status.textContent=message;
           if(code&&currentDay())lookup.focus();
         }
         const pauseHidden=()=>{
@@ -1311,14 +1348,21 @@ window.RWPremium = (() => {
           const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
-          panel.textContent="Opening the camera…";
+          status.textContent="Opening the camera…";
           running.timeout=setTimeout(()=>{
             if(camera===running)finishCamera("Camera timed out. Try again, take a photo, or type the number.");
           },25000);
           try{
-            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
             if(!current()){stopTracks(stream);if(camera===running)finishCamera();return;}
             running.stream=stream;
+            const lens=stream.getVideoTracks?.()[0];
+            try{
+              const capabilities=lens?.getCapabilities?.();
+              if(capabilities?.torch===true && lens.applyConstraints)torch.hidden=false;
+              if(capabilities?.focusMode?.includes("continuous") && lens.applyConstraints)
+                void lens.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+            }catch{ /* Basic scanning still works with default camera settings. */ }
             for(const track of stream.getVideoTracks?.()||[]){
               track.addEventListener?.("ended",()=>{
                 if(camera===running)finishCamera("Camera stopped. Use a photo or enter the barcode.");
@@ -1329,10 +1373,10 @@ window.RWPremium = (() => {
             const reader=new ZX.BrowserMultiFormatReader(),canvas=running.canvas=document.createElement("canvas");
             const context=canvas.getContext("2d",{willReadFrequently:true});
             if(!context)throw Error("Camera preview not available");
-            view.srcObject=stream;view.hidden=false;
+            view.srcObject=stream;view.hidden=false;stage.hidden=false;
             await view.play();
             if(!current()){if(camera===running)finishCamera();return;}
-            panel.textContent="Scanning on this device. Center the whole barcode and hold still.";
+            status.textContent="Scanning on this device. Center the whole barcode and hold still.";
             // Use only one bounded decode per frame. Try a closer crop and
             // rotate the image when the whole frame repeatedly misses.
             const views=[{region:1,turn:false},{region:.55,turn:false},{region:1,turn:true},{region:.55,turn:true}];
@@ -1382,57 +1426,81 @@ window.RWPremium = (() => {
         if(!file||!refresh())return;
         const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
-          panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
+          status.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
           return;
         }
         try {
           reading=true;lookup.disabled=true;
-          panel.textContent = "Reading barcode on this device…";
+          status.textContent = "Reading barcode on this device…";
           const ZX = await loadBarcodeReader();
           if(stamp!==version||!currentDay())return;
           const code=await readBarcodePhoto(ZX,file,accepted,()=>stamp===version&&currentDay());
           if(stamp!==version||!currentDay()||!code)return;
           input.value = code;
-          panel.textContent = "Barcode found. Tap Look up product.";
+          status.textContent = "Barcode found. Tap Look up product.";
         } catch {
-          if(stamp===version&&refresh())panel.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
+          if(stamp===version&&refresh())status.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
         } finally {
           if(stamp===version){reading=false;lookup.disabled=false;}
         }
       };
       lookup.onclick = async () => {
         if(reading||lookup.disabled||!refresh())return;
-        const code = input.value.replaceAll(" ", "").trim();
+        const code = barcodeNumber();
         const stamp=invalidate();
-        if (!accepted.test(code)) { panel.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        if(!navigator.onLine){panel.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
-        panel.textContent = "Looking up this barcode…";lookup.disabled=true;
+        if (!accepted.test(code)) { status.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
+        if(!navigator.onLine){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        status.textContent = "Looking up this barcode…";lookup.disabled=true;
         const controller=new AbortController();
         request=controller;
         const timeout=setTimeout(()=>controller.abort(),12000);
-        const isCurrent=()=>stamp===version&&input.value.replaceAll(" ","").trim()===code&&currentDay();
+        const isCurrent=()=>stamp===version&&barcodeNumber()===code&&currentDay();
         try {
           const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
           const product = await response.json();
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
+          if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
+          const nutrients=product.nutrition || {};
+          const listed=key=>Number.isFinite(nutrients[key]) && nutrients[key]>=0;
           const servingText=typeof product.serving==="string"?product.serving:"";
           const base=barcodeServingGrams(servingText);
           const unclear=/(?:^|[^a-z])(?:g|grams?)\b/i.test(servingText);
-          panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${servingText ? " · Label serving: " + esc(servingText) : ""}. Label data can be incomplete.</p>
+          status.textContent = "";
+          panel.innerHTML = `<section class="card stack barcode-product" aria-labelledby="rwBarcodeProduct">
+            <header class="barcode-product-head"><span class="tag">Review serving</span><h4 id="rwBarcodeProduct" tabindex="-1">${esc(product.name)}</h4>
+              <p class="small mute">${servingText ? "Package serving · " + esc(servingText) : "No package serving listed"}</p></header>
             ${base?"":`<p class="small mute">${unclear?"The label doesn’t give one clear serving weight in grams.":"The label doesn’t give a serving weight in grams."} Enter the amount you ate to calculate nutrients.</p>`}
-            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" step="any" value="${base}"></label>
-            <div class="grid2">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" min="0" step="any" ${product.nutrition[k] == null ? "placeholder='Not listed'" : ""}></label>`).join("")}</div>
-            <button class="btn pri" id="rwBarcodeLog">Log reviewed serving</button></div>`;
+            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
+            ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
+            <p class="small mute">Compare these values with the package. Changing the amount recalculates them from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
+            <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
+          </section>`;
           const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
+          const presets=$$("[data-barcode-portion]",panel), another=$("#rwBarcodeAnother",panel);
           let logging=false;
           const setValues=()=>{
             const amount=Number(grams.value),ready=finite(amount,1,5000);
             log.disabled=!ready||logging;
-            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||product.nutrition[k]==null?"":round(product.nutrition[k]*amount/100);
+            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||!listed(k)?"":round(nutrients[k]*amount/100);
+            for(const preset of presets)preset.setAttribute("aria-pressed",String(ready&&amount===base*Number(preset.dataset.barcodePortion)));
           };
           setValues();
           grams.addEventListener("input",setValues);
+          for(const preset of presets)preset.onclick=()=>{
+            if(logging||!isCurrent())return;
+            grams.value=String(base*Number(preset.dataset.barcodePortion));
+            setValues();
+          };
+          another.onclick=()=>{
+            if(logging)return;
+            startReplacement();
+            (startCamera || input).focus();
+          };
+          const heading=$("#rwBarcodeProduct",panel);
+          heading.focus({preventScroll:true});
+          panel.scrollIntoView({block:"start"});
           log.onclick = async () => {
             if(logging||log.disabled||!refresh()||!isCurrent())return;
             const quantity = Number(grams.value);
@@ -1459,7 +1527,7 @@ window.RWPremium = (() => {
             }
           };
         } catch (err) {
-          if(isCurrent())panel.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
+          if(isCurrent())status.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
             (err.message||"Lookup failed.")+" Try again or enter the label manually.";
         } finally {
           clearTimeout(timeout);
