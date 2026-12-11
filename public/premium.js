@@ -1977,8 +1977,14 @@ window.RWPremium = (() => {
         function cancel(){finish({ok:false,reason:"cancelled"});}
         window.addEventListener("rw-apple-music",receive);
         signal?.addEventListener("abort",cancel,{once:true});
-        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?60000:8000);
-        try{window.ReactNativeWebView.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));}
+        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?12000:5000);
+        try{
+          const bridge=window.ReactNativeWebView;
+          // iOS can reset its bridge-ready flag across a WebView reload.
+          // Reannounce before a deliberate music action; don't retry playback.
+          bridge.postMessage(JSON.stringify({type:"guidedReady"}));
+          bridge.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));
+        }
         catch{finish({ok:false,reason:"unavailable"});}
       });
     }
@@ -1990,7 +1996,7 @@ window.RWPremium = (() => {
         "empty-queue":"No Apple Music track is selected. Choose music first.",
         query:"Enter a song, artist, album or playlist name.",
         busy:"Apple Music is handling another request. Try again.",
-        timeout:"Apple Music did not respond. Check the current playback before trying again.",
+        timeout:action==="authorize"?"Apple Music access didn’t respond. If iPhone shows a permission prompt, answer it, then try again.":"Apple Music didn’t respond. Check playback before trying again.",
         cancelled:"Music request cancelled."
       })[result?.reason]||"Apple Music controls are unavailable in this build.";
       if(action==="authorize")return "Apple Music access is enabled.";
@@ -2095,41 +2101,52 @@ window.RWPremium = (() => {
     }
     function musicDialog() {
       const apple=appleMusicAvailable();
-      const dialog = musicPanel = sheet(`<h3>Workout music</h3>
+      const panelLife=new AbortController();
+      const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
         ${apple?`<section class="card"><h4>Apple Music</h4>
-        <p class="small mute">Play from your iPhone library without leaving BeyondRep. Permission is required once. This does not search the full streaming catalog.</p>
+        <p class="small mute">Play from your iPhone library. One-time access is required; full catalog search isn’t available here.</p>
+        <div class="row"><button class="btn pri" data-apple-music="play">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
-        <div class="row"><button class="btn pri" data-apple-music="search">Find and play</button><button class="btn" data-apple-music="play">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="previous">Previous</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="stop">Stop music</button><button class="btn" data-apple-music="status">Now playing</button></div>
-        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p></section>`:""}
+        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></section>`:""}
         <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
         <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
         </div>
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>`,{onDismiss:()=>panelLife.abort()});
       if(apple){
-        const appleStatus=$("#rwAppleStatus",dialog);
-        const controls=[...dialog.querySelectorAll("[data-apple-music]"),$("#rwAppleAuthorize",dialog)];
+        const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
+        const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
+        let pending=false;
         const run=async action=>{
-          if(document.hidden||!dialog.isConnected)return;
+          if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return;
           const term=$("#rwAppleTerm",dialog).value.trim(),kind=$("#rwAppleKind",dialog).value;
           if(action==="search"&&!term){appleStatus.textContent="Enter a song, artist, album or playlist.";return;}
+          pending=true;
           controls.forEach(button=>button.disabled=true);
-          appleStatus.textContent="Working…";
+          appleStatus.textContent=action==="authorize"?"Waiting for iPhone music permission…":
+            action==="search"?"Looking in your music library…":action==="status"?"Checking playback…":"Contacting Apple Music…";
           try{
-            const result=await requestAppleMusic(action,{kind,term});
-            if(dialog.isConnected){
+            const result=await requestAppleMusic(action,{kind,term},panelLife.signal);
+            if(dialog.isConnected&&!panelLife.signal.aborted){
               if(result.ok&&["search","play","resume"].includes(action)){
                 appleMusicSelected=true;
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
             }
-          }finally{if(dialog.isConnected)controls.forEach(button=>button.disabled=false);}
+          }finally{
+            pending=false;
+            if(dialog.isConnected&&!panelLife.signal.aborted)controls.forEach(button=>button.disabled=false);
+          }
         };
-        $("#rwAppleAuthorize",dialog).onclick=()=>run("authorize");
+        authorizer.onclick=()=>run("authorize");
         for(const button of dialog.querySelectorAll("[data-apple-music]"))button.onclick=()=>run(button.dataset.appleMusic);
+        $("#rwAppleTerm",dialog).addEventListener("keydown",event=>{
+          if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}
+        });
       }
       $("#rwAudioFile", dialog).onchange = e => {
         const files=Array.from(e.target.files||[]);
