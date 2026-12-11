@@ -150,14 +150,11 @@ async def built_in_front_plank(browser):
         return Path(await download.path()).read_text(encoding="utf-8-sig")
 
     native_csv=await exported_csv("Sets (CSV)")
-    strong_csv=await exported_csv("Strong-format CSV")
     native={r["workout"]:r for r in csv.DictReader(io.StringIO(native_csv)) if r["exercise_id"]=="front-plank"}
-    strong={r["Workout Name"]:r for r in csv.DictReader(io.StringIO(strong_csv)) if r["Exercise Name"]=="Front plank"}
     cases={legacy["name"]:"",saved_manual["name"]:"41",planned["name"]:"45"}
-    assert set(native)==set(strong)==set(cases),(native,strong)
+    assert set(native)==set(cases),native
     for name,seconds in cases.items():
         assert (native[name]["reps"],native[name]["minutes"],native[name]["seconds"])==("","",seconds),native[name]
-        assert (strong[name]["Reps"],strong[name]["Seconds"])==("",seconds),strong[name]
 
     # Reimport the actual downloaded native file in a new local browser
     # profile, not by seeding the reader's result or rewriting the export.

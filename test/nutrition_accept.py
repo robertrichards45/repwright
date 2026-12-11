@@ -391,7 +391,8 @@ async def main():
         # Food CSV: BeyondRep name, no NaN even for entries missing macros.
         await page.evaluate("async () => { await RWDB.put('meals','2026-12-08',[{id:'x',name:'Old entry',cal:100,src:'manual'}]); }")
         await page.reload(); await page.wait_for_timeout(500)
-        await page.goto(BASE + "/#connect"); await page.wait_for_timeout(300)
+        await page.goto(BASE + "/#fuel")
+        await page.get_by_text("Food log files",exact=True).click()
         button = page.locator("[data-act=exportFood]").first
         assert await button.count(), "no food export button"
         async with page.expect_download() as dl:
@@ -730,7 +731,8 @@ async def main():
         assert await coach.evaluate("()=>RWDB.get('kv','chat')")==original_chat
         await coach.keyboard.press("Escape")
         await expect(dialog).to_have_count(0)
-        await coach.goto(BASE+"/#connect")
+        await coach.goto(BASE+"/#fuel")
+        await coach.get_by_text("Food log files",exact=True).click()
         async with coach.expect_download() as guided_csv:
             await coach.locator("[data-act=exportFood]").first.click()
         with open(await (await guided_csv.value).path()) as f:
