@@ -445,6 +445,25 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .fp-hist .li{gap:12px;padding:10px 2px}
 .fp-thumb{flex:none;width:52px;height:52px;border-radius:12px;background:#0f1012 center 25%/cover;border:1px solid var(--line);display:grid;place-items:center;color:var(--acc);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
 .fp-thumb.none{background:var(--card2)}
+/* Plans */
+.plan-overview{display:grid;justify-items:start;gap:8px;padding:18px;border-color:color-mix(in srgb,var(--acc) 34%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 13%,transparent),transparent 65%),var(--surf)}
+.plan-overview h1,.plan-overview p,.plan-section-heading h2,.saved-plans h2,.plan-settings h2{margin:0;overflow-wrap:anywhere}
+.plan-overview h1{font-size:calc(28px * var(--ts,1))}
+.plan-section-heading h2,.saved-plans h2,.plan-settings h2{font-size:calc(19px * var(--ts,1))}
+.plan-overview-actions,.plan-library-actions{gap:6px}
+.plan-section-heading{align-items:center}
+.plan-weeks{min-width:0;max-width:100%}
+.plan-weeks button{flex:0 0 auto;min-height:44px}
+.plan-phase-note{margin:0}
+.plan-session-head{align-items:start}
+.plan-session-head>div:first-child{min-width:0;overflow-wrap:anywhere}
+.plan-session-head h3{margin:5px 0 2px;font-size:calc(18px * var(--ts,1))}
+.plan-exercises{margin-top:10px}
+.plan-exercises .grow,.saved-plan .grow{min-width:0;overflow-wrap:anywhere}
+.plan-prescription{max-width:44%;text-align:right;overflow-wrap:anywhere;font-size:calc(16px * var(--ts,1))}
+.saved-plan{flex-wrap:wrap}
+.saved-plan .row{gap:4px}
+#savedPlansHeading{scroll-margin-top:calc(var(--hdr-h,64px) + 18px)}
 /* More hub */
 .more-heading{display:grid;gap:12px}
 .more-heading h1{margin:0}
