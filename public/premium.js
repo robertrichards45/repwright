@@ -54,16 +54,20 @@ window.RWPremium = (() => {
           <section class="card list photo-timeline"><h2 id="ppTimelineHeading" tabindex="-1">Timeline</h2>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</section>
           <section class="card stack photo-backup"><h2>Photo backup</h2><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></section>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
     }
+    function refreshPhotoJournal(focusId) {
+      const journal = $("#ppJournal");
+      if (!journal || !photos) return;
+      freeURLs();
+      journal.innerHTML = photoJournalHtml();
+      bindPhotoJournal();
+      if (focusId) $("#"+focusId)?.focus({preventScroll:true});
+    }
     function bindPhotoJournal() {
       const compareChanged = event => {
         const {id,value} = event.target;
         if (id === "ppBefore") beforeId = value;
         else afterId = value;
-        const journal = $("#ppJournal");
-        freeURLs();
-        journal.innerHTML = photoJournalHtml();
-        bindPhotoJournal();
-        $("#"+id)?.focus({preventScroll:true});
+        refreshPhotoJournal(id);
       };
       if ($("#ppBefore")) $("#ppBefore").onchange = compareChanged;
       if ($("#ppAfter")) $("#ppAfter").onchange = compareChanged;
@@ -2212,7 +2216,7 @@ window.RWPremium = (() => {
     });
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
   }
   return {install};
 })();
