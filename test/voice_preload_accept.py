@@ -37,6 +37,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.wait_for_timeout(300)
         if not await page.evaluate("() => !!document.querySelector('#guidedStatus')"):
             await page.get_by_role("button", name="Guided Coach", exact=True).click()

@@ -23,6 +23,8 @@ async def main():
             await page.get_by_role("button", name="Add exercise", exact=True).click()
             await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill(name)
             await page.locator(f'#pickList [data-pick="{slug}"]').first.click(); await page.wait_for_timeout(150)
+            if slug=="barbell-bench-press":
+                await page.get_by_role("button",name="Add set",exact=True).click()
         units = await page.evaluate("() => window.__rw.state.S.settings.units")
         d = lambda a: page.evaluate(D, a)
         checked = []

@@ -96,6 +96,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
 
         async def fault():
             await page.evaluate("""()=>{
@@ -140,7 +141,7 @@ async def main():
         await page.get_by_role("button",name="Add 15 seconds").click()
         await page.wait_for_function("async end=> (await RWDB.get('kv','active')).restEnd===end",arg=start+15000)
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==2
-        await page.clock.fast_forward(95000)
+        await page.clock.fast_forward(max(0,(await rest_deadline())-await page.evaluate("()=>Date.now()")-10000))
         cancels=await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")
         await page.get_by_role("button",name="Subtract 15 seconds").click()
         await expect(page.locator("#restCompletion")).to_contain_text("Rest is over.")

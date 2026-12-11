@@ -30,6 +30,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         d=page.locator("#sheet")
         state=lambda:page.evaluate("()=>RWDB.get('kv','active')")
         async def preview(q):
