@@ -467,7 +467,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
             await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
             await page.wait_for_function("()=>correctionBridge.filter(m=>m.type==='guidedListen').length===3",timeout=2500)
             undo_id=(await ids())[-1]
-            await reply(undo_id-1,"Undo this set correction")
+            await reply(final,"Undo this set correction")
             await reply("wrong-id","Undo this set correction")
             assert await read()==expected
             await reply(undo_id,"Undo this set correction")
