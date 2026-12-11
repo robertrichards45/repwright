@@ -7,19 +7,27 @@
   const WORDS = {zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
     thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40,
     fifty:50, sixty:60, seventy:70, eighty:80, ninety:90};
-  // "25", "twenty five", "twenty-five", "forty", "an hour", "half an hour", "an hour and a half".
+  const NUMBER_WORD = "(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen";
+  const numberOf = s => /^\d/.test(s) ? Number(s) : s === "an" || s === "a" ? 1 : s.split(" ").reduce((sum, w) => sum + WORDS[w], 0);
+  // Sleep durations ("slept 8 hours", "6 hours of sleep") are never available training time.
+  const SLEEP_TIME = new RegExp(`\\bslept (?:for |about |only |like )*(?:\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?(?: and a half)?\\b|\\b(?:\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?(?: and a half)? (?:of )?sleep\\b`, "g");
+  // "25", "twenty five", "an hour", "half an hour", "an hour and a half", "an hour and 15 minutes",
+  // "1 hour 30 minutes", "quarter of an hour", "three quarters of an hour".
   function minutesFrom(text) {
-    const t = String(text || "").toLowerCase().replace(/-/g, " ");
-    if (/\b(?:an|one) hour and a half\b|\b1\.5 hours?\b|\bninety minutes?\b/.test(t)) return 90;
-    if (/\bhalf (?:an )?hour\b/.test(t)) return 30;
-    if (/\b(?:an|one) hour\b/.test(t)) return 60;
-    const hours = /\b(\d+(?:\.\d+)?) hours?\b/.exec(t);
-    if (hours) return Math.round(Number(hours[1]) * 60);
-    const digits = /\b(\d{1,3}) ?(?:min(?:ute)?s?|m)\b/.exec(t);
-    if (digits) return Number(digits[1]);
-    const word = /\b((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (?:one|two|three|four|five|six|seven|eight|nine))?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)) min(?:ute)?s?\b/.exec(t);
-    if (word) return word[1].split(" ").reduce((sum, w) => sum + WORDS[w], 0);
-    return null;
+    const t = String(text || "").toLowerCase().replace(/-/g, " ").replace(SLEEP_TIME, " ");
+    if (/\bthree quarters? of an hour\b/.test(t)) return 45;
+    if (/\b(?:a )?quarter (?:of an )?hour\b/.test(t)) return 15;
+    if (/\bhalf (?:an )?hour\b/.test(t) && !/\bhours? and a half\b/.test(t)) return 30;
+    const hours = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?( and a half)?\\b`).exec(t);
+    const minutePart = new RegExp(`\\b(\\d{1,3}|${NUMBER_WORD}) ?(?:min(?:ute)?s?|m)\\b`);
+    if (hours) {
+      let total = numberOf(hours[1]) * 60 + (/and a half/.test(hours[0]) ? 30 : 0);
+      const rest = minutePart.exec(t.slice(hours.index + hours[0].length));
+      if (rest && /^\s*(?:and\s+)?$/.test(t.slice(hours.index + hours[0].length, hours.index + hours[0].length + rest.index))) total += numberOf(rest[1]);
+      return Math.round(total);
+    }
+    const minutes = minutePart.exec(t);
+    return minutes ? numberOf(minutes[1]) : null;
   }
 
   const AREAS = ["lower back","upper back","back","neck","shoulder","elbow","wrist","hand","hip","knee","ankle","foot","chest","hamstring","groin","glute","calf","quad","spine","arm","leg"];

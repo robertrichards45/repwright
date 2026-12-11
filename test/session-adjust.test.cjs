@@ -29,6 +29,20 @@ test('check-in text maps to answers without guessing missing fields', () => {
   assert.deepEqual(A.parseCheckIn(''), {sleep:null, energy:null, soreness:null, pain:null, minutes:null, motivation:null, urgent:false});
 });
 
+test('combined hours and minutes, quarters and sleep durations are read as the right training time', () => {
+  const cases = {'an hour and 15 minutes':75, '1 hour 30 minutes':90, 'one hour and twenty minutes':80, 'quarter of an hour':15,
+    'three quarters of an hour':45, 'an hour and a half':90, 'two and a half hours':150, '1.5 hours':90, 'half an hour':30,
+    'I have 2 hours':120, 'an hour':60, '45 min':45, 'twenty five minutes':25, '90 mins':90};
+  for (const [t, want] of Object.entries(cases)) assert.equal(A.minutesFrom(t), want, t);
+  // Sleep is never training time, but the time stated alongside it still counts.
+  assert.equal(A.parseCheckIn('I slept 8 hours and have 30 minutes').minutes, 30);
+  assert.equal(A.parseCheckIn('6 hours of sleep, got an hour').minutes, 60);
+  assert.equal(A.parseCheckIn('I slept 8 hours and have 30 minutes').sleep, 'good');
+  assert.equal(A.parseCheckIn('slept five hours').minutes, null);
+  // Nothing is guessed from a bare number.
+  assert.equal(A.minutesFrom('leave in 20'), null);
+});
+
 test('spoken negations are not read as the opposite signal', () => {
   const p = A.parseCheckIn;
   // Energy: a denied symptom is not low energy, and nothing better is guessed.
