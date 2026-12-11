@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -105,21 +105,25 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=chosenWithoutDevice?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:true,vibrate:workingRest});
       await RWDB.put('kv','state',s);
+      const bike={uid:'bike',exId:'spin-bike-intervals',name:intervalIdentity==='private'?'My private cardio drill':'Spin bike — intervals',kind:'cardio',
+        target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',done:false}]};
+      const interval=intervalIdentity?{clockId:'wake-read-cardio',work:30,recovery:60,exercise:bike.uid,
+        exId:bike.exId,sets:['round'],index:0,phase:'work',end:n+(intervalIdentity==='near'?6500:45000)}:null;
       await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
-        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        ...(interval?{interval}:{}),exercises:[...(interval?[bike]:[]),{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:retryNearRestEnd?19:workingRest?30:60},
         sets:[{id:'bench-set',t:'n',done:cooldown,...(cooldown?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end])
+    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity)
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity)
     if journey:
         await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout").click()
@@ -432,13 +436,17 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
         epoch,second=await wake(epoch,2)
     assert second!=first
-    if next_identity=="selected":
+    if next_identity=="selected" or interval_identity=="selected":
         await page.evaluate("()=>{window.__rw.state.S.voiceEngine='coral';musicWarmupSpeech.length=0;}")
     await page.evaluate("""([old,id,text])=>{
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:old,text:'Skip this exercise'}}));
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     }""",[first,second,"What is my next lifting set?" if next_identity else "What's next?"])
-    if next_identity:
+    if interval_identity:
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
+        said=await page.evaluate("()=>musicWarmupSpeech")
+        assert ("After this cardio block, the next movement is Barbell bench press." in said)==(interval_identity is True),said
+    elif next_identity:
         await expect(page.locator("#guidedStatus")).to_contain_text("Next lifting set: Barbell bench press, set 1")
         spoken=await page.evaluate("()=>musicWarmupSpeech.includes('Next lifting set: Barbell bench press, set 1.')")
         assert spoken==(next_identity!="selected"),await page.evaluate("()=>musicWarmupSpeech")
@@ -1365,6 +1373,10 @@ async def run():
         await guided_wake_while_music_plays(browser,early_guided_retry="hidden")
         await guided_wake_while_music_plays(browser,next_identity=True)
         await guided_wake_while_music_plays(browser,next_identity="selected")
+        await guided_wake_while_music_plays(browser,interval_identity="near")
+        await guided_wake_while_music_plays(browser,interval_identity="selected")
+        await guided_wake_while_music_plays(browser,interval_identity="private")
+        await guided_wake_while_music_plays(browser,interval_identity=True)
         await guided_wake_while_music_plays(browser,warmup=True)
         await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await guided_wake_while_music_plays(browser,working_rest=True)
