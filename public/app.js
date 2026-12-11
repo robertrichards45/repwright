@@ -207,6 +207,10 @@ async function load() {
     if (st) await RWDB.putStatePreservingBody({...(await RWDB.get("kv", "state")), volumeBasisVersion:1});
   }
 }
+// The notice follows the connection the page has actually been told about: the browser's own report plus any
+// offline event, never the last health answer (a failed check while the connection is up is not "Offline").
+let connectionDropped=false;
+const noticeHidden=()=>!connectionDropped&&navigator.onLine!==false;
 function redrawAfterConnectionChange(){
   // An already open Coach sheet is separate from the page render. Tell
   // it to re-read current availability even if we preserve a focused form.
@@ -215,11 +219,11 @@ function redrawAfterConnectionChange(){
   // Connection changes only need to update the header while this field is focused.
   if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
-    $("#netDot").hidden=navigator.onLine!==false;
+    $("#netDot").hidden=noticeHidden();
     return;
   }
   if (route() === "photos" && $("#ppFile")) {
-    $("#netDot").hidden = navigator.onLine !== false;
+    $("#netDot").hidden = noticeHidden();
     premiumBridge.refreshPhotoJournal();
     return;
   }
@@ -286,8 +290,8 @@ async function checkServer() {
   redrawAfterConnectionChange();
   resumeWorkoutReviews();
 }
-window.addEventListener("online", () => { SERVER.online = true; checkServer(); });
-window.addEventListener("offline", () => { SERVER.online = false; redrawAfterConnectionChange(); });
+window.addEventListener("online", () => { SERVER.online = true; connectionDropped = false; checkServer(); });
+window.addEventListener("offline", () => { SERVER.online = false; connectionDropped = true; redrawAfterConnectionChange(); });
 // A load that starts while offline can have the connection back before this code runs, and the browser then fires
 // no "online" event: trust the current state and ask the server, instead of keeping the offline notice and failing
 // the first requests. The offline event is never ignored; only a load that is already online skips it. The check is
@@ -882,7 +886,7 @@ function render() {
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
   // The notice follows the reported connection state, not the last server answer, so a dropped connection
   // shows at once and a restored one never leaves a stale notice behind.
-  $("#netDot").hidden = navigator.onLine !== false;
+  $("#netDot").hidden = noticeHidden();
   // This editor has no live server content. A status refresh must not discard a reviewed import
   // or detach the file input while a local file is being read.
   if(r==="planimport"&&lastRoute==="planimport"&&$("#pastedPlanText")){fpHeaderWatch();return;}
