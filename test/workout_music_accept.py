@@ -273,10 +273,31 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         row=logged["exercises"][0]["sets"][0]
         assert row["done"] is True and row["r"]=="8" and row["w"]=="135",logged
         assert logged["restSource"]["set"]==row["id"],logged
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+        effort=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert effort["id"] not in (first,second) and effort["source"]=="wake",effort
+        await reply(second,"Too hard")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+        await reply(effort["id"],"It felt okay")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1")
+        await page.wait_for_function("()=>musicWarmupSpeech.some(x=>x.includes('Feedback saved'))",timeout=4000)
+        logged["exercises"][0]["sets"][0]["feedback"]={"note":"It felt okay","effort":"right","stoppedEarly":False}
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+        assert await page.evaluate("()=>openEffortMic===null")
+        left=logged["restEnd"]-await page.evaluate("()=>Date.now()")
+        await page.clock.fast_forward(left+150)
+        await page.clock.run_for(2200)
+        await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+        await page.wait_for_function("()=>musicWarmupSpeech.includes('Rest is over. Time to get back to work.')",timeout=6000)
+        assert await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('Rest is over')).length")==1
+        after=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert after["phaseTimer"]==logged["phaseTimer"] and after["exercises"]==logged["exercises"]
+        assert "prePost" not in after and after["restEnd"]==0 and "restSource" not in after
+        assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==3
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
         assert not outside,outside
         await ctx.close()
-        print("PASS installed bridge: hands-free warm-up and reviewed voice set while local music continues")
+        print("PASS installed bridge: warm-up, voice set, feedback save receipt and rest end while local music continues")
         return
     epoch,first=await wake(0,1)
     await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Mic off.'}}))""",first)
