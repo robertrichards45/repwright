@@ -20,11 +20,11 @@ every change is on its own branch behind a pull request.
 - #553 `offline` pass.
 - #557 `regression` pass, `acceptance` pass.
 - #559 `regression` pass, `acceptance` pass.
-- #560 `acceptance` pass; `regression` failed on `coach_local_schedule_accept.py`
-  ("How many food entries did I log today?" answered with the saved meal-times
-  reply). That suite passes on this branch locally, and the failure is in a
-  Coach readback unrelated to the CSV import, so the job was re-run rather than
-  changed.
+- #560 `acceptance` pass, `regression` pass on re-run. The first `regression`
+  run failed on `coach_local_schedule_accept.py` ("How many food entries did I
+  log today?" answered with the saved meal-times reply); that suite passes on
+  this branch locally and the failure is in a Coach readback unrelated to the
+  CSV import, so the job was re-run rather than changed.
 - Full `npm test` on `bob/qa-food-csv-import-sanitize`: 696 tests, 695 pass,
   1 skipped, 0 fail.
 
