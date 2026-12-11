@@ -45,8 +45,12 @@ test('imports only explicitly scoped private files, not public or loosely permis
     const inputFile=path.join(privateDir,'sample.json');
     await fs.writeFile(inputFile,JSON.stringify(page([bucket(day,[row(.2)])])),{mode:0o600});
     assert.equal((await reportFile({inputFile,privateDir,publicDir})).totalByCurrency[0].amount,'0.2');
-    await fs.chmod(inputFile,0o644);
-    await assert.rejects(reportFile({inputFile,privateDir,publicDir}),/Unsafe report input file/);
+    // Windows has no POSIX group/world bits: only assert the mode rejection where the mode is meaningful.
+    // Windows has no POSIX group/world bits: only assert the mode rejection where the mode is meaningful.
+    if(process.platform!=='win32'){
+      await fs.chmod(inputFile,0o644);
+      await assert.rejects(reportFile({inputFile,privateDir,publicDir}),/Unsafe report input file/);
+    }
     const publicFile=path.join(publicDir,'sample.json');
     await fs.writeFile(publicFile,'{}',{mode:0o600});
     await assert.rejects(reportFile({inputFile:publicFile,privateDir,publicDir}),/approved private directory/);

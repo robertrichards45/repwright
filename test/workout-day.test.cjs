@@ -24,7 +24,8 @@ test("workout day rollover crosses week/year boundaries and invalidates stale sc
 });
 
 test("Coach parses natural rollover requests and only supported settings",()=>{
-  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  // A Windows checkout may convert text files to CRLF; compare against the committed LF text.
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8").replace(/\r\n/g,"\n");
   const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
   const parse=new Function(source+";return parseCoachSettingRequest;")();
   for(const [words,value] of [
@@ -87,7 +88,8 @@ test("setting write checks persisted value and never replaces other settings or 
 });
 
 test("settings control is prominent and cloud approval cannot write a setting",()=>{
-  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  // A Windows checkout may convert text files to CRLF; compare against the committed LF text.
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8").replace(/\r\n/g,"\n");
   const source=app.slice(app.indexOf("function parseCoachSettingRequest("),app.indexOf("function coachSettingValue("));
   const approve=new Function(source+";return settingsApproval;")();
   assert.equal(approve("Yes please."),"confirm");assert.equal(approve("cancel"),"cancel");
@@ -117,7 +119,8 @@ test("3 AM and 4 AM boundaries work across US Eastern daylight saving transition
 });
 
 test("future phase and recurring cardio scopes use the configured training day, not calendar midnight",()=>{
-  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  // A Windows checkout may convert text files to CRLF; compare against the committed LF text.
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8").replace(/\r\n/g,"\n");
   const st=state("03:00"), trainingDate=now=>D.workoutDate(now,st);
   const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
   const calendarDay=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5;
