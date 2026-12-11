@@ -73,6 +73,28 @@ async def main():
         await expect(b.locator("#timer")).to_contain_text("Rest paused")
         await expect(b.locator('#timer button[data-d="resume"]')).to_be_visible()
 
+        # Interrupt the restored workout by closing its tab while offline.
+        # A draft and the paused timer must survive independently of the backup file.
+        await b.wait_for_function("() => !!navigator.serviceWorker.controller")
+        await b.context.set_offline(True)
+        draft = b.locator('input[data-ei="0"][data-si="1"][data-in="r"]')
+        await draft.fill("7")
+        await b.wait_for_function("""async () =>
+          (await RWDB.get('kv','active')).exercises[0].sets[1].r === '7'
+        """)
+        context = b.context
+        await b.close()
+        reopened = await context.new_page()
+        reopened.set_default_timeout(8000)
+        reopened.on("pageerror", lambda e: errors.append(str(e)))
+        await reopened.goto(BASE + "/#train")
+        await expect(reopened.locator('input[data-ei="0"][data-si="1"][data-in="r"]')).to_have_value("7")
+        await expect(reopened.locator("#timer")).to_contain_text("Rest paused")
+        resumed = await reopened.evaluate("() => RWDB.get('kv','active')")
+        assert resumed["restPausedMs"] == frozen_ms
+        assert resumed["exercises"][0]["sets"][0]["done"] is True
+        assert not resumed["exercises"][0]["sets"][1]["done"]
+
         # A phone with its own open workout keeps it.
         c = await phone(browser, errors)
         await start(c, "Barbell curl", "barbell-curl")
@@ -85,6 +107,33 @@ async def main():
         assert "Body measurements: 1 field to add · 1 conflicting field kept from this device" in preview, preview
         assert await c.evaluate("async()=> (await RWDB.get('kv','state')).body") == [{"date":"2026-12-06","weight":206,"waist":36}]
         assert (await c.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].name")) == "Barbell curl"
+        # Reject a damaged checksummed backup before preview and confirm that
+        # both the existing workout and meals remain intact. Then retry the good copy.
+        with open(path, encoding="utf-8") as exported:
+            damaged = json.load(exported)
+        damaged["active"]["exercises"][0]["sets"][0]["r"] = "99"
+        await c.evaluate("""() => RWDB.put('meals','2026-12-09',
+            [{id:'local-meal',name:'Local meal',kcal:120}])""")
+        state_snapshot = """async () => ({
+            active:await RWDB.get('kv','active'),
+            sessions:await RWDB.all('sessions'),
+            programs:await RWDB.all('programs'),
+            meals:await RWDB.all('meals')
+        })"""
+        before = await c.evaluate(state_snapshot)
+        await c.goto(BASE + "/#settings")
+        await c.locator("#restore").set_input_files({
+            "name":"damaged-backup.json",
+            "mimeType":"application/json",
+            "buffer":json.dumps(damaged).encode(),
+        })
+        await expect(c.get_by_text("Backup checksum did not match. No records changed.", exact=False)).to_be_visible()
+        await expect(c.locator("#restoreConfirm")).to_have_count(0)
+        assert await c.evaluate(state_snapshot) == before
+        preview = await restore(c, path)
+        assert "This device’s open workout stays in place." in preview
+        assert await c.evaluate(state_snapshot) == before
+
         # A version-one file can contain an older open copy and its completed
         # record. The preview must not promise a second copy as an open workout.
         with open(path) as exported:
@@ -122,6 +171,6 @@ async def main():
                 assert not state["active"] and [s["name"] for s in state["sessions"]]==["Already finished locally"]
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: mid-workout backup restores the open workout (with logged set) on a new phone, verified by checksum; existing or just-saved local workouts are kept, and conflicts leave no partial restore")
+    print("PASS Chromium: backup restores logged sets and paused rest, offline reopening preserves new drafts, and damaged or conflicting restores preserve local data")
 
 asyncio.run(main())
