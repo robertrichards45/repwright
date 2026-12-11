@@ -56,6 +56,7 @@ window.RWGuidedSession = (() => {
     let nativeRoutineCueUntil = 0, finishedRoutineSay = null;
     const {remainingWorkRequested,readRemainingWork,remainingAudioWindow}=api;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
+    let phaseCueVisitStarted=Date.now();
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
     const scopedReviewPlaybackProof=Symbol("completed private workout review summary");
     function revokeTypedPortionLease() {
@@ -1671,11 +1672,15 @@ window.RWGuidedSession = (() => {
     function capturePhaseTimerHandoff(stillOwned,deadline){
       const scope=session,workout=state().ACTIVE,timer=workout?.phaseTimer,visit=routeEpoch;
       const next=currentSet(),row=next?.e.sets[next.si],cooldown=timer?.phase==="cooldown";
-      if(!enabled()||scope.quiet||(cooldown ? !!next : timer?.phase!=="warmup"||!next||!row))return null;
+      // A deferred clock tick can discover expiry after Train is reopened.
+      // The timer review remains, but only this foreground visit may speak.
+      if(!enabled()||scope.quiet||document.hidden||window.location?.hash!=="#train"||
+         !Number.isFinite(deadline)||deadline<phaseCueVisitStarted||
+         (cooldown ? !!next : timer?.phase!=="warmup"||!next||!row))return null;
       const agrees=()=>{
         const live=currentSet(),t=Date.now();
         return enabled()&&session===scope&&state().ACTIVE===workout&&workout.phaseTimer===timer&&
-          !workout.interval&&!workout.outdoorRun&&!resting()&&routeEpoch===visit&&
+          !workout.interval&&!workout.outdoorRun&&!resting()&&routeEpoch===visit&&deadline>=phaseCueVisitStarted&&
           window.location?.hash==="#train"&&!document.hidden&&t>=deadline&&t-deadline<7000&&
           stillOwned()&&!scope.quiet&&(cooldown ? !live : live?.e===next.e&&live?.e?.sets[live.si]===row);
       };
@@ -2294,6 +2299,14 @@ window.RWGuidedSession = (() => {
       if(!advance&&!currentPrompt()&&lease.visible()&&restPhoneReadbackEnabled()&&state().restEnd-Date.now()>=10000)
         void say(receipt,false,false,true,"Feedback saved.");
     }
+    function effortRetryHint(){
+      const bridge=window.RW_NATIVE;
+      return bridge?.platform==="ios"&&bridge.coachWake&&state().S.settings.coachWakeEnabled===true&&
+        !micMuted()&&!session?.quiet&&window.location?.hash==="#train"&&
+        typeof window.ReactNativeWebView?.postMessage==="function"
+        ? "Say your wake phrase again or tap Voice check-in."
+        : "Tap Voice check-in or type it.";
+    }
     function listen(explicitFeedback = false, automaticEffort = false, source = null, deliberateScopedReview = false, authoredPhaseStep = null, browserGpsAction = null, preserveWakeMusic = false) {
       if (!available() || session.conversation || session.listening || session.applying || document.hidden || !canListen() || micMuted()) return;
       if(prompted?.shortcutOnly&&!currentPrompt()){
@@ -2354,7 +2367,7 @@ window.RWGuidedSession = (() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
-        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. Tap Voice check-in or type it.":
+        status(mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
           preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.");
         if(prompt?.shortcutOnly&&session.pending===prompt.scopedWorkoutReview)session.pending=null;
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
@@ -2606,8 +2619,8 @@ window.RWGuidedSession = (() => {
         }
         if(!text || !validRirPair&&!skipFeedbackReply(text) && !window.RWCoachActions?.automaticEffortReply?.(text,effortScope(prompt))){
           if(!mixEffort)native({type:"guidedStop"});
-          if(currentPrompt(prompt)) status(!text&&notice ? "Mic off. " + notice + " Nothing was saved."
-            : "Mic off. I didn’t hear set or exercise feedback. Tap Voice check-in or type it. Nothing was saved.");
+          if(currentPrompt(prompt)) status((!text&&notice ? "Mic off. "+notice
+            : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint());
           return;
         }
       }
@@ -2744,6 +2757,7 @@ window.RWGuidedSession = (() => {
     });
     window.addEventListener("hashchange",event=>{
       clearPhysicalReadback();
+      phaseCueVisitStarted=Date.now();
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
@@ -2764,6 +2778,7 @@ window.RWGuidedSession = (() => {
       endNavigatedListen();
     });
     document.addEventListener("visibilitychange", () => {
+      phaseCueVisitStarted=Date.now();
       if(document.hidden)clearPhysicalReadback();
       if (!document.hidden) return;
       routeEpoch++;
