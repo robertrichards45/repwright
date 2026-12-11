@@ -1050,6 +1050,31 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
     await reply(review_id,"Workout felt easy")
     assert await page.evaluate("()=>RWDB.all('sessions')")==rows
     assert not await page.evaluate("()=>journeySpeech.some(t=>t==='Workout felt hard.')")
+    # A finished workout remains readable through an explicit check-in
+    # after its reflection is saved; another dictated rating cannot edit it.
+    after_feedback=len(await ids())
+    await command("Workout felt easy")
+    await expect(feedback.get_by_role("status")).to_contain_text("Nothing was changed.",timeout=2500)
+    assert len(await ids())==after_feedback+1 and await page.evaluate("()=>RWDB.all('sessions')")==rows
+    spoken_before=await page.evaluate("()=>journeySpeech.length")
+    await command("How did I do?")
+    await expect(feedback.get_by_role("status")).to_have_text(re.compile(r"^In this saved workout, you logged 1 working set, 2 cardio entries\."),timeout=2500)
+    await page.wait_for_function("n=>journeySpeech.length===n+1",arg=spoken_before,timeout=2500)
+    await page.clock.run_for(750)
+    assert len(await ids())==after_feedback+2 and await page.evaluate("()=>RWDB.all('sessions')")==rows
+    # A trusted typed edit may update the same exact private reflection; its
+    # contents stay out of the next spoken summary.
+    await feedback.get_by_label("Private workout feedback (optional)",exact=True).fill("A private reflection only.")
+    await feedback.get_by_role("button",name="Save workout feedback",exact=True).click()
+    await expect(feedback.get_by_role("status")).to_have_text("Workout feedback saved.",timeout=2500)
+    saved["overallFeedback"]={"version":1,"effort":None,"note":"A private reflection only."}
+    assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+    spoken_before=await page.evaluate("()=>journeySpeech.length")
+    await command("How did I do?")
+    await expect(feedback.get_by_role("status")).to_have_text(re.compile(r"^In this saved workout, you logged 1 working set, 2 cardio entries\."),timeout=2500)
+    await page.wait_for_function("n=>journeySpeech.length===n+1",arg=spoken_before,timeout=2500)
+    assert await page.evaluate("()=>!journeySpeech.some(t=>t.includes('A private reflection only.'))")
+    assert len(await ids())==after_feedback+3 and await page.evaluate("()=>RWDB.all('sessions')")==rows and await active() is None
     # Inspection after the spoken workout has ended, not a tap required to finish it.
     await page.goto(BASE+"/#session/whole-shortcut")
     await page.reload()
