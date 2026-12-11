@@ -11518,6 +11518,22 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       return true;
     },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
+    planReview:!previewOnly?{
+      get(){
+        const card=pendingCoachChange();
+        return card?.scheduledPlan||card?.recurringCardioTiming?{id:card.id,title:card.title}:null;
+      },
+      open(id){
+        const card=pendingCoachChange();
+        if(card?.id!==id||!(card.scheduledPlan||card.recurringCardioTiming))return;
+        closeSheet();
+        if(route()!=="coach")location.hash="coach";
+        requestAnimationFrame(()=>{
+          const button=$$('button[data-act="coachChangeConfirm"]').find(b=>b.dataset.id===id);
+          if(route()==="coach"&&button){button.scrollIntoView({block:"center"});button.focus({preventScroll:true});}
+        });
+      }
+    }:null,
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
       if(coachSetNoteRequested(words)){
@@ -14129,12 +14145,12 @@ async function stageLivePlanReview(words,{confirm=false}={}){
   const planPending=pending?.scheduledPlan||pending?.recurringCardioTiming;
   const approval=confirm||!!coachApprovalDirection(RWCoachActions.normalize(words),RWGuided.parse(words));
   if(approval&&(planPending||requested))
-    return {text:"Nothing has been saved. Open the plan review in Coach and tap Confirm or Cancel.",saved:false,pending:!!planPending};
+    return {text:"Nothing has been saved. Open Review plan change to see what will change.",saved:false,pending:!!planPending};
   if(!requested)return null;
   const result=await coachVoiceChange(words);
   const review=pendingCoachChange();
   if(review&&review.id!==pending?.id&&(review.scheduledPlan||review.recurringCardioTiming))
-    return {text:result.text+" Nothing has been saved. Open the review in Coach and tap Confirm or Cancel.",saved:false,pending:true};
+    return {text:result.text+" Nothing has been saved. Tap Review plan change to see what will change.",saved:false,pending:true};
   return result??{text:"I couldn’t prepare a review for that plan change. Nothing was saved.",saved:false};
 }
 function coachVoiceChange(words, options = {}) {
