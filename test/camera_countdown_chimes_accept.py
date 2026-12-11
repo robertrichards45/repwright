@@ -60,6 +60,13 @@ async def main():
         page=await ctx.new_page()
         page.set_default_timeout(7500)
         await page.goto(BASE+"/#photos")
+        await page.get_by_role("button",name="Take photo",exact=True).click()
+        immediate=page.get_by_role("dialog",name="Progress photo camera")
+        await immediate.get_by_role("button",name="Capture photo").click()
+        await expect(immediate.get_by_role("img",name="Captured photo preview")).to_be_visible()
+        assert await page.evaluate("window.cameraChimes")==[]
+        await immediate.get_by_role("button",name="Cancel").click()
+        assert await page.evaluate("()=>RWDB.all('progressPhotos')")==[]
         await page.get_by_role("button",name="Timed camera").click()
         dialog=page.get_by_role("dialog")
         start=dialog.get_by_role("button",name="Start 10-second timer")

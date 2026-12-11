@@ -4,6 +4,30 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def install_meal_camera(page):
+    await page.evaluate("""() => {
+      window.mealCameraTrack = null;
+      navigator.mediaDevices.getUserMedia = async () => {
+        const canvas=document.createElement("canvas");
+        canvas.width=200; canvas.height=140;
+        const context=canvas.getContext("2d");
+        const draw=()=>{context.fillStyle="#19bc38"; context.fillRect(0,0,200,140);};
+        draw();
+        const stream=canvas.captureStream(20), track=stream.getVideoTracks()[0];
+        window.mealCameraTrack=track;
+        const timer=setInterval(()=>{if(track.readyState==="ended")clearInterval(timer);else draw();},50);
+        return stream;
+      };
+    }""")
+
+async def capture_meal(page):
+    await page.get_by_role("button",name="Take meal photo",exact=True).click()
+    await expect(page.get_by_role("dialog",name="Meal camera")).to_be_visible()
+    await page.get_by_role("button",name="Capture photo",exact=True).click()
+    await expect(page.get_by_role("dialog",name="Meal camera")).to_have_count(0)
+    assert await page.evaluate("() => mealCameraTrack.readyState") == "ended"
+
+
 async def picker_survives_same_day_refresh(browser):
     """A genuine photo-picker return survives a benign detached DOM input."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -161,7 +185,7 @@ async def photo_review_item_controls(browser):
     # Reselecting the exact source through Retake must not discard
     # edited rows or the ability to put the removed item back.
     async with page.expect_file_chooser() as retake:
-        await draft.get_by_role("button",name="Retake meal photo",exact=True).click()
+        await draft.get_by_role("button",name="Choose replacement photo",exact=True).click()
     await (await retake.value).set_files(selected)
     await expect(draft.get_by_role("status")).to_contain_text("That photo is already selected. Your reviewed edits are unchanged.")
     await expect(names).to_have_count(1)
@@ -328,17 +352,18 @@ async def photo_review_extra_views(browser):
     async with page.expect_file_chooser() as opened_old:
         await add_view.click()
     old_append=await opened_old.value
-    async with page.expect_file_chooser() as opened_new:
-        await draft.get_by_role("button",name="Retake meal photo",exact=True).click()
-    new_retake=await opened_new.value
+    await install_meal_camera(page)
+    await draft.get_by_role("button",name="Retake meal photo",exact=True).click()
+    await expect(page.get_by_role("dialog",name="Meal camera")).to_be_visible()
     assert await old_append.element.evaluate("el=>el.id")=="mealPhotoMorePicker"
-    assert await new_retake.element.evaluate("el=>el.id")=="mealPhotoRetake"
     await old_append.set_files(blue)
     await expect(previews).to_have_count(1)
     await expect(previews.first).to_have_attribute("src",new_preview)
     await expect(details).to_have_value("Keep this portion detail")
     assert len(asks)==1 and await meals()==before
-    await new_retake.set_files(green)
+    await page.get_by_role("button",name="Capture photo",exact=True).click()
+    await expect(page.get_by_role("dialog",name="Meal camera")).to_have_count(0)
+    assert await page.evaluate("() => mealCameraTrack.readyState") == "ended"
     await expect(previews).to_have_count(1)
     await expect(previews.first).not_to_have_attribute("src",new_preview)
     await expect(details).to_have_value("Keep this portion detail")
@@ -717,7 +742,7 @@ async def main():
               return frame.toDataURL('image/png');
             }""",{"original":image64,"rotated":rotated})
             return {"name":"phone-frame.png","mimeType":"image/png","buffer":base64.b64decode(url.split(",")[1])}
-        for target,rotated in [(photo,False),(dialog.locator("#rwBarcodeCamera"),True)]:
+        for target,rotated in [(photo,False),(photo,True)]:
             await code.fill("")
             await target.set_input_files(await phone_frame(rotated))
             await expect(code).to_have_value("9876543210128")
@@ -809,8 +834,8 @@ async def main():
         await expect(preview).to_be_visible()
         original=await preview.get_attribute("src")
         async with page.expect_file_chooser():
-            await draft.get_by_role("button",name="Retake meal photo").click()
-        # Closing the OS picker without a replacement preserves the preview and sends nothing.
+            await draft.get_by_role("button",name="Choose replacement photo").click()
+        # Closing the photo-library picker without a replacement preserves the preview and sends nothing.
         await expect(preview).to_have_attribute("src",original)
         assert estimated==[]
         details=draft.get_by_label("Portion or ingredients (optional)")
@@ -821,13 +846,13 @@ async def main():
         await expect(details).to_have_value("Half the sandwich; dressing on the side")
         assert estimated==[]
         async with page.expect_file_chooser() as retake:
-            await draft.get_by_role("button",name="Retake meal photo").click()
+            await draft.get_by_role("button",name="Choose replacement photo").click()
         await (await retake.value).set_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
         await expect(draft.get_by_role("status")).to_contain_text("Your previous photo is still here.")
         await expect(preview).to_have_attribute("src",original)
         await expect(details).to_have_value("Half the sandwich; dressing on the side")
         async with page.expect_file_chooser() as retake:
-            await draft.get_by_role("button",name="Retake meal photo").click()
+            await draft.get_by_role("button",name="Choose replacement photo").click()
         await (await retake.value).set_files(await phone_frame())
         await expect(preview).not_to_have_attribute("src",original)
         await expect(details).to_have_value("Half the sandwich; dressing on the side")
@@ -848,7 +873,8 @@ async def main():
         await page.reload()
         await expect(page.get_by_text("If you continue, the photo goes to OpenAI",exact=False)).to_be_visible()
         await expect(page.get_by_role("button",name="Take meal photo")).to_be_visible()
-        await expect(page.locator("#mealPhotoCamera")).to_have_attribute("capture","environment")
+        await expect(page.locator("input[capture]")).to_have_count(0)
+        await install_meal_camera(page)
         selected=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
         async with page.expect_file_chooser() as choose:
             await page.get_by_role("button",name="Choose meal photo").click()
@@ -859,7 +885,7 @@ async def main():
         await draft.get_by_role("button",name="Discard estimate").click()
         await expect(draft).to_have_count(0)
         assert estimated==[]
-        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await capture_meal(page)
         await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
         await expect(details).to_have_value("")
         await details.fill("One half of the sandwich")
@@ -877,7 +903,7 @@ async def main():
         await draft.get_by_label("Food & portion").fill("Edited sandwich (half)")
         await calories.fill("215")
         async with page.expect_file_chooser() as retake:
-            await draft.get_by_role("button",name="Retake meal photo").click()
+            await draft.get_by_role("button",name="Choose replacement photo").click()
         await (await retake.value).set_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid photo"})
         await expect(draft.get_by_role("status")).to_contain_text("Your reviewed estimate and edits are still here.")
         await expect(draft.get_by_label("Food & portion")).to_have_value("Edited sandwich (half)")
@@ -896,12 +922,12 @@ async def main():
         await expect(sandwich).to_contain_text("Protein not recorded")
         await expect(sandwich).to_contain_text("20C")
         await expect(page.locator(".li").filter(has_text="Already logged")).to_contain_text("0P")
-        await expect(page.locator(".fp-macros").filter(has_text="Protein").first).to_contain_text("Protein · recorded only")
+        await expect(page.get_by_role("region",name="Nutrition totals")).to_contain_text("recorded only")
         await expect(page.get_by_text("Some foods are missing nutrition values. Totals include only recorded amounts.",exact=True)).to_be_visible()
         assert estimated[0]["images"][0].startswith("/9j/")
         async with page.expect_response(lambda response: response.url.endswith("/api/health")):
             await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
-        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await capture_meal(page)
         await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
         await draft.get_by_role("button",name="Estimate this photo").click()
         await asyncio.wait_for(later_estimate_started.wait(),timeout=5)
@@ -914,7 +940,7 @@ async def main():
         await page.get_by_role("button",name="Estimate",exact=True).click()
         await expect(draft.get_by_text("The filling was not visible.",exact=True)).to_be_visible()
         assert len(estimated)==3 and "images" not in estimated[2]
-        await page.locator("#mealPhotoCamera").set_input_files(selected)
+        await capture_meal(page)
         await expect(draft.get_by_role("img",name="Selected meal photo preview")).to_be_visible()
         await expect(draft.get_by_role("button",name="Save 1 item")).to_have_count(0)
         await expect(details).to_have_value("")
@@ -934,10 +960,12 @@ async def main():
         # Leaving the camera open through midnight also cannot retarget the photo.
         await page.locator(".toast").wait_for(state="hidden")
         original_time=datetime.fromtimestamp((await page.evaluate("() => Date.now()"))/1000, timezone.utc)
-        async with page.expect_file_chooser() as late_camera:
-            await page.get_by_role("button",name="Take meal photo").click()
+        await page.get_by_role("button",name="Take meal photo").click()
+        camera=page.get_by_role("dialog",name="Meal camera")
+        await expect(camera.get_by_role("button",name="Capture photo")).to_be_enabled()
         await page.clock.set_fixed_time(original_time+timedelta(days=1))
-        await (await late_camera.value).set_files(selected)
+        await camera.get_by_role("button",name="Capture photo").click()
+        assert await page.evaluate("() => mealCameraTrack.readyState") == "ended"
         await expect(page.get_by_role("status").filter(has_text="The journal day changed. Choose the photo again.")).to_be_visible()
         await expect(draft).to_have_count(0)
         assert len(estimated)==3
@@ -949,12 +977,12 @@ async def main():
         await page.evaluate("""async d=>await RWDB.put('meals',d,[{id:'only-calories',name:'Only calories',cal:215}])""",target_day)
         await ctx.set_offline(True)
         await page.reload()
-        macros=page.locator(".fp-macros").filter(has_text="Protein").first
+        macros=page.get_by_role("region",name="Nutrition totals")
         await expect(macros).to_contain_text("Not recorded")
-        await expect(macros).to_contain_text("Carbs not recorded")
-        await expect(macros).to_contain_text("Fat not recorded")
-        await expect(macros.get_by_role("img",name=re.compile("^Protein"))).to_have_count(0)
-        await expect(macros.get_by_role("img",name=re.compile("^Calories"))).to_be_visible()
+        await expect(macros.locator(".fuel-metric").filter(has_text="Carbs")).to_contain_text("Not recorded")
+        await expect(macros.locator(".fuel-metric").filter(has_text="Fat")).to_contain_text("Not recorded")
+        await expect(macros.get_by_role("progressbar",name="Protein goal progress")).to_have_count(0)
+        await expect(macros.get_by_role("progressbar",name="Calories goal progress")).to_be_visible()
         # Live scanning uses an explicit, local camera path. A synthetic
         # stream proves teardown and requires a separate product lookup tap.
         camera_ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)

@@ -56,6 +56,7 @@ async def main():
         await page.reload()
         await expect(notice).to_have_count(0)
         await page.goto(BASE+"/#more")
+        await page.locator("[data-more-group] summary",has_text="Help").click()
         await page.get_by_role("link",name="What's in this release").click()
         await expect(notes).to_be_visible()
         assert not errors, errors

@@ -445,7 +445,59 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .fp-hist .li{gap:12px;padding:10px 2px}
 .fp-thumb{flex:none;width:52px;height:52px;border-radius:12px;background:#0f1012 center 25%/cover;border:1px solid var(--line);display:grid;place-items:center;color:var(--acc);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
 .fp-thumb.none{background:var(--card2)}
-/* nutrition */
+/* More hub */
+.more-heading{display:grid;gap:12px}
+.more-heading h1{margin:0}
+.more-quick,.more-categories{display:grid;gap:10px}
+.more-quick{grid-template-columns:repeat(2,minmax(0,1fr))}
+.more-quick a{display:flex;align-items:center;gap:10px;padding:13px 12px;min-height:54px;min-width:0;text-decoration:none;color:var(--ink);background:var(--surf);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}
+.more-quick a svg,.more-category svg{flex:none;color:var(--acc)}
+.more-categories .more-category{padding:0;margin:0}
+.more-category summary{list-style:none;cursor:pointer;padding:0 14px}
+.more-category summary::-webkit-details-marker{display:none}
+.more-category summary h2{display:flex;align-items:center;gap:10px;min-height:56px;margin:0;font-size:calc(17px * var(--ts,1));overflow-wrap:anywhere}
+.more-category summary h2 span{flex:1;min-width:0}
+.more-category summary h2 svg:last-child{color:var(--mute)}
+.more-category[open] summary h2 svg:last-child{transform:rotate(180deg)}
+.more-category .list{padding:0 14px 8px}
+.more-category .li{min-height:44px;color:var(--ink);text-decoration:none;padding-inline:0;overflow-wrap:anywhere}
+.more-category .li svg{transform:rotate(-90deg);color:var(--mute)}
+.more-hub [hidden]{display:none}
+@media(min-width:740px){.more-quick{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:365px){.more-quick a{gap:6px;padding-inline:8px}}
+/* Nutrition */
+.fuel-heading{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px}
+.fuel-heading h1{margin:0}
+.fuel-date{display:flex;align-items:center;gap:8px}
+.fuel-date button{flex:none;min-width:44px;padding-inline:9px;font-size:1.25em}
+.fuel-date b{text-align:center;font-size:calc(13px * var(--ts,1))}
+.fuel-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--card2)}
+.fuel-nav button{min-height:44px;padding:6px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--mute);font:inherit;font-weight:700;cursor:pointer;overflow-wrap:anywhere}
+.fuel-nav [aria-pressed=true]{background:var(--surf);border-color:var(--line);color:var(--ink);box-shadow:var(--shadow)}
+.fuel-panel[hidden]{display:none}
+.fuel-camera{display:block;width:100%;max-height:52vh;object-fit:contain;border-radius:14px;background:#101014}
+.fuel-dashboard{display:grid;gap:14px;border-color:color-mix(in srgb,var(--acc) 38%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 13%,transparent),transparent 66%),var(--surf)}
+.fuel-dashboard>p{margin:0}
+.fuel-metric{display:grid;gap:4px;align-content:start;min-width:0;overflow-wrap:anywhere}
+.fuel-metric>span,.fuel-metric>small{color:var(--mute);font-size:calc(12px * var(--ts,1));line-height:1.3}
+.fuel-metric>strong{font:700 calc(19px * var(--ts,1))/1.13 var(--ft)}
+.fuel-dashboard>.fuel-metric>strong{font-size:calc(34px * var(--ts,1))}
+.fuel-metric progress{width:100%;height:6px;border:0;border-radius:6px;overflow:hidden;background:var(--line);accent-color:var(--acc)}
+.fuel-metric progress::-webkit-progress-bar{background:var(--line)}
+.fuel-metric progress::-webkit-progress-value{background:var(--acc)}
+.fuel-macro-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border-top:1px solid var(--line);padding-top:12px}
+.fuel-entry h2,.fuel-journal h2,.fuel-planning h2{margin:0;font-size:calc(19px * var(--ts,1))}
+.fuel-estimate input{flex:1;min-width:0}
+.fuel-tools .fp-tool{min-height:60px}
+.fuel-journal .li{flex-wrap:wrap;min-height:60px}
+.fuel-journal .grow{min-width:0;overflow-wrap:anywhere}
+.fuel-planning>div{display:flex;align-items:center;gap:10px}
+.fuel-planning>div svg{flex:none;color:var(--acc)}
+.fuel-planning p{margin:0}
+.fuel-planning .btn{justify-self:start}
+@media(max-width:340px){.fuel-macro-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:235px){.fuel-macro-grid,.fuel-nav,.more-quick{grid-template-columns:1fr}}
+
 .fp-macros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .fp-macro{display:flex;align-items:center;gap:12px}
 .fp-macro .kpi .v{font:700 calc(24px * var(--ts,1))/1.05 var(--ft);font-variant-numeric:tabular-nums}.fp-macro .kpi .l{font-size:calc(12px * var(--ts,1))}

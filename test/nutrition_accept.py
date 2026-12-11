@@ -230,7 +230,12 @@ async def correct_exact_manual_diary_entry(browser):
     page.set_default_timeout(8000)
     await page.clock.install(time="2026-12-09T12:15:00Z")
     await page.goto(BASE+"/#fuel")
-    await expect(page.get_by_role("heading",name="Nutrition Beta")).to_be_visible()
+    await expect(page.get_by_role("heading",name="Nutrition",exact=True)).to_be_visible()
+    await page.get_by_role("button",name="Meal planning",exact=True).click()
+    await expect(page.get_by_role("button",name="Open meal planner",exact=True)).to_be_visible()
+    await expect(page.get_by_role("region",name="Daily log")).to_be_hidden()
+    await page.get_by_role("button",name="Daily log",exact=True).click()
+    await expect(page.get_by_role("region",name="Nutrition totals")).to_be_visible()
     await manual(page,name="Pasta bowl",cal="180",protein="11",carbs="20",fat="4")
     day="2026-12-09"
     await page.evaluate("""async day=>{
@@ -359,7 +364,9 @@ async def main():
         day1 = await page.evaluate("async () => (await RWDB.get('meals','2026-12-09'))")
         assert [(f["name"], f["cal"], f["carbs"]) for f in day1] == [("Big pasta", 1200, 0), ("Shake", 205, 10)], day1
         main_text = await page.inner_text("main")
-        assert "10 g carbs" in main_text and "25 g fat" in main_text, main_text[:400]
+        totals=page.get_by_role("region",name="Nutrition totals")
+        await expect(totals.locator(".fuel-metric").filter(has_text="Carbs")).to_contain_text("10 g")
+        await expect(totals.locator(".fuel-metric").filter(has_text="Fat")).to_contain_text("25 g")
 
         # Delete with undo.
         await page.locator("[data-act=delFood]").nth(1).click()
