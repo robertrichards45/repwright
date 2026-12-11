@@ -1877,6 +1877,7 @@ window.RWPremium = (() => {
       const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel), next = $("#rwMusicNext", musicPanel);
       const playlist = $("#rwMusicPlaylist", musicPanel);
       const status = $("#rwMusicStatus", musicPanel);
+      if(!play||!stop||!next||!playlist||!status)return;
       if (musicSource) {
         const action = musicPlayer.ended || musicPlayer.currentTime === 0 ? "Play" : "Resume";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
@@ -1961,6 +1962,31 @@ window.RWPremium = (() => {
       musicNotice="Stopped.";
       updateMusicControls();
     }
+    const musicSourceKey="br-workout-music-source-v1";
+    const musicSourceChoices=[["auto","Automatic"],["apple","Apple Music"],["files","Audio files on this device"]];
+    function defaultMusicSource(){
+      try{
+        const saved=localStorage.getItem(musicSourceKey);
+        return musicSourceChoices.some(([value])=>value===saved)?saved:"auto";
+      }catch{return "auto";}
+    }
+    function musicSourceSettingsMarkup(){
+      const selected=defaultMusicSource();
+      return `<div class="card stack"><h3 id="settingsMusic" tabindex="-1">Workout music</h3>
+        <label class="f">Default music source<select id="workoutMusicSourceSetting">${musicSourceChoices.map(([value,label])=>
+          `<option value="${value}" ${value===selected?"selected":""}>${label}</option>`).join("")}</select></label>
+        <p class="small mute">Saved on this device. Music in Train opens this source directly. Changing the default doesn’t start or stop playback.</p>
+        <p class="small mute">Apple Music playback requires the compatible iPhone app. Audio-file queues are temporary and reset when you reload.</p>
+        <button type="button" class="btn" data-premium="prepareMusicFiles">Set up audio files</button></div>`;
+    }
+    document.addEventListener("change",event=>{
+      const input=event.target;
+      if(input?.id!=="workoutMusicSourceSetting"||route()!=="settings"||!event.isTrusted)return;
+      const value=input.value;
+      if(!musicSourceChoices.some(([key])=>key===value))return;
+      try{localStorage.setItem(musicSourceKey,value);}
+      catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
+    });
     let appleMusicSequence=0, appleMusicSelected=false;
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
     function requestAppleMusic(action,options={},signal){
@@ -2027,16 +2053,26 @@ window.RWPremium = (() => {
         }
         return {text:appleMusicMessage(result,appleAction),quiet:true};
       }
-      if(action==="previous"&&appleMusicAvailable()&&(appleMusicSelected||!musicSource)){
+      const preferred=route()==="train"?defaultMusicSource():"auto";
+      const apple=appleMusicAvailable();
+      if(preferred==="apple"&&!apple&&["play","resume","pause","stop","next","previous","status"].includes(action))
+        return {text:"Apple Music is your workout default, but this device cannot control it in BeyondRep. You can change your default in Settings.",quiet:true};
+      const useApple=apple&&preferred!=="files"&&(preferred==="apple"||appleMusicSelected||!musicPlayer||!musicSource);
+      if(action==="previous"&&useApple){
         const result=await requestAppleMusic("previous",{},signal);
         return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,"previous"),quiet:true};
       }
       if(action==="previous")return {text:"Previous track is available for Apple Music in the native app.",quiet:true};
       // Keep the existing file player authoritative when one is selected.
       // Otherwise let ordinary Coach playback commands control Apple Music.
-      if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
+      if(useApple&&["play","resume","pause","stop","next","status"].includes(action)){
         const result=await requestAppleMusic(action==="play"?"resume":action,{},signal);
-        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,action),quiet:true};
+        if(signal?.aborted||document.hidden)return null;
+        if(preferred==="apple"&&result.ok&&["play","resume"].includes(action)){
+          appleMusicSelected=true;
+          if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+        }
+        return {text:appleMusicMessage(result,action),quiet:true};
       }
       if(action==="status"){
         // Report only the observed app-owned player; do not change its
@@ -2053,7 +2089,7 @@ window.RWPremium = (() => {
         return {text,quiet:true};
       }
       if(action==="external")return {text:"BeyondRep plays local audio files and supports Apple Music library controls on compatible iPhones.",quiet:true};
-      if(!musicPlayer||!musicSource)return {text:"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
+      if(!musicPlayer||!musicSource)return {text:preferred==="files"?"No workout audio files are ready. In Settings, open Workout music and choose Set up audio files.":"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
       if(action==="next"){
         const outcome=await nextWorkoutTrack(signal,false,true);
         if(outcome==="cancelled")return null;
@@ -2105,8 +2141,11 @@ window.RWPremium = (() => {
         toast("Couldn’t resume workout music. Tap Resume workout music to try again.");
       }
     }
-    function musicDialog() {
-      const apple=appleMusicAvailable();
+    function musicDialog(setup=false) {
+      const preferred=setup?"files":route()==="train"?defaultMusicSource():"auto";
+      const apple=preferred!=="files"&&appleMusicAvailable();
+      const files=preferred!=="apple", chooseFiles=setup||preferred==="auto";
+      const unavailable=preferred==="apple"&&!apple;
       const panelLife=new AbortController();
       const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
         ${apple?`<section class="card"><h4>Apple Music</h4>
@@ -2118,12 +2157,13 @@ window.RWPremium = (() => {
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
         <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></details></section>`:""}
-        ${apple?`<details><summary>Play audio files instead</summary>`:""}
-        <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
-        <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
-        </div>
+        ${unavailable?`<p role="status">Apple Music is your default, but the current build can’t control it on this device. <a href="#settings/music" data-premium="musicSettings">Change default in Settings</a>.</p>`:""}
+        ${files?`${apple?"<details><summary>Play audio files instead</summary>":""}
+        <p class="small mute">${chooseFiles?"Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.":"Play or resume the audio files you set up for this session."}</p>
+        ${chooseFiles?`<div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label></div>`:""}
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>${apple?"</details>":""}`,{onDismiss:()=>panelLife.abort()});
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>
+        ${!chooseFiles&&!musicSource?`<a href="#settings/music" data-premium="musicSettings">Set up audio files in Settings</a>`:""}${apple?"</details>":""}`:""}`,{onDismiss:()=>panelLife.abort()});
       if(apple){
         const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
         const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
@@ -2156,7 +2196,9 @@ window.RWPremium = (() => {
           if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}
         });
       }
-      $("#rwAudioFile", dialog).onchange = e => {
+      if(!files)return;
+      const fileInput=$("#rwAudioFile",dialog);
+      if(fileInput)fileInput.onchange = e => {
         const files=Array.from(e.target.files||[]);
         if(!files.length)return;
         // The selected queue exists only in this page. Hold files without
@@ -2219,7 +2261,9 @@ window.RWPremium = (() => {
         }
         if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
+        if (action === "musicSettings" && event.isTrusted && musicPanel?.contains(button)) return closeSheet();
         if (action === "music") return musicDialog();
+        if (action === "prepareMusicFiles" && event.isTrusted && route()==="settings") return musicDialog(true);
         if (action === "resumeInterruptedMusic" && event.isTrusted) return resumeInterruptedMusic(button);
         if (action === "photoReview") return reviewPhotos();
         if (action === "timedPhoto") return timedPhoto();
@@ -2309,7 +2353,7 @@ window.RWPremium = (() => {
     });
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
   }
   return {install};
 })();

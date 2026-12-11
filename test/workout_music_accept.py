@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -93,25 +93,33 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
       window.ReactNativeWebView={postMessage:raw=>{
         const m=JSON.parse(raw);
         if(m.type==='guidedListen'&&typeof m.id!=='string'){invalidNativeIds++;return;}
+        if(m.type==='guidedListen'&&window.simulateIOSRecordingRoute){
+          window.openEffortMic=m.id;
+          // The installed shell's non-wake speech capture takes HFP and
+          // activates voice processing, which can stop stereo playback.
+          if(m.source!=='wake')playingTestMusic.pause();
+        }
+        if(m.type==='guidedStop'&&window.simulateIOSRecordingRoute)window.openEffortMic=null;
         wakeGuidedTrace.push(m);
       }};""")
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine='device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:false,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
         deviceRoutineReadback:spoken,deviceVoiceFallback:true,vibrate:workingRest});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
-        target:{sets:workingRest?2:1,reps:'8',rest:workingRest?30:60},
-        sets:[{id:'bench-set',t:'n',done:false},...(workingRest?[{id:'bench-next',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest,working_rest])
+        target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:workingRest?30:60},
+        sets:[{id:'bench-set',t:'n',done:false},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
+          ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
+    }""",[warmup or working_rest or effort_music,working_rest,effort_music])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest)
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music)
     await page.get_by_role("button",name="Start guided workout").click()
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -126,6 +134,48 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
       playingTestMusic.addEventListener('pause',()=>testMusicPauses++);
     }""")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if effort_music:
+        await page.clock.install()
+        await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;wakeGuidedTrace.length=0;musicWarmupSpeech.length=0;}")
+        await page.get_by_role("button",name="Log set",exact=True).click()
+        quick=page.locator("#quickSet")
+        await quick.locator('input[name="reps"]').fill("8")
+        await quick.get_by_role("button",name="Complete set",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+        first=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert first["source"]=="wake",first
+        assert await page.evaluate("id=>openEffortMic===id&&testMusicPauses===0",first["id"])
+        logged=await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.evaluate("""id=>{
+          const put=RWDB.compareAndPutActive;
+          window.effortSaveBegin=new Promise(resolve=>window.waitForEffortSave=resolve);
+          RWDB.compareAndPutActive=async(...args)=>{
+            await effortSaveBegin;RWDB.compareAndPutActive=put;return put(...args);
+          };
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'It felt okay'}}));
+        }""",first["id"])
+        assert await page.evaluate("()=>openEffortMic===null&&wakeGuidedTrace.filter(m=>m.type==='guidedStop').length===1")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+        await page.evaluate("()=>waitForEffortSave()")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 1")
+        logged["exercises"][0]["sets"][0]["feedback"]={"note":"It felt okay","effort":"right","stoppedEarly":False}
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==logged
+        await page.get_by_role("button",name="Log set",exact=True).click()
+        await quick.locator('input[name="reps"]').fill("8")
+        await quick.get_by_role("button",name="Complete set",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+        second=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert second["id"]!=first["id"] and second["source"]=="wake"
+        await page.evaluate("id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Too hard'}}))",first["id"])
+        assert await page.evaluate("id=>openEffortMic===id",second["id"])
+        await page.clock.run_for(12200)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Mic off. I didn’t hear your feedback. Nothing was saved.")
+        assert await page.evaluate("()=>openEffortMic===null&&wakeGuidedTrace.filter(m=>m.type==='guidedStop').length===2")
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+        assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).exercises[0].sets[1].feedback")
+        assert not outside,outside
+        await ctx.close()
+        return
     if working_rest:
         await page.clock.install()
         await page.get_by_role("button",name="Log set",exact=True).click()
@@ -526,6 +576,90 @@ async def apple_music_stays_in_train(browser):
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
     print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
+
+
+async def default_music_source_in_settings(browser):
+    """Choose once in Settings; Train opens the saved source without starting it."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    unexpected=[]
+    async def strict(request):
+        if not request.request.url.startswith(BASE+"/") or request.request.method not in ("GET","HEAD"):
+            unexpected.append((request.request.method,request.request.url))
+            return await request.abort()
+        if request.request.url.endswith("/api/health"):
+            return await request.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await request.continue_()
+    await ctx.route("**/*",strict)
+    await ctx.add_init_script("""window.mockAppleCommands=[];window.fileAudio=[];window.opens=0;
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const m=JSON.parse(raw);
+        if(m.type!=='appleMusic')return;
+        mockAppleCommands.push(m);
+        queueMicrotask(()=>dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,ok:true,state:'playing',title:'Last Apple track'}})));
+      }};
+      window.open=()=>{opens++;};
+      const Original=window.Audio;
+      window.Audio=function(...args){const player=new Original(...args);fileAudio.push(player);return player;};
+    """)
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await expect(page).to_have_url(BASE+"/#train")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.goto(BASE+"/#settings")
+    default=page.get_by_role("combobox",name="Default music source",exact=True)
+    await expect(default).to_have_value("auto")
+    await default.press("ArrowDown")
+    await page.reload()
+    await expect(default).to_have_value("apple")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await expect(panel.get_by_role("button",name="Play music",exact=True)).to_be_visible()
+    await expect(panel.locator("#rwAudioFile")).to_have_count(0)
+    assert await page.evaluate("()=>mockAppleCommands.length")==0
+    await panel.get_by_role("button",name="Play music",exact=True).click()
+    await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Last Apple track")
+    assert await page.evaluate("()=>mockAppleCommands.map(m=>[m.action,m.term])")==[["resume",""]]
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await page.evaluate("()=>{RW_NATIVE.appleMusic=false;}")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await expect(panel.get_by_role("status")).to_contain_text("Apple Music is your default")
+    await expect(panel.locator("#rwAudioFile")).to_have_count(0)
+    await panel.get_by_role("link",name="Change default in Settings").click()
+    await expect(panel).to_have_count(0)
+    await expect(default).to_have_value("apple")
+    await default.press("End")
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await expect(panel.get_by_role("button",name="Play",exact=True)).to_be_disabled()
+    await expect(panel.locator("#rwAudioFile")).to_have_count(0)
+    await panel.get_by_role("link",name="Set up audio files in Settings").click()
+    await expect(panel).to_have_count(0)
+    await expect(default).to_have_value("files")
+    await page.get_by_role("button",name="Set up audio files",exact=True).click()
+    await panel.locator("#rwAudioFile").set_input_files({"name":"Gym mix.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    await expect(panel.locator("#rwMusicStatus")).to_have_text("Ready: Gym mix.wav")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await page.goto(BASE+"/#train")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await expect(panel.get_by_role("button",name="Play",exact=True)).to_be_enabled()
+    await expect(panel.locator("#rwAudioFile")).to_have_count(0)
+    await expect(panel.locator("#rwAppleStatus")).to_have_count(0)
+    await panel.get_by_role("button",name="Play",exact=True).click()
+    await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: Gym mix.wav")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await page.goto(BASE+"/#settings")
+    await default.press("ArrowUp")
+    assert await page.evaluate("()=>fileAudio.find(a=>a.src.startsWith('blob:'))?.paused===false")
+    assert await page.evaluate("()=>mockAppleCommands.length===1&&opens===0")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+    print("PASS: workout music default persisted and source setup stays in Settings")
 
 
 async def delayed_native_wake_handoff(browser):
@@ -1040,7 +1174,9 @@ async def run():
         await guided_wake_while_music_plays(browser,warmup=True)
         await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await guided_wake_while_music_plays(browser,working_rest=True)
+        await guided_wake_while_music_plays(browser,effort_music=True)
         await apple_music_stays_in_train(browser)
+        await default_music_source_in_settings(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                                                 service_workers="block")
