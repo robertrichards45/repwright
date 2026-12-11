@@ -579,6 +579,19 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .session-exercise h3{font-size:calc(17px * var(--ts,1));line-height:1.2}
 .session-exercise details{margin-top:8px;border-top:1px solid var(--line)}
 
+
+.photo-journal h2,.connections-page h2{font-size:calc(20px * var(--ts,1));line-height:1.2}
+.photo-journal [tabindex="-1"],.connections-page [tabindex="-1"]{scroll-margin-top:calc(var(--hdr-h,64px) + 16px)}
+@media(min-width:340px){.photo-entry>.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.photo-entry input,.photo-entry select{max-width:100%}
+.photo-actions{gap:8px}
+.photo-actions .btn{flex:1 1 auto;text-align:center;padding-inline:12px}
+.photo-actions [data-premium=quickProgressPhoto]{background:var(--acc);border-color:var(--acc);color:#fff}
+.photo-entry>p,.photo-compare>p{margin:0}
+.photo-compare{border-color:color-mix(in srgb,var(--acc) 26%,var(--line))}
+.photo-timeline h2{margin-bottom:6px}
+.connections-page .tag{white-space:normal}
+
 /* charts */
 :root{--chart2:light-dark(#5b6168,#c9cdd3)}
 .bars .bv{border-radius:5px 5px 2px 2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}

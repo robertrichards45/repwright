@@ -50,29 +50,49 @@ window.RWPremium = (() => {
         ${result ? `<div class="card stack"><h3>${esc(result.verdict)}</h3><p>${esc(result.visible)}</p><p class="small mute">${esc(result.uncertainty)}</p><p class="small"><b>Next check-in:</b> ${esc(result.nextStep)}</p></div>` : ""}`;
     }
     function photoJournalHtml() {
-      return photos ? `<div class="card stack"><h3>Compare two dates</h3><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</div>
-          <div class="card list"><h3>Timeline</h3>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</div>
-          <div class="card stack"><h3>Photo backup</h3><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></div>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
+      return photos ? `<section class="card stack photo-compare"><h2 id="ppCompareHeading" tabindex="-1">Compare two dates</h2><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</section>
+          <section class="card list photo-timeline"><h2 id="ppTimelineHeading" tabindex="-1">Timeline</h2>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</section>
+          <section class="card stack photo-backup"><h2>Photo backup</h2><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></section>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
     }
     function bindPhotoJournal() {
-      if ($("#ppBefore")) $("#ppBefore").onchange = e => { beforeId = e.target.value; render(); };
-      if ($("#ppAfter")) $("#ppAfter").onchange = e => { afterId = e.target.value; render(); };
+      const compareChanged = event => {
+        const {id,value} = event.target;
+        if (id === "ppBefore") beforeId = value;
+        else afterId = value;
+        const journal = $("#ppJournal");
+        freeURLs();
+        journal.innerHTML = photoJournalHtml();
+        bindPhotoJournal();
+        $("#"+id)?.focus({preventScroll:true});
+      };
+      if ($("#ppBefore")) $("#ppBefore").onchange = compareChanged;
+      if ($("#ppAfter")) $("#ppAfter").onchange = compareChanged;
       if ($("#ppRestore")) $("#ppRestore").onchange = e => { const file = e.target.files?.[0]; if (file) archiveDialog(file); };
     }
     VIEWS.photos = () => {
       freeURLs();
-      return `<div class="stack"><div><h1>Progress photos</h1><p class="mute">A private record of visible change over time.</p></div>
-        <div class="card stack"><h3>Add an entry</h3><div class="grid2">
+      return `<div class="stack photo-journal"><header class="card planning-hero"><h1>Progress photos</h1>
+        <p class="mute">Keep a private photo timeline and compare matching views.</p>
+        <nav class="builder-shortcuts" aria-label="Photo journal sections">
+          <button class="btn sm" data-photo-jump="ppAddHeading">Add a photo</button>
+          <button class="btn sm" data-photo-jump="ppCompareHeading">Compare</button>
+          <button class="btn sm" data-photo-jump="ppTimelineHeading">Timeline</button>
+        </nav></header>
+        <section class="card stack photo-entry"><h2 id="ppAddHeading" tabindex="-1">Add an entry</h2><div class="grid2">
           <label class="f">Date<input id="ppDate" type="date" max="${ymd()}" value="${ymd()}"></label>
           <label class="f">View<select id="ppAngle">${photoAngles.map(v => option(v, v, "Front")).join("")}</select></label>
           <label class="f">Milestone<select id="ppMark">${milestones.map(v => option(v, v, "None")).join("")}</select></label>
           <label class="f">Note<input id="ppNote" type="text" maxlength="220" placeholder="Lighting, framing or setup"></label>
-        </div><div class="row">${btn("quickProgressPhoto", "Take photo")}<label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
-        ${btn("timedPhoto", "Timed camera")}
-        <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></div>
+        </div><div class="row photo-actions">${btn("quickProgressPhoto", "Take photo")}${btn("timedPhoto", "Timed camera")}<label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
+        <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></section>
         <div id="ppJournal" class="stack">${photoJournalHtml()}</div></div>`;
     };
     VIEWS.photos.after = () => {
+      $$("[data-photo-jump]").forEach(button => button.onclick = async () => {
+        const target = button.dataset.photoJump;
+        if (!photos && target !== "ppAddHeading") await photoRequest?.catch(() => {});
+        if (route() === "photos") focusPanelHeading(target);
+      });
       if (!photos) loadPhotos().then(() => {
         const journal=$("#ppJournal");
         if (route()!=="photos"||!journal?.querySelector("#ppLoading")) return;
@@ -687,13 +707,13 @@ window.RWPremium = (() => {
       }
       $("#rwBuildPreview")?.closest(".builder-preview")?.remove();
     }
-    function focusBuilderSection(id) {
+    function focusPanelHeading(id) {
       const heading = document.getElementById(id);
       heading?.focus({preventScroll:true});
       heading?.scrollIntoView({block:"start"});
     }
     VIEWS.build.after = () => {
-      $$("[data-builder-jump]").forEach(button => button.onclick = () => focusBuilderSection(button.dataset.builderJump));
+      $$("[data-builder-jump]").forEach(button => button.onclick = () => focusPanelHeading(button.dataset.builderJump));
       mountBuilderGymPresets();
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
       for (const input of $$("[data-manual-name], [data-manual-key]")) input.addEventListener("input", () => {
@@ -773,7 +793,7 @@ window.RWPremium = (() => {
       planDraft = {id:uid(),name:"My training program",weeksTotal:weeks,source:"Manually built",desc:`${days.length} sessions per week`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,tradeoffs:activityTradeoffs(cfg,[...candidates.values()])};
       render();
-      focusBuilderSection("rwBuildPreview");
+      focusPanelHeading("rwBuildPreview");
     }
     const foundational = cfg => ["new","returning"].includes(cfg.experience);
     const timedIntervals = x => x.p === "cardio" && /interval|circuit/i.test(x.n);
@@ -942,7 +962,7 @@ window.RWPremium = (() => {
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,preferenceSummary,tradeoffs};
       render();
-      focusBuilderSection("rwBuildPreview");
+      focusPanelHeading("rwBuildPreview");
     }
     const meals = [
       ["lentils","Lentil quinoa bowl","lentils, quinoa, spinach, tomato, olive oil","vegan",""],
@@ -2086,7 +2106,7 @@ window.RWPremium = (() => {
           if (builder.weekdays.length !== +builder.days) return toast(`Choose exactly ${builder.days} weekdays.`);
           if (!buildCandidates(withActivityPreferences(builder)).length) return toast("No exercises match your equipment and exclusions.");
           manualDays = builder.weekdays.map((dow,i)=>({dow,name:`Workout ${i+1}`,items:[]}));
-          planDraft = null; render(); focusBuilderSection("rwManualHeading"); return;
+          planDraft = null; render(); focusPanelHeading("rwManualHeading"); return;
         }
         if (action === "manualAdd" || action === "manualRemove") {
           const day = manualDays?.[+button.dataset.day];
