@@ -626,6 +626,34 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .checkin-next-actions{margin-top:12px}
 .fuel-files summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
 
+
+.barcode-sheet{width:min(610px,100%);scroll-padding-block:14px}
+.barcode-flow{display:grid;gap:12px}
+.barcode-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-radius:14px;border:1px solid color-mix(in srgb,var(--acc) 30%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 16%,transparent),transparent 72%),var(--surf)}
+.barcode-head h3{font-size:calc(21px * var(--ts,1));line-height:1.15}
+.barcode-head p,.barcode-capture p,.barcode-product p{margin:0}
+.barcode-actions{display:flex;flex-wrap:wrap;gap:8px}
+.barcode-actions .btn{flex:1 1 auto;white-space:normal;text-align:center;padding-inline:10px;min-height:44px}
+.barcode-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.barcode-entry .btn{padding-inline:10px}
+.barcode-manual{justify-self:start}
+.barcode-status{color:var(--ink);background:var(--card2);border-radius:11px;margin:0;padding:10px 12px;overflow-wrap:anywhere}
+.barcode-status:empty,#rwBarcodeResult:empty{display:none}
+.barcode-stage{position:relative;background:#0d0d10;border-radius:14px;overflow:hidden;min-height:170px;height:clamp(185px,36dvh,290px);color:#fff}
+.barcode-stage video{width:100%;height:100%;object-fit:cover;display:block}
+.barcode-aim{position:absolute;inset:25% 9% 27%;border:2px solid #fff;border-radius:12px;box-shadow:0 0 0 999px #0007;pointer-events:none;display:grid;align-items:center}
+.barcode-aim span{height:1px;background:#ff5268;margin-inline:6px;box-shadow:0 0 8px #ff5268}
+.barcode-stage p{position:absolute;inset:auto 8px 7px;text-align:center;background:#101014e8;border-radius:8px;padding:4px 7px;font-size:calc(12px * var(--ts,1))}
+.barcode-product{border-color:color-mix(in srgb,var(--acc) 33%,var(--line))}
+.barcode-product-head{display:grid;gap:5px}
+.barcode-product-head .tag{justify-self:start}
+.barcode-product-head h4{font-size:calc(23px * var(--ts,1));line-height:1.18;margin:0;overflow-wrap:anywhere}
+.barcode-nutrients{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.barcode-nutrients .f{border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--card)}
+.barcode-servings .btn[aria-pressed=true],#rwBarcodeTorch[aria-pressed=true]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 13%,var(--card));color:var(--ink)}
+@media(max-width:345px){.barcode-entry{grid-template-columns:1fr}}
+@media(max-width:245px){.barcode-nutrients{grid-template-columns:1fr}}
+
 /* charts */
 :root{--chart2:light-dark(#5b6168,#c9cdd3)}
 .bars .bv{border-radius:5px 5px 2px 2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
