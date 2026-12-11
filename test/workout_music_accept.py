@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def wake_local_music_handoff(browser):
+async def wake_local_music_handoff(browser, early_retry=False):
     """Only the mocked native bridge can hear the phrase; playback is local."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     posts=[]
@@ -159,6 +159,29 @@ async def wake_local_music_handoff(browser):
     await page.wait_for_function("()=>wakeMessages.some(m=>m.type==='guidedListen'&&m.source==='wake')")
     assert await page.evaluate("()=>wakeMessages.filter(m=>m.type==='guidedListen').length===1")
     assert await page.evaluate("()=>!ownedWakePlayer.paused&&ownedWakePlayer.src===ownedWakeSource&&ownedWakePlayer.currentTime>=7&&ownedWakeMediaEvents.length===0")
+    if early_retry:
+        first=await page.evaluate("()=>wakeMessages.find(m=>m.type==='guidedListen').id")
+        await page.evaluate("""id=>{
+          dispatchEvent(new CustomEvent('rw-guided-ready',{detail:{id:'stale'}}));
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'I didn’t hear a clear command. Check in again or type it.'}}));
+        }""",first)
+        await page.wait_for_function("()=>wakeMessages.filter(m=>m.type==='guidedListen').length===2",timeout=3600)
+        fresh=await page.evaluate("()=>wakeMessages.findLast(m=>m.type==='guidedListen').id")
+        assert fresh!=first
+        await page.evaluate("""([old,id])=>{
+          dispatchEvent(new CustomEvent('rw-guided-ready',{detail:{id:old}}));
+          for(let i=0;i<2;i++)dispatchEvent(new CustomEvent('rw-guided-ready',{detail:{id}}));
+        }""",[first,fresh])
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("I’m listening",timeout=3500)
+        assert await page.evaluate("()=>wakeMessages.filter(m=>m.type==='haptic'&&m.style==='listening').length===1")
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'I didn’t hear a clear command. Check in again or type it.'}}))""",fresh)
+        await expect(panel.locator("#liveCoachStatus")).to_contain_text("didn’t hear a clear command")
+        await page.wait_for_timeout(950)
+        assert await page.evaluate("()=>wakeMessages.filter(m=>m.type==='guidedListen').length===2&&!ownedWakePlayer.paused&&ownedWakeMediaEvents.length===0&&!webMic&&!synthHits")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert not posts,posts
+        await ctx.close()
+        return
     await page.evaluate("""()=>{
       window.acceptedCapture=wakeMessages.find(m=>m.type==='guidedListen');
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:acceptedCapture.id,text:'Workout music status'}}));
@@ -198,7 +221,7 @@ async def wake_local_music_handoff(browser):
     second_capture=await wait_new_capture(2)
     stale_capture=await page.evaluate("acceptedCapture.id")
     await recognize(stale_capture,"Stop workout music")
-    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Listening for one check-in")
+    await expect(panel.locator("#liveCoachStatus")).to_contain_text("Getting the microphone ready")
     assert await page.evaluate("()=>!ownedWakePlayer.paused&&ownedWakeMediaEvents.length===0")
     await recognize(second_capture,"Pause my workout music")
     await expect(panel.locator("#liveCoachStatus")).to_have_text("Workout music is paused.")
@@ -815,6 +838,7 @@ async def run():
         await reconnect_missing_native_wake_bridge(browser)
         await native_wake_settings_status(browser)
         await wake_local_music_handoff(browser)
+        await wake_local_music_handoff(browser,early_retry=True)
         await apple_music_stays_in_train(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
