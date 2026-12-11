@@ -441,6 +441,80 @@ async def delayed_native_wake_handoff(browser):
     print("PASS delayed native wake readiness, exclusive mic handoff, and preserved preference")
 
 
+async def reconnect_missing_native_wake_bridge(browser):
+    """A user can reconnect the installed shell without starting browser speech or changing music settings."""
+    for outcome in ("granted","denied","no-reply","off-before-reply"):
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+        blocked=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/") or r.request.method not in ("GET","HEAD"):
+                blocked.append(r.request.url);return await r.abort()
+            if r.request.url.split("?")[0].endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":False})
+            await r.continue_()
+        await ctx.route("**/*",route)
+        await ctx.add_init_script("""window.wakeTrace=[];
+          localStorage.setItem('br-browser-music-priority-v1','1');
+          window.ReactNativeWebView={postMessage:raw=>wakeTrace.push(JSON.parse(raw))};
+          window.SpeechRecognition=class{start(){wakeTrace.push({type:'browser-start'});}};
+        """)
+        page=await ctx.new_page()
+        await page.goto(BASE+"/#settings/coach")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        wake=page.locator("#coachWakeSetting")
+        await wake.check()
+        await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===true")
+        indicator=page.locator("#coachWakeSettingsStatus")
+        await expect(indicator).to_contain_text("Waiting for the iPhone connection")
+        effects=lambda:page.evaluate("()=>wakeTrace.filter(m=>m.type.startsWith('coachWake')||m.type==='browser-start')")
+        assert await effects()==[]
+        if outcome=="no-reply":await page.clock.install()
+        repair=page.get_by_role("button",name="Check iPhone wake connection",exact=True)
+        await repair.click()
+        await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='coachWakePermission')")
+        request=(await effects())[0]
+        assert request["type"]=="coachWakePermission"
+        await expect(repair).to_be_disabled()
+        send=lambda epoch,granted:page.evaluate("""([epoch,granted])=>dispatchEvent(new CustomEvent('rw-coach-wake-permission',{detail:{epoch,granted}}))""",[epoch,granted])
+        await send(request["epoch"]+1,True)
+        assert not await page.evaluate("()=>!!window.RW_NATIVE?.coachWake")
+        if outcome=="no-reply":
+            await page.clock.fast_forward(21000)
+            await expect(indicator).to_contain_text("The installed app didn’t answer")
+            await expect(repair).to_be_enabled()
+            await send(request["epoch"],True)
+            assert await effects()==[request]
+        elif outcome=="off-before-reply":
+            await wake.uncheck()
+            await page.wait_for_function("async()=>(await RWDB.get('kv','state')).settings.coachWakeEnabled===false")
+            await send(request["epoch"],True)
+            assert not await page.evaluate("()=>!!window.RW_NATIVE?.coachWake")
+            assert await effects()==[request]
+        else:
+            await send(request["epoch"],outcome=="granted")
+            await page.wait_for_function("()=>window.RW_NATIVE?.coachWake===true")
+            if outcome=="granted":
+                await page.wait_for_function("()=>wakeTrace.some(m=>m.type==='coachWakePoll')")
+                assert await page.evaluate("()=>!!window.RW_NATIVE.guidedCoach")
+                await expect(repair).to_be_hidden()
+                await page.goto(BASE+"/#today")
+                await page.wait_for_function("()=>wakeTrace.findLastIndex(m=>m.type==='coachWakePoll')>wakeTrace.findLastIndex(m=>m.type==='coachWakeStop')")
+                await page.evaluate("""()=>{
+                    const {name,epoch}=wakeTrace.findLast(m=>m.type==='coachWakePoll');
+                    dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));
+                }""")
+                await expect(page.get_by_role("dialog",name="Talk to Coach",exact=True)).to_be_visible()
+                assert not await page.evaluate("()=>wakeTrace.some(m=>m.type==='browser-start')")
+            else:
+                await expect(indicator).to_contain_text("couldn’t confirm")
+                assert await effects()==[request]
+        assert not any(m["type"]=="browser-start" for m in await effects())
+        assert await page.evaluate("()=>localStorage.getItem('br-browser-music-priority-v1')")=="1"
+        assert not blocked,blocked
+        await ctx.close()
+    print("PASS installed iPhone missing-capability recovery: grant, denial, timeout and off before reply")
+
+
 async def native_wake_settings_status(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
@@ -738,6 +812,7 @@ async def run():
             for queued in (False,True):
                 await passive_wake_peer_mute(browser,native,queued)
         await missing_atomic_wake_writer(browser)
+        await reconnect_missing_native_wake_bridge(browser)
         await native_wake_settings_status(browser)
         await wake_local_music_handoff(browser)
         await apple_music_stays_in_train(browser)

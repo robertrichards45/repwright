@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "54";
+const WEB_BUILD = "55";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -9269,7 +9269,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
-  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p><p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
+  <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
+  <button class="btn sm" type="button" id="nativeWakeReconnect" ${showNativeWakeRepair()?"":"hidden"} ${nativeWakeRepairPending()||st.coachMicMuted||peerWakeMuted?"disabled":""}>Check iPhone wake connection</button>
+  <p class="small mute" style="margin:0">${coachWakeSupported() ? "Optional wake listening while BeyondRep is open. Browser speech recognition may process microphone audio remotely with your consent. Say the full phrase clearly, then wait for Coach to listen for your command. Mute Coach to stop listening. Pauses during other microphone or audio activity; no AI request while waiting. Browser wake listening may interrupt external music on iPhone; native audio mixing requires the installed iPhone build. If the browser closes unexpectedly, re-enable the listener in Settings." : "Requires native or browser speech recognition. Use Talk to Coach in this version."}</p>
   ${!window.RW_NATIVE?.coachWake? `<label class="switch"><input type="checkbox" id="browserMusicPrioritySetting" ${browserMusicPriority()?"checked":""}> Prioritize music (pause automatic wake listening)</label><p class="small mute" style="margin:0">Keeps the browser wake microphone off, including after reopening BeyondRep. Your Hey Coach preference stays saved. Tap Talk to Coach when needed, or turn this option off to restore hands-free wake listening. iPhone browser microphone use can still interrupt other apps during an intentional conversation.</p>`:""}
   <label class="switch"><input id="deviceVoiceFallback" type="checkbox" ${st.deviceVoiceFallback !== false ? "checked" : ""}> Use my phone’s voice if the AI voice is unavailable</label><p class="small mute" style="margin:0">For guided workout check-ins, use your phone’s voice when the selected AI voice cannot play. Turn it off to see those check-ins as text instead.</p>
   <label class="switch"><input id="deviceRoutineReadback" type="checkbox" ${st.deviceRoutineReadback === true ? "checked" : ""}> Use my phone’s voice for routine commands</label><p class="small mute" style="margin:0">In Tap to speak, read back local set and timer commands without a cloud voice request. General questions and Live Coach keep your chosen AI voice. Your phone’s voice may sound different.</p>
@@ -9417,6 +9419,7 @@ VIEWS.settings.after = () => {
     else syncCoachWake();
     toast(e.target.checked?"Music priority on. Automatic wake listening is paused; your preference is saved.":"Music priority off. Hey Coach can listen again if enabled.");
   };
+  if($("#nativeWakeReconnect"))$("#nativeWakeReconnect").onclick=e=>{if(e.isTrusted)void reconnectNativeWake();};
   $("#coachWakeSetting").onchange = e => {
     const epoch = ++coachWakePermissionEpoch;
     const toggle=e.target, canSaveWake=typeof RWDB.putCoachWakeIntent==="function";
@@ -18765,9 +18768,48 @@ const nativeWakeCheckKey="br-native-wake-check-unconfirmed-v1";
 function setNativeWakeCheckUnconfirmed(unconfirmed){
   try{if(unconfirmed)localStorage.setItem(nativeWakeCheckKey,"1");else localStorage.removeItem(nativeWakeCheckKey);}catch{}
 }
+function nativeWakeRepairTransport(){
+  const bridge=window.ReactNativeWebView, platform=window.RW_NATIVE?.platform;
+  return typeof bridge?.postMessage==="function"&&(!platform||platform==="ios")?bridge:null;
+}
+function showNativeWakeRepair(){
+  return S.settings.coachWakeEnabled===true&&!window.RW_NATIVE?.coachWake&&!!nativeWakeRepairTransport();
+}
+function nativeWakeRepairPending(){
+  const request=nativeWakePermission;
+  return !!request?.repair&&request.epoch===coachWakePermissionEpoch&&request.granted===null&&
+    !request.expired&&performance.now()-request.startedAt<20000;
+}
+async function reconnectNativeWake(){
+  if(!showNativeWakeRepair()||nativeWakeRepairPending()||document.hidden||
+     S.settings.coachMicMuted||peerWakeMuted)return;
+  const request={id:Math.floor(Math.random()*Number.MAX_SAFE_INTEGER),epoch:++coachWakePermissionEpoch,
+    repair:true,transport:nativeWakeRepairTransport(),startedAt:performance.now(),postedAt:null,
+    granted:null,expired:false,ready:false,saved:null};
+  nativeWakePermission=request;
+  const current=()=>request===nativeWakePermission&&request.epoch===coachWakePermissionEpoch;
+  setTimeout(()=>{
+    if(!current()||request.granted!==null)return;
+    request.expired=true;
+    if(route()==="settings")render();
+  },20000);
+  render();
+  // Check the stored opt-in; reconnecting does not change music priority,
+  // write a new preference, or authorize browser recognition.
+  const saved=await RWDB.get("kv","state").catch(()=>null);
+  if(!current()||!nativeWakeRepairPending()||!saved?.settings||
+     saved.settings.coachWakeEnabled!==true||saved.settings.coachMicMuted===true)return;
+  request.ready=true;
+  syncCoachWake();
+}
 function nativeWakeSettingsMessage(){
   if(S.settings.coachWakeEnabled!==true||coachWakeBackend()==="browser")return "";
-  if(!window.RW_NATIVE?.coachWake&&coachWakeCanSet())return "Saved on. Waiting for the iPhone connection.";
+  if(!window.RW_NATIVE?.coachWake&&coachWakeCanSet()){
+    if(nativeWakeRepairPending())return "Saved on. Checking the installed iPhone app.";
+    if(nativeWakePermission?.repair&&nativeWakePermission.expired)
+      return "Saved on. The installed app didn’t answer. Try the connection check again or use Talk to Coach.";
+    return "Saved on. Waiting for the iPhone connection.";
+  }
   if(window.RW_NATIVE?.platform!=="ios")return "";
   let unconfirmed=false;
   try{unconfirmed=localStorage.getItem(nativeWakeCheckKey)==="1";}catch{}
@@ -18780,6 +18822,11 @@ function updateNativeWakeSettingsStatus(){
   if(!status)return;
   const text=nativeWakeSettingsMessage();
   status.textContent=text;status.hidden=!text;
+  const repair=$("#nativeWakeReconnect");
+  if(repair){
+    repair.hidden=!showNativeWakeRepair();
+    repair.disabled=!!S.settings.coachMicMuted||peerWakeMuted||nativeWakeRepairPending();
+  }
 }
 async function saveCoachWakeIntent(value,toggle,epoch,expected){
   const valid=()=>epoch===coachWakePermissionEpoch;
@@ -18986,8 +19033,13 @@ function stopCoachWakeBridge(){
 }
 function postPendingNativeWakePermission(backend){
   const request=nativeWakePermission;
-  if(backend!=="native"||document.hidden||!request||request.postedAt!==null||
-     request.epoch!==coachWakePermissionEpoch||S.settings.coachWakeEnabled!==true||!postGuidedReady())return;
+  if(document.hidden||!request||request.postedAt!==null||
+     request.epoch!==coachWakePermissionEpoch||S.settings.coachWakeEnabled!==true)return;
+  if(request.repair){
+    if(!request.ready||!nativeWakeRepairPending()||route()!=="settings"||S.settings.coachMicMuted||peerWakeMuted||
+       nativeWakeRepairTransport()!==request.transport||!native({type:"guidedReady"}))return;
+    guidedReadyPosted=true;
+  }else if(backend!=="native"||!postGuidedReady())return;
   if(native({type:"coachWakePermission",epoch:request.id}))request.postedAt=performance.now();
 }
 function syncCoachWake(){
@@ -19010,14 +19062,23 @@ function syncCoachWake(){
 window.addEventListener("rw-coach-wake-permission",async event=>{
   const request=nativeWakePermission;
   const valid=()=>request&&request===nativeWakePermission&&request.id===event.detail?.epoch&&
-    request.epoch===coachWakePermissionEpoch&&!!window.RW_NATIVE?.coachWake;
+    request.epoch===coachWakePermissionEpoch&&(request.repair
+      ? request.ready&&request.postedAt!==null&&nativeWakeRepairPending()&&!document.hidden&&route()==="settings"&&
+        request.transport===nativeWakeRepairTransport()&&!peerWakeMuted&&!S.settings.coachMicMuted
+      : !!window.RW_NATIVE?.coachWake);
   if(!valid())return;
   await request.saved;
   if(!valid())return;
   const saved=await RWDB.get("kv","state").catch(()=>null);
-  if(!valid()||saved?.settings?.coachWakeEnabled!==true||S.settings.coachWakeEnabled!==true)return;
+  if(!valid()||saved?.settings?.coachWakeEnabled!==true||S.settings.coachWakeEnabled!==true||
+     request.repair&&saved.settings.coachMicMuted===true)return;
   if(typeof event.detail.granted!=="boolean")return;
   request.granted=event.detail.granted;
+  // An epoch-matched answer from the same transport proves this installed
+  // build implements both the ready and wake-permission messages. A bare
+  // WebView transport by itself is never treated as wake capability.
+  if(request.repair&&!window.RW_NATIVE?.coachWake)
+    window.RW_NATIVE={...window.RW_NATIVE,platform:"ios",guidedCoach:true,coachWake:true};
   setNativeWakeCheckUnconfirmed(!request.granted);
   if(route()==="settings")render();
   if(event.detail.granted!==true)toast("Hey Coach is enabled. Listening is paused until microphone and on-device speech are available.");
