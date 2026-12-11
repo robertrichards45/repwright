@@ -31,7 +31,7 @@ async def main():
         # A client can identify the next action immediately, with preview
         # and the Coach entry point ahead of the supplemental dashboard.
         hero = page.get_by_role("region", name="Next session")
-        start = hero.get_by_role("button", name="Start workout", exact=True)
+        start = hero.get_by_role("button", name="Start workout: Full body", exact=True)
         await expect(start).to_be_visible()
         assert (await start.bounding_box())["y"] < 500
         await expect(hero.get_by_role("link", name="Preview plan")).to_be_visible()

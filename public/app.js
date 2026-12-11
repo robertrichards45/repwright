@@ -1137,13 +1137,14 @@ VIEWS.today = () => {
       <a class="fp-btn pri today-start" href="#train">${ic("play",20)} Resume workout</a>
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
     : ns ? `<h2 class="fp-work-title">${esc(ns.name)}</h2><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">·</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p,nx.wk).name)}</p></div>
-      <button class="fp-btn pri today-start" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}">${ic("play",20)} Start workout</button>
+      <button class="fp-btn pri today-start" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}" aria-label="Start workout: ${esc(ns.name)}">${ic("play",20)} Start workout</button>
       <div class="fp-work-acts"><a class="fp-act" href="#plan">Preview plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
     : `<h2 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h2><p class="fp-work-meta">${p ? "There’s no workout scheduled." : "Log a workout or choose a plan."}</p></div>
       <button class="fp-btn pri today-start" data-act="startEmpty">${ic("plus",20)} Start blank workout</button>
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
+  if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard"><header class="today-heading"><h1>Today</h1></header><div class="today-primary">${imp}</div><div class="today-secondary">${todayNutritionShortcut()}<div id="fitnessGoalToday"></div></div>${releaseNoticeCard()}</div>`;
   const coach = `<section class="fp-card fp-coach today-coach" aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
@@ -7717,8 +7718,8 @@ VIEWS.progress = () => {
   if (!progEx || !lifted.includes(progEx)) progEx = lifted[0] || null;
   const monthKey = ymd(now).slice(0,7);
   const monthN = SESS.filter(x => progressWorkoutDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
-  return `<div class="stack"><div class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></div>
-  <div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div>
+  return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div></section>
   ${milestonesCard()}
   ${workoutTargetsCard(new Date())}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
@@ -8251,12 +8252,12 @@ let libQ = "", libM = "all", libP = "all", libD = "all", libSafe = true, libFav 
 const PATTERNS = {squat:"Squat",legpress:"Leg press",lunge:"Lunge / single-leg",hinge:"Hinge",glute:"Glutes / hips",hamcurl:"Hamstring curl",legext:"Leg extension",calf:"Calves",hpush:"Horizontal press",ipush:"Incline press",vpush:"Overhead press",fly:"Chest fly",latraise:"Raises",reardelt:"Rear delt / cuff",shrug:"Shrug",hpull:"Row",vpull:"Vertical pull",biceps:"Biceps",triceps:"Triceps",forearm:"Grip / forearm",carry:"Carry / sled",core:"Core (bracing)",flexion:"Core (flexion)",cardio:"Conditioning",plyo:"Jumps / power",olympic:"Olympic lifts",mobility:"Mobility"};
 VIEWS.library = () => {
   const full = EX.filter(x => guideOf(x)).length;
-  return `<div class="stack"><div><h1>Exercise library</h1><p class="mute" style="margin:4px 0 0">${EX.length} exercises · ${full} complete BeyondRep guides · ${EX.filter(x=>x.reference).length} additional reference entries. Reference entries include written instructions and are available for manual logging.</p></div>
-  <input type="search" id="libQ" placeholder="Search names, aliases (RDL, OHP), muscles" value="${esc(libQ)}" autocomplete="off">
+  return `<div class="stack"><section class="card library-overview" aria-label="Exercise search"><header><h1>Exercise library</h1><p class="mute" style="margin:4px 0 0">${EX.length} exercises · ${full} complete BeyondRep guides · ${EX.filter(x=>x.reference).length} additional reference entries. Reference entries include written instructions and are available for manual logging.</p></header>
+  <input type="search" id="libQ" aria-label="Search exercises" placeholder="Search names, aliases (RDL, OHP), muscles" value="${esc(libQ)}" autocomplete="off">
   <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
   <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
   <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div>
-  <div class="checks"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment & avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label></div>
+  <div class="checks"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment & avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label></div></section>
   <div class="card list" id="libList"></div>
   <button class="btn" data-act="customEx">${ic("plus",18)} Add a custom exercise</button></div>`;
 };

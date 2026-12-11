@@ -84,7 +84,7 @@ nav.tabs a.on{color:var(--acc)}
   <button class="chip" id="weekChip" data-nav="plan" type="button">Week 1</button>
   <button class="iconbtn" data-nav="more" aria-label="More" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
-<nav class="tabs" id="tabs"></nav>
+<nav class="tabs" id="tabs" aria-label="Main navigation"></nav>
 <main id="view"><p style="color:var(--mute)">Loading BeyondRep…</p></main>
 </div>
 
@@ -351,8 +351,7 @@ header.top .iconbtn{background:rgba(30,33,37,.85);border-color:#33373d;color:#e9
 /* bottom navigation */
 nav.tabs{background:light-dark(rgba(246,247,248,.94),rgba(11,11,12,.94));border-top:1px solid light-dark(#cfd3d8,rgba(201,205,211,.09))}
 nav.tabs a{position:relative;color:light-dark(#6a7078,#8a9099)}
-nav.tabs a.on{color:var(--acc)}
-nav.tabs a.on{color:light-dark(#c20d26,#ff3047)}
+nav.tabs a.on{color:light-dark(#a20a21,#ff6a7b);background:light-dark(#f9e4e8,#2e161d)}
 nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;height:2px;border-radius:2px;background:var(--acc);box-shadow:0 0 10px rgba(210,15,42,.7)}
 @media(min-width:900px){nav.tabs a.on::before{top:20%;bottom:20%;left:-8px;right:auto;width:2px;height:auto}}
 /* Today hero */
@@ -383,6 +382,8 @@ nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;h
 .fp-act{background:none;border:0;padding:6px 0;min-height:36px;color:#dfe2e6;font:600 calc(13.5px * var(--ts,1))/1 var(--ft);text-decoration:none;cursor:pointer}
 .fp-act:hover{color:#fff}.fp-note{color:#9aa0a8;font-size:calc(12.5px * var(--ts,1))}
 /* Today: put the workout and coach ahead of dashboard detail. */
+.progress-overview,.library-overview{display:grid;gap:14px;padding:16px;border-color:color-mix(in srgb,var(--acc) 30%,var(--line));background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--acc) 10%,transparent),transparent 65%),var(--surf)}
+.progress-overview .fp-tiles{margin:0}
 .today-dashboard{display:grid;gap:14px}
 .today-dashboard .today-heading{margin:0 2px}
 .today-heading h1{font:700 calc(31px * var(--ts,1))/1.1 var(--ft);margin:0}
@@ -639,7 +640,7 @@ input:not([type]),input[type=text],input[type=number],input[type=search],input[t
 label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
 /* Very narrow screens or 200% text zoom: keep the workout bar, tab bar and set table usable. */
 @media(max-width:320px){
-.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
+.thumbbar.train-dock{position:static;margin-top:12px;border:1px solid var(--line);border-radius:14px}.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
 nav.tabs{padding-inline:2px;grid-template-columns:repeat(5,minmax(0,1fr))}nav.tabs a{min-width:0;font-size:calc(9px * var(--ts,1));overflow:hidden}nav.tabs a span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}nav.tabs a svg{width:20px;height:20px}
 header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;font-size:calc(11px * var(--ts,1))}header.top .iconbtn{width:44px;height:44px;flex-shrink:0}
 .sets{table-layout:fixed}.sets th{font-size:calc(9px * var(--ts,1));letter-spacing:0;white-space:normal;overflow-wrap:anywhere}.sets td input{width:100%;box-sizing:border-box}.sets th:last-child,.sets td:last-child{width:46px}
