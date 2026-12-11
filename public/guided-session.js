@@ -4426,25 +4426,29 @@ window.RWGuidedSession = (() => {
         render();
         return status("Canceled. Nothing changed.");
       }
+      const roundsRequested=typeof api.intervalRoundsRead==="function"&&
+        /^how many (?:cardio |interval )?rounds (?:(?:are|do i have) )?(?:still )?(?:left|remaining)$/.test(RWCoachActions.normalize(text));
       const nextFromInterval=command.type==="next"&&!!ACTIVE.interval&&typeof intervalNextRead==="function";
-      if(nextFromInterval||RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
+      const intervalRead=roundsRequested||nextFromInterval;
+      if(intervalRead||RWGuided.nextMovementQuestion?.(text)||RWGuided.machineDistanceQuestion(text)){
         const scope=session, hadPending=!!scope.pending, visit=routeEpoch, peer=remainingPeerEpoch, id=listenId;
         const timer=ACTIVE.interval, phase=timer?.phase, index=timer?.index, deadline=timer?.end;
         const exact=workoutTarget(ACTIVE),origin=scopedReviewOrigin;
         scope.pending=null;
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         scope.movementReadAt=Date.now();
-        if(nextFromInterval&&scope.localTurn)scope.localTurn.quiet=true;
+        if(intervalRead&&scope.localTurn)scope.localTurn.quiet=true;
         if(hadPending)render();
-        const result=await (nextFromInterval?intervalNextRead(text):briefTurn?.(text));
+        const result=await (roundsRequested?api.intervalRoundsRead():nextFromInterval?intervalNextRead(text):briefTurn?.(text));
         if(session!==scope||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==ACTIVE||routeEpoch!==visit)return;
         const message=(typeof result==="string"?result:result?.text)||"Open Train to see what follows the current movement.";
         status(message);
-        const current=()=>nextFromInterval&&origin?.shortcut===true&&nativeReview&&listenId===id&&
+        const current=()=>intervalRead&&origin?.shortcut===true&&nativeReview&&listenId===id&&
           origin.workoutKey===exact&&state().ACTIVE===ACTIVE&&workoutTarget(ACTIVE)===exact&&
           ACTIVE.interval===timer&&timer?.phase===phase&&timer?.index===index&&timer?.end===deadline&&
           Number.isFinite(deadline)&&deadline-Date.now()>8000&&remainingPeerEpoch===peer&&
+          (!roundsRequested||api.intervalRoundsAudioReady?.(ACTIVE)===true)&&
           canSpeakPrivateGuidedReadback(origin)&&automaticEffortPhoneAllowed()&&
           api.restHandoffAudioReady?.()===true&&scope.status===message&&!scope.applying&&!scope.pending&&
           (preserveWakeMusic||optionalWorkoutCueAudioReady?.()===true)&&Date.now()>=origin.started&&Date.now()-origin.started<18000;
