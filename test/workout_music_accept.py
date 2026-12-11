@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -116,10 +116,12 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:workingRest?30:60},
         sets:[{id:'bench-set',t:'n',done:false},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music,working_rest,effort_music])
+    }""",[warmup or working_rest or effort_music or journey,working_rest or journey,effort_music or journey])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music)
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey)
+    if journey:
+        await page.locator("#guideConfirmationMic").check()
     await page.get_by_role("button",name="Start guided workout").click()
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -245,6 +247,37 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert capture["source"]=="wake"
         await expect(page.get_by_role("dialog")).to_have_count(0)
         return epoch,capture["id"]
+    if journey:
+        await page.clock.install()
+        await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;musicWarmupSpeech.length=0;}")
+        await page.get_by_role("button",name="Start warm-up timer",exact=True).click()
+        await page.clock.fast_forward(300500)
+        await page.clock.run_for(1800)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Next up, Barbell bench press")
+        assert await page.evaluate("()=>musicWarmupSpeech.filter(x=>x.includes('timer’s up')).length")==1
+        before=await page.evaluate("()=>RWDB.get('kv','active')")
+        async def reply(ident,speech):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[ident,speech])
+        epoch,first=await wake(0,1)
+        await reply(first,"First set done: 8 reps at 135 pounds")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Listening for confirm or cancel")
+        assert await page.evaluate("()=>musicWarmupSpeech.some(x=>x.includes('135'))")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        confirmation=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        second=confirmation["id"]
+        assert second!=first and confirmation["source"]=="wake",confirmation
+        await reply(second,"confirm")
+        await page.clock.run_for(500)
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done")
+        logged=await page.evaluate("()=>RWDB.get('kv','active')")
+        row=logged["exercises"][0]["sets"][0]
+        assert row["done"] is True and row["r"]=="8" and row["w"]=="135",logged
+        assert logged["restSource"]["set"]==row["id"],logged
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
+        assert not outside,outside
+        await ctx.close()
+        print("PASS installed bridge: hands-free warm-up and reviewed voice set while local music continues")
+        return
     epoch,first=await wake(0,1)
     await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Mic off.'}}))""",first)
     await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
@@ -1175,6 +1208,7 @@ async def run():
         await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await guided_wake_while_music_plays(browser,working_rest=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
+        await guided_wake_while_music_plays(browser,journey=True)
         await apple_music_stays_in_train(browser)
         await default_music_source_in_settings(browser)
         for width in (320, 390):
