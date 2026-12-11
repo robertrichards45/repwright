@@ -110,6 +110,17 @@ test('equipment and time commands are understood', () => {
   assert.deepEqual(A.parseEquipment("I've only got 25 minutes today"), {type:'time_budget', minutes:25});
   assert.deepEqual(A.parseEquipment('I need to leave in ten minutes'), {type:'time_budget', minutes:10});
   assert.equal(A.parseEquipment('what is next'), null);
+  // The equipment name excludes trailing time/place words and any later clause; broken kit is unavailable.
+  const eq = (t, type, equipment) => assert.deepEqual(A.parseEquipment(t), {type, equipment}, t);
+  eq('no barbell today', 'equipment_missing', 'barbell');
+  eq('no cables but dumbbells are fine', 'equipment_missing', 'cables');
+  eq('Hey Coach, there are no dumbbells at this gym', 'equipment_missing', 'dumbbells');
+  eq("I don't have any kettlebells", 'equipment_missing', 'kettlebells');
+  eq('the cable machine is broken', 'equipment_missing', 'cable machine');
+  eq("leg press is out of order", 'equipment_missing', 'leg press');
+  eq('the squat racks are taken right now', 'equipment_busy', 'squat racks');
+  eq('the bench is free now', 'equipment_free', 'bench');
+  assert.equal(A.parseEquipment('the squat rack is not taken'), null);
 });
 
 test('deferring moves an unstarted exercise to the end once', () => {

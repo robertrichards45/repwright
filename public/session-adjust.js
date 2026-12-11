@@ -160,13 +160,17 @@
 
   // ---- Equipment availability (RW-P49.01/03) ----
   function parseEquipment(input) {
-    const t = String(input || "").toLowerCase().replaceAll("’", "'").replace(/^\s*(?:okay|ok|hey) coach[,.:]?\s*/, "").replace(/[.!?]+$/, "").trim();
+    // Only the first clause names the equipment ("no cables but dumbbells are fine"), and a trailing
+    // time or place ("today", "right now", "at this gym") is not part of its name.
+    const t = String(input || "").toLowerCase().replaceAll("’", "'").replace(/^\s*(?:okay|ok|hey) coach[,.:]?\s*/, "").replace(/[.!?]+$/, "").trim()
+      .replace(/\s*(?:,|;| but | so ).*$/, "").replace(/\s+(?:today|tonight|right now|at the moment|anymore|any more|at (?:this|my|the) gym)$/, "").trim();
     const what = "(?:the )?([a-z ]+?)";
     let m;
-    if ((m = new RegExp(`^${what} (?:is|'s) (?:taken|busy|occupied|in use|being used)$`).exec(t)) ||
+    if ((m = new RegExp(`^${what} (?:is|'s|are) (?:taken|busy|occupied|in use|being used)$`).exec(t)) ||
         (m = new RegExp(`^someone(?:'s| is) (?:on|using) ${what}$`).exec(t))) return {type:"equipment_busy", equipment:m[1].trim()};
-    if ((m = new RegExp(`^i (?:don'?t|do not) have (?:a |an )?${what}$`).exec(t)) ||
-        (m = new RegExp(`^(?:there'?s |there is )?no ${what}(?: here| available)?$`).exec(t))) return {type:"equipment_missing", equipment:m[1].trim()};
+    if ((m = new RegExp(`^i (?:don'?t|do not) have (?:a |an |any )?${what}$`).exec(t)) ||
+        (m = new RegExp(`^(?:there'?s |there is |there are )?no ${what}(?: here| available)?$`).exec(t)) ||
+        (m = new RegExp(`^${what} (?:is|'s|are) (?:broken|out of order|out of service|down|not working|closed)$`).exec(t))) return {type:"equipment_missing", equipment:m[1].trim()};
     if ((m = new RegExp(`^${what} (?:is|'s) (?:free|open|available)(?: now)?$`).exec(t))) return {type:"equipment_free", equipment:m[1].trim()};
     if (/^(?:skip (?:this |it )?for now|come back to (?:this|it)(?: later)?|do (?:this|it) later|defer (?:this|it))$/.test(t)) return {type:"defer_exercise"};
     if (/^(?:only have|i(?:'ve| have) only got|i(?:'ve| have) got|i need to leave in|i have to leave in|i only have)\b/.test(t) && minutesFrom(t)) return {type:"time_budget", minutes:minutesFrom(t)};
