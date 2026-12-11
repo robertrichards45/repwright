@@ -844,8 +844,6 @@ async def run():
 
             async def route(request):
                 url = request.request.url
-                if url == "https://open.spotify.com/":
-                    return await request.fulfill(content_type="text/html", body="<h1>Mock music service</h1>")
                 if not url.startswith(BASE + "/"):
                     return await request.abort()
                 if url == BASE + "/api/health":
@@ -975,13 +973,9 @@ async def run():
                 await coach.get_by_role("button", name="Close", exact=True).click()
                 await launch.click()
                 await expect(music.get_by_role("status")).to_have_text("Playing: Tempo fixture.wav")
-            await expect(music.get_by_role("link", name="Open Apple Music")).to_have_attribute("target", "_blank")
-            async with page.expect_popup() as opened:
-                await music.get_by_role("link", name="Open Spotify").click()
-            popup = await opened.value
-            await expect(popup.get_by_role("heading", name="Mock music service")).to_be_visible()
+            await expect(music.get_by_role("link", name="Open Apple Music")).to_have_count(0)
+            await expect(music.get_by_role("link", name="Open Spotify")).to_have_count(0)
             assert page.url == BASE + "/#train"
-            await popup.close()
             if width==390:
                 await music.get_by_role("button",name="Done",exact=True).click()
                 await page.goto(BASE+"/#coach")
@@ -996,7 +990,7 @@ async def run():
                 await local_command("Pause my workout music","Workout music is paused.")
                 assert await page.evaluate(f"()=>{player}.paused")
                 await local_command("Play the next track","No more tracks in your workout playlist.")
-                await local_command("Play Spotify","BeyondRep can open Spotify or Apple Music, but can’t control their playback here.")
+                await local_command("Play Spotify","BeyondRep plays local audio files and supports Apple Music library controls on compatible iPhones.")
                 assert await page.evaluate(f"()=>{player}.paused")
                 await local_command("Resume my workout music","Workout music is playing.")
                 assert await page.evaluate(f"()=>!{player}.paused")

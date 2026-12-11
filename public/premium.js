@@ -67,7 +67,7 @@ window.RWPremium = (() => {
           <label class="f">View<select id="ppAngle">${photoAngles.map(v => option(v, v, "Front")).join("")}</select></label>
           <label class="f">Milestone<select id="ppMark">${milestones.map(v => option(v, v, "None")).join("")}</select></label>
           <label class="f">Note<input id="ppNote" type="text" maxlength="220" placeholder="Lighting, framing or setup"></label>
-        </div><div class="row"><label class="btn">Take photo<input id="ppCamera" type="file" accept="image/*" capture="user" hidden></label><label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
+        </div><div class="row">${btn("quickProgressPhoto", "Take photo")}<label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
         ${btn("timedPhoto", "Timed camera")}
         <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></div>
         <div id="ppJournal" class="stack">${photoJournalHtml()}</div></div>`;
@@ -83,7 +83,7 @@ window.RWPremium = (() => {
       }).catch(() => {
         if ($("#ppLoading")) $("#ppLoading").textContent = "BeyondRep couldn’t read the journal on this device.";
       });
-      for (const id of ["#ppFile", "#ppCamera"]) $(id).onchange = async e => {
+      for (const id of ["#ppFile"]) $(id).onchange = async e => {
         const file = e.target.files?.[0];
         if (!file) return;
         const fields = photoFields();
@@ -109,30 +109,52 @@ window.RWPremium = (() => {
       if (route() === "photos") render();
       toast("Progress photo saved on this device.");
     }
-    async function timedPhoto() {
-      if (!navigator.mediaDevices?.getUserMedia) return toast("Use Take photo on this device.");
+    async function timedPhoto(secondsToCapture = 10) {
+      if (!navigator.mediaDevices?.getUserMedia) return toast("In-app camera unavailable. Choose an existing photo.");
       const fields = photoFields();
-      const dialog = sheet(`<h3>Timed progress photo</h3><p>Stand fully in frame. After the countdown, review the photo before saving.</p>
+      const dialog = sheet(`<h3>${secondsToCapture ? "Timed progress photo" : "Progress photo camera"}</h3><p>Stand fully in frame and review the photo before saving.</p>
         <video id="rwTimedVideo" autoplay playsinline muted style="width:100%;max-height:55vh"></video>
         <img id="rwTimedPreview" alt="Captured photo preview" hidden style="width:100%;max-height:55vh;object-fit:contain">
         <p id="rwTimedStatus" role="status">Opening camera…</p>
-        <div class="row"><button id="rwTimedStart" class="btn" disabled>Start 10-second timer</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
+        <div class="row"><button id="rwTimedStart" class="btn" disabled>${secondsToCapture ? "Start 10-second timer" : "Capture photo"}</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
       const video = $("#rwTimedVideo", dialog), preview = $("#rwTimedPreview", dialog), status = $("#rwTimedStatus", dialog);
       const start = $("#rwTimedStart", dialog), save = $("#rwTimedSave", dialog);
-      let stream, image, previewURL, timer, countdownAudio;
-      const stopCamera = () => stream?.getTracks().forEach(track => track.stop());
+      let stream, image, previewURL, timer, countdownAudio, cameraClosed = false;
+      const stopCamera = () => {
+        stream?.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+      };
+      function turnOff() {
+        cameraClosed = true;
+        countdownAudio?.abort();
+        stopCamera();
+        clearInterval(timer);
+        start.disabled = true;
+      }
+      const visibility = () => {
+        if (!document.hidden) return;
+        turnOff();
+        if (!image && dialog.isConnected) status.textContent = "Camera off. Close this view and reopen it.";
+      };
       const cleanup = new MutationObserver(() => {
         if (dialog.isConnected) return;
-        countdownAudio?.abort();
-        stopCamera(); clearInterval(timer); if (previewURL) URL.revokeObjectURL(previewURL);
+        turnOff();
+        if (previewURL) URL.revokeObjectURL(previewURL);
         cleanup.disconnect();
+        document.removeEventListener("visibilitychange",visibility);
+        window.removeEventListener("hashchange",turnOff);
+        window.removeEventListener("pagehide",turnOff);
       });
       cleanup.observe(document.body, {childList:true});
+      document.addEventListener("visibilitychange",visibility);
+      window.addEventListener("hashchange",turnOff);
+      window.addEventListener("pagehide",turnOff);
       try {
         stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:"user"}}});
-        if (!dialog.isConnected) { stopCamera(); return; }
+        if (!dialog.isConnected || cameraClosed) { stopCamera(); return; }
         video.srcObject = stream;
         await video.play();
+        if (!dialog.isConnected || cameraClosed) { stopCamera(); return; }
         start.disabled = false;
         status.textContent = "Camera ready.";
       } catch { stopCamera(); status.textContent = "Camera unavailable. You can still choose a photo."; return; }
@@ -140,28 +162,34 @@ window.RWPremium = (() => {
         start.disabled = true;
         countdownAudio?.abort();
         const controller=countdownAudio=new AbortController(), path=location.hash;
-        const stillOwned=()=>dialog.isConnected&&countdownAudio===controller&&location.hash===path;
-        let seconds = 10;
-        status.textContent = `Photo in ${seconds} seconds`;
-        timer = setInterval(() => {
-          if (--seconds > 0) { status.textContent = `Photo in ${seconds} seconds`; return; }
+        const stillOwned=()=>!cameraClosed&&dialog.isConnected&&countdownAudio===controller&&location.hash===path;
+        let seconds = secondsToCapture;
+        const takeFrame = () => {
           clearInterval(timer);
-          if (!dialog.isConnected) return;
+          if (!stillOwned()) return;
           // Unlocking browser audio can settle after the photo sheet closes.
           // Keep this timer cue tied to its exact countdown and screen.
-          void countdownChime?.(880,controller.signal,false,stillOwned);
+          if (secondsToCapture) void countdownChime?.(880,controller.signal,false,stillOwned);
           const frame = document.createElement("canvas");
           frame.width = video.videoWidth; frame.height = video.videoHeight;
           if (!frame.width || !frame.height) { start.disabled = false; status.textContent = "No camera frame was available. Try again."; return; }
           frame.getContext("2d").drawImage(video, 0, 0);
           frame.toBlob(blob => {
-            if (!dialog.isConnected) return;
+            if (!stillOwned()) return;
             if (!blob) { start.disabled = false; status.textContent = "Couldn’t capture the photo. Try again."; return; }
             image = blob; stopCamera(); video.hidden = true;
             previewURL = URL.createObjectURL(blob); preview.src = previewURL; preview.hidden = false;
             save.disabled = false; status.textContent = "Photo captured. Save it or cancel.";
           }, "image/jpeg", .9);
-        }, 1000);
+        };
+        if (!seconds) takeFrame();
+        else {
+          status.textContent = `Photo in ${seconds} seconds`;
+          timer = setInterval(() => {
+            if (--seconds > 0) status.textContent = `Photo in ${seconds} seconds`;
+            else takeFrame();
+          },1000);
+        }
       };
       save.onclick = async () => {
         save.disabled = true;
@@ -1160,7 +1188,7 @@ window.RWPremium = (() => {
           <button type="button" class="btn" id="rwBarcodeLive">Use live camera</button>
           <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button></div>
           <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden style="width:100%;max-height:240px;object-fit:contain;border-radius:10px"></video></div>`:""}
-        <div class="row"><label class="btn">Take barcode photo<input id="rwBarcodeCamera" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
+        <div class="row"><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
         <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
       const input = $("#rwBarcodeCode", dialog);
       const panel = $("#rwBarcodeResult", dialog);
@@ -1293,7 +1321,7 @@ window.RWPremium = (() => {
           }
         };
       }
-      for (const key of ["#rwBarcodeCamera", "#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
+      for (const key of ["#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
         const file = e.target.files?.[0];e.target.value="";
         if(!file||!refresh())return;
         const stamp=startReplacement();
@@ -1888,7 +1916,7 @@ window.RWPremium = (() => {
           : "Workout music is ready but not playing in BeyondRep.";
         return {text,quiet:true};
       }
-      if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
+      if(action==="external")return {text:"BeyondRep plays local audio files and supports Apple Music library controls on compatible iPhones.",quiet:true};
       if(!musicPlayer||!musicSource)return {text:"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
       if(action==="next"){
         const outcome=await nextWorkoutTrack(signal,false,true);
@@ -1942,9 +1970,6 @@ window.RWPremium = (() => {
       }
     }
     function musicDialog() {
-      // The installed iOS wrapper already intercepts these two links and opens
-      // them outside the WebView. In a browser, don't replace the workout tab.
-      const external = window.ReactNativeWebView ? "" : ' target="_blank" rel="noopener noreferrer"';
       const apple=appleMusicAvailable();
       const dialog = musicPanel = sheet(`<h3>Workout music</h3>
         ${apple?`<section class="card"><h4>Apple Music</h4>
@@ -1956,8 +1981,7 @@ window.RWPremium = (() => {
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p></section>`:""}
         <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
         <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
-        <a class="btn" href="https://open.spotify.com/"${external}>Open Spotify</a><a class="btn" href="https://music.apple.com/"${external}>Open Apple Music</a></div>
-        <p class="small mute">${apple?"Spotify is an external app. Apple Music library controls are available above.":"If another music app was paused, resume it in that app or in iPhone Control Center. BeyondRep can only control the audio file you play here."}</p>
+        </div>
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
         <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
       if(apple){
@@ -2050,6 +2074,7 @@ window.RWPremium = (() => {
         if (action === "resumeInterruptedMusic" && event.isTrusted) return resumeInterruptedMusic(button);
         if (action === "photoReview") return reviewPhotos();
         if (action === "timedPhoto") return timedPhoto();
+        if (action === "quickProgressPhoto") return timedPhoto(0);
         if (action === "exportPhotos") return archiveDialog();
         if (action === "deletePhoto") {
           const photo = photoById(button.dataset.id);
