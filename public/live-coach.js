@@ -8,7 +8,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -45,6 +45,10 @@ window.RWLiveCoach = (() => {
         <p class="small" id="liveCoachSetSummary"></p><div class="row">
         <button type="button" class="btn pri" id="liveCoachSetSave">Confirm set</button>
         <button type="button" class="btn" id="liveCoachSetCancel">Cancel set review</button></div></section>` : ""}
+      ${!previewOnly && planReview ? `<div class="row" id="liveCoachPlanReview" hidden>
+        <p class="small" id="liveCoachPlanReviewTitle"></p>
+        <button type="button" class="btn pri" id="liveCoachOpenPlanReview">Review plan change</button>
+      </div>` : ""}
       ${!previewOnly && pendingCommand ? `<div class="row" id="liveCoachPending" hidden>
         <p class="small" id="liveCoachPendingText"></p>
         <button class="btn pri" id="liveCoachConfirm">Confirm</button>
@@ -84,6 +88,9 @@ window.RWLiveCoach = (() => {
     const form = commandTurn ? dialog.querySelector("#liveCoachCommand") : null;
     const textInput = form && dialog.querySelector("#liveCoachText");
     const sendButton = form && dialog.querySelector("#liveCoachSend");
+    const planReviewPanel = planReview && dialog.querySelector("#liveCoachPlanReview");
+    const planReviewTitle = planReviewPanel?.querySelector("#liveCoachPlanReviewTitle");
+    const planReviewButton = planReviewPanel?.querySelector("#liveCoachOpenPlanReview");
     const pending = pendingCommand && dialog.querySelector("#liveCoachPending");
     const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
@@ -182,8 +189,14 @@ window.RWLiveCoach = (() => {
       turn.disabled = !!speech;
       start.disabled = !!liveStartBlocked() || locallyMuted;
       if (textInput && sendButton) textInput.disabled = sendButton.disabled = busy;
+      const plan = planReviewPanel && planReview.get();
+      if (planReviewPanel) {
+        planReviewPanel.hidden = !plan;
+        planReviewTitle.textContent = plan?.title || "";
+        planReviewButton.dataset.reviewId = plan?.id || "";
+      }
       if (pending) {
-        const description = pendingCommand();
+        const description = plan ? null : pendingCommand();
         pending.hidden = !description;
         pendingText.textContent = description && status.textContent !== description ? description : "";
         pendingText.hidden = !pendingText.textContent;
@@ -855,6 +868,12 @@ window.RWLiveCoach = (() => {
       await sendTyped(words);
       if (dialog.isConnected && !speech && !call) textInput.focus();
     };
+    if(planReviewButton)planReviewButton.onclick=event=>{
+      const id=planReviewButton.dataset.reviewId;
+      if(!event.isTrusted||document.hidden||!id||planReview.get()?.id!==id)return;
+      endForegroundCall();
+      planReview.open(id);
+    };
     if (pending) {
       confirmButton.onclick = () => sendTyped("confirm");
       cancelButton.onclick = () => sendTyped("cancel");
@@ -949,7 +968,7 @@ window.RWLiveCoach = (() => {
       try {
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
         current.events.send(JSON.stringify({type:"response.create"}));
-        if (result) startIdleCountdown(current);
+        if (result) { startIdleCountdown(current); controls(); }
       } catch {}
     }
 
