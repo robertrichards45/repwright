@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "43";
+const WEB_BUILD = "44";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -8296,17 +8296,39 @@ function exDetail(id,workoutContext=null) {
   const alts = (g && g.subs ? g.subs.map(n => byName(n)).filter(Boolean) : []).concat(EX.filter(y => y.p === x.p && y.id !== x.id && allowed(y))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 6);
   const cues = g ? g.cues : (RW.CUE_OVERRIDE[x.n] || RW.CUES[x.p] || []);
   const fav = S.favorites.includes(x.id);
-  const dialog=sheet(`<div class="stack"><div><div class="row">${riskTag(x)}${x.m ? `<span class="tag">${esc(x.m)}</span>` : ""}<span class="tag">${difficulty(x)}</span>${g ? `<span class="tag ok">Full guide</span>` : `<span class="tag">Basic guide</span>`}</div><h2 style="margin-top:8px">${esc(x.n)}</h2>${x.s ? `<p class="mute small" style="margin:4px 0 0">Also works: ${esc(x.s)}</p>` : ""}</div>
-  ${workoutContext?'<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>':""}
-  ${why ? `<p class="small" style="margin:0">${esc(why)}</p>` : ""}
-  ${x.e ? `<p class="small mute" style="margin:0">Equipment: ${esc(x.e.split("|").map(a => a.split("+").map(k => RW.EQUIP[k] || k).join(" + ")).join("  or  "))}</p>` : ""}
-  ${x.reference ? `<p class="small mute">Equipment: ${esc(x.equipment || "see instructions")}. This entry has no reviewed limitation tags. <a href="https://github.com/yuhonas/free-exercise-db" rel="noreferrer">Free Exercise DB</a></p><h3>Reference instructions</h3><ol>${x.instructions.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : '<p class="small mute" style="margin:0">No demo video yet — written guide below.</p>'}
-  ${g ? `<div><h3>Setup</h3><ol>${g.setup.map(c => `<li>${esc(c)}</li>`).join("")}</ol></div>` : ""}
-  ${cues.length ? `<div><h3>${g ? "Execution" : "Key cues"}</h3><ul>${cues.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-  ${g ? `<div><h3>Common mistakes</h3><ul>${g.mistakes.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-  ${best.e1 ? `<div class="card"><div class="kpi"><span class="v">~${Math.round(S.settings.units === "kg" ? best.e1 * KG : best.e1)}</span><span class="l">Best estimated 1RM (${esc(fmtW(best.w, best.u))} × ${esc(best.r)}, ${esc(fmtDate(best.date))})</span></div></div>` : ""}
-  ${alts.length ? `<div><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}</button>`).join("")}</div></div>` : ""}
-  <div class="row"><button class="btn" data-act="fav" data-ex="${esc(x.id)}">${fav ? "★ Favorited" : "☆ Favorite"}</button>${ACTIVE&&!workoutContext ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}${workoutContext?'<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>':'<button class="btn ghost" data-act="close">Close</button>'}</div></div>`);
+  const equipment = x.reference ? x.equipment || "See instructions" : x.e?.split("|")
+    .map(option => option.split("+").map(key => RW.EQUIP[key] || key).join(" + ")).join(" or ");
+  const dialog = sheet(`<div class="exercise-guide-content">
+    <header class="exercise-guide-hero">
+      <div class="row">${riskTag(x)}<span class="tag">${difficulty(x)}</span>${g ? '<span class="tag ok">Full guide</span>' : ""}</div>
+      <h2>${esc(x.n)}</h2>
+      <dl class="exercise-guide-facts">
+        ${equipment ? `<div><dt>Equipment</dt><dd>${esc(equipment)}</dd></div>` : ""}
+        ${x.m ? `<div><dt>Primary muscles</dt><dd>${esc(x.m)}</dd></div>` : ""}
+        ${x.s ? `<div><dt>Also works</dt><dd>${esc(x.s)}</dd></div>` : ""}
+      </dl>
+    </header>
+    ${workoutContext ? '<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>' : ""}
+    ${why ? `<p class="exercise-guide-note" data-risk="${r}">${esc(why)}</p>` : ""}
+    ${x.reference ? `<section class="card exercise-guide-section"><h3>Reference instructions</h3>
+      <ol>${x.instructions.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
+      <p class="small mute">This entry has no reviewed limitation tags. <a href="https://github.com/yuhonas/free-exercise-db" rel="noreferrer">Free Exercise DB</a></p>
+    </section>` : ""}
+    ${g ? `<section class="card exercise-guide-section"><h3>Setup</h3><ol>${g.setup.map(step => `<li>${esc(step)}</li>`).join("")}</ol></section>` : ""}
+    ${cues.length ? `<section class="card exercise-guide-section"><h3>${g ? "Execution" : "Key cues"}</h3>
+      <ul>${cues.map(cue => `<li>${esc(cue)}</li>`).join("")}</ul></section>` : ""}
+    ${g ? `<section class="card exercise-guide-section"><h3>Common mistakes</h3><ul>${g.mistakes.map(mistake => `<li>${esc(mistake)}</li>`).join("")}</ul></section>` : ""}
+    ${best.e1 ? `<section class="card exercise-guide-section"><h3>Best estimated 1RM</h3><div class="kpi">
+      <span class="v">~${Math.round(S.settings.units === "kg" ? best.e1 * KG : best.e1)} ${esc(S.settings.units)}</span>
+      <span class="l">${esc(fmtW(best.w,best.u))} × ${esc(best.r)}, ${esc(fmtDate(best.date))}</span></div></section>` : ""}
+    ${alts.length ? `<section class="card exercise-guide-section"><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
+  </div>
+  <footer class="exercise-guide-actions">
+    <button class="btn" data-act="fav" data-ex="${esc(x.id)}" aria-pressed="${fav}">${fav ? "★ Favorited" : "☆ Favorite"}</button>
+    ${ACTIVE && !workoutContext ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}
+    ${workoutContext ? '<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>' : '<button class="btn ghost" data-act="close">Close</button>'}
+  </footer>`);
+  dialog.firstElementChild.classList.add("exercise-guide-sheet");
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
 }
 
@@ -18072,7 +18094,17 @@ document.addEventListener("click", async e => {
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
-    case "fav": { const id=b.dataset.ex, original=b.closest("#sheet"), returnContext=activeWrittenGuideContext(b); S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id]; await saveState(); if(original?.isConnected)exDetail(id,returnContext); break; }
+    case "fav": {
+      const id = b.dataset.ex;
+      S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];
+      await saveState();
+      if (b.isConnected) {
+        const favorite = S.favorites.includes(id);
+        b.setAttribute("aria-pressed", String(favorite));
+        b.textContent = favorite ? "★ Favorited" : "☆ Favorite";
+      }
+      break;
+    }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
     case "removeWorkoutTarget": confirmRemoveWorkoutTarget(b.dataset.goal);break;
     case "calNav": { const n = trainingDate(); const m = calMonth || new Date(n.getFullYear(), n.getMonth(), 1); calMonth = new Date(m.getFullYear(), m.getMonth() + +b.dataset.d, 1); render(); break; }
