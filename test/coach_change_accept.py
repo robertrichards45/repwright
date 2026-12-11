@@ -732,6 +732,137 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
     await ctx.close()
 
 
+async def grounded_swap(browser, mode="typed"):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    traffic=[]; errors=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            traffic.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.swapMic=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>swapMic.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    path="/#train" if mode in ("voice","guided") else "/#coach"
+    await page.goto(BASE+path)
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const n=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
+      s.profile={...s.profile,limitNotes:'Lower back limitation',noBodyweight:true,equipment:['db','bn','mc']};
+      const hinge=mode==='back';
+      const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
+      const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
+      await RWDB.put('kv','state',s);
+      if(mode==='guided'){
+        const squat={uid:'squat',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:2,reps:'6',rest:90},
+          sets:[{id:'squat-saved',t:'n',done:true,at:n-5000,r:'6',w:'135',u:'lb'},{id:'squat-open',t:'n',done:false}]};
+        const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:90},
+          sets:[{id:'bench-open',t:'n',done:false}]};
+        await RWDB.put('kv','active',{id:'guided-later-swap',name:'Workout',start:n-120000,swaps:[],
+          restEnd:n+85000,restFor:'Back squat',restSource:{exercise:squat.uid,set:'squat-saved',at:n-5000},
+          equipmentToday:{version:1,available:['db','bn']},exercises:[squat,bench]});
+        return;
+      }
+      await RWDB.put('kv','active',{id:'grounded-swap',name:'Workout',start:n-120000,swaps:[],
+        equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']},
+        exercises:[{uid:'main',exId:id,name,kind:'strength',target:{sets:2,reps:'10',rest:60},
+          sets:[{id:'done',t:'n',done:true,at:n-30000,r:'10',w:'30',u:'lb'},{id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
+          {uid:'other',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
+    }""",mode)
+    await page.reload()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    before=await read()
+    if mode=="guided":
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before=await read()
+        status=page.locator("#guidedStatus")
+        async def speak(words):
+            n=await page.evaluate("()=>swapMic.filter(m=>m.type==='guidedListen').length")
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>swapMic.filter(m=>m.type==='guidedListen').length===n+1",arg=n)
+            await page.evaluate("""words=>{
+              const {id}=swapMic.findLast(m=>m.type==='guidedListen');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
+            }""",words)
+        await speak("Hey, swap out the bench press for something else")
+        await expect(status).to_contain_text("Option 1:")
+        assert await read()==before
+        await speak("the first one")
+        await expect(status).to_contain_text("For this workout only")
+        assert await read()==before
+        await speak("yes")
+        await expect(status).to_contain_text("Swapped only the remaining")
+        after=await read()
+        assert after[0]["exercises"][0]==before[0]["exercises"][0]
+        assert after[0]["exercises"][1]["exId"]!="barbell-bench-press" and after[0]["exercises"][1]["sets"][0]["id"]=="bench-open"
+        assert all(after[0][k]==before[0][k] for k in ("restEnd","restFor","restSource"))
+        assert after[1:]==before[1:] and not traffic and not errors,(traffic,errors)
+        await ctx.close()
+        return
+    if mode=="voice":
+        await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+        panel=page.get_by_role("dialog",name="Talk to Coach")
+        status=panel.locator("#liveCoachStatus")
+        async def say(words):
+            tap=panel.get_by_role("button",name="Tap to speak",exact=True)
+            await expect(tap).to_be_enabled()
+            await tap.click()
+            await page.evaluate("""words=>{
+              const {id}=swapMic.findLast(m=>m.type==='guidedListen');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
+            }""",words)
+            return status
+    else:
+        field=page.locator("#coachIn")
+        async def say(words):
+            msgs=page.locator("#chat .msg.a")
+            n=await msgs.count()
+            await field.fill(words)
+            await field.press("Enter")
+            await expect(msgs.nth(n)).to_be_visible()
+            return msgs.nth(n)
+    if mode=="clarify":
+        await expect(await say("I wanna change an exercise")).to_contain_text("Which exercise do you want to swap?")
+        assert await read()==before
+        reply=await say("cable leg curls")
+    else:
+        reply=await say("Give me alternatives for Romanian deadlift" if mode=="back" else
+                        "I don't want to do leg curls on a cable machine because it's not available")
+    if mode=="back":
+        await expect(reply).to_contain_text("couldn’t verify a same-movement option")
+        assert "dumbbell" not in (await reply.inner_text()).lower()
+        assert await read()==before
+    else:
+        if mode=="multi":
+            await expect(reply).to_contain_text("Option 1:")
+            await expect(reply).to_contain_text("Option 2:")
+            await expect(await say("yes")).to_contain_text("Say the option number first")
+            assert await read()==before
+            reply=await say("the first one")
+        await expect(reply).to_contain_text("For this workout only")
+        assert await read()==before
+        if mode=="stale":
+            await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');s.profile.avoid='leg curl';await RWDB.put('kv','state',s)}""")
+        reply=await say("Yeah, that sounds good" if mode=="voice" else "Yes")
+        if mode=="stale":
+            await expect(reply).to_contain_text("Nothing changed")
+            assert await read()==before
+        else:
+            await expect(reply).to_contain_text("Swapped only the remaining")
+            after=await read()
+            src,dst,sibling=after[0]["exercises"]
+            assert src["sets"]==before[0]["exercises"][0]["sets"][:1]
+            assert dst["uid"] != src["uid"]
+            assert dst["sets"][0]["id"]=="open" and dst["name"] not in ("Standing cable leg curl (ankle strap)","Romanian deadlift (barbell)")
+            assert sibling==before[0]["exercises"][1] and after[1:]==before[1:]
+    assert not traffic and not errors,(traffic,errors)
+    await ctx.close()
+
 async def exact_delegated_substitute(browser, mode="saved"):
     """Ranked local recommendation never grants approval to mutate the workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -2171,6 +2302,8 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
+        for mode in ("typed","multi","clarify","back","stale","voice","guided"):
+            await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)
         await browser.close()
