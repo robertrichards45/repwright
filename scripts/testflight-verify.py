@@ -18,7 +18,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def inspect_ipa(ipa, config):
+def inspect_ipa(ipa, config, *, require_distribution_signature=True):
     ios = config["ios"]
     require(ios["bundleIdentifier"] == BUNDLE and config["name"] == "BeyondRep", "Unexpected configured identity")
     with zipfile.ZipFile(ipa) as archive:
@@ -68,8 +68,11 @@ def inspect_ipa(ipa, config):
         exe = info.get("CFBundleExecutable", "")
         require(isinstance(exe, str) and exe and "/" not in exe and "\\" not in exe and exe not in (".", ".."), "Invalid executable name")
         require(root + "/" + exe in names, "Missing executable")
-        require(root + "/embedded.mobileprovision" in names, "Missing distribution profile")
-        require(root + "/_CodeSignature/CodeResources" in names, "Missing code signature resources")
+        if require_distribution_signature:
+            require(root + "/embedded.mobileprovision" in names, "Missing distribution profile")
+            require(root + "/_CodeSignature/CodeResources" in names, "Missing code signature resources")
+        else:
+            require(root + "/embedded.mobileprovision" not in names, "Unexpected distribution profile in Sideloadly package")
     return expected
 
 
@@ -92,7 +95,7 @@ def verify_signing(profile, signed, export_options, now=None):
         require(entitlements.get("com.apple.developer.healthkit") is True, "Missing HealthKit entitlement")
 
 
-def write_manifest(ipa, info, commit, output):
+def write_manifest(ipa, info, commit, output, *, distribution="internal-testflight-only"):
     require(len(commit) == 40 and all(c in "0123456789abcdef" for c in commit), "Invalid commit SHA")
     digest = hashlib.sha256()
     with open(ipa, "rb") as source:
@@ -101,7 +104,7 @@ def write_manifest(ipa, info, commit, output):
     pathlib.Path(output).write_text(json.dumps({
         "sourceCommit": commit, "bundleIdentifier": info["CFBundleIdentifier"],
         "marketingVersion": info["CFBundleShortVersionString"], "buildNumber": info["CFBundleVersion"],
-        "ipaSha256": digest.hexdigest(), "distribution": "internal-testflight-only"
+        "ipaSha256": digest.hexdigest(), "distribution": distribution
     }, indent=2) + "\n")
 
 
@@ -112,7 +115,7 @@ def load_plist(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("ipa", "signing", "manifest"))
+    parser.add_argument("mode", choices=("ipa", "signing", "manifest", "sideload-manifest"))
     parser.add_argument("paths", nargs="+")
     args = parser.parse_args()
     if args.mode == "ipa":
@@ -123,8 +126,10 @@ def main():
         verify_signing(load_plist(profile), load_plist(signed), load_plist(export))
     else:
         ipa, config, commit, output = args.paths
-        info = inspect_ipa(ipa, json.loads(pathlib.Path(config).read_text())["expo"])
-        write_manifest(ipa, info, commit, output)
+        signed = args.mode == "manifest"
+        info = inspect_ipa(ipa, json.loads(pathlib.Path(config).read_text())["expo"], require_distribution_signature=signed)
+        distribution = "internal-testflight-only" if signed else "sideloadly-unsigned"
+        write_manifest(ipa, info, commit, output, distribution=distribution)
     print("PASS: " + args.mode)
 
 
