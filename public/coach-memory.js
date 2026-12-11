@@ -76,18 +76,27 @@
   }
 
   // Coach phrases (RW-P50.02). These always need confirmation before anything is saved.
+  // A negated or reversed preference must never be saved as its opposite: "don't enjoy running"
+  // is a dislike, "prefer not to" is an avoid, and "no longer hate" is only a note.
+  const NEG = "(?:don't|do not|didn't|never|won't|really don't|don't really|do not really)";
+  const CHANGED = new RegExp(`\\b(?:no longer|not anymore|don't .{0,20}anymore|used to) (?:really )?(?:hate|dislike|love|like|enjoy|prefer|mind)\\b|\\bused to\\b.*\\b(?:hate|dislike|love|like|enjoy)\\b`, "i");
+  const DISLIKE = new RegExp(`\\b(?:hate|dislike|can't stand|cannot stand|avoid|loathe|detest)\\b|\\b${NEG} (?:like|love|enjoy|want|care for)\\b|\\b(?:prefer|would prefer|'d prefer|would rather|'d rather|rather) (?:not|to avoid|avoid|skip|to skip)\\b|\\bnot (?:a )?(?:fan of|into)\\b`, "i");
+  const LIKE = /\b(?:love|like|enjoy|prefer)\b/i;
+  const kindOfPreference = text => CHANGED.test(text) ? "note" : DISLIKE.test(text) ? "dislike" : LIKE.test(text) ? "like" : "note";
   function parse(input) {
     const t = String(input || "").trim().replace(/^(?:okay|ok|hey) coach[,.:]?\s*/i, "").replace(/[.!]+$/, "").replaceAll("’", "'");
     const lower = t.toLowerCase();
     if (/^(?:less talking|talk less|too much talking|you talk too much|stop talking so much|fewer cues)$/.test(lower)) return {type:"coach_frequency", value:"minimal"};
     if (/^(?:more encouragement|encourage me more|talk to me more|more motivation|more cues)$/.test(lower)) return {type:"coach_frequency", value:"frequent"};
     let m = /^(?:remember|note|please remember) (?:that )?(.{3,})$/i.exec(t);
-    if (m) return {type:"remember", text:clean(m[1]), kind:/\b(?:hate|dislike|don't like|can't stand|avoid)\b/i.test(m[1]) ? "dislike" : /\b(?:love|like|enjoy|prefer)\b/i.test(m[1]) ? "like" : "note"};
-    if (t.includes("?") || t.split(/\s+/).length > 8) return null;
-    m = /^i (?:really )?(hate|dislike|can't stand|don't like|do not like) (.{2,60})$/i.exec(t);
-    if (m) return {type:"remember", text:`Dislikes ${clean(m[2])}`, kind:"dislike"};
-    m = /^i (?:really )?(love|like|enjoy|prefer) (.{2,60})$/i.exec(t);
-    if (m) return {type:"remember", text:`Likes ${clean(m[2])}`, kind:"like"};
+    if (m) return {type:"remember", text:clean(m[1]), kind:kindOfPreference(m[1])};
+    if (t.includes("?") || t.split(/\s+/).length > 8 || CHANGED.test(t)) return null;
+    m = new RegExp(`^i (?:really |just |honestly )?(?:hate|dislike|can't stand|cannot stand|loathe|detest|${NEG} (?:like|love|enjoy|care for)) (.{2,60})$`, "i").exec(t) ||
+      /^i(?:'d| would)? (?:prefer|rather) (?:not (?:to )?(?:do )?|to avoid |avoid |to skip |skip )(.{2,60})$/i.exec(t) ||
+      /^i'?m not (?:a )?(?:fan of|into) (.{2,60})$/i.exec(t);
+    if (m) return {type:"remember", text:`Dislikes ${clean(m[1])}`, kind:"dislike"};
+    m = /^i (?:really )?(?:love|like|enjoy|prefer) (.{2,60})$/i.exec(t);
+    if (m && !/^(?:not|to avoid|avoid|to skip|skip)\b/i.test(m[1])) return {type:"remember", text:`Likes ${clean(m[1])}`, kind:"like"};
     return null;
   }
 

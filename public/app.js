@@ -10482,7 +10482,7 @@ async function importFoodCsv(t) {
   const header=(rows.shift()||[]).map(h=>h.toLowerCase());
   const col=(...keys)=>header.findIndex(h=>keys.some(k=>h.includes(k)));
   const cD=col("date"),cN=col("name","food","description"),cC=col("calories","energy","kcal"),
-    cP=col("protein"),cCa=col("carb"),cF=col("fat");
+    cP=col("protein"),cCa=col("carb"),cF=col("fat"),cS=col("source");
   if(cD<0||cC<0)throw Error("Need Date and Calories columns.");
   const byDay=new Map();
   for(const r of rows) {
@@ -10491,8 +10491,11 @@ async function importFoodCsv(t) {
     if(!byDay.has(day))byDay.set(day,[]);
     // An imported row goes through the same amount rules as typed and manual
     // entries, so a negative or unparseable cell can never subtract from a day.
+    // A Source column is kept, so re-importing the app’s own export stays the same
+    // entries instead of a second copy under a generic source.
+    const source=String(cS<0?"":r[cS]||"").trim().slice(0,120);
     byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:foodNum(r[cC]),protein:foodNum(r[cP]),
-      carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:"import"});
+      carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:source||"import"});
   }
   const result=await RWDB.importFoodDays(byDay);
   for(const [day,meals] of result.days)FOOD[day]=meals;
@@ -15921,11 +15924,15 @@ async function prepareGuidedFutureCardioSplit(request,workout,visible){
   }};
 }
 function coachBulkCardioRequest(words){
-  const t=RWCoachActions.normalize(words);
-  if(/^(?:why|what|when|should i|is it|would it|how (?:do|should|can) i)\b/.test(t))return null;
+  const text=RWCoachActions.normalize(words);
+  if(/^(?:why|what|when|should i|is it|would it|how (?:do|should|can) i)\b/.test(text))return null;
+  const trimmed=text.replace(/\s+(?:going forward|from now on|in (?:all )?future workouts)$/,"");
+  const named=/\b(?:between|across)\s+(?:the\s+)?((?:spin |stationary |exercise )?(?:bike|bicycle)|treadmill|elliptical|rower|rowing machine|stair climber|stepmill)\s+and\s+(?:the\s+)?((?:spin |stationary |exercise )?(?:bike|bicycle)|treadmill|elliptical|rower|rowing machine|stair climber|stepmill)$/.exec(trimmed);
+  const machines=named?named.slice(1).map(RWCoachActions.cardioMachine):null;
+  const t=named?trimmed.slice(0,named.index):trimmed;
   if(!/\b(?:split|break(?: it| them)? up|shorter|smaller|divide|spread out)\b/.test(t)||
      !/\bcardio\b/.test(t)||
-     !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(t)||
+     !/\b(?:all|every|whole|entire|across|throughout|plan-wide)\b/.test(text)||
      /\b(?:today|tomorrow|this workout only|this session only|warm[ -]?up|cool[ -]?down|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/.test(t))return null;
   if(/\b(?:don't|do not|never|except|excluding|instead of)\b/.test(t))return {invalid:true};
   const amount=String.raw`(\d+(?:\.\d+)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))`;
@@ -15941,14 +15948,16 @@ function coachBulkCardioRequest(words){
   const count=countMatch?seconds(countMatch)/60:null;
   const alternate=/\b(?:different|multiple|several|another|two)\s+(?:cardio\s+)?machines?\b|\b(?:switch|rotate|alternate) (?:between )?machines?\b/.test(t);
   const sourceMachine=RWCoachActions.cardioMachine(t);
-  return {maxSeconds,sourceSeconds,count,sourceMachine,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
-    invalid:/\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
+  return {maxSeconds,sourceSeconds,count,sourceMachine,machines,alternate,optionalAlternate:/\b(?:maybe|possibly|if possible)\b/.test(t),
+    invalid:(machines&&(!machines.every(Boolean)||machines[0]===machines[1]))||
+      (!machines&&/\b(?:between|across)\s+(?:the\s+)?(?:(?:spin|stationary|exercise)\s+)?(?:bike|bicycle|treadmill|elliptical|rower|rowing|stair|stepmill)\b/.test(t))||
+      /\b(?:into|with|and then|alternate with|switch to)\s+(?:the\s+)?(?:treadmill|bike|elliptical|rower|stair climber)\b/.test(t)||
       (t.match(/\b(?:minutes?|mins?|seconds?|secs?)\b/g)||[]).length>durations.length||
       durations.length>Number(!!chunk)+Number(!!source)||
       (count!==null&&(!Number.isSafeInteger(count)||count<2||count>12||maxSeconds!==null))||
       [maxSeconds,sourceSeconds].some(x=>x!==null&&(!Number.isSafeInteger(x)||x<60||x>10800))};
 }
-function bulkCardioParts(row, request, chooseAlternate){
+function bulkCardioParts(row, request, chooseAlternate, machinePair=null){
   const seconds=cardioSeconds(row.reps);
   if(row.kind!=="cardio"||row.coachCardioSplit===true||Number(row.sets)!==1||row.group||Number(row.rest||0)!==0||
      (request.sourceMachine&&RWCoachActions.cardioMachine(row.ex)!==request.sourceMachine)||
@@ -15957,12 +15966,14 @@ function bulkCardioParts(row, request, chooseAlternate){
      (request.sourceSeconds!==null&&seconds!==request.sourceSeconds))return null;
   const count=request.count??(request.maxSeconds===null?2:Math.ceil(seconds/request.maxSeconds));
   if(count<2||count>12||Math.floor(seconds/count)<60)return null;
-  const alternate=request.alternate?chooseAlternate(row):null;
-  if(request.alternate&&!alternate&&!request.optionalAlternate)return null;
+  if(request.machines&&!machinePair)return null;
+  const alternate=!machinePair&&request.alternate?chooseAlternate(row):null;
+  if(!machinePair&&request.alternate&&!alternate&&!request.optionalAlternate)return null;
   const each=Math.floor(seconds/count), extra=seconds%count;
   return Array.from({length:count},(_,index)=>{
     const reps=cardioSplitTime(each+(index<extra?1:0));
-    return index%2&&alternate?{exId:alternate.id,ex:alternate.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
+    const machine=machinePair?machinePair[index%2]:index%2?alternate:null;
+    return machine&&machine.id!==row.exId?{exId:machine.id,ex:machine.n,kind:"cardio",sets:1,reps,rest:0,load:"",coachCardioSplit:true}:{...row,reps,rest:0,coachCardioSplit:true};
   });
 }
 function coachReviewFuturePlanRows(program,now,reviewRow){
@@ -16013,30 +16024,56 @@ function coachFutureLiftRequest(words){
   const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
   const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
-  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(m[3]);
+  const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
+  const clauses=m[3].split(/\s+and\s+/);
+  if(clauses.length===1){
+    const target=coachReadLiftTargetClause(clauses[0]);
+    return target?{name,...target}:null;
+  }
+  if(clauses.length>4)return null;
+  const targets=clauses.map(clause=>{
+    const labeled=/^(?:(?:set|change|make|keep)\s+)?(?:the\s+)?(reps|weight|load|rest|sets)\s+(?:to|at)\s+(.+)$/.exec(clause);
+    const field=labeled?.[1]==="weight"?"load":labeled?.[1];
+    const value=labeled?.[2]??clause;
+    const parsed=coachReadLiftTargetClause(value)||
+      (field&&field!=="load"?coachReadLiftTargetClause(value+" "+field):null);
+    return {field,parsed};
+  });
+  // A two-part cardio interval also contains "and". Leave it for the cardio editor.
+  if(!targets.some(target=>target.parsed))return null;
+  const changes={};
+  for(const {field,parsed} of targets){
+    if(!parsed||parsed.invalid||(field&&!Object.hasOwn(parsed.changes,field))||
+       Object.keys(parsed.changes).some(key=>Object.hasOwn(changes,key)))
+      return {name,changes:{},invalid:true};
+    Object.assign(changes,parsed.changes);
+  }
+  return {name,changes,invalid:false};
+}
+function coachReadLiftTargetClause(value){
+  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(value);
   const number=value=>{
     const words=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"];
     return Number(value)||words.indexOf(value);
   };
   if(!prescription){
-    const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
-    const reps=/^(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+reps?$/.exec(m[3]);
+    const reps=/^(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+reps?$/.exec(value);
     if(reps){
-      const value=number(reps[1]);
-      return {name,changes:{reps:String(value)},invalid:value<1};
+      const repTarget=number(reps[1]);
+      return {changes:{reps:String(repTarget)},invalid:repTarget<1};
     }
-    const weight=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)$/.exec(m[3]);
-    if(weight)return {name,changes:{load:weight[1]+" "+weight[2]},invalid:Number(weight[1])<=0||Number(weight[1])>2000};
-    const rest=/^(\d{1,3})\s*(sec(?:ond)?s?|min(?:ute)?s?)\s+(?:of\s+)?rest$/.exec(m[3]);
+    const weight=/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)$/.exec(value);
+    if(weight)return {changes:{load:weight[1]+" "+weight[2]},invalid:Number(weight[1])<=0||Number(weight[1])>2000};
+    const rest=/^(\d{1,3})\s*(sec(?:ond)?s?|min(?:ute)?s?)\s+(?:of\s+)?rest$/.exec(value);
     if(rest){
-      const value=Number(rest[1])*(rest[2].startsWith("min")?60:1);
-      return {name,changes:{rest:value},invalid:value>600};
+      const restSeconds=Number(rest[1])*(rest[2].startsWith("min")?60:1);
+      return {changes:{rest:restSeconds},invalid:restSeconds>600};
     }
     return null;
   }
   const [,set,reps,load,unit]=prescription;
   const count=number(set), repCount=reps?number(reps):null;
-  return {name:m[2],changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
+  return {changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
 }
 function coachLiftReviewRevision(words){
@@ -16064,7 +16101,7 @@ async function reviseCoachFutureLift(q,revision){
   return coachFutureLiftTargets(q,request);
 }
 async function coachFutureLiftTargets(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Use 1–10 sets, positive reps, a weight such as 185 lb, or up to 10 minutes of rest.");
+  if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
   const key=value=>RWCoachActions.normalize(value).replace(/\bpresses\b/g,"press").replace(/\b(squat|deadlift|curl|row|lunge|raise)s\b/g,"$1");
@@ -16096,7 +16133,7 @@ async function coachFutureLiftTargets(q,request){
 }
 
 async function coachBulkCardioSplit(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For an exact machine sequence, include the workout day.");
+  if(request.invalid)return scopedCardioNoWrite(q,"Try “split all 20-minute cardio into 5-minute chunks” or “split all my cardio across multiple machines.” For two named machines, try “split all my cardio between the bike and rower.”");
   const program=prog(), now=new Date(), start=parseYmd(S.startDate);
   if(!program||S.pause||!Number.isFinite(+start)||ymd(start)!==S.startDate)
     return scopedCardioNoWrite(q,"Start or resume a scheduled plan so I can review its upcoming cardio.");
@@ -16110,9 +16147,15 @@ async function coachBulkCardioSplit(q,request){
         hasEquip(item.e,profile.equipment||[])&&(profile.equipment||[]).includes(machines[machine])&&allowed(item,profile);
     })||null;
   };
-  const choose=makePicker(trainingProfile(program)), added=new Set();
+  const profile=trainingProfile(program);
+  const machinePair=request.machines?.map(machine=>[...EXI.values()].find(item=>
+    RWCoachActions.cardioMachine(item.n)===machine&&!!item.e&&kindOf(item)==="cardio"&&
+      hasEquip(item.e,profile.equipment||[])&&allowed(item,profile)));
+  if(machinePair?.some(item=>!item))
+    return scopedCardioNoWrite(q,"Both named machines must be available in your current plan equipment. Update the equipment or name a different pair.");
+  const choose=makePicker(profile), added=new Set(machinePair?.map(item=>item.id));
   const plan=coachReviewFuturePlanRows(program,now,row=>{
-    const parts=bulkCardioParts(row,request,choose);
+    const parts=bulkCardioParts(row,request,choose,machinePair);
     if(!parts)return null;
     for(const part of parts)if(part.exId!==row.exId)added.add(part.exId);
     return {items:parts,review:{before:coachCardioTimingText(row),after:cardioSplitLabel(parts)}};

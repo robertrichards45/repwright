@@ -1373,6 +1373,14 @@ test("the plain next lifting set question is a read-only identity request",()=>{
   assert.equal(C.parseNextSetTargets("What's next in my last workout?"),null);
 });
 
+test("conversational exercise alternatives use existing scoped replacement proposals", () => {
+  assert.deepEqual(C.parseReplace("Coach, I'd rather do leg press than barbell squats today"), {from:"barbell squats",to:"leg press",scope:"current"});
+  assert.deepEqual(C.parseReplace("I would prefer to use dumbbell bench rather than bench press going forward"), {from:"bench press",to:"dumbbell bench",scope:"program"});
+  assert.deepEqual(C.parseReplace("I'd rather do leg press than squats"), {from:"squats",to:"leg press",scope:null});
+  assert.equal(C.parseReplace("I'd rather do leg press than squats if my knee hurts"),null);
+  assert.equal(C.parseReplace("I'd rather do leg press than squats?"),null);
+});
+
 test("a typed body measurement parses only one named reading with its own unit",()=>{
   assert.deepEqual(C.parseBodyMeasurementReport("I weighed 212 pounds today"),{key:"weight",value:212,unit:"lb"});
   assert.deepEqual(C.parseBodyMeasurementReport("  my weight is 96 kg  "),{key:"weight",value:96,unit:"kg"});
