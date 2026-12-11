@@ -28,6 +28,20 @@ every change is on its own branch behind a pull request.
 - Full `npm test` on `bob/qa-food-csv-import-sanitize`: 696 tests, 695 pass,
   1 skipped, 0 fail.
 
+## Merge check (local, nothing pushed)
+
+The four code branches were merged into one throwaway branch off `main` to prove
+they do not conflict: #552, #559, #557 and #560 all merge cleanly (`app.js` and
+`workout-day.test.cjs` auto-merge). On that merged tree:
+
+- `npm test`: 698 tests, 697 pass, 1 skipped, 0 fail.
+- `accessibility_accept.py`, `coach_body_measurement_accept.py`,
+  `nutrition_accept.py`, `coach_change_accept.py`, `cardio_variety_accept.py`:
+  all PASS.
+
+So the four can land in any order without breaking each other. The throwaway
+branch was deleted; nothing was pushed and `main` is untouched.
+
 ## Nutrition accessibility audit (no defect found on Fuel)
 
 Checked the Fuel screen at 390×844 with touch emulation, at 200% text zoom
