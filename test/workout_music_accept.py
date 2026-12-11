@@ -253,10 +253,15 @@ async def apple_music_stays_in_train(browser):
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.musicRequests=[];window.musicOpenCount=0;
+    await ctx.add_init_script("""window.musicRequests=[];window.musicOpenCount=0;window.musicNativeReady=false;window.musicIgnored=0;
       window.open=()=>{musicOpenCount++;return null;};
       window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
-      window.ReactNativeWebView={postMessage:raw=>musicRequests.push(JSON.parse(raw))};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const message=JSON.parse(raw);
+        if(message.type==='guidedReady')musicNativeReady=true;
+        if(message.type==='appleMusic'&&!musicNativeReady){musicIgnored++;return;}
+        musicRequests.push(message);
+      }};
       window.musicResult=(id,result)=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id,...result}}));
     """)
     page=await ctx.new_page()
@@ -273,7 +278,11 @@ async def apple_music_stays_in_train(browser):
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
     status=panel.locator("#rwAppleStatus")
+    await page.evaluate("()=>{musicNativeReady=false}")
+    await expect(panel.get_by_role("button",name="Done",exact=True)).to_be_visible()
+    await expect(panel.get_by_role("button",name="Play music",exact=True)).to_be_visible()
     await panel.get_by_role("button",name="Allow Apple Music access").click()
+    await expect(status).to_have_text("Waiting for iPhone music permission…")
     async def requested(count):
         await page.wait_for_function("n=>musicRequests.filter(m=>m.type==='appleMusic').length===n",arg=count)
         return await page.evaluate("()=>musicRequests.findLast(m=>m.type==='appleMusic')")
@@ -296,7 +305,7 @@ async def apple_music_stays_in_train(browser):
     find=await requested(3)
     assert (find["action"],find["kind"],find["term"])==("search","playlist","Fixture training mix")
     await deliver(auth,{"ok":True,"state":"playing","title":"Invalid old result"})
-    await expect(status).to_have_text("Working…")
+    await expect(status).to_have_text("Looking in your music library…")
     await deliver(find,{"ok":True,"state":"playing","title":"Fixture training mix"})
     await expect(status).to_have_text("Playing: Fixture training mix")
     await panel.get_by_role("button",name="Done",exact=True).click()
@@ -325,6 +334,29 @@ async def apple_music_stays_in_train(browser):
     await expect(page.locator("#guidedStatus")).to_contain_text("Playing: Fixture training mix")
     await expect(page).to_have_url(BASE+"/#train")
     assert len(ctx.pages)==1 and await page.evaluate("musicOpenCount") == 0
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await page.clock.install()
+    await panel.get_by_role("button",name="Allow Apple Music access",exact=True).click()
+    timed_out=await requested(6)
+    await expect(status).to_have_text("Waiting for iPhone music permission…")
+    await page.clock.fast_forward(12100)
+    await expect(status).to_contain_text("If iPhone shows a permission prompt")
+    await expect(panel.get_by_role("button",name="Play music",exact=True)).to_be_enabled()
+    await deliver(timed_out,{"ok":True})
+    await expect(status).to_contain_text("If iPhone shows a permission prompt")
+    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await requested(7)
+    await page.clock.fast_forward(5100)
+    await expect(status).to_contain_text("Check playback before trying again")
+    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    leave=await requested(8)
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await expect(panel).to_have_count(0)
+    await deliver(leave,{"ok":True,"state":"playing","title":"Closed panel result"})
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await expect(status).to_have_text("")
+    assert await page.evaluate("musicIgnored")==0
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
