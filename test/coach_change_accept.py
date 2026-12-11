@@ -746,7 +746,7 @@ async def grounded_swap(browser, mode="typed"):
       window.ReactNativeWebView={postMessage:raw=>swapMic.push(JSON.parse(raw))};""")
     page=await ctx.new_page()
     page.on("pageerror",lambda e:errors.append(str(e)))
-    path="/#train" if mode=="voice" else "/#coach"
+    path="/#train" if mode in ("voice","guided") else "/#coach"
     await page.goto(BASE+path)
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
@@ -757,6 +757,16 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
+      if(mode==='guided'){
+        const squat={uid:'squat',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:2,reps:'6',rest:90},
+          sets:[{id:'squat-saved',t:'n',done:true,at:n-5000,r:'6',w:'135',u:'lb'},{id:'squat-open',t:'n',done:false}]};
+        const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:90},
+          sets:[{id:'bench-open',t:'n',done:false}]};
+        await RWDB.put('kv','active',{id:'guided-later-swap',name:'Workout',start:n-120000,swaps:[],
+          restEnd:n+85000,restFor:'Back squat',restSource:{exercise:squat.uid,set:'squat-saved',at:n-5000},
+          equipmentToday:{version:1,available:['db','bn']},exercises:[squat,bench]});
+        return;
+      }
       await RWDB.put('kv','active',{id:'grounded-swap',name:'Workout',start:n-120000,swaps:[],
         equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']},
         exercises:[{uid:'main',exId:id,name,kind:'strength',target:{sets:2,reps:'10',rest:60},
@@ -766,6 +776,34 @@ async def grounded_swap(browser, mode="typed"):
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
+    if mode=="guided":
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        before=await read()
+        status=page.locator("#guidedStatus")
+        async def speak(words):
+            n=await page.evaluate("()=>swapMic.filter(m=>m.type==='guidedListen').length")
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>swapMic.filter(m=>m.type==='guidedListen').length===n+1",arg=n)
+            await page.evaluate("""words=>{
+              const {id}=swapMic.findLast(m=>m.type==='guidedListen');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
+            }""",words)
+        await speak("Hey, swap out the bench press for something else")
+        await expect(status).to_contain_text("Option 1:")
+        assert await read()==before
+        await speak("the first one")
+        await expect(status).to_contain_text("For this workout only")
+        assert await read()==before
+        await speak("yes")
+        await expect(status).to_contain_text("Swapped only the remaining")
+        after=await read()
+        assert after[0]["exercises"][0]==before[0]["exercises"][0]
+        assert after[0]["exercises"][1]["exId"]!="barbell-bench-press" and after[0]["exercises"][1]["sets"][0]["id"]=="bench-open"
+        assert all(after[0][k]==before[0][k] for k in ("restEnd","restFor","restSource"))
+        assert after[1:]==before[1:] and not traffic and not errors,(traffic,errors)
+        await ctx.close()
+        return
     if mode=="voice":
         await page.get_by_role("button",name="Talk to Coach",exact=True).click()
         panel=page.get_by_role("dialog",name="Talk to Coach")
@@ -2264,7 +2302,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","stale","voice"):
+        for mode in ("typed","multi","clarify","back","stale","voice","guided"):
             await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)

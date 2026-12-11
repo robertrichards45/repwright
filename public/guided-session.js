@@ -4201,6 +4201,26 @@ window.RWGuidedSession = (() => {
         if(visible()&&result?.text)return restPhoneReadbackEnabled()?say(result.text,true,false,true):status(result.text);
         return;
       }
+      // A fresh explicit native check-in can review a different exercise
+      // without changing the set or rest currently underway.
+      if(api.groundedSwapTurn&&nativeReview&&scopedReviewOrigin?.shortcut===true&&!session.pending&&!expectedPrompt&&!currentPrompt()){
+        const owner=session,visit=routeEpoch,workout=state().ACTIVE,id=listenId,origin=scopedReviewOrigin;
+        const visible=()=>session===owner&&available()&&!document.hidden&&routeEpoch===visit&&window.location?.hash==="#train";
+        const current=()=>visible()&&state().ACTIVE===workout&&listenId===id&&!micMuted()&&!owner.listening&&
+          !owner.pending&&!currentPrompt()&&origin.workoutKey===workoutTarget(workout)&&
+          Date.now()>=origin.started&&Date.now()-origin.started<18000;
+        if(current()){
+          const result=await api.groundedSwapTurn(text,owner,current);
+          if(result){
+            if(!visible())return;
+            status(result.text,true);
+            if(!result.quiet&&!session.listening&&!currentPrompt()&&optionalWorkoutCueAudioReady?.()===true&&
+               (!resting()||state().restEnd-Date.now()>7500))
+              return say(result.text,true,false,true);
+            return;
+          }
+        }
+      }
       // Coach-modification directive: change requests and answers to a proposed change use the shared Coach engine,
       // which proposes, waits for a spoken or typed yes, saves through validated functions and verifies the save.
       if (changeTurn && !session.pending && !currentPrompt() && ["question","workout_scope_review","confirm","cancel"].includes(command.type)) {
