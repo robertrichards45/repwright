@@ -29,14 +29,17 @@ verified on a physical iPhone.
 1. **Runner image vs. SDK gate.** Both macOS jobs use `runs-on: macos-26`, and
    `testflight-github-build.sh` fails closed unless the default Xcode and iPhone SDK are 26
    or newer and Xcode supports `testFlightInternalTestingOnly`. This is a hard dependency on
-   a specific GitHub-hosted image; it is correct to fail closed, but the first authorized run
-   must confirm the image label resolves on this public repository. Not verified here.
-2. **macOS minutes are metered, not free.** GitHub-hosted macOS runners bill at 10x the
-   Linux rate against the account's included minutes; a public repository gets standard
-   included minutes, not unlimited macOS. The workflow avoids waste (verify job on PRs, upload
-   only behind the owner gate, upload concurrency serialized), but the owner should treat each
-   `verify`/`upload` run as a billed unit and batch native changes. Do not enable
-   `BEYONDREP_TESTFLIGHT_AUTO` until the first manual upload has been reviewed.
+   a specific GitHub-hosted image. The unsigned build resolved the image and
+   passed the SDK checks on this public repository. [GitHub run
+   48740761472](https://github.com/robertrichards45/repwright/actions/runs/48740761472)
+   passed preflight and the unsigned native compile; upload was skipped. This
+   does not validate signing, TestFlight processing, or an installed build.
+2. **Standard public-repository runner compute is free.** This workflow uses
+   the standard `macos-26` runner and skips its preflight in private repositories.
+   [GitHub's billing policy](https://docs.github.com/en/actions/concepts/billing-and-usage)
+   distinguishes standard public runners from private-repository quotas and
+   billed larger runners. Keep `BEYONDREP_TESTFLIGHT_AUTO` disabled; this
+   correction does not authorize another run, signing, upload, or distribution.
 3. **Docs drift.** `docs/testflight-distribution-activation.md` still presents Codemagic as
    the activation path and its `codemagic.yaml` root file as authoritative. The active
    pipeline is the GitHub Actions workflow above. The document should point at the GitHub
