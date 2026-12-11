@@ -1,4 +1,4 @@
-const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs");
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("node:vm");
 const window={};new Function("window","BroadcastChannel",fs.readFileSync(require.resolve("../public/db.js"),"utf8"))(window,undefined);
 const D=window.RWDB;
 const state=value=>({settings:{workoutDayStart:value}});
@@ -153,6 +153,26 @@ test("future phase and recurring cardio scopes use the configured training day, 
   assert.match(app,/const scheduleGuard=coachCardioScheduleGuard\(now\);\r?\n  const plan=RWCoachActions\.planFuturePhaseTarget/);
 });
 
+test("a cardio alternate never names a machine the plan does not have",()=>{
+  const C=require("../public/coach-actions.js");
+  const ctx={};ctx.window=ctx;vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require.resolve("../public/data.js"),"utf8"),ctx);
+  const LIB=new Map(ctx.RW.EX_RAW.map(([n,m,s,e,p])=>[n,{id:n,n,e,p}]));
+  const app=fs.readFileSync(require.resolve("../public/app.js"),"utf8");
+  const a=app.indexOf("const makePicker=profile=>(row)=>{");
+  const b=app.indexOf("const choose=makePicker(",a);
+  assert.ok(a>=0&&b>a);
+  const kindOf=x=>x.p==="cardio"?"cardio":"strength";
+  const makePicker=new Function("RWCoachActions","EXI","kindOf","hasEquip","allowed","trainingProfile","program",
+    app.slice(a,b)+";return makePicker;")(C,LIB,kindOf,()=>true,()=>true,()=>({}),{});
+  const pick=equipment=>{const item=makePicker({equipment})({ex:"Elliptical — steady"});return item?item.e:null;};
+  // A gym without a rower never gets a rower proposed, and one with a rower can.
+  assert.equal(pick(["el"]),null);
+  assert.equal(pick(["el","bk"]),"bk");
+  assert.equal(pick(["el","rw"]),"rw");
+  assert.equal(pick(["el","tm"]),"tm");
+  assert.equal(pick(["el","st"]),"st");
+});
 test("an unrelated save from another tab cannot reset the configured workout-day boundary",async()=>{
   const src=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
   let disk={settings:{workoutDayStart:"04:00",sound:true},profile:{age:42},body:[]};
