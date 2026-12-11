@@ -1330,33 +1330,56 @@ VIEWS.planimport.after=()=>{
   };
 };
 VIEWS.plan = () => {
-  const p = prog();
-  const savedPlans = `<div class="card stack"><div class="row between"><h3>Saved plans</h3><a class="btn sm" href="#build">Build a program</a></div><div class="row wrap"><a class="btn sm" href="#fitnesstests">Fitness test preparation</a><a class="btn sm" href="#planimport">Import a training plan</a></div>
-    ${Object.values(PROGS).length ? `<div class="list">${Object.values(PROGS).map(saved => `<div class="li row between">
+  const p = prog(), plans = Object.values(PROGS);
+  const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}</div>`;
+  const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
+    <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
+    ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
-      <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>
-      ${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button>`}
-    </div>`).join("")}</div>` : `<p class="mute">You haven’t saved a plan yet.</p><div class="row"><a class="btn pri" href="#build">Build a plan</a><a class="btn" href="#build/manual">Build my own</a></div>`}
-    ${ACTIVE ? '<p class="small mute">You can switch plans during a workout. Finish your current session from Train.</p>' : ""}
+      <div class="row">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button><button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>`}</div>
+    </div>`).join("")}</div>` : '<p class="mute">You haven’t saved a plan yet.</p>'}
+    ${ACTIVE ? '<p class="small mute">Switching plans keeps your current workout open in Train.</p>' : ""}
+  </section>`;
+  if (!p) return `<div class="stack plan-view"><h1>Plans</h1>${planActions}${savedPlans}<a class="btn" href="#fitnesstests">Fitness test preparation</a></div>`;
+  const current = curWeek(), wk = planWeek || current, block = blockFor(p,wk);
+  const days = block.days.slice().sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
+  return `<div class="stack plan-view">
+    <section class="card plan-overview" aria-label="Active plan">
+      <span class="tag ok">Active plan</span>
+      <h1>${esc(p.name)}</h1>
+      ${p.desc ? `<p class="mute">${esc(p.desc)}</p>` : ""}
+      <div class="row plan-overview-actions"><button class="btn sm" id="showSavedPlans">Saved plans · ${plans.length}</button>
+      <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(p.id)}" aria-label="Share ${esc(p.name)}">Share plan</button></div>
+    </section>
+    <section class="stack plan-schedule" aria-labelledby="scheduleHeading">
+      <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div>
+        <a class="btn sm ghost" href="#review">Program review</a></div>
+      <div class="seg plan-weeks" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal},(_,i) => `<button role="tab" aria-selected="${i+1 === wk}" class="${i+1 === wk ? "on" : ""}" data-act="planWeek" data-wk="${i+1}">Wk ${i+1}${i+1 === current ? " •" : ""}</button>`).join("")}</div>
+      ${block.note ? `<p class="small mute plan-phase-note">${esc(block.note)}</p>` : ""}
+      ${days.length ? days.map(d => `<div class="card plan-session">
+        <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
+        <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
+        ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
+        <div class="list plan-exercises">${d.items.map(it => {
+          const detail = [it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
+          return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}</span><span class="num plan-prescription">${esc(it.sets)} × ${esc(it.reps)}</span></div>`;
+        }).join("")}</div>
+      </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
+      <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a></div>
+    </section>
+    ${savedPlans}
+    ${planActions}
+    <div class="card stack plan-settings"><h2>Program settings</h2>
+      <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
+      <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
+      <a class="fp-link" href="#fitnesstests">Fitness test preparation</a>
+    </div>
   </div>`;
-  if (!p) return `<div class="stack"><h1>Plan</h1>${savedPlans}</div>`;
-  const wk = planWeek || curWeek(); const b = blockFor(p, wk);
-  return `<div class="stack">
-  <div><span class="tag">${esc(p.source || "Program")}</span><h1 style="margin-top:8px">${esc(p.name)}</h1><p class="mute" style="margin:6px 0 0">${esc(p.desc || "")}</p></div>
-  ${savedPlans}
-  <div class="seg" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal}, (_, i) => i + 1).map(w => `<button role="tab" aria-selected="${w === wk}" class="${w === wk ? "on" : ""}" data-act="planWeek" data-wk="${w}">Wk ${w}${w === curWeek() ? " •" : ""}</button>`).join("")}</div>
-  <div class="card"><h3>${esc(b.name)}</h3><p class="mute small" style="margin:.4em 0 0">${esc(b.note || "")}</p></div>
-  <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#review">Program review</a><a class="btn sm" href="#build">Build a program</a></div>
-  ${b.days.slice().sort((a, c) => ((a.dow + 6) % 7) - ((c.dow + 6) % 7)).map(d => `<div class="card">
-    <div class="row between"><div><span class="tag">${DOWL[d.dow]}</span><h3 style="margin-top:6px">${esc(d.name)}</h3><span class="small mute">about ${estMinutes(d)} min incl. rest</span></div>
-    <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
-    ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
-    <div class="list" style="margin-top:6px">${d.items.map(it => `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b><span class="small mute">${esc(it.load || "")}${it.rest ? ` · rest ${Math.round(it.rest / 60 * 10) / 10} min` : ""}${it.note ? " · " + esc(it.note) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1));white-space:nowrap">${esc(it.sets)} × ${esc(it.reps)}</span></div>`).join("")}</div>
-  </div>`).join("")}
-  <div class="card stack"><h3>Program settings</h3>
-    <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
-    <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
-  </div></div>`;
+};
+VIEWS.plan.after = () => {
+  const shortcut = $("#showSavedPlans");
+  if (shortcut) shortcut.onclick = () => $("#savedPlansHeading")?.focus();
+  $("#view")?.querySelector('.plan-weeks [aria-selected="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
 };
 let editBuf = null, planEditSaving=false;
 function plannedLiftPhaseAllowed(item){
