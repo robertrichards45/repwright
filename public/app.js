@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const WEB_BUILD = "42";
+const WEB_BUILD = "43";
 const pad = n => String(n).padStart(2, "0");
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const trainingDate=(now=new Date(),state=S)=>RWDB.workoutDate(now,state);
@@ -18155,7 +18155,30 @@ document.addEventListener("click", async e => {
     }
     case "reloadBuild": {
       if (ACTIVE) { toast("Finish your active workout before reloading the app."); break; }
-      location.reload();
+      if (!navigator.onLine) { toast("Connect to the internet to check for an app update."); break; }
+      const settingsUrl = location.href;
+      b.disabled = true;
+      b.textContent = "Checking for updates…";
+      const sw = navigator.serviceWorker;
+      if (sw) {
+        const controller = sw.controller;
+        await new Promise(resolve => {
+          const done = () => {
+            clearTimeout(checkTimer);
+            sw.removeEventListener("controllerchange", done);
+            resolve();
+          };
+          sw.addEventListener("controllerchange", done, {once:true});
+          const checkTimer = setTimeout(done, 8000);
+          void sw.getRegistration().then(async registration => {
+            if (!registration) return done();
+            await registration.update();
+            if (sw.controller !== controller || (!registration.installing && !registration.waiting)) done();
+          }).catch(done);
+        });
+      }
+      if (!ACTIVE && location.href === settingsUrl && b.isConnected) location.reload();
+      else if (b.isConnected) { b.disabled = false; b.textContent = "Reload app update"; }
       break;
     }
     case "pastWorkout": pastWorkoutSheet(+b.dataset.offset || 0); break;
