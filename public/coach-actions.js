@@ -865,7 +865,8 @@
       if (rows.length < 6) rows.push({label:`${ex.n} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
         before:`${day(source.dow)} (${source.name})`, after:`${day(target.dow)} (${target.name})`});
     }
-    if (!count) {
+    // An exercise on two days in any targeted week needs the source day, even if other weeks are clear.
+    if (!count || ambiguous) {
       if (ambiguous) return {invalid:`${ex.n} is on more than one day. Say which day to move it from, for example “move ${ex.n.toLowerCase()} from ${day(blocks.find(x => x._target)?.days.find(d => d.items.some(i => i.exId === exId))?.dow ?? 1)} to ${day(to)}.” Nothing changed.`, reason:"ambiguous"};
       if (present) return {invalid:`${ex.n} is already on ${day(to)}. Nothing changed.`, reason:"present"};
       if (mainOnly) return {invalid:`${ex.n} is the main lift of its day, so I kept it there. You can move the whole workout in Plan instead. Nothing changed.`, reason:"main"};

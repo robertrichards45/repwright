@@ -81,15 +81,20 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put lateral raises back")
 
-        # "To tomorrow" moves it for that one week only
-        card = await say("Move lateral raises to tomorrow")
-        await card.locator('[data-act="coachChangeConfirm"]').click()
-        await expect(answers.last).to_contain_text("Saved to your plan")
-        hits = [d for d in await page.evaluate(DAYS) if d[1] == nxt and "dumbbell-lateral-raise" in d[2]]
-        check(len(hits) == 1 and len(hits[0][0]) == 1, f"only one week changed {hits}")
-        r = await say("take that back")
-        await expect(r).to_contain_text("Undone.")
-        await restored(); check(True, "“take that back” restored the plan")
+        # "To tomorrow" moves it for that one week only; on Sunday, tomorrow starts a new program week and is refused
+        if today == 0:
+            r = await say("Move lateral raises to tomorrow")
+            await expect(r).to_contain_text("Tomorrow starts a new week")
+            check(await page.evaluate(BLOCKS) == original, "a move across program weeks changes nothing")
+        else:
+            card = await say("Move lateral raises to tomorrow")
+            await card.locator('[data-act="coachChangeConfirm"]').click()
+            await expect(answers.last).to_contain_text("Saved to your plan")
+            hits = [d for d in await page.evaluate(DAYS) if d[1] == nxt and "dumbbell-lateral-raise" in d[2]]
+            check(len(hits) == 1 and len(hits[0][0]) == 1, f"only one week changed {hits}")
+            r = await say("take that back")
+            await expect(r).to_contain_text("Undone.")
+            await restored(); check(True, "“take that back” restored the plan")
 
         # The only main lift stays on its day
         r = await say(f"Move barbell bench press to {DOWL[nxt]} every week")

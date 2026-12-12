@@ -1595,6 +1595,13 @@ test("moves one exercise with its prescription to another weekday in every week 
   assert.deepEqual([r.rows[0].before, r.rows[0].after], ["Tuesday (Upper A)", "Friday (Upper B)"]);
   assert.equal(C.planExerciseMove(p, {exId:"back-squat", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous");
   assert.equal(C.planExerciseMove(p, {exId:"back-squat", from:1, to:5, scope:"program", currentWeek:1}, LIB).reason, "main");
+  const mixed = program();
+  mixed.blocks[1].days.push({dow:2, name:"Upper A", items:[{exId:"barbell-bench-press", ex:"Barbell bench press", kind:"main", sets:4, reps:"6", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:4, name:"Lower B", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:4, reps:"3", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:5, name:"Upper B", items:[{exId:"standing-overhead-press-barbell", ex:"Overhead press", kind:"main", sets:4, reps:"5", rest:180}]});
+  assert.equal(C.planExerciseMove(mixed, {exId:"dumbbell-lateral-raise", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous", "one unclear phase stops the whole move");
   assert.equal(C.planExerciseMove(p, {exId:"dumbbell-lateral-raise", to:0, scope:"program", currentWeek:1}, LIB).reason, "noday");
   assert.equal(C.planExerciseMove(p, {exId:"barbell-bent-over-row", to:2, scope:"program", currentWeek:1}, LIB).reason, "present");
   const one = C.planExerciseMove(p, {exId:"leg-press-standard-stance", to:4, scope:"week", currentWeek:1, week:2}, LIB);

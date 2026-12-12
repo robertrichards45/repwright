@@ -16219,6 +16219,10 @@ async function coachExerciseMove(q,request){
   const now=trainingDate(),dayOf=v=>v==="today"?now.getDay():v==="tomorrow"?addDays(now,1).getDay():v;
   const to=dayOf(request.to),from=request.from==null?null:dayOf(request.from);
   let scope=request.scope,week=curWeek();
+  // Tomorrow can start a new program week. A move only works inside one week, so don't
+  // reach into next week's copy of today's workout.
+  if(request.to==="tomorrow"&&request.from!=="tomorrow"&&coachWeekFor(addDays(now,1))!==coachWeekFor(now)&&(request.from==null||request.from==="today"||!request.scope||request.scope==="week"))
+    return coachPost(q,"Tomorrow starts a new week in your program, so I can’t move it there from this week. Open tomorrow’s workout in Plan and add it there instead. Nothing changed.");
   if(!scope&&(request.to==="today"||request.to==="tomorrow")){scope="week";week=request.to==="tomorrow"?coachWeekFor(addDays(now,1)):week;}
   if(!scope)return coachAsk(q,`Should I move ${ex.n} to ${DOWL[to]} this week only, or every week in this program?`,
     {kind:"exerciseMove",request},[["week","This week"],["program","Every week"]]);
