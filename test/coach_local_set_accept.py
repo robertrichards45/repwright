@@ -3254,7 +3254,8 @@ async def spoken_future_cardio_split(browser,mode):
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
-      const row={exId:'elliptical-steady',ex:'Elliptical — steady',kind:'cardio',reps:'20 min',sets:1,rest:0};
+      const bike=mode.startsWith('future-bike-');
+      const row={exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
       S.activeProgramId='plan';S.startDate='2026-12-07';S.dayOverrides={};delete S.pause;
       await RWDB.put('kv','state',S);
       await RWDB.put('programs','plan',{id:'plan',name:'Fixture plan',weeksTotal:3,revisions:[],blocks:[
@@ -3372,13 +3373,17 @@ async def spoken_future_cardio_split(browser,mode):
         await ctx.close()
         print(f"PASS exact scoped Shortcut cool-down: {mode}")
         return
-    await reply(await wake(),"Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward")
-    if mode=="optout":
+    bike=mode.startswith("future-bike-")
+    spoken="Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward"
+    if bike:
+        spoken=f"Split Monday’s 15-minute bike block into 8-minute bike and {6 if mode=='future-bike-wrong-total' else 7}-minute row machine going forward"
+    await reply(await wake(),spoken)
+    if mode in ("optout","future-bike-wrong-total"):
         await expect(status).to_contain_text("Nothing changed")
         assert await words()==[]
     else:
         await expect(status).to_contain_text("Future Mondays only")
-        await page.wait_for_function("()=>sameWords.some(w=>w.includes('Future Mondays only')&&w.includes('10 min')&&w.includes('2 workouts'))")
+        await page.wait_for_function("expected=>sameWords.some(w=>w.includes('Future Mondays only')&&w.includes(expected)&&w.includes('2 workouts'))",arg="8 min" if bike else "10 min")
     assert await plan()==prior and await read()==active and await history()==logs
     if mode=="hidden":
         await page.evaluate("""()=>{
@@ -3393,20 +3398,33 @@ async def spoken_future_cardio_split(browser,mode):
     if mode=="moved":
         await page.evaluate("""async()=>{const state=await RWDB.get('kv','state');
           state.dayOverrides={'2026-12-14':{type:'rest'}};await RWDB.put('kv','state',state);}""")
+    if mode=="future-bike-gear-change":
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutScheduledProgram.bind(RWDB);
+          RWDB.compareAndPutScheduledProgram=async(...args)=>{
+            RWDB.compareAndPutScheduledProgram=write;
+            const state=await RWDB.get('kv','state');
+            state.profile={...state.profile,equipment:['el','bk']};
+            await RWDB.put('kv','state',state);
+            return write(...args);
+          };
+        }""")
     if mode=="logged":
         await page.evaluate("""()=>RWDB.put('sessions','matching-future',{id:'matching-future',programId:'plan',wk:2,dow:1,start:Date.now(),end:Date.now(),exercises:[]})""")
         logs=await history()
     await reply(await wake(),"yes" if mode in ("bare","optout") else
         "Confirm this cardio split" if mode=="wrong-scope" else "Confirm this future cardio split")
-    if mode=="confirmed":
+    if mode in ("confirmed","future-bike-15"):
         await expect(status).to_contain_text("The exact future cardio split was saved")
         updated=await plan()
         assert len(updated["revisions"])==len(prior["revisions"])+1
         week1=next(b for b in updated["blocks"] if b["weeks"]==[1])
         later=next(b for b in updated["blocks"] if b["weeks"]==[2,3])
         assert week1["days"]==prior["blocks"][0]["days"] and later["days"][1]==week1["days"][1]
-        assert [(r["exId"],r["reps"]) for r in later["days"][0]["items"]]==[
+        expected=[("spin-bike-steady","8 min"),("rowing-machine-steady","7 min")] if bike else [
             ("elliptical-steady","5 min"),("spin-bike-steady","10 min"),("rowing-machine-steady","5 min")]
+        assert [(r["exId"],r["reps"]) for r in later["days"][0]["items"]]==expected
+        assert all(r["sets"]==1 and r["rest"]==0 for r in later["days"][0]["items"])
     else:
         if mode=="hidden":
             await page.wait_for_function("()=>window.futureWriteResult===false&&window.futureLeaseChecked===1")
@@ -5557,7 +5575,7 @@ async def main():
             await spoken_amrap(browser,mode)
         for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch","bike-15","wrong-total","unavailable","changed-equipment"):
             await spoken_exact_cardio_split(browser,mode)
-        for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
+        for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged","future-bike-15","future-bike-wrong-total","future-bike-gear-change"):
             await spoken_future_cardio_split(browser,mode)
         for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):
             await spoken_future_cardio_split(browser,mode)
