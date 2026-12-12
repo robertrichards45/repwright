@@ -13183,12 +13183,23 @@ const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
 const lastSetRecordRequested=words=>coachSetStatusRequest(words)?.mode==="record";
 const namedSetStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedSetStatus?.(words);
 const namedRoundStatusRequest=words=>window.RWCoachActions?.parseCurrentNamedRoundStatus?.(words);
+function latestRoundStatusRequest(words){
+  if(typeof words!=="string"||words.length>120||/[;\r\n]/.test(words))return null;
+  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey|ok|okay) )?coach[:,]? +/,"");
+  if(/^(?:what did i (?:log|record|save) (?:for|on)|did (?:you|coach) (?:log|record|save)) (?:my |the )?last (?:cardio round|interval round|interval)(?: in this workout)?$/.test(q))return "latest_round";
+  if(/^(?:what (?:was|is) (?:my |the )?(?:average )?heart rate|did (?:you|coach) (?:log|record|save) (?:my |the )?(?:average )?heart rate) (?:for|on|in) (?:my |the )?last (?:cardio round|interval round|round|interval)(?: in this workout)?$/.test(q))return "latest_round_hr";
+  if(/^(?:what distance did i (?:log|record|save)|did (?:you|coach) (?:log|record|save) (?:my |the )?distance) (?:for|on|in) (?:my |the )?last (?:cardio round|interval round|round|interval)(?: in this workout)?$/.test(q))return "latest_round_distance";
+  return null;
+}
+
 const nextSetTargetRequest=words=>window.RWCoachActions?.parseNextSetTargets?.(words);
 const storedEffortStatusRequested=words=>["effort","effort_scope"].includes(coachSetStatusRequest(words)?.mode);
-const privateSetStatusRequested=words=>coachSetStatusRequest(words)?.mode==="exercise_feedback"||storedEffortStatusRequested(words)||setRirStatusRequested(words)||lastSetRecordRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!nextSetTargetRequest(words);
+const privateSetStatusRequested=words=>coachSetStatusRequest(words)?.mode==="exercise_feedback"||storedEffortStatusRequested(words)||setRirStatusRequested(words)||lastSetRecordRequested(words)||!!namedSetStatusRequest(words)||!!namedRoundStatusRequest(words)||!!latestRoundStatusRequest(words)||!!nextSetTargetRequest(words);
 function coachLocalSetFeedbackStatus(question){
   const target=nextSetTargetRequest(question);
   if(target)return readNextSetTarget(target.metric);
+  const latestRound=latestRoundStatusRequest(question);
+  if(latestRound)return readCommittedLatestRoundStatus(latestRound).then(answer=>answer?.text??answer);
   const round=namedRoundStatusRequest(question);
   if(round)return readCommittedNamedRoundStatus(round);
   const named=namedSetStatusRequest(question);
@@ -13329,11 +13340,14 @@ async function readGuidedExerciseFeedbackStatus(){
   return {text:sentence(name),speech:spoken};
 }
 const guidedLastSetStatusMode=words=>{
+  const round=latestRoundStatusRequest(words);
+  if(round)return round;
   const request=coachSetStatusRequest(words);
   return request&&!request.history&&["record","feedback","exercise_feedback","effort","effort_scope"].includes(request.mode)?request.mode:null;
 };
 async function readGuidedLastSetStatus(mode){
   if(mode==="exercise_feedback")return readGuidedExerciseFeedbackStatus();
+  if(["latest_round","latest_round_hr","latest_round_distance"].includes(mode))return readCommittedLatestRoundStatus(mode);
   if(mode==="effort_scope")return "Ask only how your last saved working set felt. No workout changes were made.";
   const effortOnly=mode==="effort";
   const active=ACTIVE,expected=guidedWorkoutKey(active), saved=await RWDB.get("kv","active").catch(()=>null);
@@ -13468,6 +13482,46 @@ function exactNamedRoundDistance(exercise,row){
   if(exercise.distanceMode==="cumulative")
     return `Machine reading saved for this round: ${measured} (running total, not distance for this round).`;
   return `Recorded distance reading: ${measured}; measurement mode wasn’t saved.`;
+}
+async function readCommittedLatestRoundStatus(mode){
+  const active=ACTIVE,expected=guidedWorkoutKey(active), now=Date.now();
+  const plain=text=>({text,speech:text});
+  if(!active)return plain("There isn’t an active workout. Open History for a finished workout.");
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  const uncertain="I couldn’t verify the last completed cardio round. Check Train for the saved round.";
+  if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
+     !Number.isFinite(saved.start)||!Array.isArray(saved.exercises)||
+     saved.exercises.some(e=>typeof e?.uid!=="string"||!e.uid||!Array.isArray(e.sets)||
+       e.sets.some(z=>!z||typeof z!=="object"))||
+     new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return uncertain;
+  const rows=[];
+  for(const e of saved.exercises){
+    if(e.kind!=="cardio"||e.skipped||(!cardioInterval(e.target)&&!e.sets.some(z=>z.interval?.recovery>0)))continue;
+    const labels=setLabelSeq(e);
+    for(const [i,z] of e.sets.entries()){
+      if(z.done!==true||z.excludeFromWorkout||z.t!=="n")continue;
+      if(!Number.isFinite(z.at)||z.at<saved.start||z.at>now)return uncertain;
+      rows.push({e,z,label:labels[i]});
+    }
+  }
+  if(!rows.length)return plain("There’s no saved cardio round in this workout yet.");
+  const stamp=Math.max(...rows.map(({z})=>z.at)),latest=rows.filter(({z})=>z.at===stamp);
+  if(latest.length!==1)return uncertain;
+  const {e,z,label}=latest[0],name=typeof e.name==="string"?e.name.replace(/\s+/g," ").trim().slice(0,75):"";
+  const clock=z.interval, valid=(seconds,min)=>Number.isSafeInteger(seconds)&&seconds>=min&&seconds<=86400;
+  if(!name||!/^[1-9]\d?$/.test(label)||typeof z.id!=="string"||!z.id||
+     saved.exercises.flatMap(e=>e.sets).filter(row=>row.id===z.id).length!==1||
+     !valid(clock?.work,1)||!valid(clock?.recovery,0))return uncertain;
+  const bpm=typeof z.hr==="number"||typeof z.hr==="string"&&/^\d{1,3}$/.test(z.hr)?Number(z.hr):NaN;
+  const hasHeart=Number.isInteger(bpm)&&bpm>=1&&bpm<=300;
+  const heart=hasHeart?`Recorded average heart rate: ${bpm} BPM.`:"Average heart rate wasn’t recorded.";
+  const distance=exactNamedRoundDistance(e,z);
+  const lead=`${name}, round ${label}`;
+  if(mode==="latest_round_hr")return {text:`${lead}. ${heart}`,speech:hasHeart?"Heart rate is saved for the last cardio round.":heart};
+  if(mode==="latest_round_distance")return {text:`${lead}. ${distance}`,
+    speech:distance.startsWith("No distance")?distance:"A distance reading is saved for the last cardio round. Check Train for the reading."};
+  return {text:`${lead}: ${clock.work+clock.recovery} sec recorded (${clock.work} sec work, ${clock.recovery} sec recovery). ${heart} ${distance}`,
+    speech:"Your last cardio round is saved. Check Train for the recorded details."};
 }
 async function readCommittedNamedRoundStatus({number,exercise,heartOnly,distanceOnly}){
   const active=ACTIVE,expected=guidedWorkoutKey(active);
@@ -15792,6 +15846,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
+  const dayMove=C.parseDayMove(q);
+  if(dayMove){await coachDayMove(q,dayMove);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -16025,6 +16081,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
+  if (asked.kind === "dayMove") return coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
@@ -16346,6 +16403,57 @@ async function coachExerciseOrder(q,request){
 }
 // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb
 // tomorrow": one exercise's sets, reps, weight or rest for one day or week, with review and undo.
+// "Move my Tuesday workout to Wednesday", "swap Monday and Thursday": one whole planned day to
+// another weekday, through the same review card, read-back and undo. A week that already has
+// either day done, running, moved for the day, or a target day that has passed is left alone.
+async function coachDayMove(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const {from,to,swap}=request,now=trainingDate(),total=p.weeksTotal||99;
+  if(!request.scope)return coachAsk(q,`Should I ${swap?`swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`move your ${DOWL[from]} workout to ${DOWL[to]}`} this week only, or every week in this program?`,
+    {kind:"dayMove",request},[["week","This week"],["program","Every week"]]);
+  let scope=["week","phase","program"].includes(request.scope)?request.scope:"week",week=curWeek();
+  if(request.nextWeek)week=Math.min(week+1,total);
+  else if(request.upcoming)week=coachWeekFor(addDays(now,(from-now.getDay()+7)%7));
+  // The date of a weekday in a program week, near today.
+  // Unclamped, so the days before a program starts don't count as its first week.
+  const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
+  const today=ymd(now);
+  const blocked=wk=>{
+    const days=[from,to];
+    if(SESS.some(s=>days.some(d=>matchesPlanDay(s,p,wk,d))))return "done";
+    if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===wk&&days.includes(ACTIVE.dow))return "running";
+    // A one-time move is keyed by date and keeps the original day, so check both.
+    const dates=days.map(d=>dateOf(wk,d)).filter(Boolean).map(ymd);
+    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>dates.includes(key)||o&&o.wk===wk&&days.includes(o.dow)))return "moved";
+    const moving=[to,...(swap?[from]:[])].map(d=>dateOf(wk,d)).filter(Boolean);
+    if(moving.some(d=>ymd(d)<today))return "past";
+    return null;
+  };
+  const why={done:"one of those workouts is already done this week",running:"one of those workouts is running now",
+    moved:"one of those days already has a one-time move this week",past:"that would put a workout on a day that has already passed this week"};
+  let currentWeek=curWeek(),skipped=null;
+  if(scope==="week"){
+    const reason=blocked(week);
+    if(reason)return coachPost(q,`I left your plan as it is because ${why[reason]}. You can say “every week” to change the weeks after this one. Nothing changed.`);
+  }else{
+    skipped=blocked(currentWeek);
+    if(skipped)currentWeek++;
+    // One-time moves reach up to a week ahead, so next week can hold one too.
+    if(curWeek()<total&&blocked(curWeek()+1)==="moved")
+      return coachPost(q,"One of those days next week already has a one-time move from Today. Ask me again after that workout. Nothing changed.");
+    if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
+  }
+  const plan=RWCoachActions.planDayMove(p,{from,to,swap,scope,currentWeek,week});
+  const label=scope==="week"?`Week ${week} only`:scope==="phase"?(skipped?"Rest of this phase after this week":"Rest of this phase"):(skipped?"Every week after this one":"All future weeks in this program");
+  const title=swap?`Swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`Move your ${DOWL[from]} workout to ${DOWL[to]}`;
+  const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
+  return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
+    reason:`Every exercise, set and weight goes with the workout.${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change.`,
+    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`,
+    revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
+    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
 async function coachScopedPrescription(q,request){
   const p=prog(),lib=coachKnownExercises();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");

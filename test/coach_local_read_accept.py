@@ -282,6 +282,7 @@ async def main():
         await ctx.set_offline(False)
         await page.evaluate("""async()=>{
           const active=await RWDB.get('kv','active'), t=Date.now();
+          active.start=t-200000;
           const row=(id,at,hr,work,recovery,dist,done=true)=>({id,t:'n',at,hr,dist,done,interval:{work,recovery}});
           active.exercises.push({uid:'unique-spin-interval',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
             target:{sets:5,reps:'30 s hard',rest:60},distanceMode:'cumulative',distanceUnit:'mi',sets:[
@@ -313,6 +314,40 @@ async def main():
         assert '180 sec' not in unverified and '0.10 mi' not in unverified
         await ask_numbered('What did I log for round 6 of Spin bike?','That numbered round isn’t in this workout')
         await ask_numbered('What did I log for round 2 of Spin bike plus?','couldn’t find that exact interval exercise')
+        newest=await ask_numbered('What did I log for my last cardio round?',
+            'Spin bike — intervals, round 3','90 sec recorded','183 BPM','0.91 mi','running total, not distance for this round')
+        assert not any(s in newest for s in ('200 BPM','0.99 mi','154 BPM','Private interval reflection withheld'))
+        last_hr=await ask_numbered('Did you save my heart rate for my last round?', 'Spin bike — intervals, round 3','183 BPM')
+        assert '90 sec' not in last_hr and '0.91 mi' not in last_hr
+        last_dist=await ask_numbered('What distance did I log for my last cardio round?', 'Spin bike — intervals, round 3','0.91 mi','running total')
+        assert '183 BPM' not in last_dist and '90 sec' not in last_dist
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Did you save my heart rate for my last round?")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Recorded average heart rate: 183 BPM")
+        await page.get_by_role("button",name="End guidance",exact=True).click()
+        await page.goto(BASE+"/#coach")
+        assert await recorded_work()==exact and not paid and not voice_calls
+        await ctx.set_offline(False)
+        await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active'), rows=w.exercises.find(e=>e.uid==='unique-spin-interval').sets;
+          rows[1].at=rows[2].at;
+          await RWDB.put('kv','active',w);
+        }""")
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
+        ambiguous_round=await ask_numbered('What did I log for my last cardio round?', 'couldn’t verify the last completed cardio round')
+        assert '183 BPM' not in ambiguous_round and '154 BPM' not in ambiguous_round
+        await ctx.set_offline(False)
+        await page.evaluate("workout=>RWDB.put('kv','active',workout)",exact[0])
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
         assert await recorded_work()==exact and not paid
         assert 'Private interval reflection withheld' not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         for mode,unit,stored,expected in (
