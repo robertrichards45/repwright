@@ -11935,13 +11935,32 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
   const canAsk = !previewOnly && aiReady() && hasAiConsent(SERVER.provider) && (!SERVER.passcode || !!S.settings.aiPass);
   const canDictate = !previewOnly && !S.settings.coachMicMuted && !!window.RW_NATIVE?.guidedCoach;
   const speechTurn = canAsk && (canDictate || commandEnabled) ? async (messages,signal) => {
-    const response = await aiCall({task:"coach", system:coachSystem(messages.filter(m => m.role === "user").at(-1)?.content || "") + "\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.", messages},
-      "Coach questions", {interactive:false,signal});
-    // A structured proposal in a spoken reply becomes a change card; only the plain words are spoken.
-    const offered = typeof response.text === "string" ? coachCloudChange(response.text) : {content:""};
-    if (offered.change) await chatAppend({role:"assistant",content:offered.content,local:true,change:offered.change});
-    const reply = offered.content.trim() + (offered.change ? " Say yes to save it, or no to leave your plan as it is." : "");
-    if (!reply) throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    const question=messages.filter(message=>message.role==="user").at(-1)?.content;
+    if(typeof question!=="string"||!question.trim())throw new Error("No question was recognized.");
+    await chatSaving;
+    const owner=CHAT, localVersion=JSON.stringify(owner);
+    const current=()=>!signal?.aborted&&CHAT===owner&&JSON.stringify(owner)===localVersion;
+    const raw=await RWDB.get("kv","chat"), stored=Array.isArray(raw)?raw:[];
+    if(!current())throw new Error("Conversation closed or changed.");
+    const pending=[...stored,{role:"user",content:question,mid:coachChangeId()}];
+    const outgoing=RWMemory.outboundChat(pending);
+    const response=await aiCall({task:"coach",system:coachSystem(question)+"\nReply in one to three short conversational sentences, no markdown, at most 500 characters. Start with the answer and refer to the current workout when relevant.",messages:outgoing},
+      "Coach questions",{interactive:false,signal});
+    if(!current())throw new Error("Conversation closed or changed.");
+    const offered=typeof response.text==="string"?coachCloudChange(response.text):{content:""};
+    const reply=offered.content.trim()+(offered.change?" Say yes to save it, or no to leave your plan as it is.":"");
+    if(!reply)throw new Error("The coach didn’t return a reply. Tap to speak again.");
+    const next=[...pending,{role:"assistant",content:offered.content,mid:coachChangeId(),
+      ...(offered.change?{local:true,change:offered.change}:{})}].slice(-200);
+    let committed=false;
+    try {
+      const result=await RWDB.compareAndPutCoachChat(JSON.stringify(stored),next);
+      committed=result.saved;
+      if(!result.saved||!current())throw new Error("Your Coach chat changed. Ask again to continue.");
+      CHAT=next;
+    } finally {
+      if(!committed&&offered.change)coachChangeHandlers.delete(offered.change.id);
+    }
     return reply.length <= 500 ? reply : reply.slice(0,497).replace(/\s+\S*$/,".");
   } : null;
   const recovered=()=>{

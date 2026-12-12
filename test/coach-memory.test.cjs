@@ -61,3 +61,53 @@ test('Coach phrases ask to save preferences rather than guessing', () => {
   assert.equal(RWGuided.parse('I like the bike, can I swap the treadmill for it?').type, 'question');
   assert.equal(RWGuided.parse('I did six at 135 pounds').type, 'set');
 });
+
+test("spoken text replies save both turns, reuse durable context and exclude private readbacks",async()=>{
+  const source=require("node:fs").readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=source.indexOf("  const speechTurn = canAsk && (canDictate || commandEnabled)");
+  const end=source.indexOf("\n  const recovered=",start);
+  assert.ok(start>=0&&end>start);
+
+  const prior=[
+    {role:"user",content:"Keep workouts indoors"},
+    {role:"assistant",content:"We can use indoor machines"},
+    {role:"user",content:"What is my saved weight?",local:true},
+    {role:"assistant",content:"Private profile value",local:true}
+  ];
+  let durable=structuredClone(prior), serial=0, replaceDuringReply=false;
+  const outbound=[];
+  const context={
+    canAsk:true,canDictate:true,commandEnabled:false,
+    CHAT:structuredClone(prior),chatSaving:Promise.resolve(),RWMemory:M,
+    coachChangeId:()=>String(++serial),coachSystem:()=>"",coachChangeHandlers:new Map(),
+    coachCloudChange:text=>({content:text}),
+    RWDB:{
+      get:async()=>structuredClone(durable),
+      compareAndPutCoachChat:async(expected,next)=>{
+        if(JSON.stringify(durable)!==expected)return {saved:false};
+        durable=structuredClone(next);
+        return {saved:true};
+      }
+    },
+    aiCall:async payload=>{
+      outbound.push(structuredClone(payload.messages));
+      if(replaceDuringReply)durable=[{role:"user",content:"New conversation from another tab"}];
+      return {text:"I can help with that."};
+    }
+  };
+  const speechTurn=require("node:vm").runInNewContext(source.slice(start,end)+"\nspeechTurn;",context);
+  const ask=text=>speechTurn([{role:"user",content:text}],new AbortController().signal);
+
+  await ask("How about less cycling?");
+  assert.equal(durable.at(-2).content,"How about less cycling?");
+  assert.equal(durable.at(-1).content,"I can help with that.");
+  assert.deepEqual(outbound[0].map(m=>m.content),[
+    "Keep workouts indoors","We can use indoor machines","How about less cycling?"
+  ]);
+  await ask("What did we just discuss?");
+  assert.ok(outbound[1].some(m=>m.content==="How about less cycling?"));
+
+  replaceDuringReply=true;
+  await assert.rejects(ask("Keep this away from my newer chat"),/chat changed/);
+  assert.deepEqual(durable,[{role:"user",content:"New conversation from another tab"}]);
+});
