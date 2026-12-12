@@ -928,6 +928,121 @@ async def apple_music_stays_in_train(browser):
     print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
 
 
+async def guided_timer_apple_music_confirmation(browser, stale=False, interval=False):
+    """A delayed timer review must keep the previously chosen music-safe mic."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method not in ("GET","HEAD"):
+            blocked.append(r.request.url);return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.timerMusicTrace=[];window.nativePlaying=false;window.timerSpeech=null;
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const m=JSON.parse(raw);timerMusicTrace.push(m);
+        if(m.type==='guidedListen'&&m.source!=='wake')nativePlaying=false;
+      }};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){
+          if(/^Pause the current (rest timer|cardio interval)/.test(u.text))timerSpeech=u;
+          else queueMicrotask(()=>u.onend?.());
+        }
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async interval=>{
+      const n=Date.now(),s=window.__rw.state.S;
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:true,
+        guideEffort:false,guideHeartRate:false,guideConfirmationMic:true,deviceRoutineReadback:true,deviceVoiceFallback:true,sound:false});
+      s.voiceEngine='device';
+      await RWDB.put('kv','state',s);
+      if(interval){
+        const bike={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+          target:{sets:2,reps:'180 s hard',rest:60},sets:[{id:'work',t:'n',done:false},{id:'next',t:'n',done:false}]};
+        await RWDB.put('kv','active',{id:'timer-music',name:'Workout',start:n-30000,swaps:[],
+          interval:{clockId:'apple-music-timer',exercise:bike.uid,exId:bike.exId,sets:['work','next'],
+            work:180,recovery:60,phase:'work',index:0,end:n+175000},exercises:[bike]});
+        return;
+      }
+      await RWDB.put('kv','active',{id:'timer-music',name:'Workout',start:n-30000,swaps:[],
+        restEnd:n+175000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'logged',at:n-5000},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:180},sets:[{id:'logged',t:'n',done:true,at:n-5000,w:'135',r:'8',u:'lb'},{id:'open',t:'n',done:false}]}]});
+    }""",interval)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.locator("#guideConfirmationMic").check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await page.clock.install()
+    from datetime import datetime, timezone
+    now=await page.evaluate("()=>Date.now()+100")
+    await page.clock.pause_at(datetime.fromtimestamp(now/1000,timezone.utc))
+    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await page.evaluate("""()=>{
+      const {id}=timerMusicTrace.findLast(x=>x.type==='appleMusic');
+      nativePlaying=true;
+      dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id,ok:true,state:'playing',title:'Existing Apple queue'}}));
+    }""")
+    await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Existing Apple queue")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await page.clock.fast_forward(57000)
+    await page.evaluate("""()=>{
+      const {name,epoch}=timerMusicTrace.findLast(x=>x.type==='coachWakePoll');
+      dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));
+    }""")
+    await page.clock.run_for(1300)
+    first=await page.evaluate("()=>timerMusicTrace.findLast(x=>x.type==='guidedListen')")
+    assert first and first["source"]=="wake",first
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    command="Pause my cardio interval" if interval else "Pause my rest timer"
+    pause_button="Pause cardio intervals" if interval else "Pause rest timer"
+    resume_button="Resume cardio intervals" if interval else "Resume rest timer"
+    await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',
+      {detail:{id,text}}))""",[first["id"],command])
+    await expect(page.locator("#guidedStatus")).to_contain_text("Pause the current "+("cardio interval" if interval else "rest timer"))
+    assert await page.evaluate("()=>!!timerSpeech")
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    if stale:
+        await page.get_by_role("button",name=pause_button,exact=True).click()
+        await page.get_by_role("button",name=resume_button,exact=True).wait_for()
+        paused=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.clock.run_for(2600)
+    await page.evaluate("()=>timerSpeech.onend?.()")
+    await page.clock.run_for(100)
+    captures=await page.evaluate("()=>timerMusicTrace.filter(x=>x.type==='guidedListen')")
+    if stale:
+        assert len(captures)==1,captures
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==paused
+    else:
+        assert len(captures)==2 and captures[1].get("source")=="wake",captures
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
+          {detail:{id,text:'confirm'}}))""",captures[1]["id"])
+        await page.get_by_role("button",name=resume_button,exact=True).wait_for()
+        after=await page.evaluate("()=>RWDB.get('kv','active')")
+        if interval:
+            assert after["interval"]["pausedMs"]>0 and after["interval"]["end"]==0
+            assert after["interval"]["phase"]==before["interval"]["phase"]
+            assert after["interval"]["clockId"]==before["interval"]["clockId"]
+        else:
+            assert after["restEnd"]==0 and after["restPausedMs"]>0
+            assert after["restSource"]==before["restSource"]
+        assert after["exercises"]==before["exercises"]
+    assert await page.evaluate("()=>nativePlaying&&timerMusicTrace.filter(x=>x.type==='appleMusic').length===1")
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS Apple Music survives an exact timer review",stale,interval)
+
+
 async def guided_apple_start_confirmation(browser, interrupt=""):
     """A deliberate Play can finish starting after the native reply."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -1712,6 +1827,9 @@ async def run():
         await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True,late_phase_tick=True)
         await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)
         await apple_music_stays_in_train(browser)
+        for interval in (False,True):
+            for stale in (False,True):
+                await guided_timer_apple_music_confirmation(browser,stale,interval)
         for interrupt in ("","still-paused","hidden","pause","bridge","late"):
             await guided_apple_start_confirmation(browser,interrupt)
         await guided_automatic_music_owner(browser)

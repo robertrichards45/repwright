@@ -3240,13 +3240,14 @@ window.RWGuidedSession = (() => {
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,standardSetVoice:change.kind==="set"&&Object.hasOwn(change.values??{},"r"),
-          // A set or finish review opened by installed wake keeps the
-          // same music-compatible capture route for its automatic confirmation.
-          preserveWakeMusic:(change.kind==="set"||change.command?.type==="finish_workout")&&
+          // Keep the previously selected music-compatible route for the
+          // exact confirmation, even if transient playback evidence ages.
+          preserveWakeMusic:(change.kind==="set"||change.command?.type==="finish_workout"||timerEdit(change.command?.type))&&
             change.preserveWakeMusic===true&&window.location?.hash==="#train"&&window.RW_NATIVE?.platform==="ios",
           ...(timerEdit(change.command?.type)?{timerConfirmation:pending}:{}),
           ...(change.command?.type==="finish_workout"?{finishConfirmation:pending}:{}),
           valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry&&
+            (!pending.timerMicCurrent||pending.timerMicCurrent())&&
             (change.command?.type!=="finish_workout"||workoutTarget(state().ACTIVE)===pending.command.target)});
       }
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
@@ -4623,11 +4624,24 @@ window.RWGuidedSession = (() => {
           privateReviewEpoch===epoch&&window.location?.hash==="#train"&&!document.hidden&&available()&&Date.now()<expires;
         return timerReviewVisible;
       };
+      const timerVoiceReview=(review,read)=>{
+        const timerReviewVisible=captureTimerReviewVisibility(), origin=scopedReviewOrigin;
+        if(!preserveWakeMusic||!nativeReview||origin?.shortcut!==true||origin.scope!==session||
+           origin.workout!==ACTIVE||origin.workoutKey!==workoutTarget(ACTIVE))
+          return {timerReviewVisible};
+        return {timerReviewVisible,preserveWakeMusic:true,timerMicCurrent:()=>{
+          const settings=state().S.settings, age=Date.now()-origin.started;
+          if(!timerReviewVisible()||age<0||age>=18000||micMuted()||session.quiet||
+             settings.guideConfirmationMic!==true||settings.guideSpoken!==true||!restPhoneReadbackEnabled())return false;
+          const exact=read?.(ACTIVE,command.type);
+          return exact?.ok===true&&exact.target===review.target&&exact.deadline===review.deadline;
+        }};
+      };
       if(intervalEdit(command.type)){
         if(expectedPrompt&&!explicitFeedback)return sayPrivateRest("Tap Voice check-in to review a cardio timer change.");
         const review=localIntervalReview?.(ACTIVE,command.type);
         if(!review?.ok){markRestReadOnlyTopic();return sayPrivateRest(review?.message||"No cardio interval is available.");}
-        return propose({kind:"action",privateRead:true,timerReviewVisible:captureTimerReviewVisibility(),command:{...command,target:review.target}},
+        return propose({kind:"action",privateRead:true,...timerVoiceReview(review,localIntervalReview),command:{...command,target:review.target}},
           review.title+"? "+review.location+". Confirm or cancel.");
       }
       if(restEdit(command.type)){
@@ -4636,7 +4650,7 @@ window.RWGuidedSession = (() => {
           markRestReadOnlyTopic();
           return status(review?.message||"No lifting rest timer is running.");
         }
-        return propose({kind:"action",privateRead:true,timerReviewVisible:captureTimerReviewVisibility(),command:{...command,target:review.target,deadline:review.deadline}},
+        return propose({kind:"action",privateRead:true,...timerVoiceReview(review,localRestReview),command:{...command,target:review.target,deadline:review.deadline}},
           review.title+"? Confirm or cancel. Your workout log will stay unchanged.");
       }
       const phaseOrigin=scopedReviewOrigin, phaseNow=Date.now();
