@@ -1412,6 +1412,23 @@ test("reps in reserve never infers from estimates, earlier sets or other feedbac
   ])assert.equal(RWGuided.parseRepsInReserve(text),null,String(text));
 });
 
+test("workout phase receipt questions do not perform or log a phase",()=>{
+  for(const [q,phase] of [["Did you save my warm-up?","warmup"],["Did the timer record the cool-down?","cooldown"],
+    ["Was my cooldown logged?","cooldown"]])
+    assert.deepEqual(RWGuided.parse(q),{type:"workout_phase_receipt",phase},q);
+  assert.equal(RWGuided.parse("I finished my warm-up").type,"workout_phase_finished");
+  assert.equal(RWGuided.parse("Log my warm-up for 5 minutes").type,"workout_phase");
+  assert.notEqual(RWGuided.parse("Did you save my warm-up; log the set").type,"workout_phase_receipt");
+});
+test("ordinary countdown questions are read only and keep named rest commands separate",()=>{
+  for(const q of ["How much time is left?","How long is left?","Hey Coach, what’s left on this timer?",
+    "How much time do I have remaining on the current timer?","Please how much time is left?"])
+    assert.equal(RWGuided.parse(q).type,"get_workout_countdown",q);
+  for(const q of ["How much time is left until tomorrow?", "How long is left in my workout?",
+    "How long is left; pause workout", "How much time is left and stop the timer", "Stop the timer"])
+    assert.notEqual(RWGuided.parse(q).type,"get_workout_countdown",q);
+  assert.equal(RWGuided.parse("How much rest is left?").type,"get_rest_timer");
+});
 test("pause and resume recognize only an explicitly named lifting rest",()=>{
   for(const [input,type] of [
     ["Pause my rest timer","pause_rest_timer"], ["Resume rest","resume_rest_timer"],

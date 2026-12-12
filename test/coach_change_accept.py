@@ -1,7 +1,7 @@
 """Coach changes workouts, history and plans conversationally: understand → propose → confirm → save → verify → undo.
 Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
 Numbers in comments refer to the private directive's acceptance list."""
-import asyncio, copy, json, os, sys
+import asyncio, copy, json, os, re, sys
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
@@ -755,47 +755,100 @@ async def grounded_swap(browser, mode="typed"):
       }};""")
     page=await ctx.new_page()
     page.on("pageerror",lambda e:errors.append(str(e)))
-    path="/#train" if mode in ("voice","guided","guided-music") else "/#coach"
+    later_cardio=mode.startswith("guided-cardio-later")
+    next_steady=mode.startswith("guided-rest-next-steady")
+    current_swap=mode.startswith("guided-swap-current")
+    path="/#train" if current_swap or next_steady or later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
+    if mode.startswith("guided-cardio"):
+        await page.clock.install()
     await page.goto(BASE+path)
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
       const n=Date.now(),s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
       s.profile={...s.profile,limitNotes:'Lower back limitation',noBodyweight:true,equipment:['db','bn','mc']};
+      const plannedGear=['planned-gear-only','profile-gear-only'].includes(mode);
+      if(plannedGear){
+        s.profile.equipment=mode==='planned-gear-only'?['bn']:['db','bn'];
+        s.activeProgramId='grounded-equipment-plan';s.startDate='2026-12-07';
+        await RWDB.put('programs',s.activeProgramId,{id:s.activeProgramId,name:'Fixture plan',weeksTotal:1,
+          preferences:{gear:mode==='planned-gear-only'?['db','bn']:['cb']},blocks:[]});
+      }
       const hinge=mode==='back';
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(mode==='guided'||mode==='guided-music'){
-        if(mode==='guided-music'){
+      if(mode.startsWith('guided-swap-current')||mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-gear','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
+        if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
-          Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true});
+          Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
           await RWDB.put('kv','state',s);
         }
         const squat={uid:'squat',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:2,reps:'6',rest:90},
           sets:[{id:'squat-saved',t:'n',done:true,at:n-5000,r:'6',w:'135',u:'lb'},{id:'squat-open',t:'n',done:false}]};
         const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:90},
           sets:[{id:'bench-open',t:'n',done:false}]};
+        if(mode.startsWith('guided-cardio')){
+          const bike={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+            target:{sets:2,reps:'60 s hard',rest:60},sets:[{id:'bike-active',t:'n',done:false},{id:'bike-next',t:'n',done:false}]};
+          const later=mode.startsWith('guided-cardio-later');
+          if(later){
+            Object.assign(bike,{exId:'air-bike-intervals',name:'Air bike — intervals'});
+            s.profile={...s.profile,limitNotes:'',equipment:['bk','el','rw','ab']};
+            await RWDB.put('kv','state',s);
+          }
+          const elliptical={uid:'elliptical',exId:'elliptical-steady',name:'Elliptical — steady',kind:'cardio',
+            target:{sets:1,reps:'15 min',rest:0},sets:[{id:'one-cardio-block',t:'n',done:false}]};
+          if(mode==='guided-cardio-later-unsupported'){
+            elliptical.target={sets:2,reps:'30 s hard',rest:60};
+            elliptical.sets.push({id:'next-cardio-round',t:'n',done:false});
+          }
+          await RWDB.put('kv','active',{id:'guided-cardio-swap',name:'Workout',start:n-120000,swaps:[],
+            interval:{clockId:'swapstable1',exercise:bike.uid,exId:bike.exId,sets:['bike-active','bike-next'],
+              work:60,recovery:60,phase:'work',index:0,end:n+55000},
+            equipmentToday:{version:1,available:later?['bk','el','rw','ab']:['db','bn']},exercises:later?[bike,elliptical,bench]:[bike,bench]});
+          return;
+        }
+        if(mode.startsWith('guided-swap-current')){
+          const saved={id:'bench-saved',t:'n',done:true,at:n-5000,w:'135',r:'8',u:'lb'},
+            open={id:'bench-open',t:'n',done:false};
+          bench.sets=mode.endsWith('-finished')?[saved]:mode.endsWith('-open')?[open]:[saved,open];
+          bench.target.sets=bench.sets.length;
+          const next={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'10',rest:60},
+            sets:[{id:'curl-open',t:'n',done:false}]};
+          const resting=!mode.endsWith('-open');
+          await RWDB.put('kv','active',{id:'guided-current-swap',name:'Workout',start:n-120000,swaps:[],
+            restEnd:resting?n+85000:0,restFor:resting?bench.name:'',restSource:resting?{exercise:bench.uid,set:saved.id,at:saved.at}:null,
+            equipmentToday:{version:1,available:['db','bn']},exercises:[bench,next]});
+          return;
+        }
+        const untimed=mode.startsWith('guided-open-lift-');
+        const steady=mode.startsWith('guided-rest-next-steady');
+        const cardio={uid:'next-cardio',exId:steady?'elliptical-steady':'spin-bike-intervals',
+          name:steady?'Elliptical — steady':'Spin bike — intervals',kind:'cardio',
+          target:steady?{sets:1,reps:'8 min',rest:0}:{sets:2,reps:'60 s hard',rest:60},
+          sets:steady?[{id:'cardio-open',t:'n',done:false}]:[{id:'cardio-open',t:'n',done:false},{id:'cardio-next',t:'n',done:false}]};
         await RWDB.put('kv','active',{id:'guided-later-swap',name:'Workout',start:n-120000,swaps:[],
-          restEnd:n+85000,restFor:'Back squat',restSource:{exercise:squat.uid,set:'squat-saved',at:n-5000},
-          equipmentToday:{version:1,available:['db','bn']},exercises:[squat,bench]});
+          restEnd:untimed?0:n+85000,restFor:untimed?'':'Back squat',restSource:untimed?null:{exercise:squat.uid,set:'squat-saved',at:n-5000},
+          equipmentToday:{version:1,available:steady?['db','bn','bk','rw','el']:['db','bn']},
+          exercises:steady||mode==='guided-open-lift-blocked'?[squat,cardio,bench]:[squat,bench]});
         return;
       }
       await RWDB.put('kv','active',{id:'grounded-swap',name:'Workout',start:n-120000,swaps:[],
-        equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']},
+        ...(plannedGear?{programId:s.activeProgramId}:{equipmentToday:{version:1,available:['multi','gear-revise'].includes(mode)?['db','bn','mc']:['db','bn']}}),
         exercises:[{uid:'main',exId:id,name,kind:'strength',target:{sets:2,reps:'10',rest:60},
           sets:[{id:'done',t:'n',done:true,at:n-30000,r:'10',w:'30',u:'lb'},{id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
-          {uid:'other',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
+          {uid:'other',exId:plannedGear?'barbell-bench-press':'dumbbell-curl',name:plannedGear?'Bench press':'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
     }""",mode)
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
-    if mode in ("guided","guided-music"):
+    if current_swap or next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         status=page.locator("#guidedStatus")
-        if mode=="guided-music":
+        if later_cardio or mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             import io, wave
             buffer=io.BytesIO()
             with wave.open(buffer,"wb") as wav:
@@ -814,7 +867,7 @@ async def grounded_swap(browser, mode="typed"):
         async def speak(words):
             nonlocal wake_epoch
             n=await page.evaluate("()=>swapMic.filter(m=>m.type==='guidedListen').length")
-            if mode=="guided-music":
+            if later_cardio or mode in ("guided-music","guided-cardio","guided-cardio-stale"):
                 await page.wait_for_function("e=>swapMic.some(m=>m.type==='coachWakePoll'&&m.epoch>e)",arg=wake_epoch)
                 wake_epoch=await page.evaluate("""()=>{
                   const {name,epoch}=swapMic.findLast(m=>m.type==='coachWakePoll');
@@ -827,20 +880,251 @@ async def grounded_swap(browser, mode="typed"):
               const {id}=swapMic.findLast(m=>m.type==='guidedListen');
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
             }""",words)
-        await speak("Hey, swap out the bench press for something else")
+        if current_swap:
+            if mode.endswith("-paused"):
+                await page.get_by_role("button",name="Pause rest timer").click()
+                await page.get_by_role("button",name="Resume rest timer").wait_for()
+                before=await read()
+            request="What can I do instead of this exercise?" if mode.endswith("-finished") else "Hey Coach, swap this exercise"
+            await speak(request)
+            if mode.endswith(("-finished","-paused")):
+                await expect(status).to_contain_text("can’t verify one current exercise with remaining sets",timeout=3500)
+                await expect(status).not_to_contain_text("Option 1")
+                assert await read()==before
+                await speak("yes")
+                assert await read()==before
+            else:
+                await expect(status).to_contain_text("Option 1",timeout=3500)
+                assert await read()==before
+                await speak("the first one")
+                await expect(status).to_contain_text("remaining sets of Barbell bench press")
+                assert await read()==before
+                if mode.endswith("-stale"):
+                    await page.get_by_role("button",name="Pause rest timer").click()
+                    await page.get_by_role("button",name="Resume rest timer").wait_for()
+                    paused=await read()
+                    await speak("yes")
+                    await expect(status).to_contain_text("Nothing changed")
+                    assert await read()==paused
+                else:
+                    await speak("yes")
+                    await expect(status).to_contain_text("Swapped only the remaining set")
+                    after=await read()
+                    source,sibling=before[0]["exercises"]
+                    original=not mode.endswith("-open")
+                    exercises=after[0]["exercises"]
+                    assert exercises[-1]==sibling and after[1:]==before[1:]
+                    replacement=exercises[1 if original else 0]
+                    assert replacement["exId"]!=source["exId"] and replacement["sets"][0]["id"]=="bench-open"
+                    if original:
+                        assert exercises[0]["sets"]==source["sets"][:1]
+                    assert all(after[0].get(k)==before[0].get(k) for k in ("restEnd","restFor","restSource"))
+            assert not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if next_steady:
+            await speak("Hey, swap the next exercise")
+            await expect(status).to_contain_text("one continuous block of 8 minutes",timeout=3000)
+            await expect(status).to_contain_text("Spin bike — steady")
+            assert "Rowing" not in (await status.inner_text())
+            await expect(status).to_contain_text("running timer and future workouts stay unchanged")
+            assert await read()==before
+            if mode.endswith("-stale"):
+                await page.get_by_role("button",name="Pause rest timer").click()
+                await page.get_by_role("button",name="Resume rest timer").wait_for()
+                paused=await read()
+                await speak("yes")
+                await expect(status).to_contain_text("Nothing changed")
+                assert await read()==paused and paused[0]["exercises"]==before[0]["exercises"]
+            else:
+                await speak("yeah, that sounds good")
+                await expect(status).to_contain_text("Swapped the upcoming continuous 8-minute block")
+                actual=await read()
+                original,target,sibling=before[0]["exercises"]
+                assert actual[0]["exercises"][0]==original and actual[0]["exercises"][2]==sibling
+                assert actual[1:]==before[1:]
+                result=actual[0]["exercises"][1]
+                assert result["exId"]=="spin-bike-steady",result
+                assert result["uid"]==target["uid"] and result["target"]==target["target"]
+                assert len(result["sets"])==1
+                row=result["sets"][0]
+                assert row["id"]==target["sets"][0]["id"] and row["done"] is False
+                assert all(not row.get(k) for k in ("min","dist","hr","at","w","r"))
+                assert all(actual[0].get(key)==before[0].get(key) for key in ("restEnd","restFor","restSource"))
+            assert not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if later_cardio:
+            await speak("Hey, swap out the air bike for something else")
+            await expect(status).to_contain_text("Nothing changed.")
+            assert await read()==before
+            await speak("Hey, swap the next exercise" if mode in ("guided-cardio-later-next","guided-cardio-later-unsupported","guided-cardio-later-stale") else "Hey, swap out the elliptical for something else")
+            if mode=="guided-cardio-later-unsupported":
+                await expect(status).to_contain_text("only swap an unstarted lifting exercise or a supported steady cardio block")
+                await expect(status).to_contain_text("Nothing changed.")
+                assert await read()==before
+                await speak("yes")
+                assert await read()==before and not traffic and not errors
+                await ctx.close()
+                return
+            await expect(status).to_contain_text("Option 1:",timeout=2500)
+            options=await status.inner_text()
+            assert "Spin bike" in options and "Rowing machine" in options and "intervals" not in options
+            assert await read()==before
+            if mode=="guided-cardio-later-next":
+                for not_unique in ("the treadmill one","the steady one"):
+                    await speak(not_unique)
+                    await expect(status).to_contain_text("couldn’t verify one offered option")
+                    assert await read()==before
+                await speak("yes")
+                await expect(status).to_contain_text("More than one option is open")
+                assert await read()==before
+                await speak("the first one")
+                await expect(status).to_contain_text("one continuous block of 15 minutes")
+                assert await read()==before
+                await speak("Yeah, the steady one sounds good")
+                await expect(status).to_contain_text("couldn’t verify one offered option",timeout=2500)
+                await speak("yes")
+                await expect(status).to_contain_text("No option is waiting for approval")
+                assert await read()==before
+                await speak("Yeah, the rower sounds good")
+                await expect(status).to_contain_text("Rowing machine — steady")
+                assert await read()==before
+            else:
+                await speak("the first one")
+            await expect(status).to_contain_text("15 minutes")
+            assert await read()==before
+            if mode=="guided-cardio-later-stale":
+                now=await page.evaluate("()=>Date.now()")
+                await page.clock.fast_forward(before[0]["interval"]["end"]-now+1000)
+                await page.wait_for_function("()=>RWDB.get('kv','active').then(w=>w?.interval?.phase==='recovery')")
+                boundary=await read()
+                await speak("yeah, that sounds good")
+                await expect(status).to_contain_text("Ask for new options")
+                assert await read()==boundary and boundary[0]["exercises"]==before[0]["exercises"]
+            else:
+                await speak("yeah, that sounds good")
+                await expect(status).to_contain_text("continuous 15-minute")
+                after=await read()
+                a=after[0]["exercises"][1]
+                original=before[0]["exercises"][1]
+                assert a["exId"] in ("spin-bike-steady","rowing-machine-steady") and a["uid"]==original["uid"]
+                if mode=="guided-cardio-later-next":
+                    assert a["exId"]=="rowing-machine-steady"
+                    await speak("What did you swap?")
+                    await expect(status).to_contain_text("Last verified swap",timeout=2500)
+                    await expect(status).to_contain_text("continuous 15-minute block to Rowing machine — steady")
+                    assert await read()==after
+                assert len(a["sets"])==1 and a["sets"][0]["id"]=="one-cardio-block" and not a["sets"][0]["done"]
+                assert a["target"]==original["target"] and after[1:]==before[1:]
+                assert after[0]["interval"]==before[0]["interval"] and after[0]["exercises"][0]==before[0]["exercises"][0]
+                assert after[0]["exercises"][2:]==before[0]["exercises"][2:]
+                now=await page.evaluate("()=>Date.now()")
+                await page.clock.fast_forward(after[0]["interval"]["end"]-now+1000)
+                await page.wait_for_function("()=>RWDB.get('kv','active').then(w=>w?.interval?.phase==='recovery')")
+                progressed=await read()
+                assert progressed[0]["interval"]["clockId"]==after[0]["interval"]["clockId"]
+                assert progressed[0]["exercises"]==after[0]["exercises"]
+            assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0&&swapMic.filter(m=>m.type==='guidedListen').every(m=>m.source==='wake')")
+            assert not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if mode.startswith("guided-cardio"):
+            await speak("Hey, swap out the spin bike for something else")
+            await expect(status).to_contain_text("only swap an unstarted lifting exercise")
+            assert await read()==before
+        if mode=="guided-rest-next-paused":
+            await page.get_by_role("button",name="Pause rest timer").click()
+            await page.get_by_role("button",name="Resume rest timer").wait_for()
+            paused=await read()
+            await speak("Hey, swap the next exercise")
+            await expect(status).to_contain_text("Nothing changed.")
+            await speak("yes")
+            assert await read()==paused and not traffic and not errors
+            await ctx.close()
+            return
+        if mode=="guided-open-lift-blocked":
+            await speak("Swap the next exercise")
+            await expect(status).to_contain_text("Nothing changed")
+            await speak("yes")
+            assert await read()==before and not traffic and not errors
+            await ctx.close()
+            return
+        if mode=="guided-rest-next":
+            await speak("Can you give me options for my next exercise going forward?")
+            await expect(status).to_contain_text("Training questions need an AI connection")
+            assert await read()==before
+        request = {
+            "guided-rest-next":"Can you give me options for my next exercise in this workout?",
+            "guided":"What can I do instead of the bench press for this workout?",
+            "guided-open-lift-next":"Swap the next exercise",
+        }.get(mode,"Hey, swap the next exercise" if mode=="guided-rest-next-stale" else "Hey, swap out the bench press for something else")
+        await speak(request)
         await expect(status).to_contain_text("Option 1:")
         listed=await status.inner_text()
-        if mode=="guided-music":
+        if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             assert await page.evaluate("()=>swapSpeech.some(x=>x.includes('Option 1:'))"),await page.evaluate("()=>swapSpeech")
             assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0")
         assert await read()==before
         await speak("the first one")
         await expect(status).to_contain_text("For this workout only")
-        if mode=="guided-music":
+        if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
         first_review=await status.inner_text()
-        if mode=="guided-music":
+        if mode=="guided-rest-next-gear":
+            await speak("I don't have dumbbells right now")
+            await expect(status).to_contain_text("No verified option remains")
+            assert await read()==before
+            await speak("yes")
+            await expect(status).to_contain_text("No verified option remains")
+            assert await read()==before
+            await speak("Swap the next exercise")
+            await expect(status).to_contain_text("Option 1:")
+            assert await read()==before
+            await speak("the first one")
+            await expect(status).to_have_text(first_review)
+        if mode in ("guided-rest-next","guided-music"):
+            await speak("option nine")
+            await expect(status).to_contain_text("That option wasn’t offered")
+            assert await read()==before
+            await speak("yeah, that sounds good")
+            await expect(status).to_contain_text("No option is waiting for approval")
+            assert await read()==before
+            if mode=="guided-music":
+                await page.wait_for_function("()=>swapSpeech.some(x=>x.startsWith('That option wasn’t offered'))")
+                assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0")
+            await speak("the first one")
+            await expect(status).to_have_text(first_review)
+        if mode=="guided-rest-next":
+            await speak("Why that one?")
+            await expect(status).to_contain_text("same movement pattern")
+            await expect(status).to_contain_text("confirmed equipment")
+            await expect(status).to_contain_text("Say yes or no")
+            assert await read()==before
+        if mode=="guided-rest-next-stale":
+            await page.get_by_role("button",name="Pause rest timer").click()
+            await page.get_by_role("button",name="Resume rest timer").wait_for()
+            paused=await read()
+            await speak("yeah, that sounds good")
+            await expect(status).to_contain_text("Nothing changed.")
+            assert await read()==paused and paused[0]["exercises"]==before[0]["exercises"]
+            assert not traffic and not errors
+            await ctx.close()
+            return
+        if mode=="guided-cardio-stale":
+            now=await page.evaluate("()=>Date.now()")
+            await page.clock.fast_forward(before[0]["interval"]["end"]-now+1000)
+            await page.wait_for_function("""()=>RWDB.get('kv','active').then(w=>w?.interval?.phase==='recovery')""")
+            boundary=await read()
+            await speak("yeah, that sounds good")
+            await expect(status).to_contain_text("Ask for new options")
+            assert await read()==boundary and boundary[0]["exercises"]==before[0]["exercises"]
+            assert await page.evaluate("()=>!swapTrack.paused&&swapPauses===0")
+            assert not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             await speak("Can you give me another option?")
             await expect(status).to_contain_text("For this workout only")
             second_review=await status.inner_text()
@@ -860,17 +1144,28 @@ async def grounded_swap(browser, mode="typed"):
             await expect(status).to_have_text(second_review)
         await speak("yeah, that sounds good")
         await expect(status).to_contain_text("Swapped only the remaining")
-        if mode=="guided-music":
+        if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             assert await page.evaluate("""()=>swapSpeech.filter(x=>x==="Swap saved for this workout only.").length===1&&
               !swapTrack.paused&&swapPauses===0&&swapMic.filter(m=>m.type==='guidedListen').every(m=>m.source==='wake')"""),await page.evaluate("()=>swapSpeech")
         after=await read()
         assert after[0]["exercises"][0]==before[0]["exercises"][0]
         assert after[0]["exercises"][1]["exId"]!="barbell-bench-press" and after[0]["exercises"][1]["sets"][0]["id"]=="bench-open"
-        if mode=="guided-music":
+        if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
             chosen=after[0]["exercises"][1]["name"]
             assert chosen in second_review and chosen not in first_review
 
-        assert all(after[0][k]==before[0][k] for k in ("restEnd","restFor","restSource"))
+        if mode.startswith("guided-cardio"):
+            assert after[0]["interval"]==before[0]["interval"]
+            now=await page.evaluate("()=>Date.now()")
+            await page.clock.fast_forward(after[0]["interval"]["end"]-now+1000)
+            await page.wait_for_function("""()=>RWDB.get('kv','active').then(w=>w?.interval?.phase==='recovery')""")
+            boundary=await read()
+            assert boundary[0]["interval"]["clockId"]==after[0]["interval"]["clockId"]
+            assert boundary[0]["interval"]["end"]==after[0]["interval"]["end"]+60000
+            assert boundary[0]["exercises"]==after[0]["exercises"]
+            assert boundary[1:]==before[1:]
+        else:
+            assert all(after[0][k]==before[0][k] for k in ("restEnd","restFor","restSource"))
         assert after[1:]==before[1:] and not traffic and not errors,(traffic,errors)
         await ctx.close()
         return
@@ -903,12 +1198,22 @@ async def grounded_swap(browser, mode="typed"):
     else:
         reply=await say("Give me alternatives for Romanian deadlift" if mode=="back" else
                         "I don't want to do leg curls on a cable machine because it's not available")
-    if mode=="back":
+    if mode in ("back","planned-gear-only"):
         await expect(reply).to_contain_text("couldn’t verify a same-movement option")
         assert "dumbbell" not in (await reply.inner_text()).lower()
         assert await read()==before
+        if mode=="planned-gear-only":
+            await page.goto(BASE+"/#train")
+            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.get_by_label("Speak workout cues",exact=True).uncheck()
+            await page.get_by_role("button",name="Start guided workout",exact=True).click()
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            await page.locator("#guideInput").fill("Find a substitute")
+            await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+            await expect(page.locator("#guidedStatus")).to_contain_text("I don’t have a suitable swap")
+            assert await read()==before
     else:
-        if mode=="multi":
+        if mode in ("multi","gear-revise"):
             await expect(reply).to_contain_text("Option 1:")
             await expect(reply).to_contain_text("Option 2:")
             await expect(await say("yes")).to_contain_text("Say the option number first")
@@ -916,6 +1221,50 @@ async def grounded_swap(browser, mode="typed"):
             reply=await say("the first one")
         await expect(reply).to_contain_text("For this workout only")
         assert await read()==before
+        if mode=="gear-stale":
+            await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');s.profile.equipment=['bn'];await RWDB.put('kv','state',s)}""")
+            await expect(await say("I don't have dumbbells")).to_contain_text("equipment or restrictions changed")
+            assert await read()==before
+            await expect(await say("yes")).not_to_contain_text("Swapped")
+            assert await read()==before and not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if mode in ("gear-revise","gear-none"):
+            state_before=await page.evaluate("()=>RWDB.get('kv','state')")
+            revised=await say("I don't have dumbbells")
+            assert await read()==before
+            if mode=="gear-none":
+                await expect(revised).to_contain_text("No verified option remains")
+                await expect(await say("yes")).to_contain_text("No verified option remains")
+                assert await read()==before
+                assert await page.evaluate("()=>RWDB.get('kv','state')")==state_before
+                await expect(await say("Give me alternatives for cable leg curls")).to_contain_text(re.compile(r"Dumbbell.*leg curl",re.I))
+                assert await read()==before and not traffic and not errors,(traffic,errors)
+                await ctx.close()
+                return
+            await expect(revised).to_contain_text("Option 1:")
+            await expect(revised).to_contain_text("leg curl (machine)")
+            await expect(revised).not_to_contain_text(re.compile(r"Dumbbell.*leg curl",re.I))
+            await expect(await say("yes")).to_contain_text("Say the option number first")
+            assert await read()==before
+            await expect(await say("The dumbbell leg curl sounds good")).not_to_contain_text("Swap saved")
+            assert await read()==before
+            # Start a fresh conversation; the equipment profile and active inventory were not rewritten.
+            await expect(await say("Give me alternatives for cable leg curls")).to_contain_text("Option 1:")
+            await expect(await say("The dumbbells are taken")).to_contain_text("leg curl (machine)")
+            await expect(await say("option one")).to_contain_text("For this workout only")
+            assert await read()==before
+            assert await page.evaluate("()=>RWDB.get('kv','state')")==state_before
+        if mode in ("typed","voice"):
+            original=(await reply.inner_text()).strip()
+            await expect(await say("the second one")).to_contain_text("That option wasn’t offered")
+            assert await read()==before
+            await expect(await say("yes")).to_contain_text("No option is waiting for approval",timeout=2500)
+            assert await read()==before
+            reviewed_again=await say("Dumbbell leg curls")
+            await expect(reviewed_again).to_contain_text("For this workout only")
+            assert (await reviewed_again.inner_text()).strip()==original
+            assert await read()==before
         if mode=="stale":
             await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');s.profile.avoid='leg curl';await RWDB.put('kv','state',s)}""")
         reply=await say("Yeah, that sounds good" if mode=="voice" else "Yes")
@@ -930,6 +1279,18 @@ async def grounded_swap(browser, mode="typed"):
             assert dst["uid"] != src["uid"]
             assert dst["sets"][0]["id"]=="open" and dst["name"] not in ("Standing cable leg curl (ankle strap)","Romanian deadlift (barbell)")
             assert sibling==before[0]["exercises"][1] and after[1:]==before[1:]
+            if mode=="typed":
+                await expect(await say("Did that swap save?")).to_contain_text("Last verified swap",timeout=2500)
+                assert await read()==after
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.name='Changed in another window';await RWDB.put('kv','active',w)}""")
+                after_peer=await read()
+                await expect(await say("What did you swap?")).to_contain_text("no longer verify the last swap")
+                assert await read()==after_peer
+            if mode=="gear-revise":
+                assert "leg curl (machine)" in dst["name"].lower()
+                assert after[0]["equipmentToday"]==before[0]["equipmentToday"]
+            if mode=="profile-gear-only":
+                assert "dumbbell" in dst["name"].lower()
     assert not traffic and not errors,(traffic,errors)
     await ctx.close()
 
@@ -2372,7 +2733,14 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-music"):
+        for mode in ("typed","multi","gear-revise","gear-none","gear-stale","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+            await grounded_swap(browser,mode)
+        for mode in ("guided-swap-current-finished","guided-swap-current-open","guided-swap-current-ready",
+                     "guided-swap-current-paused","guided-swap-current-stale"):
+            await grounded_swap(browser,mode)
+        for mode in ("guided-rest-next-steady","guided-rest-next-steady-stale"):
+            await grounded_swap(browser,mode)
+        for mode in ("guided-cardio-later-steady","guided-cardio-later-stale","guided-cardio-later-unsupported","guided-cardio-later-next"):
             await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)

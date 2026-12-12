@@ -804,6 +804,8 @@ test("only an exact current or scheduled workout imperative can start Guided",()
     "begin my scheduled workout",
     "start today’s guided workout",
     "Coach, let’s start today’s workout",
+    "Hey Coach, let’s start my workout.",
+    "Let’s begin my guided workout now",
     "Hey, Coach: please begin the scheduled workout.",
     "Begin my guided workout for today, please!",
     "Please start the workout scheduled for today",
@@ -814,6 +816,7 @@ test("only an exact current or scheduled workout imperative can start Guided",()
 test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
   for(const text of [
     "", "  ", null, {}, "start", "start workout", "start my workout", "start guided coach",
+    "let’s start", "let’s start my workout tomorrow", "let’s start my workout if I feel better",
     "start my warm-up today", "start the timer", "start my next workout", "start my scheduled workout tomorrow",
     "start the workout I missed yesterday", "begin yesterday’s workout", "start next Monday’s workout",
     "begin my workout later today", "start today’s workout at 6", "what’s my workout today?",
@@ -1244,11 +1247,16 @@ test("recorded reps, load, or reserve can be requested for one exact named activ
 test("read the existing next-set prescription rather than a timer, result or advice",()=>{
   for(const [text,metric] of [
     ["What are the prescribed reps and rest for my next set?","both"],
+    ["What are the reps and rest for my next set?","both"],
+    ["How many reps for the next set?","reps"],
+    ["What is my rest after the next lifting set?","rest"],
     ["Hey Coach, what rest time and reps are planned for my next working set?","both"],
     ["What's my planned rest after the next set?","rest"],
     ["How much rest is planned after my next lifting set in this workout?","rest"],
     ["How many reps are prescribed for my next set?","reps"],
     ["What is the prescribed rep target for the next working set?","reps"],
+    ["What plates do I need for my next set?","plates"],
+    ["Hey Coach, which plates go on each side for the next lifting set?","plates"],
   ])assert.deepEqual(C.parseNextSetTargets(text),{metric},text);
   for(const text of [
     "What's next?", "How much rest is left?", "What exercise comes after this one?",
@@ -1257,6 +1265,9 @@ test("read the existing next-set prescription rather than a timer, result or adv
     "What was the prescribed rest for my last set?", "What is the prescribed rest for my next set tomorrow?",
     "What is the prescribed rest for my next set, and start it?", "Set the planned rest for my next set to 90 seconds",
     "What are the prescribed reps and rest for my next set? Make it longer.",
+    "What plates do I need for my next set and change the weight?",
+    "Which plates go on each side for 225 pounds?",
+    "What plates do I need for my last set?",
   ])assert.equal(C.parseNextSetTargets(text),null,text);
 });
 
@@ -1395,4 +1406,416 @@ test("a typed body measurement parses only one named reading with its own unit",
     "I weighed in at 200 pounds and then left", "goal weight 190 pounds", ""])
     assert.equal(C.parseBodyMeasurementReport(phrase),null,phrase);
   assert.equal(C.parseBodyMeasurementReport("x".repeat(161)),null);
+});
+
+// -------- individual planned sets (universal editing) --------
+{
+  const lib = [{id:"barbell-bench-press", n:"Barbell Bench Press", p:"push"}, {id:"back-squat", n:"Back Squat", p:"squat"}, {id:"treadmill-run", n:"Treadmill Run", p:"cardio"}];
+  const base = () => ({id:"p", weeksTotal:4, blocks:[{name:"Build", weeks:[1,2,3,4], days:[
+    {dow:1, name:"Upper", items:[{exId:"barbell-bench-press", ex:"Barbell Bench Press", kind:"main", sets:3, reps:"8", load:"185 lb", rest:120},
+      {exId:"treadmill-run", ex:"Treadmill Run", kind:"cardio", sets:1, reps:"20 min", rest:0}]},
+    {dow:3, name:"Lower", items:[{exId:"back-squat", ex:"Back Squat", kind:"main", sets:4, reps:"5-6", load:"RPE 8", rest:180}]}]}]});
+  const bench = (p, block = 0) => p.blocks[block].days[0].items[0];
+
+  test("one planned set changes in one week only; other sets and weeks keep their exact templates", () => {
+    const p = base(), snapshot = JSON.stringify(p);
+    const r = C.planSetTarget(p, {exId:"barbell-bench-press", set:2, changes:{reps:10}, scope:"week", currentWeek:1, week:2}, lib);
+    assert.equal(JSON.stringify(p), snapshot, "pure: the input plan is untouched");
+    assert.equal(r.count, 1);
+    assert.deepEqual(r.next.blocks.map(b => b.weeks), [[1], [2], [3, 4]]);
+    assert.equal(bench(r.next, 0).setTargets, undefined);
+    assert.equal(bench(r.next, 2).setTargets, undefined);
+    assert.deepEqual(C.activeSetTargets(bench(r.next, 1)).map(x => x.r), ["8", "10", "8"]);
+    assert.equal(bench(r.next, 1).sets, 3);
+    assert.deepEqual(r.rows[0], {label:"Barbell Bench Press · Upper, week 2", before:"Set 2: 185 lb × 8 reps", after:"Set 2: 185 lb × 10 reps"});
+    assert.equal(C.setTargetsSummary(bench(r.next, 1)), "Set 1: 185 lb × 8 reps · Set 2: 185 lb × 10 reps · Set 3: 185 lb × 8 reps");
+  });
+
+  test("warm-up sets are added before working sets and counted separately", () => {
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", action:"add", warmup:true, changes:{weight:95, reps:8, unit:"lb"}, scope:"program", currentWeek:1}, lib);
+    const rows = C.activeSetTargets(bench(r.next));
+    assert.deepEqual(rows.map(x => x.t), ["w", "n", "n", "n"]);
+    assert.equal(bench(r.next).sets, 4);
+    const edited = C.planSetTarget(r.next, {exId:"barbell-bench-press", set:-1, changes:{weight:205}, scope:"program", currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(edited.next)).map(x => x.w), ["95", "185", "185", "205"]);
+    const warm = C.planSetTarget(r.next, {exId:"barbell-bench-press", set:1, warmup:true, changes:{reps:5}, scope:"program", currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(warm.next)).map(x => x.r), ["5", "8", "8", "8"]);
+  });
+
+  test("removing a set keeps at least one working set and never touches cardio", () => {
+    const one = base(); bench(one).sets = 1;
+    assert.match(C.planSetTarget(one, {exId:"barbell-bench-press", action:"remove", set:1, scope:"program", currentWeek:1}, lib).invalid, /at least one working set/);
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", action:"remove", set:-1, scope:"program", currentWeek:1}, lib);
+    assert.equal(bench(r.next).sets, 2);
+    assert.match(C.planSetTarget(base(), {exId:"treadmill-run", set:1, changes:{reps:5}, scope:"program", currentWeek:1}, lib).invalid, /cardio/);
+    assert.match(C.planSetTarget(base(), {exId:"barbell-bench-press", set:7, changes:{reps:5}, scope:"program", currentWeek:1}, lib).invalid, /doesn’t have that working set/);
+    assert.match(C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{reps:500}, scope:"program", currentWeek:1}, lib).invalid, /1–100/);
+    assert.equal(C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{type:"w"}, scope:"program", currentWeek:1}, lib).count, 1);
+    assert.match(C.planSetTarget(one, {exId:"barbell-bench-press", set:1, changes:{type:"w"}, scope:"program", currentWeek:1}, lib).invalid, /at least one working set/);
+  });
+
+  test("a later uniform change by any editor wins over older per-set rows; a set-count change keeps the rows it can", () => {
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{reps:10}, scope:"program", currentWeek:1}, lib);
+    const item = bench(r.next);
+    assert.equal(C.activeSetTargets({...item, reps:"6"}), null, "uniform reps change makes rows stale");
+    assert.equal(C.activeSetTargets({...item, load:"205 lb"}), null, "uniform load change makes rows stale");
+    assert.equal(C.activeSetTargets({...item, exId:"back-squat"}), null, "a replaced exercise never inherits loads");
+    assert.deepEqual(C.activeSetTargets({...item, sets:2}).map(x => x.r), ["8", "10"]);
+    assert.deepEqual(C.activeSetTargets({...item, sets:5}).map(x => x.r), ["8", "10", "8", "8", "8"]);
+    // planPrescription changes reps program-wide: rows stop applying, the new uniform target applies everywhere
+    const uniform = C.planPrescription(r.next, {exId:"barbell-bench-press", changes:{reps:"6"}, scope:"program", currentWeek:1}, lib);
+    assert.equal(C.activeSetTargets(bench(uniform.next)), null);
+  });
+
+  test("storeSetTargets validates rows and drops rows identical to the uniform target", () => {
+    const item = {...bench(base())};
+    assert.equal(C.storeSetTargets(item, [{t:"n", r:"8", w:"185", u:"lb"}, {t:"n", r:"8", w:"185", u:"lb"}, {t:"n", r:"8", w:"185", u:"lb"}]), true);
+    assert.equal(item.setTargets, undefined);
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"8", w:"95"}]), false, "needs a working set");
+    assert.equal(C.storeSetTargets(item, [{t:"n", r:"abc"}]), false);
+    assert.equal(C.storeSetTargets(item, [{t:"n", w:"3000"}]), false);
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"5", w:"135", u:"lb"}, {t:"n", r:"", w:"", u:"lb"}]), true);
+    assert.equal(item.sets, 2);
+    assert.deepEqual(item.setTargets.base, {exId:"barbell-bench-press", reps:"8", load:"185 lb"});
+    // A range or effort target is kept for rows left blank, and materializes as blank rows
+    const squat = base().blocks[0].days[1].items[0];
+    assert.deepEqual(C.materializeSetTargets(squat, "kg").map(x => [x.r, x.w, x.u]), [["", "", "kg"], ["", "", "kg"], ["", "", "kg"], ["", "", "kg"]]);
+  });
+
+  test("cloud Coach proposals can change one planned set through the same validated engine", () => {
+    const r = C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}, {op:"set", exercise:"treadmill", set:1, reps:5}]}, {currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(r.next)).map(x => x.w), ["185", "185", "195"]);
+    assert.equal(r.rejected.length, 1);
+  });
+
+  test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
+    assert.deepEqual(C.parseSetTargetChange("Make the second set of bench 10 reps tomorrow"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"tomorrow"});
+    assert.deepEqual(C.parseSetTargetChange("change set 3 of squats to 225 for 5 from now on"), {action:"edit", set:3, warmup:false, exercise:"squats", changes:{weight:225, reps:5}, scope:"program"});
+    assert.deepEqual(C.parseSetTargetChange("Coach, can you make my first set of bench 135 lb for 10 next week"), {action:"edit", set:1, warmup:false, exercise:"bench", changes:{weight:135, unit:"lb", reps:10}, scope:"week"});
+    assert.deepEqual(C.parseSetTargetChange("make the final warm-up set of squat 60 kg"), {action:"edit", set:-1, warmup:true, exercise:"squat", changes:{weight:60, unit:"kg"}, scope:null});
+    assert.deepEqual(C.parseSetTargetChange("add a warm-up set to bench press"), {action:"add", warmup:true, exercise:"bench press", changes:{}, scope:null});
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of curls from now on"), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"});
+    assert.equal(C.parseSetTargetChange("change the third set of bench to 185").ambiguous, 185);
+    assert.equal(C.parseSetTargetChange("should I change the second set of bench to 10 reps"), null);
+    assert.equal(C.parseSetTargetChange("change the second set of bench to 185 and then remove squats"), null);
+    assert.equal(C.parseSetTargetChange("change my remaining bench sets to 185"), null);
+  });
+
+  test("starting rows fill empty set weights from the exercise's planned load", () => {
+    const item = {exId:"barbell-bench-press", kind:"main", sets:3, reps:"8", load:"185 lb"};
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"5", w:"", u:"lb"}, {t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"6", w:"205", u:"lb"}], "lb"), true);
+    assert.deepEqual(C.startingSetRows(item, "lb").map(r => [r.t, r.r, r.w, r.u]), [["w", "5", "185", "lb"], ["n", "8", "185", "lb"], ["n", "6", "205", "lb"]]);
+    assert.equal(item.setTargets.rows[1].w, "", "the stored plan keeps the inherited weight empty");
+    const free = {exId:"barbell-bench-press", kind:"main", sets:2, reps:"8", load:"RPE 8"};
+    C.storeSetTargets(free, [{t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"5", w:"", u:"lb"}], "lb");
+    assert.deepEqual(C.startingSetRows(free, "lb").map(r => r.w), ["", ""], "a descriptive load can't fill a weight box");
+    assert.equal(C.startingSetRows({exId:"x", sets:3, reps:"8"}, "lb"), null);
+  });
+}
+
+// -------- adding and removing one exercise (universal editing) --------
+{
+  const parse = C.parseExerciseListChange;
+  test("reads everyday requests to add or remove one exercise, and leaves set, load and advice wording alone", () => {
+    assert.deepEqual(parse("Add face pulls to Thursday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:4, scope:null});
+    assert.deepEqual(parse("add 3 sets of 12 face pulls to tomorrow's workout"), {action:"add", exercise:"face pulls", sets:3, reps:12, dow:"tomorrow", scope:"tomorrow"});
+    assert.deepEqual(parse("coach, add face pulls 3x15 to every Friday"), {action:"add", exercise:"face pulls", sets:3, reps:15, dow:5, scope:"program"});
+    assert.equal(parse("add planks to my Monday workouts").scope, "program");
+    assert.equal(parse("add face pulls to Thursday only").scope, "date");
+    assert.equal(parse("add face pulls to next Thursday").next, true);
+    assert.equal(parse("add curls to my plan").dow, null);
+    assert.equal(parse("add 12 sets of curls to thursday").invalidSets, true);
+    assert.deepEqual(parse("remove lunges from my plan"), {action:"remove", exercise:"lunges", dow:null, scope:"program", plan:true});
+    assert.deepEqual(parse("take curls out of today's workout"), {action:"remove", exercise:"curls", dow:"today", scope:"current"});
+    assert.deepEqual(parse("remove lunges"), {action:"remove", exercise:"lunges", dow:null, scope:null});
+    assert.equal(parse("remove lunges this week").scope, "week");
+    assert.equal(parse("get rid of lunges permanently").scope, "program");
+    assert.deepEqual(parse("cut leg extensions from next Tuesday"), {action:"remove", exercise:"leg extensions", dow:2, scope:"date", next:true});
+    assert.deepEqual(parse("add face pulls to this Thursday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:4, scope:"date"}, "“this” keeps today when today is Thursday");
+    for (const q of ["drop the weight on bench", "take tomorrow off", "remove the last set of curls", "add 10 lb to bench", "add a set to bench",
+      "should I add curls to thursday", "add curls and dips to thursday", "replace lunges with step-ups", "add more volume to thursday",
+      "remove the first warm-up set of barbell bench press", "Delete my note on the second set of Barbell bench press", "take that back", "add 15 seconds to rest"])
+      assert.equal(parse(q), null, q);
+  });
+
+  test("adds one exercise to one weekday in scope, after the lifts and before a cool-down, and never touches other days", () => {
+    const p = program(), snapshot = JSON.stringify(p);
+    const r = C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:2, scope:"program", currentWeek:2, sets:3, reps:"15", load:"Could do 2 more reps"}, LIB);
+    assert.equal(JSON.stringify(p), snapshot, "the input program is not mutated");
+    assert.equal(r.count, 1);
+    const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+    assert.deepEqual(wk(1).days.find(d => d.dow === 2).items.map(i => i.exId), ["barbell-bench-press", "barbell-bent-over-row", "dumbbell-lateral-raise"], "week 1 already happened");
+    const added = wk(3).days.find(d => d.dow === 2).items.at(-1);
+    assert.deepEqual([added.exId, added.kind, added.sets, added.reps, added.load], ["face-pull-cable", "acc", 3, "15", "Could do 2 more reps"]);
+    assert.equal(wk(3).days.find(d => d.dow === 1).items.length, 3, "Monday is unchanged");
+    const cool = program();
+    cool.blocks[0].days[1].items.push({exId:"treadmill-run", ex:"Cool-down walk", kind:"cardio", sets:1, reps:"5 min", rest:0});
+    const c = C.planExerciseListChange(cool, {action:"add", exId:"face-pull-cable", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+    assert.deepEqual(c.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items.slice(-2).map(i => i.exId), ["face-pull-cable", "treadmill-run"]);
+    assert.equal(C.planExerciseListChange(p, {action:"add", exId:"barbell-bent-over-row", dow:2, scope:"program", currentWeek:1}, LIB).reason, "present");
+    assert.equal(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:0, scope:"program", currentWeek:1}, LIB).reason, "noday");
+    assert.match(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:null, scope:"program", currentWeek:1}, LIB).invalid, /Which day/);
+    assert.match(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:2, sets:11, scope:"program", currentWeek:1}, LIB).invalid, /1–10/);
+  });
+
+  test("plural exercise names match their singular library names", () => {
+    const ctx = ["dumbbell-walking-lunge", "barbell-bench-press"];
+    assert.equal(C.matchExercise("lunges", LIB, ctx)?.id, "dumbbell-walking-lunge");
+    assert.equal(C.matchExercise("bench presses", LIB, ctx)?.id, "barbell-bench-press");
+    assert.equal(C.matchExercise("leg extensions", LIB, ctx)?.id, "leg-extension-machine");
+  });
+
+  test("removes one exercise everywhere in scope but keeps a day's only main lift", () => {
+    const p = program();
+    const r = C.planExerciseListChange(p, {action:"remove", exId:"dumbbell-lateral-raise", scope:"program", currentWeek:1}, LIB);
+    assert.equal(r.count, 1);
+    assert.ok(!r.next.blocks.flatMap(b => b.days.flatMap(d => d.items)).some(i => i.exId === "dumbbell-lateral-raise"));
+    assert.deepEqual(r.rows[0].after, "removed");
+    const w = C.planExerciseListChange(p, {action:"remove", exId:"dumbbell-lateral-raise", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+    const days = w.next.blocks.filter(b => b.days.some(d => d.dow === 2)).map(b => [b.weeks.join(","), b.days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise")]);
+    assert.deepEqual(days, [["1", true], ["2", false], ["3,4", true]]);
+    assert.equal(C.planExerciseListChange(p, {action:"remove", exId:"back-squat", scope:"program", currentWeek:1}, LIB).reason, "main");
+    assert.equal(C.planExerciseListChange(p, {action:"remove", exId:"face-pull-cable", scope:"program", currentWeek:1}, LIB).reason, "missing");
+  });
+}
+
+// -------- moving one exercise to another day (universal editing) --------
+test("reads requests to move one exercise to another day", () => {
+  assert.deepEqual(C.parseExerciseMove("move curls to Friday"), {exercise:"curls", from:null, to:5, scope:null});
+  assert.deepEqual(C.parseExerciseMove("move face pulls from Monday to Thursday every week"), {exercise:"face pulls", from:1, to:4, scope:"program"});
+  assert.deepEqual(C.parseExerciseMove("move my lateral raises to tomorrow"), {exercise:"lateral raises", from:null, to:"tomorrow", scope:null});
+  assert.equal(C.parseExerciseMove("move curls to friday this week").scope, "week");
+  assert.equal(C.parseExerciseMove("move curls to friday next week").nextWeek, true);
+  for (const q of ["move today's workout to friday", "move tomorrow to friday", "move curls to my plan", "move bench to 225", "should I move curls to friday", "move curls and dips to friday"])
+    assert.equal(C.parseExerciseMove(q), null, q);
+});
+
+test("moves one exercise with its prescription to another weekday in every week of the scope", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planExerciseMove(p, {exId:"dumbbell-lateral-raise", to:5, scope:"program", currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.equal(r.count, 1);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.ok(wk(1).days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"), "week 1 already happened");
+  assert.ok(!wk(3).days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"));
+  const moved = wk(3).days.find(d => d.dow === 5).items.at(-1);
+  assert.deepEqual([moved.exId, moved.sets, moved.reps, moved.rest], ["dumbbell-lateral-raise", 4, "12", 60]);
+  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["Tuesday (Upper A)", "Friday (Upper B)"]);
+  assert.equal(C.planExerciseMove(p, {exId:"back-squat", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous");
+  assert.equal(C.planExerciseMove(p, {exId:"back-squat", from:1, to:5, scope:"program", currentWeek:1}, LIB).reason, "main");
+  const mixed = program();
+  mixed.blocks[1].days.push({dow:2, name:"Upper A", items:[{exId:"barbell-bench-press", ex:"Barbell bench press", kind:"main", sets:4, reps:"6", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:4, name:"Lower B", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:4, reps:"3", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:5, name:"Upper B", items:[{exId:"standing-overhead-press-barbell", ex:"Overhead press", kind:"main", sets:4, reps:"5", rest:180}]});
+  assert.equal(C.planExerciseMove(mixed, {exId:"dumbbell-lateral-raise", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous", "one unclear phase stops the whole move");
+  assert.equal(C.planExerciseMove(p, {exId:"dumbbell-lateral-raise", to:0, scope:"program", currentWeek:1}, LIB).reason, "noday");
+  assert.equal(C.planExerciseMove(p, {exId:"barbell-bent-over-row", to:2, scope:"program", currentWeek:1}, LIB).reason, "present");
+  const one = C.planExerciseMove(p, {exId:"leg-press-standard-stance", to:4, scope:"week", currentWeek:1, week:2}, LIB);
+  assert.deepEqual(one.next.blocks.filter(b => b.days.some(d => d.dow === 4 && d.items.some(i => i.exId === "leg-press-standard-stance"))).map(b => b.weeks), [[2]]);
+});
+
+test("spoken cardio splits accept explicit minutes on or using a named machine",()=>{
+  const phrase="Split my 15-minute bike block into 8 minutes on the bike and 7 minutes using the rower this workout only";
+  const actual=C.parseCardioSplit(phrase);
+  assert.equal(actual.splitScope,"once");
+  assert.equal(actual.sourceSeconds,900);
+  assert.equal(actual.split.error,"");
+  assert.deepEqual(actual.split.segments,[{exId:"spin-bike-steady",seconds:480},{exId:"rowing-machine-steady",seconds:420}]);
+  assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 on the rower this workout only").split.error,/supported|all the times/);
+  assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 minutes using an unknown machine this workout only").split.error,/supported/);
+});
+
+// -------- exercise order within a workout (universal editing) --------
+test("reads requests to change where one exercise sits in its workout", () => {
+  assert.deepEqual(C.parseExerciseOrder("do face pulls first on Thursday"), {exercise:"face pulls", where:"first", dow:4, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put curls after rows"), {exercise:"curls", where:"after", other:"rows", dow:null, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("move planks to the end"), {exercise:"planks", where:"last", dow:null, scope:null});
+  assert.equal(C.parseExerciseOrder("start with face pulls").where, "first");
+  assert.equal(C.parseExerciseOrder("put lateral raises before bench every week").scope, "program");
+  assert.equal(C.parseExerciseOrder("do curls last this week").scope, "week");
+  assert.equal(C.parseExerciseOrder("put curls first on every Monday").scope, "program");
+  assert.deepEqual(C.parseExerciseOrder("do curls first on next Saturday"), {exercise:"curls", where:"first", dow:6, scope:"date", next:true});
+  assert.deepEqual(C.parseExerciseOrder("do curls first on today's workout"), {exercise:"curls", where:"first", dow:"today", scope:"current"});
+  assert.equal(C.parseExerciseListChange("put curls first on every Monday"), null, "an order request is not an addition");
+  assert.equal(C.parseExerciseOrder("do my curls first").where, "first");
+  for (const q of ["do I do curls first", "do curls first?", "do my curls first?", "move curls to friday", "put a note on bench", "do bench", "put curls after curls"])
+    assert.equal(C.parseExerciseOrder(q), null, q);
+});
+
+test("reorders one exercise in every planned day of the scope that has it", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planExerciseOrder(p, {exId:"dumbbell-lateral-raise", where:"first", scope:"program", currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const tue = w => r.next.blocks.find(b => b.weeks.includes(w)).days.find(d => d.dow === 2).items.map(i => i.exId);
+  assert.deepEqual(tue(1), ["barbell-bench-press", "barbell-bent-over-row", "dumbbell-lateral-raise"], "week 1 already happened");
+  assert.deepEqual(tue(3), ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
+  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["1. Barbell bench press, 2. Barbell bent-over row, 3. Dumbbell lateral raise",
+    "1. Dumbbell lateral raise, 2. Barbell bench press, 3. Barbell bent-over row"]);
+  const after = C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"after", otherId:"barbell-bent-over-row", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+  assert.deepEqual(after.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items.map(i => i.exId), ["barbell-bent-over-row", "barbell-bench-press", "dumbbell-lateral-raise"]);
+  assert.equal(C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"first", scope:"program", currentWeek:1}, LIB).reason, "already");
+  assert.equal(C.planExerciseOrder(p, {exId:"back-squat", where:"before", otherId:"barbell-bench-press", scope:"program", currentWeek:1}, LIB).reason, "missing");
+});
+
+// -------- one exercise's sets, reps, weight or rest for one day or week (universal editing) --------
+test("reads one-day and one-week prescription changes and leaves open-ended ones to the future-lift editor", () => {
+  const r = C.parseScopedPrescription;
+  assert.deepEqual(r("make rows 3x8 this week"), {exercise:"rows", changes:{sets:3, reps:"8"}, dow:null, scope:"week"});
+  assert.deepEqual(r("change curls to 4 sets of 12 on Thursday"), {exercise:"curls", changes:{sets:4, reps:"12"}, dow:4, scope:null});
+  assert.deepEqual(r("set bench to 185 lb tomorrow"), {exercise:"bench", changes:{load:"185 lb"}, dow:"tomorrow", scope:"tomorrow"});
+  assert.deepEqual(r("change the rest on squats to 3 minutes next week"), {exercise:"squats", changes:{rest:180}, dow:null, scope:"week", nextWeek:true});
+  assert.deepEqual(r("make my lateral raises 3 x 12-15 at RPE 8 this week").changes, {sets:3, reps:"12-15", load:"RPE 8"});
+  assert.equal(r("make curls 15 reps on every Friday").scope, "program");
+  assert.equal(r("set squat weight to 225 pounds on tomorrow's workout").changes.load, "225 lb");
+  assert.equal(r("change bench to 12 sets this week").invalid, true);
+  for (const q of ["make bench 0 reps tomorrow", "make bench 3x0 this week", "make bench 3x0-8 this week", "make bench 3x10-8 this week"])
+    assert.equal(r(q).invalid, true, q);
+  for (const q of ["make rows 3x8", "change bench to 4 sets from now on", "make the second set of bench 10 reps tomorrow", "should I make rows 3x8 this week", "make curls easier this week"])
+    assert.equal(r(q), null, q);
+});
+
+test("a one-day prescription change touches only that weekday in that week", () => {
+  const p = program();
+  const r = C.planPrescription(p, {exId:"back-squat", changes:{sets:5, reps:"2"}, scope:"week", currentWeek:1, week:2, dow:4}, LIB);
+  const items = r.next.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === "back-squat").map(i => [b.weeks.join(","), d.dow, i.sets, i.reps])));
+  assert.deepEqual(items.filter(x => x[3] === "2"), [["2", 4, 5, "2"]]);
+});
+
+// -------- whole-day moves and swaps (universal editing) --------
+test("reads requests to move or swap whole planned days", () => {
+  assert.deepEqual(C.parseDayMove("move my Tuesday workout to Wednesday"), {from:2, to:3, swap:false, scope:null});
+  assert.deepEqual(C.parseDayMove("swap my Monday and Thursday workouts"), {from:1, to:4, swap:true, scope:null});
+  assert.equal(C.parseDayMove("move Tuesday to Wednesday every week").scope, "program");
+  assert.equal(C.parseDayMove("switch Tuesday and Thursday from now on").scope, "program");
+  assert.equal(C.parseDayMove("move Tuesdays to Wednesdays").scope, "program");
+  assert.equal(C.parseDayMove("swap Monday with Thursday this week").scope, "week");
+  assert.deepEqual(C.parseDayMove("move my workout from Friday to Saturday"), {from:5, to:6, swap:false, scope:null});
+  assert.equal(C.parseDayMove("move my Tuesday workout to Wednesday next week").nextWeek, true);
+  assert.equal(C.parseDayMove("move this Tuesday to Wednesday").upcoming, true);
+  for (const q of ["move curls to Friday", "should I move Tuesday to Wednesday", "move Tuesday to Tuesday", "move today to Friday", "move Tuesday to Wednesday?"])
+    assert.equal(C.parseDayMove(q), null, q);
+  assert.equal(C.parseExerciseMove("move my Tuesday workout to Wednesday"), null, "a whole day is not an exercise");
+});
+
+test("moves or swaps whole planned days in every week of the scope", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayMove(p, {from:5, to:6, scope:"program", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const days = w => r.next.blocks.find(b => b.weeks.includes(w)).days.map(d => `${d.dow}:${d.name}`);
+  assert.deepEqual(days(1), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "5:Upper B"], "week 1 already happened");
+  assert.deepEqual(days(3), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "6:Upper B"]);
+  assert.equal(r.next.blocks.find(b => b.weeks.includes(3)).days.at(-1).items[0].exId, "standing-overhead-press-barbell", "the exercises go with the day");
+  assert.equal(C.planDayMove(p, {from:2, to:3, scope:"program", currentWeek:1}).reason, "occupied");
+  const swap = C.planDayMove(p, {from:2, to:4, swap:true, scope:"week", currentWeek:1, week:2});
+  const wk2 = swap.next.blocks.find(b => b.weeks.includes(2)).days;
+  assert.deepEqual(wk2.map(d => `${d.dow}:${d.name}`), ["1:Lower A", "2:Lower B", "3:Conditioning", "4:Upper A", "5:Upper B"]);
+  assert.deepEqual(swap.next.blocks.find(b => b.weeks.includes(3)).days.map(d => d.dow), [1, 2, 3, 4, 5]);
+  assert.equal(swap.rows.length, 2);
+  assert.equal(C.planDayMove(p, {from:0, to:6, scope:"program", currentWeek:1}).reason, "missing");
+  assert.equal(C.planDayMove(p, {from:2, to:6, scope:"program", currentWeek:9}).reason, "noweeks");
+});
+
+// -------- copying a whole planned day (universal editing) --------
+test("reads requests to copy a whole planned day to another weekday", () => {
+  assert.deepEqual(C.parseDayCopy("copy my Monday workout to Saturday"), {from:1, to:6, copy:true, scope:null});
+  assert.deepEqual(C.parseDayCopy("repeat Monday's workout on Saturday"), {from:1, to:6, copy:true, scope:null});
+  assert.equal(C.parseDayCopy("duplicate Monday to Saturday every week").scope, "program");
+  assert.equal(C.parseDayCopy("copy my workout from Tuesday to Sunday this week").scope, "week");
+  assert.equal(C.parseDayCopy("do my Monday workout again on Saturdays").scope, "program");
+  assert.equal(C.parseDayCopy("copy Monday to Saturday next week").nextWeek, true);
+  assert.equal(C.parseDayCopy("copy Monday to this Saturday").upcoming, true);
+  assert.deepEqual(C.parseDayCopy("copy my Monday workout to next Saturday"), {from:1, to:6, copy:true, scope:"week", upcoming:true, nextDay:true});
+  assert.equal(C.parseDayCopy("copy Monday to this Saturday").nextDay, undefined);
+  assert.equal(C.parseDayMove("move next Tuesday to Wednesday").nextDay, true);
+  assert.equal(C.parseDayCopy("copy my Monday workout to Saturday too").to, 6);
+  for (const q of ["copy Monday to Monday", "should I copy Monday to Saturday", "copy Monday to Saturday?", "copy today to Saturday",
+    "do my Monday workout on Saturday", "copy curls to Friday", "move my Monday workout to Saturday"])
+    assert.equal(C.parseDayCopy(q), null, q);
+  assert.equal(C.parseDayMove("copy my Monday workout to Saturday"), null, "a copy is not a move");
+  assert.equal(C.parseExerciseListChange("copy my Monday workout to Saturday"), null);
+});
+
+test("copies a whole planned day onto a free weekday and keeps the original", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayMove(p, {from:1, to:6, copy:true, scope:"program", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const days = w => r.next.blocks.find(b => b.weeks.includes(w)).days;
+  assert.deepEqual(days(1).map(d => d.dow), [1, 2, 3, 4, 5], "week 1 already happened");
+  assert.deepEqual(days(3).map(d => `${d.dow}:${d.name}`), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "5:Upper B", "6:Lower A"]);
+  assert.deepEqual(days(3).at(-1).items, days(3)[0].items, "every exercise is copied");
+  days(3).at(-1).items[0].sets = 99;
+  assert.notEqual(days(3)[0].items[0].sets, 99, "the copy is its own day");
+  assert.equal(r.rows[0].before, "Rest day");
+  const wk = C.planDayMove(p, {from:1, to:0, copy:true, scope:"week", currentWeek:1, week:2});
+  assert.deepEqual(wk.next.blocks.find(b => b.weeks.includes(2)).days.map(d => d.dow), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(wk.next.blocks.find(b => b.weeks.includes(3)).days.map(d => d.dow), [1, 2, 3, 4, 5]);
+  const busy = C.planDayMove(p, {from:1, to:2, copy:true, scope:"week", currentWeek:1, week:2});
+  assert.equal(busy.reason, "occupied");
+  assert.match(busy.invalid, /Tuesday already has Upper A/);
+  assert.equal(C.planDayMove(p, {from:1, to:2, copy:true, swap:true, scope:"week", currentWeek:1, week:2}).reason, "occupied");
+  assert.equal(C.planDayMove(p, {from:0, to:6, copy:true, scope:"program", currentWeek:1}).reason, "missing");
+});
+
+test("a reviewed local exercise choice can be explained without committing or reviving stale approval", async () => {
+  const vm = require("node:vm");
+  const source = readFileSync(require.resolve("../public/app.js"), "utf8");
+  const start = source.indexOf("function groundedSwapEquipmentFollowup(text)");
+  const end = source.indexOf("const groundedGuidedSwaps=", start);
+  assert.ok(start >= 0 && end > start);
+  const exercise = {uid:"lift", name:"Bench press"}, workout = {id:"fixture", exercises:[exercise]};
+  const state = {profile:"confirmed",settings:{deviceRoutineReadback:false}};
+  let writes = 0, savedProfile = "confirmed", resolvedCurrent = exercise;
+  const currentStart = source.indexOf("const groundedCurrentSwapWords=");
+  const currentEnd = source.indexOf("\n", currentStart);
+  assert.ok(currentStart >= 0 && currentEnd > currentStart);
+  const make = vm.runInNewContext(source.slice(currentStart,currentEnd)+"\n"+source.slice(start,end)+"\nmakeGroundedSwapConversation", {
+    document:{hidden:false}, ACTIVE:workout, S:state, PROGS:{}, RWCoachActions:C,
+    RWGuided:{isUnscopedPresentPain:()=>false},
+    RWDB:{get:async(_store,key)=>key==="active"?structuredClone(workout):{profile:savedProfile}},
+    groundedSwapRequest:words=>words==="offer"?{name:"bench",next:false}:words==="current"?{name:"this exercise",next:false}:null,
+    groundedOfferedDescription:()=>null, groundedSwapMatch:()=>exercise, groundedCurrentSwapMatch:()=>resolvedCurrent,
+    guidedWorkoutKey:value=>JSON.stringify(value), rankedProgramId:()=>null,
+    rankedProfileStamp:value=>value?.profile, groundedSwapCandidates:(_workout,_exercise,request)=>request.excluded?.includes("db")?[]:[{id:"alt",n:"Dumbbell bench press"}],
+    prepareRankedSubstitute:async()=>({apply:async allowed=>{assert.ok(allowed());writes++;return {ok:true,message:"Saved."}}})
+  });
+  const review=make(()=>true);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("Why that one?")).text,/same movement pattern.*confirmed equipment.*Nothing changed/);
+  assert.equal(writes,0);
+  assert.match((await review("yes")).text,/Saved/);
+  assert.equal(writes,1);
+  await review("offer");
+  assert.match((await review("The dumbbells are taken.")).text,/No verified option remains/);
+  assert.match((await review("yes")).text,/No verified option remains/);
+  assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.equal(await review("I don't have dumbbells at my other gym"),null);
+  assert.equal(await review("yes"),null);
+  assert.equal(writes,1);
+  await review("current");
+  resolvedCurrent=null;
+  assert.match((await review("yes")).text,/Ask for new options/);
+  assert.equal(writes,1);
+  await review("offer");
+  savedProfile="changed";
+  assert.match((await review("Why that one?")).text,/restrictions changed/);
+  await review("yes");
+  assert.equal(writes,1);
+});
+
+
+test("current lifting set count accepts one scoped read without parsing edits", () => {
+  const vm = require("node:vm");
+  const source = readFileSync(require.resolve("../public/app.js"), "utf8");
+  const start=source.indexOf("function coachCurrentLiftCountRequested(words)");
+  const end=source.indexOf("function coachWorkoutRemainingRequested(words)",start);
+  assert.ok(start>=0&&end>start);
+  const read=vm.runInNewContext(source.slice(start,end)+"coachCurrentLiftCountRequested",{RWCoachActions:C});
+  for(const words of ["How many sets do I have left on this exercise?","Hey Coach, how many working sets remain on the current lift?",
+    "Is this my last working set for this exercise?"]) assert.equal(read(words),true,words);
+  for(const words of ["How many sets are left in this workout?","Remove the last set of this lift.","How many sets are left on Bench Press?",
+    "How many sets are left on this exercise and pause my rest timer?","How many sets are left on this exercise tomorrow?"])
+    assert.equal(read(words),false,words);
 });
