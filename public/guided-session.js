@@ -3116,12 +3116,14 @@ window.RWGuidedSession = (() => {
       if (!session.conversation && session.followUp && session.spoken && canListen() && !micMuted() && !session.quiet) {
         const scope = session;
         return askPrompt({type:"confirmation", question:text, privateRead:change.privateRead===true,standardSetVoice:change.kind==="set"&&Object.hasOwn(change.values??{},"r"),
-          // An exact ordinary set review opened by installed wake keeps the
+          // A set or finish review opened by installed wake keeps the
           // same music-compatible capture route for its automatic confirmation.
-          preserveWakeMusic:change.kind==="set"&&change.preserveWakeMusic===true&&window.location?.hash==="#train"&&window.RW_NATIVE?.platform==="ios",
+          preserveWakeMusic:(change.kind==="set"||change.command?.type==="finish_workout")&&
+            change.preserveWakeMusic===true&&window.location?.hash==="#train"&&window.RW_NATIVE?.platform==="ios",
           ...(timerEdit(change.command?.type)?{timerConfirmation:pending}:{}),
           ...(change.command?.type==="finish_workout"?{finishConfirmation:pending}:{}),
-          valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry});
+          valid:() => session === scope && session.pending === pending && Date.now() < pending.expiry&&
+            (change.command?.type!=="finish_workout"||workoutTarget(state().ACTIVE)===pending.command.target)});
       }
       if(timerEdit(change.command?.type))return sayPrivateRest(text);
       return say(text,true,false,change.privateRead===true);
@@ -4820,7 +4822,10 @@ window.RWGuidedSession = (() => {
         if (pendingSetFeedbackDrafts().length) return reply("There’s unsaved set feedback in Train. Review or discard it before finishing.",true);
         if (pendingExerciseFeedbackDrafts().length) return say("There’s unsaved exercise feedback in Train. Review or discard it before finishing.",true,false,true);
         if (ACTIVE.interval || ACTIVE.outdoorRun) return reply("Finish or stop the running tracker before ending the workout.",true);
-        return propose({kind:"action",spokenFinishRequest:nativeReview,command:{...command,target:workoutTarget(ACTIVE)}},
+        return propose({kind:"action",spokenFinishRequest:nativeReview,
+          preserveWakeMusic:preserveWakeMusic&&nativeReview&&scopedReviewOrigin?.shortcut===true&&
+            scopedReviewOrigin.workout===ACTIVE&&scopedReviewOrigin.workoutKey===workoutTarget(ACTIVE),
+          command:{...command,target:workoutTarget(ACTIVE)}},
           "Finish the workout and save your logged sets? Confirm or cancel.");
       }
       if (command.type === "invalid_rest") return reply("Choose a rest change between five seconds and five minutes.",true);
