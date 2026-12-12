@@ -1987,8 +1987,9 @@ window.RWPremium = (() => {
       try{localStorage.setItem(musicSourceKey,value);invalidateAppleMusicMix();}
       catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
     });
-    let appleMusicSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0;
-    function invalidateAppleMusicMix(){appleMusicMixEpoch++;appleMusicMixProof=null;}
+    let appleMusicSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0, applePlaybackFollowup=null;
+    function clearApplePlaybackFollowup(){clearTimeout(applePlaybackFollowup);applePlaybackFollowup=null;}
+    function invalidateAppleMusicMix(){appleMusicMixEpoch++;appleMusicMixProof=null;clearApplePlaybackFollowup();}
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
     function appleWorkoutPlaybackConfirmed(){
       const proof=appleMusicMixProof, age=proof&&Date.now()-proof.at;
@@ -1998,9 +1999,11 @@ window.RWPremium = (() => {
     }
     document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateAppleMusicMix();});
     window.addEventListener("hashchange",invalidateAppleMusicMix);
+    window.addEventListener("pagehide",invalidateAppleMusicMix);
     window.addEventListener("storage",event=>{if(event.key===musicSourceKey)invalidateAppleMusicMix();});
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
+      clearApplePlaybackFollowup();
       return new Promise(resolve=>{
         const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
         const source=defaultMusicSource(),epoch=appleMusicMixEpoch;
@@ -2012,10 +2015,27 @@ window.RWPremium = (() => {
           signal?.removeEventListener("abort",cancel);
           // A request acknowledgement is not playback. Accept only a
           // current observed playing state, never a stale or paused receipt.
-          if(seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&result?.ok===true&&result.state==="playing"&&
-             !["authorize","pause","stop"].includes(action)&&source!=="files"&&source===defaultMusicSource()&&
-             bridge===window.ReactNativeWebView&&!signal?.aborted&&!document.hidden)
-            appleMusicMixProof={bridge,source,at:Date.now()};
+          const sameMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
+            source!=="files"&&source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&
+            appleMusicAvailable()&&!document.hidden;
+          if(result?.ok===true&&sameMusicRequest()&&!signal?.aborted){
+            if(result.state==="playing"&&!["authorize","pause","stop"].includes(action))
+              appleMusicMixProof={bridge,source,at:Date.now()};
+            // Native Play/Resume can acknowledge before audio is actually
+            // playing. Check exactly once, after the accepted foreground
+            // action. Do not retry Play or infer playback from its reply.
+            else if(route()==="train"&&["search","play","resume"].includes(action)&&
+                    ["starting","paused","stopped","other"].includes(result.state)){
+              const acknowledgedAt=Date.now();
+              applePlaybackFollowup=setTimeout(()=>{
+                clearApplePlaybackFollowup();
+                // A new request, source, bridge, or foreground visit
+                // supersedes this check; closing the accepted panel alone doesn't.
+                const age=Date.now()-acknowledgedAt;
+                if(age>=0&&age<=2500&&sameMusicRequest()&&route()==="train")void requestAppleMusic("status");
+              },700);
+            }
+          }
           resolve(result);
         }
         function receive(event){if(event.detail?.id===id)finish(event.detail);}
