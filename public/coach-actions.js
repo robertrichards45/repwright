@@ -1706,7 +1706,10 @@
       const hasTiming=new RegExp(cardioDuration,"i").test(clean);
       if(hasTiming&&(!timing||timing.invalid||timing.rest))return null;
       const name=clean.replace(new RegExp(cardioDuration,"gi")," ").replace(/\b(?:for|of)\b/g," ").trim().replace(/\s+/g," ");
-      const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(name))?.[1];
+      // A complete spoken duration may be followed by “on/using the bike”.
+      // Keep the machine matcher exact and never infer an omitted unit.
+      const measuredName=hasTiming?name.replace(/^(?:on|using)\s+/,""):name;
+      const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(measuredName))?.[1];
       return exId?{exId,seconds:timing?.work??null}:!hasTiming?machineList(name):null;
     });
     const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|elliptical|bike|treadmill|rower|rowing|stair)/.exec(source);
