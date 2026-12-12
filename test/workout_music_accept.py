@@ -924,6 +924,92 @@ async def apple_music_stays_in_train(browser):
     print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
 
 
+async def guided_automatic_music_owner(browser, local_playing=False, rejected=False):
+    """An idle file should not take a command away from confirmed Apple Music."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    unexpected=[]
+    async def local(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method not in ("GET","HEAD"):
+            unexpected.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.ownerMusic=[];window.ownerPlayers=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>ownerMusic.push(JSON.parse(raw))};
+      const Audio0=window.Audio;
+      window.Audio=function(...args){const a=new Audio0(...args);ownerPlayers.push(a);return a;};
+      window.deliverOwnerMusic=(request,detail)=>dispatchEvent(new CustomEvent('rw-apple-music',
+        {detail:{id:request.id,...detail}}));""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.get_by_text("Play audio files instead",exact=True).click()
+    await panel.locator("#rwAudioFile").set_input_files({"name":"Track.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    # Start the selected file so the two cases distinguish a playing
+    # in-app file from a deliberately paused one.
+    await panel.get_by_role("button",name="Play",exact=True).click()
+    await expect(panel.locator("#rwMusicStatus")).to_contain_text("Playing: Track.wav")
+    if not local_playing:
+        await panel.get_by_role("button",name="Pause",exact=True).click()
+        await expect(panel.locator("#rwMusicStatus")).to_contain_text("Paused")
+    assert await page.evaluate("()=>ownerPlayers.find(p=>p.src.startsWith('blob:')).paused")== (not local_playing)
+    async def requested(count):
+        await page.wait_for_function("n=>ownerMusic.filter(m=>m.type==='appleMusic').length===n",arg=count,timeout=3500)
+        return await page.evaluate("()=>ownerMusic.findLast(m=>m.type==='appleMusic')")
+    async def deliver(m,result):
+        await page.evaluate("([m,result])=>deliverOwnerMusic(m,result)",[m,result])
+    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    observed=await requested(1)
+    assert observed["action"]=="status"
+    await deliver(observed,{"ok":True,"state":"playing","title":"Existing Apple queue"})
+    await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Existing Apple queue")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    async def tell(text):
+        await page.evaluate("""text=>{
+          dispatchEvent(new Event('rw-guided-wake'));
+          const capture=ownerMusic.findLast(x=>x.type==='guidedListen');
+          if(!capture)throw Error('Missing Guided mic');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:capture.id,text}}));
+        }""",text)
+    await tell("Pause my workout music")
+    status=page.locator("#guidedStatus")
+    if local_playing:
+        await expect(status).to_have_text("Workout music is paused.")
+        assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic').length")==1
+    else:
+        pause=await requested(2)
+        assert pause["action"]=="pause"
+        await deliver(pause,{"ok":False,"reason":"unavailable"} if rejected else
+            {"ok":True,"state":"paused","title":"Existing Apple queue"})
+        await expect(status).to_contain_text("unavailable" if rejected else "Paused: Existing Apple queue")
+        await tell("Resume my workout music")
+        if rejected:
+            await expect(status).to_contain_text("Workout music is playing")
+            assert await page.evaluate("()=>ownerMusic.filter(m=>m.type==='appleMusic').length")==2
+        else:
+            resume=await requested(3)
+            assert resume["action"]=="resume" and not resume["term"]
+            await deliver(resume,{"ok":True,"state":"playing","title":"Existing Apple queue"})
+            await expect(status).to_have_text("Playing: Existing Apple queue")
+    assert await page.evaluate("()=>ownerPlayers.find(p=>p.src.startsWith('blob:')).paused")== (not rejected)
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not unexpected and not errors,(unexpected,errors)
+    await ctx.close()
+    print("PASS Automatic music ownership",local_playing,rejected)
+
+
 async def default_music_source_in_settings(browser):
     """Choose once in Settings; Train opens the saved source without starting it."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -1548,6 +1634,9 @@ async def run():
         await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True,late_phase_tick=True)
         await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)
         await apple_music_stays_in_train(browser)
+        await guided_automatic_music_owner(browser)
+        await guided_automatic_music_owner(browser,local_playing=True)
+        await guided_automatic_music_owner(browser,rejected=True)
         await default_music_source_in_settings(browser)
         for width in (320, 390):
             context = await browser.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,

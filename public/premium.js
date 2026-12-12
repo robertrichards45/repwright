@@ -2075,17 +2075,33 @@ window.RWPremium = (() => {
       const apple=appleMusicAvailable();
       if(preferred==="apple"&&!apple&&["play","resume","pause","stop","next","previous","status"].includes(action))
         return {text:"Apple Music is your workout default, but this device cannot control it in BeyondRep. You can change your default in Settings.",quiet:true};
-      const useApple=apple&&preferred!=="files"&&(preferred==="apple"||appleMusicSelected||!musicPlayer||!musicSource);
+      const fileOwnsWorkoutPlayback=()=>!!musicPlayer&&!!musicSource&&
+        ((!musicPlayer.paused&&!musicPlayer.ended)||!!pendingMusicStart||ownsInterruptedMusic(interruptedMusic));
+      const observedApple=preferred==="auto"&&appleWorkoutPlaybackConfirmed()&&!fileOwnsWorkoutPlayback();
+      const musicOwnerEpoch=appleMusicMixEpoch,localEpoch=musicEpoch;
+      const appleBridge=window.ReactNativeWebView;
+      const rememberObservedApple=result=>{
+        if(observedApple&&action!=="status"&&result?.ok===true&&route()==="train"&&
+           appleMusicAvailable()&&window.ReactNativeWebView===appleBridge&&
+           defaultMusicSource()==="auto"&&appleMusicMixEpoch===musicOwnerEpoch&&musicEpoch===localEpoch&&
+           !fileOwnsWorkoutPlayback())appleMusicSelected=true;
+      };
+      // In Automatic, a merely loaded/paused file shouldn't steal a
+      // command from the player just confirmed to be active.
+      const useApple=apple&&preferred!=="files"&&(preferred==="apple"||appleMusicSelected||observedApple||!musicPlayer||!musicSource);
       if(action==="previous"&&useApple){
         const result=await requestAppleMusic("previous",{},signal);
-        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,"previous"),quiet:true};
+        if(signal?.aborted||document.hidden)return null;
+        rememberObservedApple(result);
+        return {text:appleMusicMessage(result,"previous"),quiet:true};
       }
       if(action==="previous")return {text:"Previous track is available for Apple Music in the native app.",quiet:true};
-      // Keep the existing file player authoritative when one is selected.
-      // Otherwise let ordinary Coach playback commands control Apple Music.
+      // Keep deliberate and active file sessions authoritative unless
+      // the athlete selected Apple Music or we saw it actively playing.
       if(useApple&&["play","resume","pause","stop","next","status"].includes(action)){
         const result=await requestAppleMusic(action==="play"?"resume":action,{},signal);
         if(signal?.aborted||document.hidden)return null;
+        rememberObservedApple(result);
         if(preferred==="apple"&&result.ok&&["play","resume"].includes(action)){
           appleMusicSelected=true;
           if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
