@@ -653,6 +653,13 @@
     const load = plainLoad(item.load);
     return Array.from({length:n}, () => ({t:"n", r:reps && Number(reps) >= 1 && Number(reps) <= 100 ? String(Number(reps)) : "", w:load?.w || "", u:load?.u || units}));
   }
+  // The rows a workout starts with: empty weights follow the exercise's planned load, as the editor promises.
+  function startingSetRows(item, units = "lb") {
+    const rows = activeSetTargets(item, units);
+    if (!rows) return null;
+    const load = plainLoad(item.load);
+    return rows.map(row => row.w || !load ? {...row} : {...row, w:load.w, u:load.u});
+  }
   // Write rows onto a planned exercise (or remove them when they add nothing over the uniform target).
   function storeSetTargets(item, rows, units = "lb") {
     const clean = normalizeSetRows(rows, units);
@@ -1811,7 +1818,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
