@@ -29,6 +29,7 @@ async def main():
         await page.get_by_role("button",name="Add exercise",exact=True).click()
         await page.locator("#pickSafe").uncheck();await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         g=page.get_by_role("region",name="Workout preparation and recovery")
         await expect(g).to_contain_text("confirmed working weight")
         await page.evaluate("""async()=>{

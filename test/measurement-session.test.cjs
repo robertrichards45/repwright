@@ -11,6 +11,8 @@ test('controller acknowledges only committed records and retains a retryable dra
 test('strict typed unit phrases and mismatch handling',()=>{
  const s=start();assert.equal(M.draft(s,'42 inches','cm').pending.unit,'in');assert.equal(M.draft(s,'40.64 cm','in').pending.value,40.64);
  for(const raw of ['42 inches 16 cm','left 16 right 17','-2 in','42 lb','about 42','42 yards'])assert.throws(()=>M.draft(s,raw,'in'));
+ for(const [raw,want] of [['32 and a half inches',32.5],['32½ in',32.5],['32 1/4',32.25],['32 and three quarters inches',32.75],['32 and a quarter',32.25],['32 ¾"'.replace('"',''),32.75]])assert.equal(M.parseReading('waist',raw,'in').original,want,raw);
+ for(const raw of ['about 32 and a half','32.5 and a half','32 and a bit','32 1/3 in','32 and a half 16 cm','32 1/22'])assert.throws(()=>M.parseReading('waist',raw,'in'),Error,raw);
  assert.equal(M.parseReading('weight','94 kilos','lb').unit,'kg');assert.equal(M.parseReading('bodyFatPct','22.5 percent','%').original,22.5);
 });
 test('resume validates saved observations, order, date, units and never assumes interrupted write succeeded',()=>{

@@ -97,8 +97,12 @@
   }
   function presetReadback(question,state){
     if(typeof question!=='string'||question.length>100)return null;
-    const q=question.trim().replace(/\s+/g,' ').replace(/[?!.]+$/,'').toLowerCase();
-    if(!/^(?:(?:show|list) my saved (?:workout )?reminder schedules|what saved (?:workout )?reminder schedules do i have|what are my saved (?:workout )?reminder schedules)$/.test(q))return null;
+    const q=question.trim().replace(/\s+/g,' ').replace(/[?!.]+$/,'').toLowerCase().replace(/[’‘]/g,"'")
+      .replace(/^(?:hey coach|coach)[,:]? /,'').replace(/^(?:can|could) you /,'').replace(/,? please$/,'');
+    // Only saved presets ("saved … schedules" or "… presets"); "show my reminders" means the active reminder.
+    const kind="(?:saved (?:workout )?reminder (?:schedules|presets|schedule presets)|(?:workout )?reminder (?:schedule )?presets)";
+    const asks=new RegExp("^(?:(?:show|list|read|give)(?: me)? (?:all )?my "+kind+"|what "+kind+" do i have(?: saved)?|what(?: are|'re) my "+kind+"|do i have any "+kind+"|what (?:workout )?reminder schedules (?:have i|did i) saved?)$");
+    if(!asks.test(q))return null;
     const list=presets(state);
     if(!list.length)return "No reminder schedule presets are saved on this device. Add one in Settings → Workout reminders.";
     const shown=list.slice(0,4).map(({name,schedule})=>name+" ("+schedule.start+" to "+schedule.end+" local time"+(schedule.start>schedule.end?", overnight":"")+")");

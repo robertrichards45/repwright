@@ -39,6 +39,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Spin bike")
         await page.locator('#pickList [data-pick="spin-bike-steady"]').click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideStart").click()
         async def coach_turn(words):

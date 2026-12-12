@@ -209,99 +209,17 @@ async def main():
         assert after_retry["race-guard"]["name"]=="Newer local workout"
         assert after_retry["race-other"]["name"]=="Not yet imported"
 
-        # Strong preview, stale-tab import, storage failure and retry. The first
-        # workout is imported and edited elsewhere after the second preview.
+        # Old third-party records survive even though the branded transfer tools are gone.
         await p2.goto(BASE+"/#connect")
-        strong_header="Date,Workout Name,Duration,Exercise Name,Set Order,Weight (kg),Reps,Distance,Seconds,Notes,Workout Notes,RPE\n"
-        first_strong="2026-12-01 17:30:00,Race Lift,40m,Barbell Bench Press,1,60,8,0,0,,,8\n"
-        second_strong='2026-12-02 17:30:00,Other Lift,1h,Barbell Bench Press,1,65,6,0,0,,"Felt steady, kept form",7\n'
-        def strong_file(text):
-            return {"name":"synthetic-strong.csv","mimeType":"text/csv","buffer":text.encode()}
-        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
-        await expect(p2.get_by_role("button",name="Import 2 workouts")).to_be_visible()
-        strong_tab=await fresh.new_page()
-        await strong_tab.goto(BASE+"/#settings")
-        saved_other=await strong_tab.evaluate("""async()=>{
-          const start=+new Date("2026-12-01T17:30:00");
-          const workout={id:"strong-"+start+"-race-lift",name:"Race Lift",start,end:start+2400000,source:"strong",
-            workoutNote:"A newer local edit",exercises:[{exId:"barbell-bench-press",name:"Barbell bench press",kind:"strength",
-              sets:[{t:"n",w:62,u:"kg",r:8,done:true}]}],volumeLb:1094,setCount:1,prs:[]};
-          await RWDB.put("sessions",workout.id,workout);
-          return workout;
-        }""")
-        assert saved_other["exercises"][0]["sets"][0]["u"]=="kg"
-        await p2.evaluate("""()=>{
-          window.fixtureSavePast=RWDB.savePastWorkouts;
-          RWDB.savePastWorkouts=async()=>{throw Error("fixture storage unavailable");};
-        }""")
-        await p2.get_by_role("button",name="Import 2 workouts").click()
-        await expect(p2.locator(".toast")).to_contain_text("Nothing was imported")
-        await expect(p2.get_by_role("button",name="Import 2 workouts")).to_be_enabled()
-        stashed=(await snapshot(p2))["sessions"]
-        assert stashed[saved_other["id"]]==saved_other
-        assert all(s["name"]!="Other Lift" for s in stashed.values())
-        await p2.evaluate("()=>{RWDB.savePastWorkouts=window.fixtureSavePast}")
-        await p2.get_by_role("button",name="Import 2 workouts").click()
-        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout · skipped 1 duplicate")
-        current=(await snapshot(p2))["sessions"]
-        assert current[saved_other["id"]]==saved_other
-        new=[s for s in current.values() if s["name"]=="Other Lift"]
-        assert len(new)==1 and new[0]["setCount"]==1
-        assert new[0]["exercises"][0]["sets"][0]["w"]==65
-        assert new[0]["end"]-new[0]["start"]==3600000
-        assert new[0]["workoutNote"]=="Felt steady, kept form"
-        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+first_strong+second_strong))
-        await expect(p2.get_by_role("button",name="Import 0 workouts")).to_be_disabled()
-        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header))
-        await expect(p2.locator(".toast")).to_contain_text("No valid dated workouts were found")
-        await expect(p2.locator("[data-act=strongImport]")).to_have_count(0)
-        unlabelled=strong_header.replace("Weight (kg)","Weight")
-        third="2026-12-03 17:30:00,Unit check,,Barbell Bench Press,1,70,5,0,0,,,7\n"
-        await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+third))
-        picker=p2.get_by_label("Weight unit for this CSV")
-        await expect(picker).to_have_value("")
-        import_button=p2.get_by_role("button",name="Import 1 workout",exact=True)
-        await expect(import_button).to_be_disabled()
-        assert all(s["name"]!="Unit check" for s in (await snapshot(p2))["sessions"].values())
-        await picker.select_option("kg")
-        await expect(import_button).to_be_enabled()
-        await picker.select_option("")
-        await expect(import_button).to_be_disabled()
-        await picker.select_option("kg")
-        await import_button.click()
-        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout")
-        check=next(s for s in (await snapshot(p2))["sessions"].values() if s["name"]=="Unit check")
-        assert check["exercises"][0]["sets"][0]["u"]=="kg" and check["volumeLb"]==772
-        assert "end" not in check, "an unknown duration must stay unknown"
-        unweighted="2026-12-04 17:30:00,Unweighted check,20m,Barbell Bench Press,1,0,8,0,0,,,7\n"
-        await p2.locator("#strongCsv").set_input_files(strong_file(unlabelled+unweighted))
-        await expect(p2.get_by_role("button",name="Import 1 workout",exact=True)).to_be_enabled()
-        await expect(p2.get_by_label("Weight unit for this CSV")).to_have_count(0)
-        # Multiple sets under a source alias belong together, but coming back
-        # to the same movement after another exercise is a separate block.
-        ordered="".join(
-            f"2026-12-05 17:30:00,Order check,30m,{exercise},{order},{weight},{reps},0,0,,,\n"
-            for exercise,order,weight,reps in [
-                ("bench","W",25,10),("bench","1",60,8),("bench","2",65,6),
-                ("Dumbbell curl","1",15,12),("bench","1",45,15),
-            ]
-        )
-        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+ordered))
-        await p2.get_by_role("button",name="Import 1 workout",exact=True).click()
-        await expect(p2.locator(".toast")).to_contain_text("Imported 1 workout")
-        saved_order=next(s for s in (await snapshot(p2))["sessions"].values() if s["name"]=="Order check")
-        assert [(e["name"],[z["w"] for z in e["sets"]]) for e in saved_order["exercises"]]==[
-            ("Barbell bench press",[25,60,65]),("Dumbbell curl",[15]),("Barbell bench press",[45]),
-        ], saved_order["exercises"]
-        assert [z["t"] for z in saved_order["exercises"][0]["sets"]]==["w","n","n"]
-        assert saved_order["setCount"]==4
-        await p2.reload()
-        await p2.locator("#strongCsv").set_input_files(strong_file(strong_header+ordered))
-        await expect(p2.get_by_role("button",name="Import 0 workouts",exact=True)).to_be_disabled()
-        assert (await snapshot(p2))["sessions"][saved_order["id"]]==saved_order
-        await strong_tab.close()
+        await expect(p2.get_by_role("heading",name="Connections",exact=True)).to_be_visible()
+        await expect(p2.get_by_role("button",name="Strong",exact=True)).to_have_count(0)
+        await expect(p2.get_by_role("button",name="Lose It!",exact=True)).to_have_count(0)
+        await expect(p2.locator("#strongCsv,#foodCsv")).to_have_count(0)
+        await p2.goto(BASE+"/#session/old-2")
+        await expect(p2.get_by_role("heading",name="Old Run",exact=True)).to_be_visible()
+        assert (await snapshot(p2))["sessions"]["old-2"]["source"] == "strong"
         assert not errors, errors
         await browser.close()
-    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent; Strong preview preserves newer local edits, retries safely, and confirms missing weight units")
+    print("PASS Chromium: older-install data loads intact (sessions, settings, profile, custom exercises, active workout, food, chat; one documented volume recount), existing installs keep phone theme, backup round trip restores everything and is idempotent; old imported workouts remain readable after branded transfer tools were removed")
 
 asyncio.run(main())

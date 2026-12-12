@@ -50,29 +50,53 @@ window.RWPremium = (() => {
         ${result ? `<div class="card stack"><h3>${esc(result.verdict)}</h3><p>${esc(result.visible)}</p><p class="small mute">${esc(result.uncertainty)}</p><p class="small"><b>Next check-in:</b> ${esc(result.nextStep)}</p></div>` : ""}`;
     }
     function photoJournalHtml() {
-      return photos ? `<div class="card stack"><h3>Compare two dates</h3><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</div>
-          <div class="card list"><h3>Timeline</h3>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</div>
-          <div class="card stack"><h3>Photo backup</h3><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></div>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
+      return photos ? `<section class="card stack photo-compare"><h2 id="ppCompareHeading" tabindex="-1">Compare two dates</h2><div class="grid2"><label class="f">First photo<select id="ppBefore">${photoChoices(beforeId)}</select></label><label class="f">Second photo<select id="ppAfter">${photoChoices(afterId)}</select></label></div>${comparePanel()}</section>
+          <section class="card list photo-timeline"><h2 id="ppTimelineHeading" tabindex="-1">Timeline</h2>${photos.length ? photos.map(p => `<div class="li rw-photo-entry">${photoImage(p, "rw-photo-thumb")}<span class="grow"><b>${esc(p.angle)} · ${esc(p.date)}</b><span class="small mute">${esc([p.milestone === "None" ? "" : p.milestone, p.note].filter(Boolean).join(" · "))}</span></span>${btn("deletePhoto", "Delete", `data-id="${esc(p.id)}"`)}</div>`).join("") : "<p class='small mute'>Your first photo will appear here.</p>"}</section>
+          <section class="card stack photo-backup"><h2>Photo backup</h2><p class="small mute">Photo archives are password-encrypted and separate from regular workout backups and trainer exports.</p><div class="row">${btn("exportPhotos", "Export encrypted photos", photos.length ? "" : "disabled")}<label class="btn">Restore encrypted photos<input id="ppRestore" type="file" accept=".json,application/json" hidden></label></div></section>` : "<div id='ppLoading' class='card'>Loading your local journal…</div>";
+    }
+    function refreshPhotoJournal(focusId) {
+      const journal = $("#ppJournal");
+      if (!journal || !photos) return;
+      freeURLs();
+      journal.innerHTML = photoJournalHtml();
+      bindPhotoJournal();
+      if (focusId) $("#"+focusId)?.focus({preventScroll:true});
     }
     function bindPhotoJournal() {
-      if ($("#ppBefore")) $("#ppBefore").onchange = e => { beforeId = e.target.value; render(); };
-      if ($("#ppAfter")) $("#ppAfter").onchange = e => { afterId = e.target.value; render(); };
+      const compareChanged = event => {
+        const {id,value} = event.target;
+        if (id === "ppBefore") beforeId = value;
+        else afterId = value;
+        refreshPhotoJournal(id);
+      };
+      if ($("#ppBefore")) $("#ppBefore").onchange = compareChanged;
+      if ($("#ppAfter")) $("#ppAfter").onchange = compareChanged;
       if ($("#ppRestore")) $("#ppRestore").onchange = e => { const file = e.target.files?.[0]; if (file) archiveDialog(file); };
     }
     VIEWS.photos = () => {
       freeURLs();
-      return `<div class="stack"><div><h1>Progress photos</h1><p class="mute">A private record of visible change over time.</p></div>
-        <div class="card stack"><h3>Add an entry</h3><div class="grid2">
+      return `<div class="stack photo-journal"><header class="card planning-hero"><h1>Progress photos</h1>
+        <p class="mute">Keep a private photo timeline and compare matching views.</p>
+        <nav class="builder-shortcuts" aria-label="Photo journal sections">
+          <button class="btn sm" data-photo-jump="ppAddHeading">Add a photo</button>
+          <button class="btn sm" data-photo-jump="ppCompareHeading">Compare</button>
+          <button class="btn sm" data-photo-jump="ppTimelineHeading">Timeline</button>
+        </nav></header>
+        <section class="card stack photo-entry"><h2 id="ppAddHeading" tabindex="-1">Add an entry</h2><div class="grid2">
           <label class="f">Date<input id="ppDate" type="date" max="${ymd()}" value="${ymd()}"></label>
           <label class="f">View<select id="ppAngle">${photoAngles.map(v => option(v, v, "Front")).join("")}</select></label>
           <label class="f">Milestone<select id="ppMark">${milestones.map(v => option(v, v, "None")).join("")}</select></label>
           <label class="f">Note<input id="ppNote" type="text" maxlength="220" placeholder="Lighting, framing or setup"></label>
-        </div><div class="row"><label class="btn">Take photo<input id="ppCamera" type="file" accept="image/*" capture="user" hidden></label><label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
-        ${btn("timedPhoto", "Timed camera")}
-        <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></div>
+        </div><div class="row photo-actions">${btn("quickProgressPhoto", "Take photo")}${btn("timedPhoto", "Timed camera")}<label class="btn">Choose photo<input id="ppFile" type="file" accept="image/*" hidden></label></div>
+        <p class="small mute">Match lighting, distance, stance and camera angle. Photos stay on this device until you explicitly share a pair for analysis or export an encrypted backup.</p></section>
         <div id="ppJournal" class="stack">${photoJournalHtml()}</div></div>`;
     };
     VIEWS.photos.after = () => {
+      $$("[data-photo-jump]").forEach(button => button.onclick = async () => {
+        const target = button.dataset.photoJump;
+        if (!photos && target !== "ppAddHeading") await photoRequest?.catch(() => {});
+        if (route() === "photos") focusPanelHeading(target);
+      });
       if (!photos) loadPhotos().then(() => {
         const journal=$("#ppJournal");
         if (route()!=="photos"||!journal?.querySelector("#ppLoading")) return;
@@ -83,7 +107,7 @@ window.RWPremium = (() => {
       }).catch(() => {
         if ($("#ppLoading")) $("#ppLoading").textContent = "BeyondRep couldn’t read the journal on this device.";
       });
-      for (const id of ["#ppFile", "#ppCamera"]) $(id).onchange = async e => {
+      for (const id of ["#ppFile"]) $(id).onchange = async e => {
         const file = e.target.files?.[0];
         if (!file) return;
         const fields = photoFields();
@@ -109,30 +133,52 @@ window.RWPremium = (() => {
       if (route() === "photos") render();
       toast("Progress photo saved on this device.");
     }
-    async function timedPhoto() {
-      if (!navigator.mediaDevices?.getUserMedia) return toast("Use Take photo on this device.");
+    async function timedPhoto(secondsToCapture = 10) {
+      if (!navigator.mediaDevices?.getUserMedia) return toast("In-app camera unavailable. Choose an existing photo.");
       const fields = photoFields();
-      const dialog = sheet(`<h3>Timed progress photo</h3><p>Stand fully in frame. After the countdown, review the photo before saving.</p>
+      const dialog = sheet(`<h3>${secondsToCapture ? "Timed progress photo" : "Progress photo camera"}</h3><p>Stand fully in frame and review the photo before saving.</p>
         <video id="rwTimedVideo" autoplay playsinline muted style="width:100%;max-height:55vh"></video>
         <img id="rwTimedPreview" alt="Captured photo preview" hidden style="width:100%;max-height:55vh;object-fit:contain">
         <p id="rwTimedStatus" role="status">Opening camera…</p>
-        <div class="row"><button id="rwTimedStart" class="btn" disabled>Start 10-second timer</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
+        <div class="row"><button id="rwTimedStart" class="btn" disabled>${secondsToCapture ? "Start 10-second timer" : "Capture photo"}</button><button id="rwTimedSave" class="btn pri" disabled>Save photo</button><button class="btn" data-act="close">Cancel</button></div>`);
       const video = $("#rwTimedVideo", dialog), preview = $("#rwTimedPreview", dialog), status = $("#rwTimedStatus", dialog);
       const start = $("#rwTimedStart", dialog), save = $("#rwTimedSave", dialog);
-      let stream, image, previewURL, timer, countdownAudio;
-      const stopCamera = () => stream?.getTracks().forEach(track => track.stop());
+      let stream, image, previewURL, timer, countdownAudio, cameraClosed = false;
+      const stopCamera = () => {
+        stream?.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+      };
+      function turnOff() {
+        cameraClosed = true;
+        countdownAudio?.abort();
+        stopCamera();
+        clearInterval(timer);
+        start.disabled = true;
+      }
+      const visibility = () => {
+        if (!document.hidden) return;
+        turnOff();
+        if (!image && dialog.isConnected) status.textContent = "Camera off. Close this view and reopen it.";
+      };
       const cleanup = new MutationObserver(() => {
         if (dialog.isConnected) return;
-        countdownAudio?.abort();
-        stopCamera(); clearInterval(timer); if (previewURL) URL.revokeObjectURL(previewURL);
+        turnOff();
+        if (previewURL) URL.revokeObjectURL(previewURL);
         cleanup.disconnect();
+        document.removeEventListener("visibilitychange",visibility);
+        window.removeEventListener("hashchange",turnOff);
+        window.removeEventListener("pagehide",turnOff);
       });
       cleanup.observe(document.body, {childList:true});
+      document.addEventListener("visibilitychange",visibility);
+      window.addEventListener("hashchange",turnOff);
+      window.addEventListener("pagehide",turnOff);
       try {
         stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:{ideal:"user"}}});
-        if (!dialog.isConnected) { stopCamera(); return; }
+        if (!dialog.isConnected || cameraClosed) { stopCamera(); return; }
         video.srcObject = stream;
         await video.play();
+        if (!dialog.isConnected || cameraClosed) { stopCamera(); return; }
         start.disabled = false;
         status.textContent = "Camera ready.";
       } catch { stopCamera(); status.textContent = "Camera unavailable. You can still choose a photo."; return; }
@@ -140,28 +186,34 @@ window.RWPremium = (() => {
         start.disabled = true;
         countdownAudio?.abort();
         const controller=countdownAudio=new AbortController(), path=location.hash;
-        const stillOwned=()=>dialog.isConnected&&countdownAudio===controller&&location.hash===path;
-        let seconds = 10;
-        status.textContent = `Photo in ${seconds} seconds`;
-        timer = setInterval(() => {
-          if (--seconds > 0) { status.textContent = `Photo in ${seconds} seconds`; return; }
+        const stillOwned=()=>!cameraClosed&&dialog.isConnected&&countdownAudio===controller&&location.hash===path;
+        let seconds = secondsToCapture;
+        const takeFrame = () => {
           clearInterval(timer);
-          if (!dialog.isConnected) return;
+          if (!stillOwned()) return;
           // Unlocking browser audio can settle after the photo sheet closes.
           // Keep this timer cue tied to its exact countdown and screen.
-          void countdownChime?.(880,controller.signal,false,stillOwned);
+          if (secondsToCapture) void countdownChime?.(880,controller.signal,false,stillOwned);
           const frame = document.createElement("canvas");
           frame.width = video.videoWidth; frame.height = video.videoHeight;
           if (!frame.width || !frame.height) { start.disabled = false; status.textContent = "No camera frame was available. Try again."; return; }
           frame.getContext("2d").drawImage(video, 0, 0);
           frame.toBlob(blob => {
-            if (!dialog.isConnected) return;
+            if (!stillOwned()) return;
             if (!blob) { start.disabled = false; status.textContent = "Couldn’t capture the photo. Try again."; return; }
             image = blob; stopCamera(); video.hidden = true;
             previewURL = URL.createObjectURL(blob); preview.src = previewURL; preview.hidden = false;
             save.disabled = false; status.textContent = "Photo captured. Save it or cancel.";
           }, "image/jpeg", .9);
-        }, 1000);
+        };
+        if (!seconds) takeFrame();
+        else {
+          status.textContent = `Photo in ${seconds} seconds`;
+          timer = setInterval(() => {
+            if (--seconds > 0) status.textContent = `Photo in ${seconds} seconds`;
+            else takeFrame();
+          },1000);
+        }
       };
       save.onclick = async () => {
         save.disabled = true;
@@ -331,7 +383,7 @@ window.RWPremium = (() => {
     let reviewMetric = "";
     VIEWS.review = () => {
       const {S, SESS} = state(), p = prog();
-      if (!p) return `<h1>Program review</h1><p>Activate a program to compare its start and latest logged weeks.</p>${goLink("build", "Build a program")}`;
+      if (!p) return `<div class="stack"><header class="card planning-hero"><h1>Program review</h1><p class="mute">Activate a program to compare its first and latest logged weeks.</p><div class="row">${goLink("plan","View plans")}${goLink("build","Build a program")}</div></header></div>`;
       const metric = reviewMetric || S.reviewMetric || S.profile.goals?.[0] || "strength";
       const start = parseYmd(S.startDate);
       const end = new Date(start);
@@ -386,10 +438,10 @@ window.RWPremium = (() => {
         for (const x of counts) outcomes.push(`<div class="li row between"><span>Week ${x.week}</span><b>${x.completed} logged · ${x.planned} scheduled so far</b></div>`);
         guidance = "Review the weeks where the plan and your schedule diverged. Change the time or days if that makes training easier to repeat.";
       }
-      return `<div class="stack"><div><h1>Program review</h1><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></div>${weeklyCoachReview(p)}<div class="card stack"><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
+      return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Program review</h1>${goLink("plan","View plan")}</div><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></header><div class="card stack"><h2>Progress evidence</h2><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
         <p class="small mute">Performance compares the first two weeks with the latest two available non-overlapping weeks. Extra workouts outside this program are excluded.</p></div>
         <div class="card list">${outcomes.join("") || "<h3>Not enough comparable evidence</h3><p class='small mute'>Keep logging repeat sessions or measurements for your chosen goal.</p>"}</div>
-        <div class="card"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div></div>`;
+        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview(p)}</div>`;
     };
     VIEWS.review.after = () => { const input = $("#rwReviewMetric"); if (input) input.onchange = async e => {
       reviewMetric = e.target.value; state().S.reviewMetric = reviewMetric; await saveState(); render();
@@ -493,15 +545,23 @@ window.RWPremium = (() => {
       const manual = routeArg() === "manual";
       if (planDraft && (planDraft.source === "Manually built") !== manual) { planDraft = null; draftPhaseValues={}; }
       const days = cfg.weekdays || plansByDay[Number(cfg.days)];
-      return `<div class="stack"><div><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1><p class="mute">Review every session before adding it. Your other programs stay available.</p></div>
-        ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
-        <div class="row"><a class="btn" href="#build">Coach builder</a><a class="btn" href="#build/manual">Manual builder</a>${goLink("profile", "Fitness profile")}</div>
-        <div class="card stack"><div class="grid2">
+      return `<div class="stack program-builder"><header class="card planning-hero">
+        <div class="row between"><h1>${manual ? "Build my own program" : "Build a program with Coach"}</h1>${goLink("profile","Fitness profile")}</div>
+        <nav class="builder-modes" aria-label="Builder mode">
+          <a class="btn" href="#build" ${manual ? "" : 'aria-current="page"'}>Coach builder</a>
+          <a class="btn" href="#build/manual" ${manual ? 'aria-current="page"' : ""}>Manual builder</a>
+        </nav>
+      </header>
+      ${manual?"":fitnessSetupBanner()+coachSetupBanner()}
+      <nav class="builder-shortcuts" aria-label="Builder sections">
+        <button type="button" class="btn sm" data-builder-jump="rwBuildSchedule">Schedule</button>
+        <button type="button" class="btn sm" data-builder-jump="rwBuildEquipment">Equipment</button>
+        <button type="button" class="btn sm" data-builder-jump="rwBuildRestrictions">Exclusions</button>
+        <button type="button" class="btn sm" data-builder-jump="${planDraft ? "rwBuildPreview" : "rwBuildActions"}">${planDraft ? "Review your plan" : "Build preview"}</button>
+      </nav>
+      <section class="card stack builder-section"><h2>Goals and preferences</h2><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal">${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
-          <label class="f">Sessions per week<select id="rwBuildDays">${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
-          <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
-          <label class="f">Program length<select id="rwBuildWeeks">${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
         </div><label class="f">What do you want to accomplish?<input id="rwBuildOutcome" maxlength="220" placeholder="Example: do my first pull-up" value="${esc(cfg.outcome)}"></label>
         <p class="small mute">Type your goal or tap the microphone on your iPhone keyboard to dictate it.</p>
         <label class="f">Exercises you want to prioritize<input id="rwBuildPrefer" maxlength="180" placeholder="Exercise names, separated by commas" value="${esc(cfg.prefer)}"></label>
@@ -520,23 +580,33 @@ window.RWPremium = (() => {
           <label class="switch"><input type="checkbox" id="rwNoWeights" ${cfg.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
           <label class="f">Tell Coach what you like or avoid<input id="rwBuildActivities" maxlength="320" placeholder="I enjoy cycling, interval workouts, and bands. I don’t like lifting weights." value="${esc(cfg.activityNotes)}"></label>
         </fieldset>
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildSchedule" tabindex="-1">Schedule and time</h2><div class="grid2">
+          <label class="f">Sessions per week<select id="rwBuildDays">${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
+          <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
+          <label class="f">Program length<select id="rwBuildWeeks">${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
+      </div>
         <fieldset class="fs"><legend>Available days</legend><div class="checks">${weekdays.map((name, i) => `<label><input type="checkbox" data-rw-weekday value="${i}" ${days.includes(i) ? "checked" : ""}> ${name}</label>`).join("")}</div></fieldset>
-        <fieldset class="fs"><legend>Equipment to use</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div>
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildEquipment" tabindex="-1">Equipment</h2>
+        <fieldset class="fs"><legend>Equipment to use in this plan</legend><div class="checks">${availableGear.filter(g => RW.EQUIP[g]).map(g => `<label><input type="checkbox" data-rw-gear value="${g}" ${cfg.gear.includes(g) ? "checked" : ""}> ${esc(RW.EQUIP[g])}</label>`).join("")}</div>
           <details id="rwBuildGymDetails"><summary>Use a saved gym preset</summary>
             <p class="small mute">Copies equipment into this draft only. Your fitness profile, saved programs, and current workout stay unchanged. Rebuild any old preview after changing gear.</p>
             <label class="f">Gym preset for this draft<select id="rwBuildGymChoice" disabled><option value="">Choose a saved gym</option></select></label>
             <button type="button" id="rwBuildGymUse" class="btn sm" disabled>Use this gym’s equipment</button>
             <p class="small mute" id="rwBuildGymStatus" role="status"></p>
           </details></fieldset>
-        <fieldset class="fs"><legend>Movement exclusions</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
+      </section>
+      <section class="card stack builder-section"><h2 id="rwBuildRestrictions" tabindex="-1">Movement exclusions</h2><fieldset class="fs"><legend>Exclude from this plan</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
           <label><input type="checkbox" id="rwNoBodyweight" ${cfg.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label></div>
           <label class="f">Avoid these exercise names (comma separated)<input id="rwBuildAvoid" type="text" maxlength="220" value="${esc(cfg.avoid)}"></label>
           <p class="small mute">Exclusions filter the catalog. They don’t determine whether a movement is suitable for a particular injury.</p></fieldset>
-        <div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
-        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</div>
+      </section>
+      <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
+        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
-        ${planDraft ? `<div class="card stack"><h3>Review your plan</h3><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
-        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<div class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</div></div>` : ""}</div>`;
+        ${planDraft ? `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(planDraft.source)}</p></header><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
+        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
     };
     function evidenceReview(plan) {
       const days = plan.blocks[0].days;
@@ -624,17 +694,30 @@ window.RWPremium = (() => {
           const gear=new Set(fresh.equipment);
           for(const box of $$("[data-rw-gear]"))box.checked=gear.has(box.value);
           builder=readBuilder();
-          if(planDraft){
-            planDraft=null;draftPhaseValues={};
-            $("[data-premium=applyPlan]")?.closest(".card")?.remove();
-          }
+          if(planDraft) clearBuilderPreview();
           status.textContent=`Gear from ${fresh.label} copied to this draft only. Check what's available before building.`;
         }catch{
           if(active())status.textContent="The gym preset could not be checked. Your draft is unchanged.";
         }finally{busy=false;if(active())buttons();}
       };
     }
+    function clearBuilderPreview() {
+      planDraft = null;
+      draftPhaseValues = {};
+      const shortcut = $('[data-builder-jump="rwBuildPreview"]');
+      if (shortcut) {
+        shortcut.dataset.builderJump = "rwBuildActions";
+        shortcut.textContent = "Build preview";
+      }
+      $("#rwBuildPreview")?.closest(".builder-preview")?.remove();
+    }
+    function focusPanelHeading(id) {
+      const heading = document.getElementById(id);
+      heading?.focus({preventScroll:true});
+      heading?.scrollIntoView({block:"start"});
+    }
     VIEWS.build.after = () => {
+      $$("[data-builder-jump]").forEach(button => button.onclick = () => focusPanelHeading(button.dataset.builderJump));
       mountBuilderGymPresets();
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
       for (const input of $$("[data-manual-name], [data-manual-key]")) input.addEventListener("input", () => {
@@ -646,8 +729,7 @@ window.RWPremium = (() => {
         if(input.dataset.rwPhaseContext==="builder"){draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;return;}
         draftPhaseValues={};
         builder = readBuilder(input.id === "rwBuildDays");
-        planDraft = null;
-        $("[data-premium=applyPlan]")?.closest(".card")?.remove();
+        clearBuilderPreview();
       });
     };
     const patternsByRole = [
@@ -684,7 +766,7 @@ window.RWPremium = (() => {
       return notes;
     }
     function manualPanel() {
-      return `<section id="rwManualEditor" class="card stack"><h3>Choose your exercises</h3>
+      return `<section id="rwManualEditor" class="card stack builder-section"><h2 id="rwManualHeading" tabindex="-1">Choose your exercises</h2>
         ${manualDays.map((day, i) => `<div class="card stack"><h4>${weekdays[day.dow]}</h4>
         <label class="f">Session name<input data-manual-name="${i}" maxlength="40" value="${esc(day.name)}"></label>
         ${day.items.map((item,j) => `<div class="grid2"><label class="f">Exercise<select data-manual-day="${i}" data-manual-item="${j}" data-manual-key="exId">${buildCandidates(withActivityPreferences(builder)).map(x=>option(x.id,x.n,item.exId)).join("")}</select></label>
@@ -715,6 +797,7 @@ window.RWPremium = (() => {
       planDraft = {id:uid(),name:"My training program",weeksTotal:weeks,source:"Manually built",desc:`${days.length} sessions per week`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,tradeoffs:activityTradeoffs(cfg,[...candidates.values()])};
       render();
+      focusPanelHeading("rwBuildPreview");
     }
     const foundational = cfg => ["new","returning"].includes(cfg.experience);
     const timedIntervals = x => x.p === "cardio" && /interval|circuit/i.test(x.n);
@@ -883,6 +966,7 @@ window.RWPremium = (() => {
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,preferenceSummary,tradeoffs};
       render();
+      focusPanelHeading("rwBuildPreview");
     }
     const meals = [
       ["lentils","Lentil quinoa bowl","lentils, quinoa, spinach, tomato, olive oil","vegan",""],
@@ -1155,19 +1239,37 @@ window.RWPremium = (() => {
       const sizeLimit=25*1024*1024;
       const accepted=/^(?:\d{8}|\d{12,14})$/;
       const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
-      const dialog = sheet(`<h3>Scan a food barcode</h3><p class="small mute">Center the entire barcode in the photo, avoid glare, or type the number. Only the barcode number is sent to Open Food Facts for lookup. Check the result against the label. Your entry will be saved to ${esc(day)} only after you review it.</p>
-        ${canScanLive?`<div class="stack"><div class="row">
-          <button type="button" class="btn" id="rwBarcodeLive">Use live camera</button>
-          <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button></div>
-          <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden style="width:100%;max-height:240px;object-fit:contain;border-radius:10px"></video></div>`:""}
-        <div class="row"><label class="btn">Take barcode photo<input id="rwBarcodeCamera" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label></div>
-        <label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" maxlength="20"></label><div class="row"><button class="btn pri" id="rwBarcodeLookup">Look up product</button><button class="btn" data-act="manualFood">Manual entry</button><button class="btn ghost" data-act="close">Cancel</button></div><div id="rwBarcodeResult" aria-live="polite"></div>`);
+      const dialog = sheet(`<div class="barcode-flow">
+        <header class="barcode-head"><div><h3>Scan a food barcode</h3><p class="small mute">Food log · ${esc(day)}</p></div><button type="button" class="btn sm ghost" data-act="close">Cancel</button></header>
+        <section class="card stack barcode-capture" aria-label="Barcode capture">
+          ${canScanLive?`<div class="barcode-stage" id="rwBarcodeStage" hidden>
+            <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden></video>
+            <div class="barcode-aim" aria-hidden="true"><span></span></div>
+            <p>Fit the entire barcode inside the frame</p>
+          </div>`:""}
+          <div class="barcode-actions">
+            ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
+            <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
+            <button type="button" class="btn" id="rwBarcodeTorch" aria-pressed="false" hidden>Flashlight</button>`:""}
+            <label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label>
+          </div>
+          <div class="barcode-entry"><label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Enter digits" maxlength="24"></label>
+            <button type="button" class="btn ${canScanLive ? "" : "pri"}" id="rwBarcodeLookup">Look up product</button></div>
+          <p class="small mute">Only the barcode number goes to Open Food Facts. Check the result against the package.</p>
+          <button type="button" class="btn sm ghost barcode-manual" data-act="manualFood">Manual entry</button>
+        </section>
+        <p id="rwBarcodeStatus" class="barcode-status small" role="status"></p>
+        <div id="rwBarcodeResult"></div>
+      </div>`,{focusFirst:false});
+      dialog.firstElementChild.classList.add("barcode-sheet");
       const input = $("#rwBarcodeCode", dialog);
-      const panel = $("#rwBarcodeResult", dialog);
+      const panel = $("#rwBarcodeResult", dialog), status = $("#rwBarcodeStatus",dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
       let version=0, request=null, reading=false,camera=null;
       const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
+      const stage=$("#rwBarcodeStage",dialog),torch=$("#rwBarcodeTorch",dialog);
+      const barcodeNumber=()=>input.value.replace(/[\s-]+/g,"");
       const stopTracks=stream=>{for(const track of stream?.getTracks?.()||[]){try{track.stop();}catch{}}};
       const stopCamera=()=>{
         const running=camera;camera=null;
@@ -1176,7 +1278,8 @@ window.RWPremium = (() => {
           stopTracks(running.stream);
           if(running.canvas)running.canvas.width=running.canvas.height=1;
         }
-        if(view){view.pause();view.srcObject=null;view.hidden=true;}
+        if(view){view.pause();view.srcObject=null;view.hidden=true;stage.hidden=true;}
+        if(torch){torch.hidden=true;torch.disabled=false;torch.setAttribute("aria-pressed","false");}
         if(startCamera)startCamera.disabled=false;
         if(stopCameraButton)stopCameraButton.hidden=true;
       };
@@ -1187,6 +1290,7 @@ window.RWPremium = (() => {
         reading=false;
         lookup.disabled=false;
         panel.replaceChildren();
+        status.textContent="";
         return version;
       };
       const startReplacement=()=>{
@@ -1197,13 +1301,30 @@ window.RWPremium = (() => {
         return stamp;
       };
       input.oninput=invalidate;
+      input.onkeydown=event=>{
+        if(event.key==="Enter"){event.preventDefault();lookup.click();}
+      };
       $("[data-act=close]",dialog).addEventListener("click",invalidate);
-      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)panel.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
+      const refresh=()=>{if(currentDay()) return true; if(dialog.isConnected)status.textContent="The journal day changed. Reopen Scan barcode to continue.";return false;};
       if(canScanLive){
+        torch.onclick=async()=>{
+          const running=camera, track=running?.stream?.getVideoTracks?.()[0];
+          if(!track?.applyConstraints || torch.disabled)return;
+          const on=torch.getAttribute("aria-pressed")!=="true";
+          torch.disabled=true;
+          try {
+            await track.applyConstraints({advanced:[{torch:on}]});
+            if(camera===running)torch.setAttribute("aria-pressed",String(on));
+          } catch {
+            if(camera===running)status.textContent="Couldn’t change the flashlight. Try more light or use a photo.";
+          } finally {
+            torch.disabled=false;
+          }
+        };
         function finishCamera(message,code){
           stopCamera();reading=false;lookup.disabled=false;
           if(code)input.value=code;
-          if(currentDay()&&message)panel.textContent=message;
+          if(currentDay()&&message)status.textContent=message;
           if(code&&currentDay())lookup.focus();
         }
         const pauseHidden=()=>{
@@ -1227,14 +1348,21 @@ window.RWPremium = (() => {
           const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
-          panel.textContent="Opening the camera…";
+          status.textContent="Opening the camera…";
           running.timeout=setTimeout(()=>{
             if(camera===running)finishCamera("Camera timed out. Try again, take a photo, or type the number.");
           },25000);
           try{
-            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+            const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
             if(!current()){stopTracks(stream);if(camera===running)finishCamera();return;}
             running.stream=stream;
+            const lens=stream.getVideoTracks?.()[0];
+            try{
+              const capabilities=lens?.getCapabilities?.();
+              if(capabilities?.torch===true && lens.applyConstraints)torch.hidden=false;
+              if(capabilities?.focusMode?.includes("continuous") && lens.applyConstraints)
+                void lens.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+            }catch{ /* Basic scanning still works with default camera settings. */ }
             for(const track of stream.getVideoTracks?.()||[]){
               track.addEventListener?.("ended",()=>{
                 if(camera===running)finishCamera("Camera stopped. Use a photo or enter the barcode.");
@@ -1245,10 +1373,10 @@ window.RWPremium = (() => {
             const reader=new ZX.BrowserMultiFormatReader(),canvas=running.canvas=document.createElement("canvas");
             const context=canvas.getContext("2d",{willReadFrequently:true});
             if(!context)throw Error("Camera preview not available");
-            view.srcObject=stream;view.hidden=false;
+            view.srcObject=stream;view.hidden=false;stage.hidden=false;
             await view.play();
             if(!current()){if(camera===running)finishCamera();return;}
-            panel.textContent="Scanning on this device. Center the whole barcode and hold still.";
+            status.textContent="Scanning on this device. Center the whole barcode and hold still.";
             // Use only one bounded decode per frame. Try a closer crop and
             // rotate the image when the whole frame repeatedly misses.
             const views=[{region:1,turn:false},{region:.55,turn:false},{region:1,turn:true},{region:.55,turn:true}];
@@ -1293,62 +1421,86 @@ window.RWPremium = (() => {
           }
         };
       }
-      for (const key of ["#rwBarcodeCamera", "#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
+      for (const key of ["#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
         const file = e.target.files?.[0];e.target.value="";
         if(!file||!refresh())return;
         const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
-          panel.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
+          status.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
           return;
         }
         try {
           reading=true;lookup.disabled=true;
-          panel.textContent = "Reading barcode on this device…";
+          status.textContent = "Reading barcode on this device…";
           const ZX = await loadBarcodeReader();
           if(stamp!==version||!currentDay())return;
           const code=await readBarcodePhoto(ZX,file,accepted,()=>stamp===version&&currentDay());
           if(stamp!==version||!currentDay()||!code)return;
           input.value = code;
-          panel.textContent = "Barcode found. Tap Look up product.";
+          status.textContent = "Barcode found. Tap Look up product.";
         } catch {
-          if(stamp===version&&refresh())panel.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
+          if(stamp===version&&refresh())status.textContent = "Couldn’t read the barcode. Flatten the label, avoid glare, and try another photo, or type the number.";
         } finally {
           if(stamp===version){reading=false;lookup.disabled=false;}
         }
       };
       lookup.onclick = async () => {
         if(reading||lookup.disabled||!refresh())return;
-        const code = input.value.replaceAll(" ", "").trim();
+        const code = barcodeNumber();
         const stamp=invalidate();
-        if (!accepted.test(code)) { panel.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        if(!navigator.onLine){panel.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
-        panel.textContent = "Looking up this barcode…";lookup.disabled=true;
+        if (!accepted.test(code)) { status.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
+        if(!navigator.onLine){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        status.textContent = "Looking up this barcode…";lookup.disabled=true;
         const controller=new AbortController();
         request=controller;
         const timeout=setTimeout(()=>controller.abort(),12000);
-        const isCurrent=()=>stamp===version&&input.value.replaceAll(" ","").trim()===code&&currentDay();
+        const isCurrent=()=>stamp===version&&barcodeNumber()===code&&currentDay();
         try {
           const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
           const product = await response.json();
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
+          if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
+          const nutrients=product.nutrition || {};
+          const listed=key=>Number.isFinite(nutrients[key]) && nutrients[key]>=0;
           const servingText=typeof product.serving==="string"?product.serving:"";
           const base=barcodeServingGrams(servingText);
           const unclear=/(?:^|[^a-z])(?:g|grams?)\b/i.test(servingText);
-          panel.innerHTML = `<div class="card stack"><h3>${esc(product.name)}</h3><p class="small mute">Source: <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>${servingText ? " · Label serving: " + esc(servingText) : ""}. Label data can be incomplete.</p>
+          status.textContent = "";
+          panel.innerHTML = `<section class="card stack barcode-product" aria-labelledby="rwBarcodeProduct">
+            <header class="barcode-product-head"><span class="tag">Review serving</span><h4 id="rwBarcodeProduct" tabindex="-1">${esc(product.name)}</h4>
+              <p class="small mute">${servingText ? "Package serving · " + esc(servingText) : "No package serving listed"}</p></header>
             ${base?"":`<p class="small mute">${unclear?"The label doesn’t give one clear serving weight in grams.":"The label doesn’t give a serving weight in grams."} Enter the amount you ate to calculate nutrients.</p>`}
-            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" min="1" max="5000" step="any" value="${base}"></label>
-            <div class="grid2">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" min="0" step="any" ${product.nutrition[k] == null ? "placeholder='Not listed'" : ""}></label>`).join("")}</div>
-            <button class="btn pri" id="rwBarcodeLog">Log reviewed serving</button></div>`;
+            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
+            ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
+            <p class="small mute">Compare these values with the package. Changing the amount recalculates them from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
+            <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
+          </section>`;
           const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
+          const presets=$$("[data-barcode-portion]",panel), another=$("#rwBarcodeAnother",panel);
           let logging=false;
           const setValues=()=>{
             const amount=Number(grams.value),ready=finite(amount,1,5000);
             log.disabled=!ready||logging;
-            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||product.nutrition[k]==null?"":round(product.nutrition[k]*amount/100);
+            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||!listed(k)?"":round(nutrients[k]*amount/100);
+            for(const preset of presets)preset.setAttribute("aria-pressed",String(ready&&amount===base*Number(preset.dataset.barcodePortion)));
           };
           setValues();
           grams.addEventListener("input",setValues);
+          for(const preset of presets)preset.onclick=()=>{
+            if(logging||!isCurrent())return;
+            grams.value=String(base*Number(preset.dataset.barcodePortion));
+            setValues();
+          };
+          another.onclick=()=>{
+            if(logging)return;
+            startReplacement();
+            (startCamera || input).focus();
+          };
+          const heading=$("#rwBarcodeProduct",panel);
+          heading.focus({preventScroll:true});
+          panel.scrollIntoView({block:"start"});
           log.onclick = async () => {
             if(logging||log.disabled||!refresh()||!isCurrent())return;
             const quantity = Number(grams.value);
@@ -1375,7 +1527,7 @@ window.RWPremium = (() => {
             }
           };
         } catch (err) {
-          if(isCurrent())panel.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
+          if(isCurrent())status.textContent=controller.signal.aborted?"Lookup timed out. Try again or enter the label manually.":
             (err.message||"Lookup failed.")+" Try again or enter the label manually.";
         } finally {
           clearTimeout(timeout);
@@ -1725,6 +1877,7 @@ window.RWPremium = (() => {
       const play = $("#rwMusicPlay", musicPanel), stop = $("#rwMusicStop", musicPanel), next = $("#rwMusicNext", musicPanel);
       const playlist = $("#rwMusicPlaylist", musicPanel);
       const status = $("#rwMusicStatus", musicPanel);
+      if(!play||!stop||!next||!playlist||!status)return;
       if (musicSource) {
         const action = musicPlayer.ended || musicPlayer.currentTime === 0 ? "Play" : "Resume";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
@@ -1809,24 +1962,93 @@ window.RWPremium = (() => {
       musicNotice="Stopped.";
       updateMusicControls();
     }
-    let appleMusicSequence=0, appleMusicSelected=false;
+    const musicSourceKey="br-workout-music-source-v1";
+    const musicSourceChoices=[["auto","Automatic"],["apple","Apple Music"],["files","Audio files on this device"]];
+    function defaultMusicSource(){
+      try{
+        const saved=localStorage.getItem(musicSourceKey);
+        return musicSourceChoices.some(([value])=>value===saved)?saved:"auto";
+      }catch{return "auto";}
+    }
+    function musicSourceSettingsMarkup(){
+      const selected=defaultMusicSource();
+      return `<div class="card stack"><h3 id="settingsMusic" tabindex="-1">Workout music</h3>
+        <label class="f">Default music source<select id="workoutMusicSourceSetting">${musicSourceChoices.map(([value,label])=>
+          `<option value="${value}" ${value===selected?"selected":""}>${label}</option>`).join("")}</select></label>
+        <p class="small mute">Saved on this device. Music in Train opens this source directly. Changing the default doesn’t start or stop playback.</p>
+        <p class="small mute">Apple Music playback requires the compatible iPhone app. Audio-file queues are temporary and reset when you reload.</p>
+        <button type="button" class="btn" data-premium="prepareMusicFiles">Set up audio files</button></div>`;
+    }
+    document.addEventListener("change",event=>{
+      const input=event.target;
+      if(input?.id!=="workoutMusicSourceSetting"||route()!=="settings"||!event.isTrusted)return;
+      const value=input.value;
+      if(!musicSourceChoices.some(([key])=>key===value))return;
+      try{localStorage.setItem(musicSourceKey,value);invalidateAppleMusicMix();}
+      catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
+    });
+    let appleMusicSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0, applePlaybackFollowup=null;
+    function clearApplePlaybackFollowup(){clearTimeout(applePlaybackFollowup);applePlaybackFollowup=null;}
+    function invalidateAppleMusicMix(){appleMusicMixEpoch++;appleMusicMixProof=null;clearApplePlaybackFollowup();}
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
+    function appleWorkoutPlaybackConfirmed(){
+      const proof=appleMusicMixProof, age=proof&&Date.now()-proof.at;
+      return !!proof&&age>=0&&age<60000&&route()==="train"&&!document.hidden&&
+        proof.source===defaultMusicSource()&&proof.source!=="files"&&
+        appleMusicAvailable()&&proof.bridge===window.ReactNativeWebView;
+    }
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateAppleMusicMix();});
+    window.addEventListener("hashchange",invalidateAppleMusicMix);
+    window.addEventListener("pagehide",invalidateAppleMusicMix);
+    window.addEventListener("storage",event=>{if(event.key===musicSourceKey)invalidateAppleMusicMix();});
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
+      clearApplePlaybackFollowup();
       return new Promise(resolve=>{
-        const id="music-"+Date.now()+"-"+(++appleMusicSequence);
+        const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
+        const source=defaultMusicSource(),epoch=appleMusicMixEpoch;
+        if(action!=="authorize")appleMusicMixProof=null;
         let timer,settled=false;
         function finish(result){
           if(settled)return;settled=true;
           clearTimeout(timer);window.removeEventListener("rw-apple-music",receive);
-          signal?.removeEventListener("abort",cancel);resolve(result);
+          signal?.removeEventListener("abort",cancel);
+          // A request acknowledgement is not playback. Accept only a
+          // current observed playing state, never a stale or paused receipt.
+          const sameMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
+            source!=="files"&&source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&
+            appleMusicAvailable()&&!document.hidden;
+          if(result?.ok===true&&sameMusicRequest()&&!signal?.aborted){
+            if(result.state==="playing"&&!["authorize","pause","stop"].includes(action))
+              appleMusicMixProof={bridge,source,at:Date.now()};
+            // Native Play/Resume can acknowledge before audio is actually
+            // playing. Check exactly once, after the accepted foreground
+            // action. Do not retry Play or infer playback from its reply.
+            else if(route()==="train"&&["search","play","resume"].includes(action)&&
+                    ["starting","paused","stopped","other"].includes(result.state)){
+              const acknowledgedAt=Date.now();
+              applePlaybackFollowup=setTimeout(()=>{
+                clearApplePlaybackFollowup();
+                // A new request, source, bridge, or foreground visit
+                // supersedes this check; closing the accepted panel alone doesn't.
+                const age=Date.now()-acknowledgedAt;
+                if(age>=0&&age<=2500&&sameMusicRequest()&&route()==="train")void requestAppleMusic("status");
+              },700);
+            }
+          }
+          resolve(result);
         }
         function receive(event){if(event.detail?.id===id)finish(event.detail);}
         function cancel(){finish({ok:false,reason:"cancelled"});}
         window.addEventListener("rw-apple-music",receive);
         signal?.addEventListener("abort",cancel,{once:true});
-        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?60000:8000);
-        try{window.ReactNativeWebView.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));}
+        timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?12000:5000);
+        try{
+          // iOS can reset its bridge-ready flag across a WebView reload.
+          // Reannounce before a deliberate music action; don't retry playback.
+          bridge.postMessage(JSON.stringify({type:"guidedReady"}));
+          bridge.postMessage(JSON.stringify({type:"appleMusic",id,action,kind:options.kind||"any",term:options.term||""}));
+        }
         catch{finish({ok:false,reason:"unavailable"});}
       });
     }
@@ -1835,16 +2057,19 @@ window.RWPremium = (() => {
         permission:"Allow Apple Music access in Workout music first.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
-        "empty-queue":"No Apple Music track is selected. Choose music first.",
+        "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
         query:"Enter a song, artist, album or playlist name.",
         busy:"Apple Music is handling another request. Try again.",
-        timeout:"Apple Music did not respond. Check the current playback before trying again.",
+        timeout:action==="authorize"?"Apple Music access didn’t respond. If iPhone shows a permission prompt, answer it, then try again.":"Apple Music didn’t respond. Check playback before trying again.",
         cancelled:"Music request cancelled."
       })[result?.reason]||"Apple Music controls are unavailable in this build.";
       if(action==="authorize")return "Apple Music access is enabled.";
       if(result.state==="starting")return "Apple Music playback requested.";
       const track=[result.title,result.artist].filter(Boolean).join(" — ");
       if(result.state==="playing")return track?"Playing: "+track:"Apple Music is playing.";
+      // The installed resume command takes a system state snapshot right
+      // after play(), before iOS necessarily reports the new state.
+      if(action==="play"||action==="resume")return "Apple Music resume requested. Check Now playing.";
       if(result.state==="paused")return track?"Paused: "+track:"Apple Music is paused.";
       if(result.state==="stopped")return "Apple Music is stopped.";
       return "Apple Music request sent. Check playback status.";
@@ -1855,7 +2080,10 @@ window.RWPremium = (() => {
         const {action:appleAction,kind,term}=options;
         if(!appleMusicAvailable())return {text:"In-app Apple Music requires the installed native iPhone build. Your music app was not opened.",quiet:true};
         if(!["search","play","resume","pause","stop","next","previous","status"].includes(appleAction))return null;
-        const result=await requestAppleMusic(appleAction,{kind,term},signal);
+        // Plain Play continues the shared Apple Music queue. The installed
+        // bridge's old Play command may create a random library queue.
+        const result=await requestAppleMusic(appleAction==="play"?"resume":appleAction,
+          appleAction==="search"?{kind,term}:{},signal);
         if(signal?.aborted||document.hidden)return null;
         if(result.ok&&["search","play","resume"].includes(appleAction)){
           appleMusicSelected=true;
@@ -1863,16 +2091,42 @@ window.RWPremium = (() => {
         }
         return {text:appleMusicMessage(result,appleAction),quiet:true};
       }
-      if(action==="previous"&&appleMusicAvailable()&&(appleMusicSelected||!musicSource)){
+      const preferred=route()==="train"?defaultMusicSource():"auto";
+      const apple=appleMusicAvailable();
+      if(preferred==="apple"&&!apple&&["play","resume","pause","stop","next","previous","status"].includes(action))
+        return {text:"Apple Music is your workout default, but this device cannot control it in BeyondRep. You can change your default in Settings.",quiet:true};
+      const fileOwnsWorkoutPlayback=()=>!!musicPlayer&&!!musicSource&&
+        ((!musicPlayer.paused&&!musicPlayer.ended)||!!pendingMusicStart||ownsInterruptedMusic(interruptedMusic));
+      const observedApple=preferred==="auto"&&appleWorkoutPlaybackConfirmed()&&!fileOwnsWorkoutPlayback();
+      const musicOwnerEpoch=appleMusicMixEpoch,localEpoch=musicEpoch;
+      const appleBridge=window.ReactNativeWebView;
+      const rememberObservedApple=result=>{
+        if(observedApple&&action!=="status"&&result?.ok===true&&route()==="train"&&
+           appleMusicAvailable()&&window.ReactNativeWebView===appleBridge&&
+           defaultMusicSource()==="auto"&&appleMusicMixEpoch===musicOwnerEpoch&&musicEpoch===localEpoch&&
+           !fileOwnsWorkoutPlayback())appleMusicSelected=true;
+      };
+      // In Automatic, a merely loaded/paused file shouldn't steal a
+      // command from the player just confirmed to be active.
+      const useApple=apple&&preferred!=="files"&&(preferred==="apple"||appleMusicSelected||observedApple||!musicPlayer||!musicSource);
+      if(action==="previous"&&useApple){
         const result=await requestAppleMusic("previous",{},signal);
-        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,"previous"),quiet:true};
+        if(signal?.aborted||document.hidden)return null;
+        rememberObservedApple(result);
+        return {text:appleMusicMessage(result,"previous"),quiet:true};
       }
       if(action==="previous")return {text:"Previous track is available for Apple Music in the native app.",quiet:true};
-      // Keep the existing file player authoritative when one is selected.
-      // Otherwise let ordinary Coach playback commands control Apple Music.
-      if(appleMusicAvailable()&&(appleMusicSelected||!musicPlayer||!musicSource)&&["play","resume","pause","stop","next","status"].includes(action)){
-        const result=await requestAppleMusic(action,{},signal);
-        return signal?.aborted||document.hidden?null:{text:appleMusicMessage(result,action),quiet:true};
+      // Keep deliberate and active file sessions authoritative unless
+      // the athlete selected Apple Music or we saw it actively playing.
+      if(useApple&&["play","resume","pause","stop","next","status"].includes(action)){
+        const result=await requestAppleMusic(action==="play"?"resume":action,{},signal);
+        if(signal?.aborted||document.hidden)return null;
+        rememberObservedApple(result);
+        if(preferred==="apple"&&result.ok&&["play","resume"].includes(action)){
+          appleMusicSelected=true;
+          if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
+        }
+        return {text:appleMusicMessage(result,action),quiet:true};
       }
       if(action==="status"){
         // Report only the observed app-owned player; do not change its
@@ -1888,8 +2142,8 @@ window.RWPremium = (() => {
           : "Workout music is ready but not playing in BeyondRep.";
         return {text,quiet:true};
       }
-      if(action==="external")return {text:"BeyondRep can open Spotify or Apple Music, but can’t control their playback here.",quiet:true};
-      if(!musicPlayer||!musicSource)return {text:"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
+      if(action==="external")return {text:"BeyondRep plays local audio files and supports Apple Music library controls on compatible iPhones.",quiet:true};
+      if(!musicPlayer||!musicSource)return {text:preferred==="files"?"No workout audio files are ready. In Settings, open Workout music and choose Set up audio files.":"No workout audio file is selected. Open Workout music and choose audio files. In-app Apple Music library access requires the native iPhone build.",quiet:true};
       if(action==="next"){
         const outcome=await nextWorkoutTrack(signal,false,true);
         if(outcome==="cancelled")return null;
@@ -1941,49 +2195,64 @@ window.RWPremium = (() => {
         toast("Couldn’t resume workout music. Tap Resume workout music to try again.");
       }
     }
-    function musicDialog() {
-      // The installed iOS wrapper already intercepts these two links and opens
-      // them outside the WebView. In a browser, don't replace the workout tab.
-      const external = window.ReactNativeWebView ? "" : ' target="_blank" rel="noopener noreferrer"';
-      const apple=appleMusicAvailable();
-      const dialog = musicPanel = sheet(`<h3>Workout music</h3>
+    function musicDialog(setup=false) {
+      const preferred=setup?"files":route()==="train"?defaultMusicSource():"auto";
+      const apple=preferred!=="files"&&appleMusicAvailable();
+      const files=preferred!=="apple", chooseFiles=setup||preferred==="auto";
+      const unavailable=preferred==="apple"&&!apple;
+      const panelLife=new AbortController();
+      const dialog = musicPanel = sheet(`<div class="row between"><h3>Workout music</h3><button class="btn" data-act="close">Done</button></div>
         ${apple?`<section class="card"><h4>Apple Music</h4>
-        <p class="small mute">Play from your iPhone library without leaving BeyondRep. Permission is required once. This does not search the full streaming catalog.</p>
+        <p class="small mute">Play resumes what you were listening to in Apple Music. No song selection needed.</p>
+        <div class="row"><button class="btn pri" data-apple-music="resume">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
+        <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
         <label class="f">Search type<select id="rwAppleKind"><option value="any">Any</option><option value="song">Song</option><option value="artist">Artist</option><option value="album">Album</option><option value="playlist">Playlist</option></select></label>
-        <div class="row"><button class="btn pri" data-apple-music="search">Find and play</button><button class="btn" data-apple-music="play">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="previous">Previous</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="stop">Stop music</button><button class="btn" data-apple-music="status">Now playing</button></div>
-        <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p></section>`:""}
-        <p class="small mute">Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.</p>
-        <div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label>
-        <a class="btn" href="https://open.spotify.com/"${external}>Open Spotify</a><a class="btn" href="https://music.apple.com/"${external}>Open Apple Music</a></div>
-        <p class="small mute">${apple?"Spotify is an external app. Apple Music library controls are available above.":"If another music app was paused, resume it in that app or in iPhone Control Center. BeyondRep can only control the audio file you play here."}</p>
+        <div class="row"><button class="btn" data-apple-music="search">Find and play</button><button class="btn ghost" data-apple-music="previous">Previous</button><button class="btn ghost" data-apple-music="stop">Stop music</button></div></details></section>`:""}
+        ${unavailable?`<p role="status">Apple Music is your default, but the current build can’t control it on this device. <a href="#settings/music" data-premium="musicSettings">Change default in Settings</a>.</p>`:""}
+        ${files?`${apple?"<details><summary>Play audio files instead</summary>":""}
+        <p class="small mute">${chooseFiles?"Choose up to 12 audio files for a temporary playlist, then tap Play. Live Coach pauses and resumes the same local track when you end the call.":"Play or resume the audio files you set up for this session."}</p>
+        ${chooseFiles?`<div class="row"><label class="btn">Choose audio files<input id="rwAudioFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac" multiple hidden></label></div>`:""}
         <p class="small mute" id="rwMusicPlaylist" hidden></p>
-        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button><button class="btn" data-act="close">Done</button></div>`);
+        <p class="small mute" id="rwMusicStatus" role="status"></p><div class="row"><button class="btn" id="rwMusicPlay">Play</button><button class="btn" id="rwMusicNext">Next track</button><button class="btn" id="rwMusicStop">Stop</button></div>
+        ${!chooseFiles&&!musicSource?`<a href="#settings/music" data-premium="musicSettings">Set up audio files in Settings</a>`:""}${apple?"</details>":""}`:""}`,{onDismiss:()=>panelLife.abort()});
       if(apple){
-        const appleStatus=$("#rwAppleStatus",dialog);
-        const controls=[...dialog.querySelectorAll("[data-apple-music]"),$("#rwAppleAuthorize",dialog)];
+        const appleStatus=$("#rwAppleStatus",dialog), authorizer=$("#rwAppleAuthorize",dialog);
+        const controls=[...dialog.querySelectorAll("[data-apple-music]"),authorizer];
+        let pending=false;
         const run=async action=>{
-          if(document.hidden||!dialog.isConnected)return;
+          if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return;
           const term=$("#rwAppleTerm",dialog).value.trim(),kind=$("#rwAppleKind",dialog).value;
           if(action==="search"&&!term){appleStatus.textContent="Enter a song, artist, album or playlist.";return;}
+          pending=true;
           controls.forEach(button=>button.disabled=true);
-          appleStatus.textContent="Working…";
+          appleStatus.textContent=action==="authorize"?"Waiting for iPhone music permission…":
+            action==="search"?"Looking in your music library…":action==="status"?"Checking playback…":"Contacting Apple Music…";
           try{
-            const result=await requestAppleMusic(action,{kind,term});
-            if(dialog.isConnected){
+            const result=await requestAppleMusic(action,action==="search"?{kind,term}:{},panelLife.signal);
+            if(dialog.isConnected&&!panelLife.signal.aborted){
               if(result.ok&&["search","play","resume"].includes(action)){
                 appleMusicSelected=true;
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
             }
-          }finally{if(dialog.isConnected)controls.forEach(button=>button.disabled=false);}
+          }finally{
+            pending=false;
+            if(dialog.isConnected&&!panelLife.signal.aborted)controls.forEach(button=>button.disabled=false);
+          }
         };
-        $("#rwAppleAuthorize",dialog).onclick=()=>run("authorize");
+        authorizer.onclick=()=>run("authorize");
         for(const button of dialog.querySelectorAll("[data-apple-music]"))button.onclick=()=>run(button.dataset.appleMusic);
+        $("#rwAppleTerm",dialog).addEventListener("keydown",event=>{
+          if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}
+        });
       }
-      $("#rwAudioFile", dialog).onchange = e => {
+      if(!files)return;
+      const fileInput=$("#rwAudioFile",dialog);
+      if(fileInput)fileInput.onchange = e => {
         const files=Array.from(e.target.files||[]);
         if(!files.length)return;
         // The selected queue exists only in this page. Hold files without
@@ -2001,12 +2270,14 @@ window.RWPremium = (() => {
           return;
         }
         appleMusicSelected=false;
+        invalidateAppleMusicMix();
         musicQueue=files;
         selectWorkoutTrack(0);
       };
       $("#rwMusicPlay", dialog).onclick = async () => {
         if (!musicSource) return;
         appleMusicSelected=false;
+        invalidateAppleMusicMix();
         musicNotice = "";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
         if(starting||!musicPlayer.paused&&!musicPlayer.ended){pauseWorkoutFile();return;}
@@ -2030,7 +2301,7 @@ window.RWPremium = (() => {
           if (builder.weekdays.length !== +builder.days) return toast(`Choose exactly ${builder.days} weekdays.`);
           if (!buildCandidates(withActivityPreferences(builder)).length) return toast("No exercises match your equipment and exclusions.");
           manualDays = builder.weekdays.map((dow,i)=>({dow,name:`Workout ${i+1}`,items:[]}));
-          planDraft = null; render(); $("#rwManualEditor")?.scrollIntoView(); return;
+          planDraft = null; render(); focusPanelHeading("rwManualHeading"); return;
         }
         if (action === "manualAdd" || action === "manualRemove") {
           const day = manualDays?.[+button.dataset.day];
@@ -2046,10 +2317,13 @@ window.RWPremium = (() => {
         }
         if (action === "manualPreview") return previewManual();
         if (action === "voiceCoach") return voiceCoach();
+        if (action === "musicSettings" && event.isTrusted && musicPanel?.contains(button)) return closeSheet();
         if (action === "music") return musicDialog();
+        if (action === "prepareMusicFiles" && event.isTrusted && route()==="settings") return musicDialog(true);
         if (action === "resumeInterruptedMusic" && event.isTrusted) return resumeInterruptedMusic(button);
         if (action === "photoReview") return reviewPhotos();
         if (action === "timedPhoto") return timedPhoto();
+        if (action === "quickProgressPhoto") return timedPhoto(0);
         if (action === "exportPhotos") return archiveDialog();
         if (action === "deletePhoto") {
           const photo = photoById(button.dataset.id);
@@ -2135,7 +2409,14 @@ window.RWPremium = (() => {
     });
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,optionalCoachCueCanPlay};
+    const captureLocalWorkoutMusicCue=()=>{
+      const player=musicPlayer, source=musicSource, epoch=musicEpoch;
+      const sameTrack=()=>!!player&&!!source&&musicPlayer===player&&musicSource===source&&musicEpoch===epoch&&
+        !appleMusicSelected&&musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&!player.paused&&!player.ended;
+      return sameTrack()?sameTrack:null;
+    };
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,refreshPhotoJournal};
   }
   return {install};
 })();

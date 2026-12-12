@@ -7,23 +7,45 @@
   const WORDS = {zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
     thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40,
     fifty:50, sixty:60, seventy:70, eighty:80, ninety:90};
-  // "25", "twenty five", "twenty-five", "forty", "an hour", "half an hour", "an hour and a half".
+  const NUMBER_WORD = "(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen";
+  const numberOf = s => /^\d/.test(s) ? Number(s) : s === "an" || s === "a" ? 1 : s.split(" ").reduce((sum, w) => sum + WORDS[w], 0);
+  // Sleep durations ("slept 8 hours", "6 hours of sleep") are never available training time.
+  const SLEEP_TIME = new RegExp(`\\bslept (?:for |about |only |like )*(?:\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?(?: and a half)?\\b|\\b(?:\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?(?: and a half)? (?:of )?sleep\\b`, "g");
+  // "25", "twenty five", "an hour", "half an hour", "an hour and a half", "an hour and 15 minutes",
+  // "1 hour 30 minutes", "quarter of an hour", "three quarters of an hour".
   function minutesFrom(text) {
-    const t = String(text || "").toLowerCase().replace(/-/g, " ");
-    if (/\b(?:an|one) hour and a half\b|\b1\.5 hours?\b|\bninety minutes?\b/.test(t)) return 90;
-    if (/\bhalf (?:an )?hour\b/.test(t)) return 30;
-    if (/\b(?:an|one) hour\b/.test(t)) return 60;
-    const hours = /\b(\d+(?:\.\d+)?) hours?\b/.exec(t);
-    if (hours) return Math.round(Number(hours[1]) * 60);
-    const digits = /\b(\d{1,3}) ?(?:min(?:ute)?s?|m)\b/.exec(t);
-    if (digits) return Number(digits[1]);
-    const word = /\b((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (?:one|two|three|four|five|six|seven|eight|nine))?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)) min(?:ute)?s?\b/.exec(t);
-    if (word) return word[1].split(" ").reduce((sum, w) => sum + WORDS[w], 0);
-    return null;
+    const t = String(text || "").toLowerCase().replace(/-/g, " ").replace(SLEEP_TIME, " ");
+    if (/\bthree quarters? of an hour\b/.test(t)) return 45;
+    if (/\b(?:a )?quarter (?:of an )?hour\b/.test(t)) return 15;
+    if (/\bhalf (?:an )?hour\b/.test(t) && !/\bhours? and a half\b/.test(t)) return 30;
+    const hours = new RegExp(`\\b(\\d+(?:\\.\\d+)?|${NUMBER_WORD}|an?) (?:and a half )?hours?( and a half)?\\b`).exec(t);
+    const minutePart = new RegExp(`\\b(\\d{1,3}|${NUMBER_WORD}) ?(?:min(?:ute)?s?|m)\\b`);
+    if (hours) {
+      let total = numberOf(hours[1]) * 60 + (/and a half/.test(hours[0]) ? 30 : 0);
+      const rest = minutePart.exec(t.slice(hours.index + hours[0].length));
+      if (rest && /^\s*(?:and\s+)?$/.test(t.slice(hours.index + hours[0].length, hours.index + hours[0].length + rest.index))) total += numberOf(rest[1]);
+      return Math.round(total);
+    }
+    const minutes = minutePart.exec(t);
+    return minutes ? numberOf(minutes[1]) : null;
   }
 
   const AREAS = ["lower back","upper back","back","neck","shoulder","elbow","wrist","hand","hip","knee","ankle","foot","chest","hamstring","groin","glute","calf","quad","spine","arm","leg"];
   const URGENT = /\bchest (?:pain|pressure|tightness)\b|\bdizz(?:y|iness)\b|\bfaint|\blight ?headed|\bshort(?:ness)? of breath\b|\bcan'?t (?:catch my )?breath|\bnumb(?:ness)?\b|\btingl|\bpins and needles\b|\b(?:lost|losing) (?:feeling|strength|control)\b|\bshooting (?:pain )?down\b|\bradiat|\bblack(?:ed)? out\b/;
+
+  // A word counts as negated only when a negator sits directly before it, allowing up to two
+  // softeners ("not really sore", "not in pain"). "won't stop hurting" is still affirmed.
+  const NEGATED = /\b(?:not|no|never|isn'?t|aren'?t|wasn'?t|weren'?t|doesn'?t|don'?t|didn'?t|no longer)(?:\s+(?:really|very|that|too|even|feeling|so|particularly|at all|overly|super|in|any))*\s+$/;
+  const matchesOf = (t, re) => [...t.matchAll(new RegExp(re.source, "g"))];
+  const isNegated = (t, m) => NEGATED.test(t.slice(Math.max(0, m.index - 60), m.index));
+  const affirmed = (t, re) => matchesOf(t, re).find(m => !isNegated(t, m)) || null;
+  const denied = (t, re) => matchesOf(t, re).some(m => isNegated(t, m));
+  const clauseAt = (t, index) => {
+    const start = Math.max(...[".", ",", ";", "!", "?"].map(c => t.lastIndexOf(c, index)), t.lastIndexOf(" but ", index));
+    const ends = [".", ",", ";", "!", "?", " but "].map(c => t.indexOf(c, index)).filter(i => i >= 0);
+    return t.slice(start + 1, ends.length ? Math.min(...ends) : t.length);
+  };
+  const PAIN = /\b(?:pain|hurts?|hurting|painful|tweaked|strained|pulled|injur(?:ed|y)|aches?|aching|flare(?:d)? ?up|pinch(?:ed|ing)?)\b/;
 
   // Free text or dictation -> answers. Unknown fields stay null; nothing is guessed.
   function parseCheckIn(input) {
@@ -34,17 +56,21 @@
     if (sleepHours) { const h = Number(sleepHours[1] || sleepHours[2]); out.sleep = h < 6 ? "poor" : h < 7 ? "ok" : "good"; }
     else if (/\b(?:slept|sleep was|sleep) (?:badly|poorly|bad|terrible|awful|horribly|like crap)\b|\b(?:didn'?t|did not|couldn'?t) sleep\b|\bno sleep\b|\bbarely slept\b/.test(t)) out.sleep = "poor";
     else if (/\b(?:slept|sleep was) (?:great|well|good|fine|amazing)\b/.test(t)) out.sleep = "good";
-    if (/\b(?:exhausted|drained|wiped|tired|fatigued|low energy|no energy|sluggish|run down|burnt out|burned out)\b/.test(t)) out.energy = "low";
-    else if (/\b(?:energi[sz]ed|fresh|feel (?:great|good|strong)|feeling (?:great|good|strong)|lots of energy|ready to go)\b/.test(t)) out.energy = "high";
-    if (/\b(?:very|really|super|extremely) sore\b|\bsore (?:everywhere|all over)\b/.test(t)) out.soreness = "high";
-    else if (/\bsore\b|\bdoms\b|\bstiff\b/.test(t)) out.soreness = "some";
-    else if (/\bnot sore\b|\bno soreness\b/.test(t)) out.soreness = "none";
+    // "low energy"/"no energy" are themselves the signal, so they are matched before negation.
+    if (/\b(?:low energy|no energy)\b/.test(t) || affirmed(t, /\b(?:exhausted|drained|wiped|tired|fatigued|sluggish|run down|burnt out|burned out)\b/)) out.energy = "low";
+    else if (affirmed(t, /\b(?:energi[sz]ed|fresh|feel (?:great|good|strong)|feeling (?:great|good|strong)|lots of energy|ready to go)\b/)) out.energy = "high";
+    const SORE = /\bsore\b|\bdoms\b|\bstiff\b/;
+    if (affirmed(t, /\b(?:very|really|super|extremely) sore\b|\bsore (?:everywhere|all over)\b/) && affirmed(t, SORE)) out.soreness = "high";
+    else if (/\bnot (?:very|super|extremely|too|that) sore\b/.test(t) || affirmed(t, SORE)) out.soreness = "some";
+    else if (denied(t, SORE) || /\bno soreness\b/.test(t)) out.soreness = "none";
     if (/\bnot (?:feeling )?(?:motivated|into it)\b|\bdon'?t feel like\b|\bunmotivated\b|\bno motivation\b/.test(t)) out.motivation = "low";
-    else if (/\b(?:motivated|pumped|fired up|excited)\b/.test(t)) out.motivation = "high";
-    if (/\b(?:pain|hurts?|hurting|painful|tweaked|strained|pulled|injur(?:ed|y)|aches?|aching|flare(?:d)? ?up|pinch(?:ed|ing)?)\b/.test(t) &&
-        !/\bno (?:pain|injur)|\bnothing hurts\b|\bpain[- ]free\b/.test(t)) {
-      const area = AREAS.find(a => new RegExp(`\\b${a}s?\\b`).test(t)) || "";
-      out.pain = {reported:true, area};
+    else if (affirmed(t, /\b(?:motivated|pumped|fired up|excited)\b/)) out.motivation = "high";
+    // Pain is reported unless every mention is directly denied ("doesn't hurt", "not in pain", "no pain").
+    const painText = t.replace(/\bnothing hurts\b|\bpain[- ]free\b/g, " ");
+    const pain = affirmed(painText, PAIN);
+    if (pain) {
+      const findArea = s => AREAS.find(a => new RegExp(`\\b${a}s?\\b`).test(s)) || "";
+      out.pain = {reported:true, area:findArea(clauseAt(painText, pain.index)) || findArea(painText)};
     }
     out.urgent = URGENT.test(t);
     const time = /\b(?:only (?:have|got)|i'?ve (?:only )?got|i have|got|leave in|need to leave in|about|just) [^.]*?\b/.test(t) || /\bmin(?:ute)?s?\b|\bhour\b/.test(t);
@@ -134,13 +160,17 @@
 
   // ---- Equipment availability (RW-P49.01/03) ----
   function parseEquipment(input) {
-    const t = String(input || "").toLowerCase().replaceAll("’", "'").replace(/^\s*(?:okay|ok|hey) coach[,.:]?\s*/, "").replace(/[.!?]+$/, "").trim();
+    // Only the first clause names the equipment ("no cables but dumbbells are fine"), and a trailing
+    // time or place ("today", "right now", "at this gym") is not part of its name.
+    const t = String(input || "").toLowerCase().replaceAll("’", "'").replace(/^\s*(?:okay|ok|hey) coach[,.:]?\s*/, "").replace(/[.!?]+$/, "").trim()
+      .replace(/\s*(?:,|;| but | so ).*$/, "").replace(/\s+(?:today|tonight|right now|at the moment|anymore|any more|at (?:this|my|the) gym)$/, "").trim();
     const what = "(?:the )?([a-z ]+?)";
     let m;
-    if ((m = new RegExp(`^${what} (?:is|'s) (?:taken|busy|occupied|in use|being used)$`).exec(t)) ||
+    if ((m = new RegExp(`^${what} (?:is|'s|are) (?:taken|busy|occupied|in use|being used)$`).exec(t)) ||
         (m = new RegExp(`^someone(?:'s| is) (?:on|using) ${what}$`).exec(t))) return {type:"equipment_busy", equipment:m[1].trim()};
-    if ((m = new RegExp(`^i (?:don'?t|do not) have (?:a |an )?${what}$`).exec(t)) ||
-        (m = new RegExp(`^(?:there'?s |there is )?no ${what}(?: here| available)?$`).exec(t))) return {type:"equipment_missing", equipment:m[1].trim()};
+    if ((m = new RegExp(`^i (?:don'?t|do not) have (?:a |an |any )?${what}$`).exec(t)) ||
+        (m = new RegExp(`^(?:there'?s |there is |there are )?no ${what}(?: here| available)?$`).exec(t)) ||
+        (m = new RegExp(`^${what} (?:is|'s|are) (?:broken|out of order|out of service|down|not working|closed)$`).exec(t))) return {type:"equipment_missing", equipment:m[1].trim()};
     if ((m = new RegExp(`^${what} (?:is|'s) (?:free|open|available)(?: now)?$`).exec(t))) return {type:"equipment_free", equipment:m[1].trim()};
     if (/^(?:skip (?:this |it )?for now|come back to (?:this|it)(?: later)?|do (?:this|it) later|defer (?:this|it))$/.test(t)) return {type:"defer_exercise"};
     if (/^(?:only have|i(?:'ve| have) only got|i(?:'ve| have) got|i need to leave in|i have to leave in|i only have)\b/.test(t) && minutesFrom(t)) return {type:"time_budget", minutes:minutesFrom(t)};

@@ -6,6 +6,9 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const R = require('../public/problem-report');
 const {createFeedbackStore} = require('../feedback');
+// POSIX modes are only enforced where the platform stores them; Windows reports a synthetic 0o666.
+const posix = process.platform !== 'win32';
+
 
 test('reports are built from allowlisted fields and redact sensitive text', () => {
   const r = R.build({category:'audio', description:'Voice cut out. my passcode: hunter2 email me at a@b.com key sk-abcdefghijklmnop card 4111111111111111',
@@ -46,7 +49,7 @@ test('the store is off by default, refuses public paths and de-duplicates retrie
   assert.equal(lines.length, 1);
   const saved = JSON.parse(lines[0]);
   assert.equal(saved.description, 'Coach misheard me'); assert.equal(saved.diagnostics, null);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (posix) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
 
 async function serve(env) {

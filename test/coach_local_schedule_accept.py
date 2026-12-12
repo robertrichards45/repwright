@@ -711,8 +711,12 @@ async def main():
         await page.reload()
         async def ask(question, answer, local=True):
             field = page.get_by_role("textbox", name="Message")
+            # Wait for this turn’s own reply, not whichever assistant message
+            # happened to be last when Enter was pressed.
+            before = await page.locator("#chat .msg.a").count()
             await field.fill(question)
             await field.press("Enter")
+            await page.wait_for_function("n => document.querySelectorAll('#chat .msg.a').length > n", arg=before)
             reply = page.locator("#chat .msg.a").last
             await expect(reply).to_contain_text(answer)
             if local:
@@ -848,6 +852,10 @@ async def main():
         await offline(True)
         await ask("Do I have a workout scheduled today?", "There isn’t an uncompleted workout scheduled for today")
         await ask("When is my next scheduled workout?", "Monday plan on Tuesday, Dec 8")
+        await ask("Walk me through tomorrow's workout", "Monday plan")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("To begin")
+        await ask("Walk me through my next scheduled workout", "Monday plan")
         original=await snapshot()
         async def pick_next():
             field=page.get_by_role("textbox",name="Message")
@@ -1052,6 +1060,17 @@ async def main():
         await page.evaluate("()=>RWDB.del('sessions','same-program-day')")
         await page.reload()
 
+        await ask("Hey Coach, what do I have planned today?", "Scheduled today: Monday edit for week one.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
+
+        await ask("Set today's cool-down to seven minutes", "7 minutes")
+        proposed=page.locator("#chat .cc-card").last
+        await expect(proposed.get_by_role("button",name="Save to my plan",exact=True)).to_be_visible()
+        await ask("Let’s start my workout", "Confirm or cancel the proposed plan change before starting")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"unapproved change allowed a launch"
+        await proposed.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(proposed.get_by_role("status")).to_have_text("Saved")
+
         async def open_readiness():
             await send_start()
             checkin=page.get_by_role("dialog",name="Quick check-in",exact=True)
@@ -1088,6 +1107,7 @@ async def main():
         await expect(guidance).not_to_contain_text("Next up, Barbell bench press")
         started=await page.evaluate("()=>RWDB.get('kv','active')")
         assert started["programId"]=="schedule-fixture" and started["wk"]==1 and started["dow"]==1,started
+        assert started["phaseTargets"]["cooldown"]==7,started
         assert [e["exId"] for e in started["exercises"]]==["barbell-bench-press","spin-bike-intervals"],started
         assert all(not z.get("done") for e in started["exercises"] for z in e["sets"])
         assert not started.get("prePost") and not started.get("restEnd") and not started.get("phaseTimer"),started
@@ -1118,7 +1138,7 @@ async def main():
         await speak.click()
         await page.evaluate("""()=>{
           const listen=__startNative.findLast(m=>m.type==='guidedListen');
-          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Begin my scheduled workout'}}));
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Hey Coach, let’s start my workout.'}}));
         }""")
         await expect(page).to_have_url(BASE+"/#train")
         await expect(guidance).to_contain_text(re.compile("warm.up",re.I))

@@ -26,13 +26,31 @@
     if(typeof value!=="string"||!hex(value))throw Error("Couldn’t create a backup checksum.");
     return {...payload,integrity:{schema:revision,algorithm:scheme,value}};
   }
+  function requireUniqueIds(records,label){
+    if(!Array.isArray(records))return;
+    const ids=new Set();
+    for(const record of records){
+      if(typeof record?.id!=="string")continue;
+      if(ids.has(record.id))throw Error(`Backup contains duplicate ${label} records. No records changed.`);
+      ids.add(record.id);
+    }
+  }
+  function verifyRestoreRecords(payload){
+    // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
+    requireUniqueIds(payload.programs,"plan");
+    requireUniqueIds(payload.sessions,"workout");
+  }
   async function verify(record,digest=browserDigest){
     const {integrity,payload}=payloadOf(record);
-    if(!Object.hasOwn(record,"integrity"))return "legacy";
+    if(!Object.hasOwn(record,"integrity")){
+      verifyRestoreRecords(payload);
+      return "legacy";
+    }
     if(integrity?.schema!==revision||integrity.algorithm!==scheme||typeof integrity.value!=="string"||!hex(integrity.value))
       throw Error("This backup uses an unsupported checksum.");
     if(await digest(wire(payload))!==integrity.value)
       throw Error("Backup checksum did not match. No records changed. Try a different copy of the file.");
+    verifyRestoreRecords(payload);
     return "checked";
   }
   const api={add,verify};

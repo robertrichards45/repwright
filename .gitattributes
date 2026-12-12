@@ -1,0 +1,3 @@
+# The import engines and manifests are compared byte-for-byte against pinned SHA-256 hashes.
+vendor/pdf-6.5.438/** -text
+vendor/plan-ocr-7.0.0/** -text

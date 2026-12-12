@@ -72,6 +72,11 @@ async def main():
           await RWDB.put("kv","active",{id:"active-kept",start:now,name:"In progress",exercises:[],swaps:[]});
         }""")
         await page.goto(BASE+"/#plan")
+        active_plan=page.get_by_role("region",name="Active plan")
+        await expect(active_plan).to_be_visible()
+        await expect(page.get_by_role("region",name="Training schedule")).to_be_visible()
+        await active_plan.get_by_role("button",name="Saved plans",exact=False).click()
+        await expect(page.get_by_role("heading",name="Saved plans")).to_be_focused()
         await page.get_by_role("tab",name="Wk 2",exact=True).click()
         await page.get_by_role("link",name="Edit",exact=True).first.click()
         await expect(page).to_have_url(BASE+"/#edit/2:1")

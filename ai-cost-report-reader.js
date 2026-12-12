@@ -4,6 +4,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {constants}=require('node:fs');
 const {summarize}=require('./ai-cost-report');
+const {isUnsafeMode}=require('./private-file-guard');
 const MAX_LEDGER=32*1024*1024,MAX_CATALOG=1024*1024,MAX_ROWS=250000;
 const within=(p,root)=>p===root||p.startsWith(root+path.sep);
 async function readPrivateSnapshot(file,{privateDir,publicDir,maxBytes}){
@@ -14,7 +15,7 @@ async function readPrivateSnapshot(file,{privateDir,publicDir,maxBytes}){
   const handle=await fs.open(actual,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const st=await handle.stat();
-    if(!st.isFile()||(st.mode&0o077)||st.nlink!==1)throw Error('Unsafe report input file');
+    if(!st.isFile()||isUnsafeMode(st.mode)||st.nlink!==1)throw Error('Unsafe report input file');
     if(st.size>maxBytes)throw Error('Report input exceeds size limit');
     // Read a bounded snapshot; concurrent appends are not included until a later report.
     const bytes=Buffer.alloc(st.size);let offset=0;
@@ -24,7 +25,7 @@ async function readPrivateSnapshot(file,{privateDir,publicDir,maxBytes}){
       offset+=r.bytesRead;
     }
     const after=await handle.stat();
-    if(after.size<st.size||after.nlink!==1||(after.mode&0o077)||!after.isFile())throw Error('Report input changed during read; retry');
+    if(after.size<st.size||after.nlink!==1||isUnsafeMode(after.mode)||!after.isFile())throw Error('Report input changed during read; retry');
     try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('Invalid UTF-8 report input');}
   }finally{await handle.close();}
 }

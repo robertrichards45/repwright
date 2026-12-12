@@ -94,7 +94,7 @@ test('settings and native wake matching agree, including the explicit fallback',
 function nativeWakeHarness() {
   // Exercise the real native module's control flow without an iPhone or network.
   const source = require('node:module').stripTypeScriptTypes(
-    fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8')
+    fs.readFileSync(path.join(__dirname,'..','mobile','guided-native.ts'),'utf8').replace(/\r\n/g,'\n')
   ).replace(/^import .*\n/gm,'').replace(/\bexport (?=(?:async )?function)/g,'');
   const events = new Map(), timers = new Map(), starts = [];
   let now = 1000, sequence = 0, aborts = 0, granted = true, supported = true, audioMode;
@@ -247,10 +247,12 @@ test('wake command capture keeps music mixing and ordinary tap retains existing 
 test('browser music priority pauses auto wake without changing stored wake preference or native behavior',()=>{
   const src=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
   const helper=src.slice(src.indexOf('function browserMusicPriority(){'),src.indexOf('function coachWakeSupported(){'));
-  const gate=src.slice(src.indexOf('function coachWakeAllowed(){'),src.indexOf('function stopCoachWakeBridge(){'));
+  const gate=src.slice(src.indexOf('function nativeWakePermissionOwnsStart(){'),src.indexOf('function stopCoachWakeBridge(){'));
   const window={},values=new Map(),S={settings:{coachWakeEnabled:true,coachMicMuted:false}};
   const document={hidden:false,activeElement:null};
+  let now=0;
   const env={window,localStorage:{getItem:key=>values.get(key)??null},S,document,appLoaded:true,peerWakeMuted:false,
+    nativeWakePermission:null,coachWakePermissionEpoch:2,performance:{now:()=>now},
     coachWakeSupported:()=>true,$:()=>null,nativeGuidedCaptureId:null,privateWorkoutDictation:null,
     completedRecapSpeech:null,timerMedia:null,deviceMicCheck:null,quickBodyListen:null};
   const run=require('node:vm').runInNewContext(helper+gate+';({priority:browserMusicPriority,allowed:coachWakeAllowed})',env);
@@ -258,6 +260,16 @@ test('browser music priority pauses auto wake without changing stored wake prefe
   values.set('br-browser-music-priority-v1','1');
   assert.equal(run.allowed(),false);assert.equal(S.settings.coachWakeEnabled,true);
   window.RW_NATIVE={coachWake:true};
+  assert.equal(run.allowed(),true);
+  env.nativeWakePermission={epoch:2,postedAt:0,granted:null};
+  assert.equal(run.allowed(),false);
+  now=20000;
+  assert.equal(run.allowed(),true);
+  env.nativeWakePermission.granted=false;
+  assert.equal(run.allowed(),false);
+  env.nativeWakePermission.granted=true;
+  assert.equal(run.allowed(),true);
+  env.nativeWakePermission={epoch:1,postedAt:null,granted:false};
   assert.equal(run.allowed(),true);
   delete window.RW_NATIVE;values.set('br-browser-music-priority-v1','0');
   assert.equal(run.allowed(),true);

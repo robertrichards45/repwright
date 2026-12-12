@@ -42,6 +42,20 @@ test('Coach phrases ask to save preferences rather than guessing', () => {
   assert.deepEqual(RWGuided.parse('I hate burpees'), {type:'remember', text:'Dislikes burpees', kind:'dislike'});
   assert.deepEqual(RWGuided.parse('Hey Coach, I like the bike'), {type:'remember', text:'Likes the bike', kind:'like'});
   assert.deepEqual(RWGuided.parse('remember that I prefer machines'), {type:'remember', text:'I prefer machines', kind:'like'});
+  // Negated or reversed preferences are never saved as their opposite.
+  const kind = t => M.parse(t)?.kind ?? null;
+  for (const t of ["remember that I don't enjoy running", 'remember I do not like running', 'remember I would rather avoid squats',
+    "remember that I'd prefer not to do lunges", "remember I'm not a fan of burpees", 'remember I hate lunges']) assert.equal(kind(t), 'dislike', t);
+  for (const t of ['remember I no longer hate burpees', 'remember I used to love running', "remember I don't mind lunges anymore"]) assert.equal(kind(t), 'note', t);
+  assert.equal(kind('remember I love deadlifts'), 'like');
+  assert.deepEqual(M.parse("I don't really like running"), {type:'remember', text:'Dislikes running', kind:'dislike'});
+  assert.deepEqual(M.parse("I don't enjoy running"), {type:'remember', text:'Dislikes running', kind:'dislike'});
+  assert.deepEqual(M.parse('I do not like lunges'), {type:'remember', text:'Dislikes lunges', kind:'dislike'});
+  assert.deepEqual(M.parse('I prefer not to do burpees'), {type:'remember', text:'Dislikes burpees', kind:'dislike'});
+  assert.deepEqual(M.parse("I'd rather skip lunges"), {type:'remember', text:'Dislikes lunges', kind:'dislike'});
+  assert.deepEqual(M.parse("I'm not a fan of burpees"), {type:'remember', text:'Dislikes burpees', kind:'dislike'});
+  assert.equal(M.parse('I no longer hate burpees'), null);
+  assert.deepEqual(M.parse('I prefer machines'), {type:'remember', text:'Likes machines', kind:'like'});
   assert.deepEqual(RWGuided.parse('less talking'), {type:'coach_frequency', value:'minimal'});
   assert.deepEqual(RWGuided.parse('more encouragement'), {type:'coach_frequency', value:'frequent'});
   assert.equal(RWGuided.parse('I like the bike, can I swap the treadmill for it?').type, 'question');

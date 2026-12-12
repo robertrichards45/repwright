@@ -82,6 +82,8 @@ test("pain and safety lines stay calm in every personality and intensity; encour
 
 test("docs/VOICE_MATRIX.md matches the registry (RW-VOICE.37)", () => {
   const {render} = require("../scripts/voice-matrix.cjs");
-  assert.strictEqual(fs.readFileSync(path.join(__dirname, "..", "docs", "VOICE_MATRIX.md"), "utf8"), render(),
+  // A Windows checkout may convert text files to CRLF; compare against the committed LF text.
+  const doc = fs.readFileSync(path.join(__dirname, "..", "docs", "VOICE_MATRIX.md"), "utf8").replace(/\r\n/g, "\n");
+  assert.strictEqual(doc, render(),
     "run: node scripts/voice-matrix.cjs");
 });

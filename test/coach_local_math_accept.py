@@ -52,6 +52,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.evaluate("""async()=>{const w=await RWDB.get('kv','active'); const e=w.exercises[0];
           Object.assign(e.sets[0],{done:true,t:'n',w:'125',r:'4',u:'lb'});
           Object.assign(e.sets[1],{done:true,t:'w',w:'45',r:'8',u:'lb'});

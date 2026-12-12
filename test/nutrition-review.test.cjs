@@ -34,6 +34,14 @@ test("meal-time readback does not use invalid or mismatched outline metadata",()
   assert.match(mealTimeAnswer("What are my saved meal times?",{...state,mealOutline:[["other","plan"]]}),/no meal times saved/);
   assert.equal(mealTimeAnswer("When should I eat today?",state),null);
   assert.equal(mealTimeAnswer("Change meal two to noon",state),null);
+  for(const q of ["When's my second meal?","What time is my 2nd meal","Coach, when do I eat meal 2?","What time do I have meal #2?","when is meal number two"])
+    assert.match(mealTimeAnswer(q,state),/Meal 2 is set for 01:15/,q);
+  assert.match(mealTimeAnswer("What time's my first meal?",state),/Meal 1 is set for 22:00/);
+  assert.match(mealTimeAnswer("When is my fifth meal?",state),/no time saved for meal 5/);
+  for(const q of ["What time are my meals?","When do I eat my meals?","Show me my meal schedule","Can you tell me my meal times, please?","What's my meal schedule?"])
+    assert.match(mealTimeAnswer(q,state),/meal 1 at 22:00; meal 2 at 01:15/,q);
+  for(const q of ["When is my next meal?","When should I eat my second meal?","Move my second meal to noon","What should my first meal be?","When is meal seven?"])
+    assert.equal(mealTimeAnswer(q,state),null,q);
 });
 
 test("pantry ideas distinguish exact ingredients from things still needed",()=>{

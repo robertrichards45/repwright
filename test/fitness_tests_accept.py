@@ -4,6 +4,11 @@ import re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def go_offline(ctx,page):
+    # Chromium re-evaluates the connection for a new document and reports it online again after a reload that
+    # started offline, so the emulation is re-applied and the reported state is waited for.
+    await ctx.set_offline(False); await ctx.set_offline(True)
+    await page.wait_for_function("()=>navigator.onLine===false")
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -27,7 +32,7 @@ async def main():
             await r.continue_()
         await ctx.route("**/*",route)
         page=await ctx.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
-        await page.goto(BASE+"/#fitnesstests");await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload();await ctx.set_offline(True);await page.reload()
+        await page.goto(BASE+"/#fitnesstests");await page.evaluate("()=>navigator.serviceWorker.ready");await page.reload();await ctx.set_offline(True);await page.reload();await go_offline(ctx,page)
         g=page.get_by_role("region",name="Fitness test preparation")
         source_list=g.locator('details[aria-label="Official fitness test references"]')
         await source_list.locator("summary").click()
@@ -63,6 +68,7 @@ async def main():
         assert checked==["usmc","usmc"]
         await ctx.set_offline(True)
         await page.reload()
+        await go_offline(ctx,page)
         await source_list.locator("summary").click()
         await expect(source_list.get_by_text("Last retrieved",exact=False)).to_be_visible()
         await check.click()
@@ -75,6 +81,7 @@ async def main():
         assert docs_checked==["army-update"] and checked==["usmc","usmc"]
         assert await army.locator("[data-ft-reference-status]").first.inner_text()==""
         await ctx.set_offline(True)
+        await go_offline(ctx,page)
         # Fix the wall-clock date for the reviewed-source window. Keep timers running normally.
         await page.clock.set_fixed_time(datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc))
         await page.reload()

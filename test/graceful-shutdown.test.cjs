@@ -5,7 +5,11 @@ const {spawn} = require("node:child_process");
 const {once} = require("node:events");
 const path = require("node:path");
 
-test("SIGTERM lets an open request finish, then the server exits cleanly", async () => {
+// Windows has no POSIX signals: child.kill("SIGTERM") terminates the process instead of delivering a
+// signal Node can handle, so graceful stop can only be exercised on POSIX hosts.
+const posix = process.platform !== "win32";
+
+test("SIGTERM lets an open request finish, then the server exits cleanly", {skip:posix ? false : "Windows terminates on SIGTERM instead of delivering it; runs on Linux/macOS and CI"}, async () => {
   // Disjoint test range, outside Fetch’s blocked ports and typical ephemeral ports.
   const port = 19000 + Math.floor(Math.random() * 400);
   const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {env:{...process.env, PORT:String(port)}, stdio:["ignore", "pipe", "pipe"]});

@@ -32,7 +32,9 @@ async def main():
         await page.goto(BASE); await page.wait_for_timeout(1200)
         first = await page.evaluate(VISIBLE)
         assert not first["sheet"], "a pop-up opened on first launch"
-        assert first["actions"] <= 8, first
+        # The optional Coach button makes help available before setup.
+        assert first["actions"] <= 9, first
+        assert await page.get_by_role("button", name="Talk to Coach", exact=True).is_visible()
         assert first["words"] <= 260, first
         assert await page.get_by_text("Welcome to BeyondRep").count() == 1
         for route in ["#train", "#progress", "#coach", "#more", "#today"]:

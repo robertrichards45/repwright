@@ -6,6 +6,10 @@ const path = require("node:path");
 const { createUsageLedger } = require("../ai-usage");
 const { requestCompletion } = require("../ai-provider");
 
+// POSIX modes are only enforced where the platform stores them; Windows reports a synthetic 0o666.
+const posix = process.platform !== "win32";
+
+
 const provider = {name:"openai",key:"fixture-secret-key",model:"fixture-model"};
 const request = {messages:[{role:"user",content:"private-user-workout"}],maxTokens:50};
 
@@ -36,7 +40,7 @@ test("records concurrent provider attempts and incomplete usage without sensitiv
   assert.equal(finished.estimatedCostUsd,null);
   assert.equal(records.find(entry=>entry.status === "incomplete").usage.outputTokens,8);
   assert.doesNotMatch(raw,/private-user-workout|private-ai-answer|fixture-secret-key/);
-  assert.equal((await fs.stat(file)).mode & 0o777,0o600);
+  if (posix) assert.equal((await fs.stat(file)).mode & 0o777,0o600);
 });
 
 test("disabled and invalid ledger paths, and symlinks into the public tree, create no records", async t => {
@@ -47,7 +51,7 @@ test("disabled and invalid ledger paths, and symlinks into the public tree, crea
   assert.throws(()=>createUsageLedger("relative.jsonl",{publicDir}),/absolute private path/);
   assert.throws(()=>createUsageLedger(path.join(publicDir,"usage.jsonl"),{publicDir}),/outside/);
   const shortcut = path.join(root,"test-link");
-  await fs.symlink(publicDir,shortcut);
+  await fs.symlink(publicDir,shortcut,posix ? "dir" : "junction");
   let warnings = 0;
   const record = createUsageLedger(path.join(shortcut,"usage.jsonl"),{publicDir,warn:()=>warnings++});
   const event = {feature:"vision",provider:"openai",model:"model",status:"completed",imageCount:2};

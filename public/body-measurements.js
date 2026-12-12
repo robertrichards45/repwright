@@ -132,13 +132,14 @@
     if(typeof input!=='string'||input.length>160)throw Error('Enter up to two measurements for today.');
     const text=input.trim().toLowerCase().replaceAll('’',"'")
       .replace(/^(?:(?:hey|ok|okay) coach[,!:]?\s+)?(?:today[,!:]?\s+)?/,'')
-      .replace(/\btoday\b[,]?/g,' ').replace(/[.!?]+$/,'').replace(/\s+/g,' ').trim();
-    const parts=text.split(/\s*,\s*|\s+and\s+(?=(?:my )?(?:weight|body fat))/);
+      .replace(/\b(?:today|this morning|this evening|tonight|just now)\b[,]?/g,' ').replace(/[.!?]+$/,'').replace(/\s+/g,' ').trim();
+    const parts=text.split(/\s*[,;]\s*|\.\s+|\s+and\s+(?=(?:my )?(?:weight|body fat))/);
     const entries={};
     for(let bit of parts){
       bit=bit.trim().replace(/^(?:i (?:checked|measured|weighed) (?:my )?)(?=(?:body fat|weight)\b)/,'')
         .replace(/\s+and\s+it(?:'s| is| was)\s+/,' is ');
-      const weight=/^(?:(?:my )?weight(?: is| was|:)?|i weigh) (\d+(?:\.\d+)?) ?(pounds?|lbs?|kilograms?|kg)$/.exec(bit);
+      // A unit is still required: "I'm 210 pounds" is a weight, "I'm 210" is not.
+      const weight=/^(?:(?:my )?weight(?: is| was|:)?|i weigh(?:ed)?(?: in at)?|weighed in at|i(?:'m| am)) (\d+(?:\.\d+)?) ?(pounds?|lbs?|kilograms?|kilos?|kg)$/.exec(bit);
       const fat=/^(?:my )?body\s+fat(?: is| was|:)? (\d+(?:\.\d+)?) ?(percent|%)$/.exec(bit);
       const key=weight?'weight':fat?'bodyFatPct':null;
       if(!key||own(entries,key))throw Error('Use a named measurement with its unit, e.g. “weight 210 pounds and body fat 24 percent”.');

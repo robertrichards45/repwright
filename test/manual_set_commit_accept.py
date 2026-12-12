@@ -71,6 +71,55 @@ async def disconnected_coach_rest_chime(browser,*,sound):
     await ctx.close()
 
 
+async def no_rest_exercise_finish(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(route):
+        if route.request.method!="GET" or not route.request.url.startswith(BASE+"/"):
+            outside.append(route.request.url)
+            return await route.abort()
+        if route.request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.finishSounds=[];window.bridge=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>bridge.push(JSON.parse(raw))};
+      window.AudioContext=class {
+        constructor(){this.state='running';this.currentTime=0;this.destination={};}
+        createOscillator(){return {frequency:{value:0},connect(){},disconnect(){},
+          start(){finishSounds.push(this.frequency.value);},stop(){setTimeout(()=>this.onended?.(),10);}};}
+        createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+      };""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;Object.assign(s.settings,{sound:true,vibrate:true,guideAutoStart:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'no-rest-finish',name:'Workout',start:Date.now()-5000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:8,rest:0},sets:[{id:'first',t:'n',r:'8',w:'135',u:'lb'},{id:'last',t:'n',r:'8',w:'135',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    one=page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]')
+    two=page.locator('[data-act="doneSet"][data-ei="0"][data-si="1"]')
+    await one.click()
+    await expect(one).to_have_attribute("aria-pressed","true")
+    assert await page.evaluate("()=>finishSounds")==[]
+    await two.click()
+    await expect(two).to_have_attribute("aria-pressed","true")
+    await page.wait_for_function("()=>finishSounds.length===1")
+    assert await page.evaluate("()=>finishSounds")==[740]
+    assert await page.evaluate("()=>bridge.filter(m=>m.type==='haptic'&&m.style==='success').length")==1
+    assert not await page.evaluate("()=>bridge.some(m=>m.type==='restStart'||m.type==='guidedListen')")
+    assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][1]["done"] is True
+    await page.reload()
+    await expect(two).to_have_attribute("aria-pressed","true")
+    assert await page.evaluate("()=>finishSounds")==[]
+    assert not outside,outside
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=CHROMIUM)
@@ -96,6 +145,7 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
 
         async def fault():
             await page.evaluate("""()=>{
@@ -140,7 +190,7 @@ async def main():
         await page.get_by_role("button",name="Add 15 seconds").click()
         await page.wait_for_function("async end=> (await RWDB.get('kv','active')).restEnd===end",arg=start+15000)
         assert await page.evaluate("()=>__calls.filter(x=>x.type==='restStart').length")==2
-        await page.clock.fast_forward(95000)
+        await page.clock.fast_forward(max(0,(await rest_deadline())-await page.evaluate("()=>Date.now()")-10000))
         cancels=await page.evaluate("()=>__calls.filter(x=>x.type==='restCancel').length")
         await page.get_by_role("button",name="Subtract 15 seconds").click()
         await expect(page.locator("#restCompletion")).to_contain_text("Rest is over.")
@@ -241,6 +291,7 @@ async def main():
         assert not await page.evaluate("async()=>!!(await RWDB.get('kv','active')).restSource")
         assert await page.evaluate("()=>__calls.filter(m=>m.type==='restCancel').length")==1
         assert not calls and not errors,(calls,errors)
+        await no_rest_exercise_finish(browser)
         await browser.close()
     print("PASS manual set and undo: durable retries, truthful feedback, and rest only changes on a saved write.")
 

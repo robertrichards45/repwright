@@ -5,9 +5,9 @@ function classify(paths) {
   const buckets={native:[],bridge:[],web:[],distribution:[],other:[]};
   for(const p of [...new Set(paths)].sort()){
     if(typeof p!=="string" || !p || p.includes("\0") || p.startsWith("/") || p.split("/").includes("..")) throw Error("Invalid changed path");
-    if(p.startsWith("mobile/")) buckets.native.push(p);
+    if(p.startsWith("mobile/") && !p.startsWith("mobile/fastlane/")) buckets.native.push(p);
     else if(["public/app.js","public/guided-session.js","public/live-coach.js","public/db.js","scripts/check-ios-bridge.cjs"].includes(p)) buckets.bridge.push(p);
-    else if(p==="codemagic.yaml"||p.startsWith("scripts/testflight-")||p.startsWith("docs/testflight-")||p==="docs/codemagic-testflight.example.yaml"||p===".github/workflows/testflight-offline.yml"||p===".github/workflows/ios.yml") buckets.distribution.push(p);
+    else if(p.startsWith("mobile/fastlane/")||p===".github/workflows/ios-testflight.yml"||p==="codemagic.yaml"||p.startsWith("scripts/testflight-")||p.startsWith("docs/testflight-")||p==="docs/codemagic-testflight.example.yaml"||p===".github/workflows/testflight-offline.yml"||p===".github/workflows/ios.yml") buckets.distribution.push(p);
     else if(p.startsWith("public/")||p==="server.js"||p==="package.json"||p==="package-lock.json") buckets.web.push(p);
     else buckets.other.push(p);
   }

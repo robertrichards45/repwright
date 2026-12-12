@@ -211,16 +211,7 @@
   const numberedSetSlots=new RegExp("^(?:"+workoutNumber+")(?:"+
     " reps?|(?: reps?)? (?:at|with)(?: (?:"+workoutNumber+")\\s*(?:(?:pounds?|lbs?|kg|kilograms?)(?: (?:each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?)?)?|(?: reps?)? body ?weight)$","i");
   const startsWithSetNumber=new RegExp("^(?:[0-9]|(?:"+[...smallNumbers,...tensWords.filter(Boolean),"a hundred"].join("|")+")\\b)","i");
-  function parseCardioMetricPair(text,source) {
-    const lead=/^(?:please )?(?:record|log) (?:my |the )?(?:average )?heart rate (?:(?:at|as) )?/.exec(text);
-    if(!lead||!/[,; ](?:and )?(?:round|per[ -]round|cumulative|running total|total)? *distance\b/.test(text))return null;
-    const invalid={type:"invalid_cardio_metric_pair"};
-    if(source.length>160||/[?\r\n]/.test(source))return invalid;
-    const pair=/^(.+?)\s*(?:,\s*)? and (?:(?:my|the) )?(round|per[ -]round|cumulative|running total|total) distance (?:as )?(.+?) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text.slice(lead[0].length));
-    if(!pair)return invalid;
-    const [,heart,scope,reading,unitWord]=pair;
-    // The requested pair labels both readings and does not infer a distance unit or meaning.
-    const bpm=/\s+(?:b\.?p\.?m|beats per minute)\.?$/.test(heart)?parseHeartRate(heart):null;
+  function spokenCardioDistanceNumber(reading) {
     let dist;
     if(/^(?:\d+(?:[.,]\d{1,6})?|[.,]\d{1,6})$/.test(reading))dist=Number(reading.replace(",","."));
     else {
@@ -231,6 +222,31 @@
         if(Number.isInteger(whole)&&digits.every(digit=>digit>=0&&digit<=9))dist=Number(whole+"."+digits.join(""));
       }else dist=readWorkoutNumber(reading);
     }
+    return dist;
+  }
+  function parseCompletedCardioDistance(input) {
+    if(typeof input!=="string")return null;
+    const text=input.trim().toLowerCase().replace(/[.!]$/,"");
+    if(!/^(?:record|log) (?:round|cumulative) distance\b/.test(text))return null;
+    if(input.length>140)return {invalid:true};
+    const match=/^(?:record|log) (round|cumulative) distance ([a-z0-9 .,]+?) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)( for this interval)?$/.exec(text);
+    if(!match||/[?\r\n]/.test(input))return {invalid:true};
+    const magnitude=spokenCardioDistanceNumber(match[2]), unitWord=match[3];
+    if(!(magnitude>0&&magnitude<=1000000))return {invalid:true};
+    const unit=/^(?:mi|mile)/.test(unitWord)?"mi":/^k/.test(unitWord)?"km":/^y/.test(unitWord)?"yd":"m";
+    return {mode:match[1],distance:String(magnitude),unit,...(match[4]?{recovery:true}:{})};
+  }
+  function parseCardioMetricPair(text,source) {
+    const lead=/^(?:please )?(?:record|log) (?:my |the )?(?:average )?heart rate (?:(?:at|as) )?/.exec(text);
+    if(!lead||!/[,; ](?:and )?(?:round|per[ -]round|cumulative|running total|total)? *distance\b/.test(text))return null;
+    const invalid={type:"invalid_cardio_metric_pair"};
+    if(source.length>160||/[?\r\n]/.test(source))return invalid;
+    const pair=/^(.+?)\s*(?:,\s*)? and (?:(?:my|the) )?(round|per[ -]round|cumulative|running total|total) distance (?:as )?(.+?) (miles?|mi|kilomet(?:er|re)s?|km|met(?:er|re)s?|m|yards?|yd)$/.exec(text.slice(lead[0].length));
+    if(!pair)return invalid;
+    const [,heart,scope,reading,unitWord]=pair;
+    // The requested pair labels both readings and does not infer a distance unit or meaning.
+    const bpm=/\s+(?:b\.?p\.?m|beats per minute)\.?$/.test(heart)?parseHeartRate(heart):null;
+    const dist=spokenCardioDistanceNumber(reading);
     if(!bpm||!(dist>=0&&dist<=1000000))return invalid;
     const unit=/^(?:mi|mile)/.test(unitWord)?"mi":/^k/.test(unitWord)?"km":/^y/.test(unitWord)?"yd":"m";
     return {type:"record_cardio_metric_pair",bpm:String(bpm),distance:String(dist),unit,mode:/round$/.test(scope)?"round":"cumulative"};
@@ -437,6 +453,9 @@
       || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
       || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))
       return {type:"get_rest_timer"};
+    if(source.length<=100&&!/[\r\n;]/.test(source)&&
+      /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)(?: (?:on|in) (?:this|the current|my) timer)?|what(?:'s| is) (?:left|remaining) (?:on|in) (?:this|the current|my) timer)$/.test(restQuestion))
+      return {type:"get_workout_countdown"};
     const more = /^(?:give me )?(\d+|[a-z]+) more (seconds?|minutes?)(?: (?:of )?rest)?$/.exec(text);
     if (more && readNumber(more[1]) > 0) {
       const seconds = readNumber(more[1]) * (more[2].startsWith("minute") ? 60 : 1);
@@ -507,6 +526,9 @@
     }
     if (/^(?:read(?: back)? (?:me )?(?:(?:my|the) )?(?:saved|planned) warm[ -]?up(?: note)?|what(?:'s| is) (?:my|the) (?:saved|planned) warm[ -]?up)$/.test(text))
       return {type:"workout_phase_read",phase:"warmup",mode:"saved"};
+    const phaseReceipt=source.length<=110&&!/[\r\n;]/.test(source)&&
+      /^(?:did (?:you|coach|the timer) (?:save|log|record) (?:my |the )?(warm[ -]?up|cool[ -]?down)|(?:is|was) (?:my |the )?(warm[ -]?up|cool[ -]?down) (?:saved|logged|recorded))$/.exec(text);
+    if(phaseReceipt)return {type:"workout_phase_receipt",phase:(phaseReceipt[1]||phaseReceipt[2]).startsWith("warm")?"warmup":"cooldown"};
     const phaseFinished = /^(?:(?:i (?:just )?(?:finished|completed)|i(?:'m| am) done with) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)|(?:the |my )?(warm[ -]?up|cool[ -]?down) (?:is )?(?:done|finished|complete))$/.exec(text);
     if (phaseFinished) return {type:"workout_phase_finished",phase:(phaseFinished[1]||phaseFinished[2]).startsWith("warm") ? "warmup" : "cooldown"};
     // BR3-28.01: everyday ways of saying the warm-up is done; the dispatcher still asks for actual minutes.
@@ -656,7 +678,7 @@
   function parseHeartRate(input) {
     if (typeof input !== "string") return null;
     const text = input.trim().toLowerCase().replace(/[.!?]+$/, "")
-      .replace(/^(?:(?:my )?(?:average )?(?:heart rate|pulse)(?: is| was| of)?|(?:it|that) (?:is|was))[,:]?\s+/, "")
+      .replace(/^(?:(?:my )?(?:average )?(?:heart rate|pulse)(?:(?: is| was)(?: at)?| of)?|(?:it|that) (?:is|was))[,:]?\s+/, "")
       .replace(/\s+(?:b\.?p\.?m|beats per minute)\.?$/, "");
     return parseBpmNumber(text);
   }
@@ -738,7 +760,7 @@
     if (pain) effort = "pain";
     else if (/\b(?:too hard|too long|very hard|struggled|exhausted|tough|hard|gassed)\b/.test(text)) effort = "hard";
     else if (/\b(?:too easy|very easy|easy|too light|lighter)\b/.test(text.replace(/\b(?:not|wasn't|isn't|weren't)\s+(?:too easy|very easy|easy|too light|lighter)\b/g,""))) effort = "easy";
-    else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b/.test(text)) effort = "right";
+    else if (/\b(?:about right|just right|felt good|manageable|comfortable|fine|good)\b|^(?:(?:it|that|this (?:set|exercise)|that set|the set|my last set) (?:felt|was) )?(?:okay|ok)[.!]?$/.test(text)) effort = "right";
     const minutesEarly = text.match(/\b(\d+(?:\.\d+)?|[a-z]+)\s+minutes? early\b/);
     const minutesDone = text.match(/\b(?:stopped at|stopped after|did|finished)\s+(\d+(?:\.\d+)?|[a-z]+)\s+minutes?\b(?!\s+early)/);
     return {note, effort, stoppedEarly:stopped || !!minutesEarly,
@@ -900,11 +922,12 @@
   ]);
   // This fixed foreground prompt may be cached, but is never preloaded.
   const heartRateCue = "What was your average heart rate? Say the number, or say skip.";
+  const feedbackCheckCue = "Check Train to confirm your feedback.";
   const isRecurringCue = value => {
     const text=String(value || "").trim();
-    return text===heartRateCue || recurringCues.includes(text);
+    return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

@@ -23,6 +23,9 @@ async def main():
             await a.get_by_role("button", name="Add exercise", exact=True).click()
             await a.locator("#pickSafe").uncheck(); await a.locator("#pickQ").fill(name)
             await a.locator(f'#pickList [data-pick="{slug}"]').first.click(); await a.wait_for_timeout(150)
+            card=a.locator(".exc").filter(has=a.get_by_role("button",name=name,exact=True))
+            for _ in range(2 if slug=="barbell-bench-press" else 1):
+                await card.get_by_role("button",name="Add set",exact=True).click()
         await b.wait_for_timeout(500)
         assert await b.evaluate("() => window.__rw.state.ACTIVE?.exercises.length") == 2, "B did not pick up A's workout"
 
@@ -86,6 +89,7 @@ async def main():
         await a.get_by_role("button", name="Add exercise", exact=True).click()
         await a.locator("#pickSafe").uncheck(); await a.locator("#pickQ").fill("Barbell curl")
         await a.locator('#pickList [data-pick="barbell-curl"]').first.click(); await a.wait_for_timeout(200)
+        await a.get_by_role("button",name="Add set",exact=True).click()
         await log(a, 0, 0, "60", "10")
         await b.wait_for_timeout(500); await b.goto(BASE + "/#train"); await b.wait_for_timeout(300)
         field = b.locator('input[data-ei="0"][data-si="1"][data-in="r"]')

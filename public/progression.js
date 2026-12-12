@@ -112,13 +112,20 @@
       .sort((a,b) => b.start - a.start);
     const mentions = dated.filter(s => (s.exercises || []).some(e => e.exId===exerciseId));
     if(mentions.length<6)return {status:"insufficient"};
-    const selected=mentions.slice(0,6);
+    // BR3-13: a lift trained more than once a week is compared across EVERY session in the newest
+    // five-week span (at least six), so frequent training is neither skipped nor sampled selectively.
+    // Weekly training still selects exactly six sessions.
+    const newest=dayNumber(mentions[0].start);
+    let selected=mentions.slice(0,6);
+    const reach=mentions.findIndex((s,i)=>i>=5&&newest-dayNumber(s.start)>=35);
+    if(reach>5)selected=mentions.slice(0,reach+1);
+    const last=selected.length-1;
     const days=selected.map(s=>dayNumber(s.start));
-    if(new Set(days).size<6)return {status:"same_day"};
-    if(dayNumber(now)-days[0]>21||days[0]-days[5]<35||days.some((d,i)=>i>0&&days[i-1]-d>21))
+    if(new Set(days).size<selected.length)return {status:"same_day"};
+    if(dayNumber(now)-days[0]>21||days[0]-days[last]<35||days.some((d,i)=>i>0&&days[i-1]-d>21))
       return {status:"gaps"};
     const marker=selected[0].programId??null;
-    if(dated.some(s=>s.completionOnly&&(s.programId??null)===marker&&s.start>=selected[5].start&&s.start<=selected[0].start))
+    if(dated.some(s=>s.completionOnly&&(s.programId??null)===marker&&s.start>=selected[last].start&&s.start<=selected[0].start))
       return {status:"incomplete"};
     const rows=[];
     for(const s of selected){
@@ -144,7 +151,7 @@
     if(rows.some(r=>r.work!==rows[0].work))return {status:"changed"};
     if(rows.some(r=>r.effort.some(n=>!Number.isFinite(n)||n<1||n>10)))return {status:"effort_unknown"};
     if(rows.some(r=>r.effort.some((n,i)=>n!==rows[0].effort[i])))return {status:"effort_changed"};
-    return {status:"review",weeks:Math.floor((days[0]-days[5])/7),sessions:rows.map(({id,start})=>({id,start}))};
+    return {status:"review",weeks:Math.floor((days[0]-days[last])/7),sessions:rows.map(({id,start})=>({id,start}))};
   }
   const api = {suggest, weeklyEvidence, strengthTrend, strengthStallReview};
   if (typeof module !== "undefined") module.exports = api;

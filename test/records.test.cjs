@@ -145,6 +145,7 @@ test("single-side dumbbell rows count once across strength volume paths", () => 
   assert.equal(handsFor({exId:"db"},{}),2);
   assert.equal(handsFor({loadBasis:null},{}),1);
   assert.equal(handsFor({loadBasis:"each"}),2); // migration still detects per-hand exercises
-  assert.equal((source.match(/\*\s*handsFor\(e,z\)/g)||[]).length,4);
+  // Live totals, records, and past-workout intake use side-aware volume.
+  assert.equal((source.match(/\*\s*handsFor\(e,z\)/g)||[]).length,3);
   assert.doesNotMatch(source,/\*\s*handsFor\(e\)/);
 });

@@ -21,7 +21,7 @@ SMALL = """() => { const out = [];
     let w = r.width, h = r.height;
     if (a.content && a.content !== 'none' && a.position === 'absolute') { w = Math.max(w, parseFloat(a.width) || 0); h = Math.max(h, parseFloat(a.height) || 0); }
     return [w, h]; };
-  for (const el of document.querySelectorAll('button, [role=button], input:not([type=hidden]), select, a[href]')) {
+  for (const el of document.querySelectorAll('button, [role=button], input:not([type=hidden]), select, a[href], summary')) {
     const r = el.getBoundingClientRect();
     if (!r.width || getComputedStyle(el).visibility === 'hidden' || el.closest('[hidden],[aria-hidden=true],.sheet-bg[hidden]')) continue;
     if (el.tagName === 'A' && getComputedStyle(el).display === 'inline') continue;          // links inside sentences

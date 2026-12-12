@@ -8,7 +8,7 @@ window.RWLiveCoach = (() => {
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
-    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, coachName = "Coach"}) {
+    previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
     const voices = catalog?.voices || ["marin","cedar","coral","verse","sage"];
@@ -45,6 +45,10 @@ window.RWLiveCoach = (() => {
         <p class="small" id="liveCoachSetSummary"></p><div class="row">
         <button type="button" class="btn pri" id="liveCoachSetSave">Confirm set</button>
         <button type="button" class="btn" id="liveCoachSetCancel">Cancel set review</button></div></section>` : ""}
+      ${!previewOnly && planReview ? `<div class="row" id="liveCoachPlanReview" hidden>
+        <p class="small" id="liveCoachPlanReviewTitle"></p>
+        <button type="button" class="btn pri" id="liveCoachOpenPlanReview">Review plan change</button>
+      </div>` : ""}
       ${!previewOnly && pendingCommand ? `<div class="row" id="liveCoachPending" hidden>
         <p class="small" id="liveCoachPendingText"></p>
         <button class="btn pri" id="liveCoachConfirm">Confirm</button>
@@ -84,6 +88,9 @@ window.RWLiveCoach = (() => {
     const form = commandTurn ? dialog.querySelector("#liveCoachCommand") : null;
     const textInput = form && dialog.querySelector("#liveCoachText");
     const sendButton = form && dialog.querySelector("#liveCoachSend");
+    const planReviewPanel = planReview && dialog.querySelector("#liveCoachPlanReview");
+    const planReviewTitle = planReviewPanel && dialog.querySelector("#liveCoachPlanReviewTitle");
+    const planReviewButton = planReviewPanel && dialog.querySelector("#liveCoachOpenPlanReview");
     const pending = pendingCommand && dialog.querySelector("#liveCoachPending");
     const pendingText = pending && dialog.querySelector("#liveCoachPendingText");
     const confirmButton = pending && dialog.querySelector("#liveCoachConfirm");
@@ -182,8 +189,14 @@ window.RWLiveCoach = (() => {
       turn.disabled = !!speech;
       start.disabled = !!liveStartBlocked() || locallyMuted;
       if (textInput && sendButton) textInput.disabled = sendButton.disabled = busy;
+      const plan = planReviewPanel && planReview.get();
+      if (planReviewPanel) {
+        planReviewPanel.hidden = !plan;
+        planReviewTitle.textContent = plan?.title || "";
+        planReviewButton.dataset.reviewId = plan?.id || "";
+      }
       if (pending) {
-        const description = pendingCommand();
+        const description = plan ? null : pendingCommand();
         pending.hidden = !description;
         pendingText.textContent = description && status.textContent !== description ? description : "";
         pendingText.hidden = !pendingText.textContent;
@@ -352,11 +365,16 @@ window.RWLiveCoach = (() => {
       speech.controller.abort();
       speech = null;
     }
-    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null) {
+    let wakeReadyCuePlayed = false;
+    function wakeCaptureVisible() {
+      return wakeStart && dialog.isConnected && !document.hidden && window.location?.hash === openerRoute &&
+        !locallyMuted && !peerMutedMic && !call;
+    }
+    function listenOnce(feedbackKey, automatic = false, deliberate = false, fromWake = false, shortcutDraft = null, feedbackShortcut = null, wakeRetry = false) {
       if (!onDeviceCheckIn || locallyMuted || peerMutedMic || speech || call || document.hidden) return;
       if (feedbackKey) attemptedFeedback = feedbackKey;
       stopPlayback();
-      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, id:`voice-${Date.now()}-${Math.random()}`};
+      const current = speech = {controller:new AbortController(), listening:true, feedbackKey, feedbackCandidate:feedback?.get(), automatic, fromWake, deliberate, shortcutDraft, feedbackShortcut, wakeRetry, openedAt:fromWake?Date.now():null, id:`voice-${Date.now()}-${Math.random()}`};
       // Only the trusted general Tap to speak can authorize one private
       // exact set preview. Auto prompts and scoped feedback never carry it.
       if(deliberate&&!automatic&&!feedbackKey&&!current.feedbackCandidate&&!setDraft&&!setSaving&&
@@ -365,7 +383,8 @@ window.RWLiveCoach = (() => {
         current.assistanceLease={id:current.id,path:location.hash,started,expires:started+18000};
       }
       controls();
-      status.textContent = feedbackKey ? "Listening for your feedback…" : "Listening for one check-in…";
+      status.textContent = feedbackKey ? "Listening for your feedback…" :
+        fromWake ? "Hey Coach heard. Getting the microphone ready…" : "Listening for one check-in…";
       current.timeout = setTimeout(() => {
         if (speech !== current) return;
         stopSpeech(); controls();
@@ -728,6 +747,15 @@ window.RWLiveCoach = (() => {
         if (speech === current) { speech = null; controls(); }
       }
     }
+    function receiveWakeReady(event) {
+      const current=speech;
+      if(!current?.listening||!current.fromWake||current.id!==event.detail?.id||!wakeCaptureVisible())return;
+      status.textContent="I’m listening. Say one short command.";
+      if(!wakeReadyCuePlayed){
+        wakeReadyCuePlayed=true;
+        native({type:"haptic",style:"listening"});
+      }
+    }
     async function receiveSpeech(event) {
       const current = speech;
       if (!current?.listening || current.id !== event.detail?.id) return;
@@ -736,6 +764,22 @@ window.RWLiveCoach = (() => {
       const assistanceLease=current.assistanceLease;
       delete current.assistanceLease;
       if (!event.detail.text && event.detail.notice) {
+        // Older installed builds can end on short initial silence. Try once
+        // on that exact unrecognized-command result, never on an interruption,
+        // permission problem, timeout, route change, or deliberate mic stop.
+        const wakeAge=Date.now()-current.openedAt;
+        if(current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
+           event.detail.notice==="I didn’t hear a clear command. Check in again or type it."&&wakeCaptureVisible()){
+          status.textContent="Trying the microphone once more…";
+          current.timeout=setTimeout(()=>{
+            if(speech!==current)return;
+            current.controller.abort();
+            speech=null;
+            if(wakeCaptureVisible())listenOnce(undefined,false,false,true,null,null,true);
+            else controls();
+          },700);
+          return;
+        }
         status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
         speech = null;
         controls();
@@ -855,6 +899,12 @@ window.RWLiveCoach = (() => {
       await sendTyped(words);
       if (dialog.isConnected && !speech && !call) textInput.focus();
     };
+    if(planReviewButton)planReviewButton.onclick=event=>{
+      const id=planReviewButton.dataset.reviewId;
+      if(!event.isTrusted||document.hidden||!id||planReview.get()?.id!==id)return;
+      endForegroundCall();
+      planReview.open(id);
+    };
     if (pending) {
       confirmButton.onclick = () => sendTyped("confirm");
       cancelButton.onclick = () => sendTyped("cancel");
@@ -949,7 +999,7 @@ window.RWLiveCoach = (() => {
       try {
         current.events.send(JSON.stringify({type:"conversation.item.create", item:{type:"function_call_output", call_id:data.call_id, output:JSON.stringify(output)}}));
         current.events.send(JSON.stringify({type:"response.create"}));
-        if (result) startIdleCountdown(current);
+        if (result) { startIdleCountdown(current); controls(); }
       } catch {}
     }
 
@@ -1485,6 +1535,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("rw-guided-result", receiveSpeech);
+      window.removeEventListener("rw-guided-ready", receiveWakeReady);
       window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
       window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
@@ -1502,6 +1553,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     window.addEventListener("rw-guided-result", receiveSpeech);
+    if(wakeStart)window.addEventListener("rw-guided-ready", receiveWakeReady);
     window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
     if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);

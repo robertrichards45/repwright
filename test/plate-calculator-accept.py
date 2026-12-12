@@ -32,6 +32,28 @@ async def main():
         results = page.locator("#calcBody [aria-live=polite]")
         equipment = page.locator("#cLoadedEquipment")
 
+        # Touch-first loading must work without typing.
+        await expect(page.get_by_role("button", name="Both sides", exact=True)).to_have_attribute("aria-pressed", "true")
+        await page.get_by_role("button", name="Add 45 lb plate", exact=True).click()
+        await expect(page.get_by_label("Left side (lb)")).to_have_value("45")
+        await expect(page.get_by_label("Right side (lb)")).to_have_value("45")
+        await expect(results).to_contain_text("135 lb")
+        await page.get_by_role("button", name="Left", exact=True).click()
+        await page.get_by_role("button", name="Add 45 lb plate", exact=True).click()
+        await expect(results).to_contain_text("180 lb")
+        await expect(results).to_contain_text("different weights")
+        await page.get_by_role("button", name="Remove last").click()
+        await expect(results).to_contain_text("135 lb")
+        await expect(results).not_to_contain_text("different weights")
+        await page.get_by_role("button", name="Both sides", exact=True).click()
+        await page.get_by_role("button", name="Clear selected", exact=True).click()
+        await expect(results).to_contain_text("45 lb")
+        await expect(page.get_by_label("Left side (lb)")).to_have_value("")
+        await expect(page.get_by_label("Right side (lb)")).to_have_value("")
+        for button in await page.locator(".plate-palette button, .plate-side-picker button, .plate-modes button").all():
+            box = await button.bounding_box()
+            assert box and box["height"] >= 44 and box["width"] >= 44, box
+
         await page.get_by_label("Left side (lb)").fill("2 x 45")
         await page.get_by_role("button", name="Copy left plates to right").click()
         await expect(page.get_by_label("Right side (lb)")).to_have_value("2 x 45")
@@ -63,6 +85,14 @@ async def main():
         await expect(page.get_by_role("button", name="Copy left plates to right")).to_have_count(0)
         await page.get_by_label("Plates on loading horn (lb)").fill("2 * 10, 1.25")
         await expect(results).to_contain_text("91.25 lb")
+        await expect(page.get_by_role("button", name="Both sides", exact=True)).to_have_count(0)
+        await page.get_by_role("button", name="Add 45 lb plate", exact=True).click()
+        await expect(results).to_contain_text("136.25 lb")
+        await page.get_by_role("button", name="Remove last").click()
+        await expect(results).to_contain_text("91.25 lb")
+        await page.get_by_role("button", name="Clear selected", exact=True).click()
+        await expect(results).to_contain_text("70 lb")
+
         assert not errors, errors
         await browser.close()
         print("Plate calculator browser acceptance passed.")

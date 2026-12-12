@@ -39,14 +39,20 @@ test("change tools are offered only when the app can handle them, and give the m
 test("the phone answers tool calls through the app and asks the model to speak the result", async () => {
   const listeners = new Map(), nodes = new Map(), timers = new Map(), sent = [], turns = [];
   let next = 0;
-  const channel = {send(d) { sent.push(JSON.parse(d)); }, close() {}};
+  let channelClosed = 0;
+  const channel = {send(d) { sent.push(JSON.parse(d)); }, close() { channelClosed++; }};
   class Peer { createDataChannel() { return channel; } addTrack() {} async createOffer() { return {sdp:offer}; }
     async setLocalDescription(l) { this.localDescription = l; } async setRemoteDescription() { channel.onopen(); } close() {} }
   const track = {enabled:true, stop() {}}, stream = {getAudioTracks:() => [track], getTracks:() => [track]};
-  const dialog = {isConnected:true, querySelector(sel) { if (!nodes.has(sel)) nodes.set(sel, {value:"marin", pause() {}, async play() {}, setAttribute() {}}); return nodes.get(sel); }};
-  let body;
+  const dialog = {isConnected:true, querySelector(sel) { if (!nodes.has(sel)) nodes.set(sel, {value:"marin", dataset:{}, pause() {}, async play() {}, setAttribute() {}}); return nodes.get(sel); }};
+  let body, pendingPlan = null;
+  const openedReviews = [];
   const changeTurn = async (words, options) => {
     turns.push([words, options.confirm]);
+    if (words === "split all future cardio") {
+      pendingPlan = {id:"plan-1",title:"Split upcoming cardio"};
+      return {text:"Review the proposed splits before saving.", saved:false, pending:true};
+    }
     return options.confirm ? {text:"Done. Your next sets are dumbbell bench press.", saved:true}
       : {text:"I’d swap bench press for dumbbell bench press for your 3 remaining sets. Want me to swap it?", pending:true};
   };
@@ -58,7 +64,8 @@ test("the phone answers tool calls through the app and asks the model to speak t
     MutationObserver:class { observe() {} disconnect() {} }, navigator:{mediaDevices:{getUserMedia:async () => stream}},
     fetch:async (url, req) => { body = JSON.parse(req.body); return new Response(answer); },
   });
-  vmWindow.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "", changeTurn});
+  vmWindow.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"cedar", context:() => "", changeTurn,
+    planReview:{get:() => pendingPlan, open:id => openedReviews.push(id)}});
   await nodes.get("#liveCoachStart").onclick();
   assert.equal(body.changes, true, "the phone tells the server it can handle change requests");
   assert.equal(sent.length, 0, "connecting still sends nothing billable");
@@ -87,4 +94,23 @@ test("the phone answers tool calls through the app and asks the model to speak t
   assert.equal(turns.length, 2);
   assert.equal(JSON.parse(sent[4].item.output).saved, false);
   assert.match(JSON.parse(sent[4].item.output).say, /couldn’t check that/);
+
+  const panel = nodes.get("#liveCoachPlanReview");
+  const planButton = nodes.get("#liveCoachOpenPlanReview");
+  assert.equal(panel.hidden,true);
+  channel.onmessage({data:JSON.stringify({type:"response.function_call_arguments.done",name:"beyondrep_change",
+    call_id:"plan-review",arguments:JSON.stringify({request:"split all future cardio"})})});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(panel.hidden,false,"a completed real-time tool updates the review panel");
+  assert.equal(nodes.get("#liveCoachPlanReviewTitle").textContent,"Split upcoming cardio");
+  assert.deepEqual(openedReviews,[],"staging does not leave the live call");
+  planButton.onclick({isTrusted:false});
+  pendingPlan={id:"plan-2",title:"A replacement review"};
+  planButton.onclick({isTrusted:true});
+  assert.deepEqual(openedReviews,[],"synthetic clicks and replaced cards never open a review");
+  assert.equal(channelClosed,0);
+  pendingPlan={id:"plan-1",title:"Split upcoming cardio"};
+  planButton.onclick({isTrusted:true});
+  assert.equal(channelClosed,1,"leave Live voice before opening the review");
+  assert.deepEqual(openedReviews,["plan-1"]);
 });

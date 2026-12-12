@@ -33,3 +33,10 @@ test("reject wrong previous manifest at assessment",()=>assert.throws(()=>assess
 test("reject unknown phase and public manifest",()=>{assert.throws(()=>start("other",build));assert.throws(()=>start("initial",{...build,distribution:"public"}));});
 test("initial cannot supply a prior manifest",()=>assert.throws(()=>start("initial",next,build)));
 test("upgrade record remains advisory",()=>assert.equal(assess(passed("upgrade",next,build),next,build).releaseAuthorized,false));
+
+test("GitHub dotted build numbers compare each component and accept legacy builds",()=>{
+  const candidate={...next,buildNumber:"1001.1.1"};
+  assert.equal(start("upgrade",candidate,build).build.buildNumber,"1001.1.1");
+  assert.throws(()=>start("upgrade",{...candidate,buildNumber:"1001.0.9"},candidate));
+  assert.throws(()=>start("initial",{...candidate,buildNumber:"1001.01.1"}));
+});

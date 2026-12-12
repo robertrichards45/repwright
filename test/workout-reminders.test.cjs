@@ -153,6 +153,10 @@ test('Coach can list saved reminder drafts without claiming they are active',()=
  assert.match(R.presetReadback(q,state),/doesn’t change/);
  assert.match(R.presetReadback(q,null),/No reminder schedule presets/);
  assert.equal(R.presetReadback('Change my saved reminder schedule',state),null);
+ for(const ask of ['Show me my saved reminder schedules','Coach, what are my reminder presets?','What workout reminder presets do I have?','Do I have any saved reminder schedules?','What reminder schedules have I saved?','Can you list my saved reminder presets, please?',"What're my saved workout reminder schedules"])
+  assert.match(R.presetReadback(ask,state),/Night shift/,ask);
+ for(const ask of ['Show my reminders','What time is my reminder?','Delete my reminder presets','Save my reminder schedule as Night shift'])
+  assert.equal(R.presetReadback(ask,state),null,ask);
  assert.deepEqual(state,before);
 });
 

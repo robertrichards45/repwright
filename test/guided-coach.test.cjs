@@ -234,15 +234,34 @@ test("heart-rate dictation accepts common number formats and ignores unrelated s
   }
 });
 
+test("completed cardio distance requires one positive unit-tagged reading and explicit meaning", () => {
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles"),
+    {mode:"round",distance:"0.8",unit:"mi"});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Log cumulative distance one point two kilometers."),
+    {mode:"cumulative",distance:"1.2",unit:"km"});
+  for(const phrase of ["record round distance -0.8 miles", "record cumulative distance 0 miles",
+    "record round distance 0.8", "record round distance about point eight miles",
+    "record round distance 0.8 miles and heart rate 148"]) {
+    assert.deepEqual(RWGuided.parseCompletedCardioDistance(phrase),{invalid:true},phrase);
+  }
+  assert.equal(RWGuided.parseCompletedCardioDistance("I went point eight miles"),null);
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for this interval"),
+    {mode:"round",distance:"0.8",unit:"mi",recovery:true});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for interval two"),{invalid:true});
+  assert.deepEqual(RWGuided.parseCompletedCardioDistance("Record round distance point eight miles for this interval and my pulse is 150"),{invalid:true});
+});
+
 test("cardio heart rate accepts a complete answer without salvaging ambiguous number words", () => {
-  for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute"]) {
+  for (const phrase of ["It was 148 bpm", "That was one forty-eight", "My pulse was a hundred and forty-eight beats per minute",
+      "My heart rate was at 148 BPM", "My pulse is at one forty-eight"]) {
     assert.equal(RWGuided.parseHeartRate(phrase), 148, phrase);
   }
   assert.deepEqual(RWGuided.parse("Record my heart rate as a hundred and forty-eight BPM"),
     {type:"record_heart_rate",value:"148"});
   for (const phrase of ["one hundred one four eight", "two hundred and one four eight",
       "one forty zero", "one hundred and zero", "it was 148 then 155", "my pulse was -148",
-      "is my pulse 148", "it was about 148"]) {
+      "is my pulse 148", "it was about 148", "my heart rate was at about 148",
+      "my pulse was at -148", "my heart rate was at 148 and I did point three miles", "my heart rate was at 148 then 155"]) {
     assert.equal(RWGuided.parseHeartRate(phrase), null, phrase);
   }
   assert.deepEqual(RWGuided.parse("Start rest for forty-five seconds"),{type:"start_rest_timer",seconds:45});
@@ -681,12 +700,12 @@ test("a workout equipment-limit readback is not a suggested lift",()=>{
 });
 
 test("a saved set feedback receipt keeps the selected AI voice without sending the workout note", async () => {
-  async function run({device=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
-    const requests=[], deviceSpeech=[], nativeMessages=[], incidents=[], listeners=new Map(), controls=new Map();
+  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
+    const requests=[], deviceSpeech=[], nativeMessages=[], selectedPlayback=[], incidents=[], listeners=new Map(), controls=new Map();
     const first={id:"set-1", done:true, at:Date.now()}, next={id:"set-2"};
     const exercise={uid:"exercise", name:"Private custom exercise label", kind:"strength", sets:[first,next]};
     const ACTIVE={id:"workout", exercises:[exercise]};
-    const S={voiceStyle:"calm",voiceEngine:"coral",settings:{
+    const S={voiceStyle:"calm",voiceEngine:phoneSelected?"device":"coral",settings:{
       aiPass:"fixture",aiConsent:true,aiConsentProvider:"openai",deviceRoutineReadback:device}};
     const window={
       RWGuided, RW_NATIVE:{guidedCoach:true},addEventListener:(name,fn)=>listeners.set(name,fn),
@@ -696,7 +715,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     const document={hidden:false,addEventListener(){},querySelector:()=>null};
     const flush=()=>new Promise(resolve=>setImmediate(resolve));
     runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
-      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout:(fn,ms)=>setTimeout(fn,ms===4000?0:ms),clearTimeout,
+      window,document,navigator:{language:"en-US"},RWGuided,AbortController,AbortSignal,setTimeout:(fn,ms)=>setTimeout(fn,ms===4000?0:ms),clearTimeout,setInterval,clearInterval,
       fetch:async (url,init)=>{
         assert.equal(url,"/api/guided-voice");
         const body=JSON.parse(init.body);
@@ -713,7 +732,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
         return controls.get(selector);
       }}),
       closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
-      playWorkoutPrompt:async()=>true,blobToB64:async blob=>blob.fixture,
+      playWorkoutPrompt:async blob=>{selectedPlayback.push(blob.fixture);return true;},blobToB64:async blob=>blob.fixture,
       savePromptAnswer:async(target,value)=>{
         if(failed)return {ok:false,reason:"storage"};
         target.set.feedback={note:value};return {ok:true};
@@ -729,7 +748,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     await flush();
     const note=bundle?"About right. Your voice just cut out.":pain?"My knee felt painful":"About right, but I wrote a private marker";
     const beforeAnswer=requests.length;
-    deviceSpeech.length=0;
+    deviceSpeech.length=0;selectedPlayback.length=0;
     let result;
     if(livePanel) result=await livePanel.answerFeedback(livePanel.feedback().key,note,new AbortController().signal,"spoken");
     else {
@@ -748,13 +767,14 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     else assert.match(first.feedback?.note||"",bundle?/^About right$/:pain?/knee felt painful/:/private marker/);
     assert.doesNotMatch(JSON.stringify(requests), /Private custom exercise label|private marker|knee|pain/);
     return {requests,deviceSpeech,clips:nativeMessages.filter(m=>m.type==="guidedCue").map(m=>m.audio),
-      after:requests.slice(beforeAnswer),status,result,incidents};
+      after:requests.slice(beforeAnswer),status,result,incidents,selectedPlayback};
   }
   const ai=await run({cached:true});
   assert.match(ai.status,/Saved feedback for Private custom exercise label/);
   assert.equal(ai.requests.find(r=>r.cacheOnly&&r.text==="Feedback saved.")?.voice,"coral");
   assert.deepEqual(ai.after,[]);
-  assert.deepEqual(ai.clips,["selected-feedback"]);
+  assert.deepEqual(ai.clips,[]);
+  assert.deepEqual(ai.selectedPlayback,["selected-feedback"]);
   assert.deepEqual(ai.deviceSpeech,[]);
   const cold=await run();
   assert.match(cold.status,/Saved feedback/);
@@ -762,14 +782,24 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.deepEqual(cold.clips,[]);
   assert.deepEqual(cold.deviceSpeech,[]);
   const optedIn=await run({device:true});
-  assert.deepEqual(optedIn.deviceSpeech,["Feedback saved."]);
+  assert.deepEqual(optedIn.deviceSpeech,[]);
+  assert.deepEqual(optedIn.clips,[]);
   assert.deepEqual(optedIn.after,[]);
+  const optedInWarm=await run({device:true,cached:true});
+  assert.deepEqual(optedInWarm.deviceSpeech,[]);
+  assert.deepEqual(optedInWarm.clips,[]);
+  assert.deepEqual(optedInWarm.selectedPlayback,["selected-feedback"]);
+  assert.deepEqual(optedInWarm.after,[]);
+  const selectedPhone=await run({phoneSelected:true});
+  assert.deepEqual(selectedPhone.deviceSpeech,["Feedback saved."]);
+  assert.deepEqual(selectedPhone.after,[]);
   const privatePain=await run({pain:true,cached:true});
   assert.match(privatePain.status,/Stop the movement if it hurts/);
   assert.deepEqual(privatePain.after,[]);
   assert.deepEqual(privatePain.deviceSpeech,[]);
-  assert.deepEqual(privatePain.clips,["selected-feedback"]);
-  const painDevice=await run({pain:true,device:true});
+  assert.deepEqual(privatePain.clips,[]);
+  assert.deepEqual(privatePain.selectedPlayback,["selected-feedback"]);
+  const painDevice=await run({pain:true,phoneSelected:true});
   assert.match(painDevice.deviceSpeech.at(-1),/Stop the movement if it hurts/);
   assert.doesNotMatch(painDevice.deviceSpeech.at(-1),/private|knee/i);
   assert.deepEqual(painDevice.after,[]);
@@ -781,7 +811,9 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.match(silent.result.text,/Stop the movement if it hurts/);
   const failed=await run({failed:true,cached:true});
   assert.match(failed.status,/Couldn’t save your feedback/);
-  assert.deepEqual(failed.after,[]);
+  assert.equal(failed.after.length,1);
+  assert.equal(failed.after[0].text,"Check Train to confirm your feedback.");
+  assert.equal(failed.after[0].cacheOnly,true);
   assert.deepEqual(failed.clips,[]);
   const bundled=await run({bundle:true,cached:true});
   assert.match(bundled.status,/Saved feedback for set 1.*voice cutoff/);
@@ -1380,6 +1412,23 @@ test("reps in reserve never infers from estimates, earlier sets or other feedbac
   ])assert.equal(RWGuided.parseRepsInReserve(text),null,String(text));
 });
 
+test("workout phase receipt questions do not perform or log a phase",()=>{
+  for(const [q,phase] of [["Did you save my warm-up?","warmup"],["Did the timer record the cool-down?","cooldown"],
+    ["Was my cooldown logged?","cooldown"]])
+    assert.deepEqual(RWGuided.parse(q),{type:"workout_phase_receipt",phase},q);
+  assert.equal(RWGuided.parse("I finished my warm-up").type,"workout_phase_finished");
+  assert.equal(RWGuided.parse("Log my warm-up for 5 minutes").type,"workout_phase");
+  assert.notEqual(RWGuided.parse("Did you save my warm-up; log the set").type,"workout_phase_receipt");
+});
+test("ordinary countdown questions are read only and keep named rest commands separate",()=>{
+  for(const q of ["How much time is left?","How long is left?","Hey Coach, what’s left on this timer?",
+    "How much time do I have remaining on the current timer?","Please how much time is left?"])
+    assert.equal(RWGuided.parse(q).type,"get_workout_countdown",q);
+  for(const q of ["How much time is left until tomorrow?", "How long is left in my workout?",
+    "How long is left; pause workout", "How much time is left and stop the timer", "Stop the timer"])
+    assert.notEqual(RWGuided.parse(q).type,"get_workout_countdown",q);
+  assert.equal(RWGuided.parse("How much rest is left?").type,"get_rest_timer");
+});
 test("pause and resume recognize only an explicitly named lifting rest",()=>{
   for(const [input,type] of [
     ["Pause my rest timer","pause_rest_timer"], ["Resume rest","resume_rest_timer"],

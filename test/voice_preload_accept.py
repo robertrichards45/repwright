@@ -37,6 +37,8 @@ async def main():
         await page.locator("#pickSafe").uncheck()
         await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
+        await page.get_by_role("button",name="Add set",exact=True).click()
         await page.wait_for_timeout(300)
         if not await page.evaluate("() => !!document.querySelector('#guidedStatus')"):
             await page.get_by_role("button", name="Guided Coach", exact=True).click()
@@ -71,12 +73,14 @@ async def main():
         for mode in ("same", "changed", "held-change"):
             await quiet_live_handoff(browser,resume_mode="recover",native_receipt=mode)
         await failed_checkin_voice(browser)
-        for mode in ("denied", "cold-success", "device", "denied-final", "denied-offline"):
+        for mode in ("denied", "cold-success", "device", "device-busy", "device-write-denied", "denied-final", "denied-offline"):
             await selected_heart_checkin(browser,mode)
         await final_effort_never_generates_audio(browser)
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
         await final_effort_never_generates_audio(browser,after_offline="final")
         await final_effort_never_generates_audio(browser,after_offline="switched")
+        await final_effort_never_generates_audio(browser,after_offline="nonfinal",decode_change=True)
+        await final_effort_never_generates_audio(browser,after_offline="final",decode_change=True)
         await final_effort_never_generates_audio(browser,panel_handoff="online")
         await final_effort_never_generates_audio(browser,panel_handoff="offline")
         await final_effort_never_generates_audio(browser,panel_handoff="close-during-playback")
@@ -87,9 +91,9 @@ async def main():
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None,private_review=None):
+async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None,private_review=None,decode_change=False):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback or private_review else (True, False)):
+    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback or private_review or decode_change else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
@@ -224,10 +228,24 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
                 await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
                 await page.wait_for_function("()=>window.healthDropSettled===true")
                 await expect(page.locator("#netDot")).to_be_visible()
-        if undo_feedback=="loading":
+        if undo_feedback=="loading" or decode_change:
             await page.evaluate("()=>{window.holdEffortDecode=true}")
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         status=page.locator("#guidedStatus")
+        if decode_change:
+            await page.wait_for_function("()=>typeof window.releaseEffortDecode==='function'")
+            saved=await page.evaluate("()=>RWDB.get('kv','active')")
+            await page.evaluate("()=>{window.__rw.state.S.voiceEngine='cedar';window.releaseEffortDecode()}")
+            fallback=("Tap Voice check-in or type how this set or exercise felt." if after_offline=="nonfinal"
+                      else "Tap Type check-in to answer or skip this final set.")
+            await expect(status).to_contain_text(fallback)
+            assert await page.evaluate("()=>effortAudio")==["fixture-selected-coral"]
+            audio_mic_traffic=await page.evaluate("()=>[effortPlayed,effortPhone,effortBridge.filter(m=>m.type==='guidedListen'),afterDropVoice]")
+            assert audio_mic_traffic==[[],[],[],[]],audio_mic_traffic
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==saved
+            assert not errors,errors
+            await ctx.close()
+            continue
         if undo_feedback:
             if undo_feedback=="listening":
                 await expect(status).to_contain_text("Listening for your feedback")
@@ -617,6 +635,7 @@ async def failed_checkin_voice(browser):
     await page.evaluate("""async()=>{
       const w=await RWDB.get('kv','active'), state=await RWDB.get('kv','state');
       state.settings.deviceRoutineReadback=true;
+      state.voiceEngine='device';
       await RWDB.put('kv','state',state);
       const old=w.exercises[0].sets[0],{at,feedback,...unlogged}=old;
       w.id='approved-device-effort';w.start+=1;w.exercises[0].sets[0]={...unlogged,done:false};
@@ -687,7 +706,7 @@ async def selected_heart_checkin(browser, mode):
       Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',
         liveVoiceConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:mode==='denied-final',
         guideHeartRate:true,coachMicMuted:false,guidedWarmupOffer:false,
-        deviceVoiceFallback:true,deviceRoutineReadback:mode==='device'});
+        deviceVoiceFallback:true,deviceRoutineReadback:mode.startsWith('device')});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'selected-heart-checkin',name:'Cardio cue workout',start:now-60000,swaps:[],
         exercises:[{uid:'bike',exId:'spin-bike',kind:'cardio',name:'Spin Bike',
@@ -718,10 +737,29 @@ async def selected_heart_checkin(browser, mode):
         assert [m["type"] for m in trace]==["clip" if mode=="cold-success" else "phone","guidedListen"],trace
         if mode=="cold-success": assert trace[0]["fixture"]=="ID3-cold-coral-heart-checkin",trace
         else: assert trace[0]["voice"]=="Fixture installed voice",trace
-        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'148 bpm'}}))""",trace[1]["id"])
-    await page.wait_for_function("""async()=>String((await RWDB.get('kv','active'))?.exercises[0].sets[0].hr)==='148'""")
+        if mode=="device-busy":
+            await page.evaluate("()=>Object.defineProperty(speechSynthesis,'speaking',{value:true})")
+        elif mode=="device-write-denied":
+            await page.evaluate("()=>{RWDB.compareAndPutActive=async()=>false}")
+        # Replay of the same native result must not save or announce twice.
+        await page.evaluate("""id=>{for(let i=0;i<2;i++)dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'148 bpm'}}));}""",trace[1]["id"])
+    if mode=="device-write-denied":
+        await expect(page.locator("#guidedStatus")).to_contain_text("wasn’t saved")
+        assert not await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].hr")
+    else:
+        await page.wait_for_function("""async()=>String((await RWDB.get('kv','active'))?.exercises[0].sets[0].hr)==='148'""")
     first,*later=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets")
     assert first["id"]=="first" and first["done"] and first["min"]=="2" and first["dist"]=="0.3",first
+    if mode=="device":
+        await page.wait_for_function("()=>cueTrail.some(m=>m.type==='phone'&&m.text==='Heart rate saved.')",timeout=3500)
+        receipt=await page.evaluate("()=>cueTrail.filter(m=>m.type==='phone'&&m.text==='Heart rate saved.')")
+        assert len(receipt)==1 and receipt[0]["voice"]=="Fixture installed voice",receipt
+        assert await page.evaluate("()=>cueTrail.filter(m=>m.type==='guidedListen').length")==1
+    elif mode=="cold-success":
+        assert not await page.evaluate("()=>cueTrail.some(m=>m.type==='phone')")
+    elif mode in ("device-busy","device-write-denied"):
+        assert not await page.evaluate("()=>cueTrail.some(m=>m.text==='Heart rate saved.')")
+    assert not any("saved" in req["text"].lower() or "148" in req["text"] for req in attempts if not req.get("cacheOnly")),attempts
     if mode=="denied-final":
         assert later==[],later
         await expect(page.locator("#guidedStatus")).to_contain_text("Tap Voice check-in or type how this set or exercise felt.")

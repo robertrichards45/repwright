@@ -486,12 +486,16 @@ window.RWDB = (() => {
     importFoodDays: byDay => tx("meals","readwrite",async store=>{
       const days=[];
       let added=0;
-      const key=entry=>JSON.stringify([entry.name,entry.cal]);
+      // Identity includes the source, so re-importing the app’s own export is a
+      // no-op instead of a second copy of every row. Any row already on that day
+      // with the same name, calories and source is the same entry.
+      const amount=value=>{const n=Number(value);return Number.isFinite(n)?Math.round(n*10)/10:0;};
+      const key=entry=>JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
       try {
         for(const [day,entries] of byDay) {
           const current=await req(store.get(day));
           const list=Array.isArray(current)?current:[];
-          const seen=new Set(list.filter(entry=>entry?.src==="import").map(key));
+          const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
           const additions=entries.filter(entry=>{
             const signature=key(entry);
             if(seen.has(signature))return false;
@@ -661,8 +665,10 @@ window.RWDB = (() => {
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
     guardsRestFeedbackShortcutPolicy: true,
+    guardsCompletedDistanceMicPolicy: true,
+    guardsInterruptedRecoveryBpmPolicy: true,
     restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -697,11 +703,21 @@ window.RWDB = (() => {
           } catch (error) { reject(error); }
         };
         const verifyShortcutPolicy=()=>{
-          if(requireRestFeedbackShortcutPolicy===undefined)return writeActive();
-          if(requireRestFeedbackShortcutPolicy!==true||typeof lease!=="function")return resolve(false);
+          if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined&&
+             requireInterruptedRecoveryBpmPolicy===undefined)return writeActive();
+          if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
+             requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true||
+             requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true)return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
-          saved.onsuccess=()=>allowsRestFeedbackShortcut(saved.result)?writeActive():resolve(false);
+          saved.onsuccess=()=>{
+            const settings=saved.result?.settings;
+            if(requireRestFeedbackShortcutPolicy&&!allowsRestFeedbackShortcut(saved.result)||
+               requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet)||
+               requireInterruptedRecoveryBpmPolicy&&(settings?.guideHeartRate!==true||settings.guideSpoken!==true||
+                 settings.coachMicMuted||settings.guideQuiet))return resolve(false);
+            writeActive();
+          };
         };
         const verifyRankedContext=()=>{
           if(expectedRankedSwapContext===undefined)return verifyShortcutPolicy();
@@ -864,6 +880,14 @@ window.RWDB = (() => {
       });
     }),
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
+    readExactCompletedRecap: async id=>{
+      if(typeof id!=="string"||!id)return null;
+      const db=await open(), transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
+      const [session,active,state]=await Promise.all([
+        req(transaction.objectStore("sessions").get(id)),req(kv.get("active")),req(kv.get("state"))
+      ]);
+      return {session,active,settings:state?.settings};
+    },
     readWorkoutForCoach: async (previous, now) => {
       const db = await open();
       return new Promise((resolve,reject)=>{
