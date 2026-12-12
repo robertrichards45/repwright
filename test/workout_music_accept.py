@@ -886,25 +886,29 @@ async def apple_music_stays_in_train(browser):
     await expect(status).to_have_text("Contacting Apple Music…")
     await deliver(continue_queue,{"ok":True,"state":"paused","title":"Previous playlist track"})
     await expect(status).to_have_text("Apple Music resume requested. Check Now playing.")
+    await page.clock.run_for(1000)
+    start_check=await requested(10)
+    assert start_check["action"]=="status",start_check
+    await deliver(start_check,{"ok":True,"state":"paused","title":"Previous playlist track"})
     await panel.get_by_role("button",name="Play music",exact=True).click()
-    no_queue=await requested(10)
+    no_queue=await requested(11)
     assert no_queue["action"]=="resume"
     await deliver(no_queue,{"ok":False,"reason":"empty-queue"})
     await expect(status).to_contain_text("Start your playlist in Music once")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==10
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==11
     await panel.get_by_role("button",name="Done",exact=True).click()
     await dictate("Play my workout music")
-    spoken_play=await requested(11)
+    spoken_play=await requested(12)
     assert (spoken_play["action"],spoken_play["term"])==("resume",""),spoken_play
     await deliver(spoken_play,{"ok":True,"state":"playing","title":"Previous playlist track"})
     await expect(page.locator("#guidedStatus")).to_contain_text("Playing: Previous playlist track")
     await page.clock.fast_forward(60100)
     await dictate("What’s next?")
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==11
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==12
     await page.get_by_role("button",name="Workout music",exact=True).click()
     await panel.get_by_role("button",name="Now playing",exact=True).click()
-    old_visit=await requested(12)
+    old_visit=await requested(13)
     await page.evaluate("""()=>{
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));
@@ -915,13 +919,87 @@ async def apple_music_stays_in_train(browser):
     await panel.get_by_role("button",name="Done",exact=True).click()
     await dictate("What is my next lifting set?")
     await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
-    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==12
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='appleMusic').length")==13
     assert len(ctx.pages)==1 and await page.evaluate("musicOpenCount") == 0
     assert await page.evaluate("musicIgnored")==0
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
     assert not blocked and not errors,(blocked,errors)
     await ctx.close()
     print("PASS: mock native Apple Music permission, library controls and Guided pause/resume stay inside Train")
+
+
+async def guided_apple_start_confirmation(browser, interrupt=""):
+    """A deliberate Play can finish starting after the native reply."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    bad=[]
+    async def local(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method not in ("GET","HEAD"):
+            bad.append(request.url)
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.startTrace=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>startTrace.push(JSON.parse(raw))};
+      window.startCommands=()=>startTrace.filter(x=>x.type==='appleMusic');
+      window.startResponse=(req,result)=>dispatchEvent(new CustomEvent('rw-apple-music',
+        {detail:{id:req.id,...result}}));""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    await page.clock.install()
+    await page.clock.pause_at(await page.evaluate("()=>Date.now()+10"))
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.get_by_role("button",name="Play music",exact=True).click()
+    req=await page.evaluate("()=>startCommands()[0]")
+    assert req["action"]=="resume" and req["term"]=="",req
+    await page.evaluate("req=>startResponse(req,{ok:true,state:'paused',title:'Existing queue'})",req)
+    await expect(panel.locator("#rwAppleStatus")).to_contain_text("resume requested")
+    if interrupt=="pause":
+        await panel.get_by_role("button",name="Pause music",exact=True).click()
+        newest=await page.evaluate("()=>startCommands().at(-1)")
+        assert newest["action"]=="pause",newest
+        await page.evaluate("req=>startResponse(req,{ok:true,state:'paused'})",newest)
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    if interrupt=="bridge":
+        await page.evaluate("()=>window.ReactNativeWebView={...window.ReactNativeWebView}")
+    if interrupt=="hidden":
+        await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));}""")
+    await page.clock.run_for(1100)
+    actions=await page.evaluate("()=>startCommands().map(x=>x.action)")
+    if interrupt in ("pause","hidden","bridge"):
+        assert actions==(["resume","pause"] if interrupt=="pause" else ["resume"]),actions
+    else:
+        assert actions==["resume","status"],actions
+        poll=await page.evaluate("()=>startCommands().at(-1)")
+        assert poll["id"]!=req["id"] and poll["term"]=="",poll
+        if interrupt=="late":
+            await page.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});
+              document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
+              document.dispatchEvent(new Event('visibilitychange'));}""")
+        result={"ok":True,"state":"playing" if interrupt!="still-paused" else "paused","title":"Existing queue"}
+        await page.evaluate("([req,result])=>startResponse(req,result)",[poll,result])
+        await page.clock.run_for(1800)
+        assert await page.evaluate("()=>startCommands().map(x=>x.action)")==["resume","status"]
+    await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+    capture=await page.evaluate("()=>startTrace.findLast(x=>x.type==='guidedListen')")
+    assert capture and (capture.get("source")=="wake")== (not interrupt),capture
+    assert not bad,bad
+    await ctx.close()
+    print("PASS Apple Music start readback",interrupt or "confirmed")
 
 
 async def guided_automatic_music_owner(browser, local_playing=False, rejected=False):
@@ -1634,6 +1712,8 @@ async def run():
         await guided_wake_while_music_plays(browser,cooldown=True,leave_train=True,late_phase_tick=True)
         await guided_wake_while_music_plays(browser,cooldown=True,chosen_without_device=True)
         await apple_music_stays_in_train(browser)
+        for interrupt in ("","still-paused","hidden","pause","bridge","late"):
+            await guided_apple_start_confirmation(browser,interrupt)
         await guided_automatic_music_owner(browser)
         await guided_automatic_music_owner(browser,local_playing=True)
         await guided_automatic_music_owner(browser,rejected=True)
