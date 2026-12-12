@@ -22,11 +22,17 @@ async def next_set_plate_readback(browser, mode="ready"):
       window.RW_NATIVE={platform:'ios',guidedCoach:true};
       window.ReactNativeWebView={postMessage:raw=>plateReadBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      window.plateReadCanceled=0;
       Object.defineProperty(window,'speechSynthesis',{value:{
-        getVoices:()=>[{name:'Local fixture',lang:'en-US',localService:true}],cancel(){},
-        speak(u){plateReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+        getVoices:()=>[{name:'Local fixture',lang:'en-US',localService:true}],
+        cancel(){if(window.pendingPlateRead){window.pendingPlateRead=null;plateReadCanceled++;}},
+        speak(u){plateReadSpeech.push(u.text);
+          if(window.holdPlateRead&&u.text.includes('plates at')){window.pendingPlateRead=u;return;}
+          queueMicrotask(()=>u.onend?.());}
       }});""")
     page=await ctx.new_page()
+    if mode in ("near-rest","cutoff"):
+        await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
@@ -39,17 +45,22 @@ async def next_set_plate_readback(browser, mode="ready"):
       const e=mode==='other'?{exId:'dumbbell-curl',name:'Dumbbell curl'}:
         {exId:'barbell-bench-press',name:'Barbell bench press'};
       const w=mode==='empty'?'':mode==='odd'?'224':mode==='bare'?'45':mode==='metric'?'100':'225';
-      await RWDB.put('kv','active',{id:'plate-read-fixture',name:'Plate fixture',start:Date.now()-10000,swaps:[],
+      const at=Date.now()-(mode==='cutoff'?15000:55000), inRest=mode==='near-rest'||mode==='cutoff';
+      await RWDB.put('kv','active',{id:'plate-read-fixture',name:'Plate fixture',start:Date.now()-90000,swaps:[],
         ...(mode==='unavailable'?{equipmentToday:{version:1,available:['db']}}:{}),
-        exercises:[{uid:'lift',...e,kind:'strength',target:{sets:1,reps:8,rest:60},
+        ...(inRest?{restEnd:at+60000,restFor:'Barbell bench press',restSource:{exercise:'lift',set:'previous',at}}:{}),
+        exercises:[{uid:'lift',...e,kind:'strength',target:{sets:inRest?2:1,reps:8,rest:60},
           ...(mode==='cap'?{workoutLoadLimit:{weight:200,unit:'lb'}}:{}),
-          sets:[{id:'row',t:'n',r:'8',w,u:mode==='metric'?'kg':'lb',done:false}]}]});
+          sets:[...(inRest?[{id:'previous',t:'n',r:'8',w:'185',u:'lb',done:true,at}]:[]),
+            {id:'row',t:'n',r:'8',w,u:mode==='metric'?'kg':'lb',done:false}]}]});
     }""",mode)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if mode=="cutoff":
+        await page.evaluate("()=>window.holdPlateRead=true")
     await page.evaluate("""()=>{
       window.plateReadSpeech=[];
       dispatchEvent(new Event('rw-guided-wake'));
@@ -74,13 +85,23 @@ async def next_set_plate_readback(browser, mode="ready"):
     status=page.locator("#guidedStatus")
     messages={"ready":"2 × 45 lb on each side","empty":"No entered weight","odd":"can’t make that exact weight",
       "other":"not a supported barbell set","unavailable":"barbell isn’t confirmed","cap":"Check today’s equipment limit",
-      "metric":"uses your saved pound plates","bare":"No plates needed.","stale-setup":"couldn’t verify the saved bar and plate sizes"}
+      "metric":"uses your saved pound plates","bare":"No plates needed.","stale-setup":"couldn’t verify the saved bar and plate sizes",
+      "near-rest":"2 × 45 lb on each side","cutoff":"2 × 45 lb on each side"}
     await expect(status).to_contain_text(messages[mode],timeout=3500)
     if mode=="ready":
         await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('2 plates at 45 pounds on each side'))")
     elif mode=="bare":
         await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('empty bar'))")
+    elif mode=="cutoff":
+        await page.wait_for_function("()=>!!window.pendingPlateRead")
+        left=await page.evaluate("()=>window.__rw.restEnd()-Date.now()")
+        assert left>10000
+        await page.clock.fast_forward(left-2000)
+        await page.clock.run_for(150)
+        assert await page.evaluate("()=>plateReadCanceled===1&&!window.pendingPlateRead")
     else:
+        if mode=="near-rest":
+            await page.clock.run_for(300)
         assert not await page.evaluate("()=>plateReadSpeech.some(x=>x.includes('plates at'))")
     assert await page.evaluate("()=>plateReadBridge.filter(x=>x.type==='guidedListen').length")==1
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
@@ -97,7 +118,7 @@ async def next_set_plate_readback(browser, mode="ready"):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup"):
+        for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
             await next_set_plate_readback(browser,mode)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []

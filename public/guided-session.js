@@ -4482,17 +4482,19 @@ window.RWGuidedSession = (() => {
         if(!message||scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==workout||window.location?.hash!==path||routeEpoch!==visit)return;
         status(message);
-        // Only verified on-device readbacks are eligible here. A plate
-        // layout isn't a generic spoken cue to mix into the rest deadline.
+        // Keep plate arithmetic readable without talking over the next-set
+        // transition. Don't start a longer cue late or keep it on a new clock.
+        const plateVoiceClockSafe=lead=>!nextSetPlates||(state().restEnd===deadline&&
+          state().restPaused===restPaused&&(!deadline||restPaused||deadline-Date.now()>=lead));
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
           (!nextSetPlates&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
            api.restHandoffAudioReady?.()===true&&(!deadline||restPaused||deadline-Date.now()>6500));
         const current=()=>origin?.shortcut===true&&nativeReview&&listenId===id&&origin.workoutKey===exact&&
           workoutTarget(state().ACTIVE)===exact&&remainingPeerEpoch===peer&&
           canSpeakPrivateGuidedReadback(origin)&&cueReady()&&scope.status===message&&
-          (!nextSetPlates||answer?.valid?.()===true)&&!scope.applying&&!scope.pending&&
+          (!nextSetPlates||answer?.valid?.()===true)&&plateVoiceClockSafe(3500)&&!scope.applying&&!scope.pending&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
-        if(!answer?.speech||!current())return;
+        if(!answer?.speech||!plateVoiceClockSafe(15000)||!current())return;
         const synth=window.speechSynthesis;
         if(!synth||synth.speaking||synth.pending)return;
         const controller=request=new AbortController();
