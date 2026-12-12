@@ -1059,6 +1059,14 @@ async def main():
         await ask("Hey Coach, what do I have planned today?", "Scheduled today: Monday edit for week one.")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
 
+        await ask("Set today's cool-down to seven minutes", "7 minutes")
+        proposed=page.locator("#chat .cc-card").last
+        await expect(proposed.get_by_role("button",name="Save to my plan",exact=True)).to_be_visible()
+        await ask("Let’s start my workout", "Confirm or cancel the proposed plan change before starting")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')"),"unapproved change allowed a launch"
+        await proposed.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(proposed.get_by_role("status")).to_have_text("Saved")
+
         async def open_readiness():
             await send_start()
             checkin=page.get_by_role("dialog",name="Quick check-in",exact=True)
@@ -1095,6 +1103,7 @@ async def main():
         await expect(guidance).not_to_contain_text("Next up, Barbell bench press")
         started=await page.evaluate("()=>RWDB.get('kv','active')")
         assert started["programId"]=="schedule-fixture" and started["wk"]==1 and started["dow"]==1,started
+        assert started["phaseTargets"]["cooldown"]==7,started
         assert [e["exId"] for e in started["exercises"]]==["barbell-bench-press","spin-bike-intervals"],started
         assert all(not z.get("done") for e in started["exercises"] for z in e["sets"])
         assert not started.get("prePost") and not started.get("restEnd") and not started.get("phaseTimer"),started

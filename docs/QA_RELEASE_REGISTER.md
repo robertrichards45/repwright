@@ -66,3 +66,10 @@ The owner’s private Master Checklists (V2.1 Rev 4, Checklist 2, and Checklist 
 3. Verify microphone release, music restoration and automatic transitions in mocked scenarios, then use the native device queue for real audio, Bluetooth, locking and background behavior.
 4. Advance longitudinal history and progression verification, then HealthKit/Watch and TestFlight readiness. Confirm signed TestFlight installation before retiring routine Sideloadly delivery.
 5. Keep [#541](https://github.com/robertrichards45/repwright/issues/541) in the high-priority security and spend queue under [#60](https://github.com/robertrichards45/repwright/pull/60) coordination. Resume the remaining application audit without paid calls or live financial mutations.
+
+## Universal editing checkpoint
+
+| Scope | Manual | Text Coach | Voice Coach | Evidence and next gate |
+| --- | --- | --- | --- | --- |
+| Pre-workout scheduled plan and launch | Plans exposes an editing surface. | Today, tomorrow and next-workout readback and guarded start are deployed through [#593](https://github.com/robertrichards45/repwright/pull/593). | Guided voice routes the explicit start to the same guarded write. Physical-device execution still needs verification. | Verify approved one-time edits feed the started workout and pending previews cannot start a stale version. Extend to approved compound changes, preserved future/history records, and a complete workout. |
+| Remaining manual, text and voice parity | Inventory against the existing requirements status. | Verify supported confirmation and scoped persistence. | Verify the same action result and recovery for supported voice channels. | Prioritize active-workout changes and historical corrections next, while avoiding reserved audio and longitudinal files. Then cover programs, gym and equipment, goals, profile, nutrition, reminders, calendar, Coach preferences and offline conflict recovery. |
