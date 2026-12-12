@@ -1059,6 +1059,13 @@ async def main():
         await ask("Hey Coach, what do I have planned today?", "Scheduled today: Monday edit for week one.")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
 
+        async def saved_monday(week):
+            return await page.evaluate(
+                "async week => (await RWDB.get('programs','schedule-fixture')).blocks.find(b=>b.weeks.includes(week))?.days.find(d=>d.dow===1)",week
+            )
+
+        future_monday=await saved_monday(2)
+        assert future_monday is not None
         await ask("Set today's cool-down to seven minutes", "7 minutes")
         proposed=page.locator("#chat .cc-card").last
         await expect(proposed.get_by_role("button",name="Save to my plan",exact=True)).to_be_visible()
@@ -1066,6 +1073,14 @@ async def main():
         assert not await page.evaluate("()=>RWDB.get('kv','active')"),"unapproved change allowed a launch"
         await proposed.get_by_role("button",name="Save to my plan",exact=True).click()
         await expect(proposed.get_by_role("status")).to_have_text("Saved")
+
+        await ask("Set today's warm-up to five minutes", "5 minutes")
+        await proposed.get_by_role("button",name="Save to my plan",exact=True).click()
+        await expect(proposed.get_by_role("status")).to_have_text("Saved")
+        edited_monday=await saved_monday(1)
+        assert edited_monday["phaseTargets"]=={"version":1,"warmup":5,"cooldown":7}
+        assert await saved_monday(2)==future_monday
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
 
         async def open_readiness():
             await send_start()
@@ -1103,7 +1118,7 @@ async def main():
         await expect(guidance).not_to_contain_text("Next up, Barbell bench press")
         started=await page.evaluate("()=>RWDB.get('kv','active')")
         assert started["programId"]=="schedule-fixture" and started["wk"]==1 and started["dow"]==1,started
-        assert started["phaseTargets"]["cooldown"]==7,started
+        assert started["phaseTargets"]==edited_monday["phaseTargets"],started
         assert [e["exId"] for e in started["exercises"]]==["barbell-bench-press","spin-bike-intervals"],started
         assert all(not z.get("done") for e in started["exercises"] for z in e["sets"])
         assert not started.get("prePost") and not started.get("restEnd") and not started.get("phaseTimer"),started
