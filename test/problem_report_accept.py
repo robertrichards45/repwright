@@ -6,6 +6,18 @@ OFF = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ON = os.environ.get("REPWRIGHT_REPORT_URL", "http://127.0.0.1:3188").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
+async def wait_outbox_status(page, expected):
+    # Poll the resolved IndexedDB record; a promise returned by a browser
+    # predicate is not a reliable signal that the transaction committed.
+    deadline = asyncio.get_running_loop().time() + 10
+    while True:
+        actual = await page.evaluate("async () => (await window.RWDB.get('kv','state'))?.reportOutbox?.at(-1)?.status ?? null")
+        if actual == expected:
+            return
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(f"Expected durable outbox status {expected!r}, got {actual!r}")
+        await asyncio.sleep(0.05)
+
 async def run(p, base, collecting):
     browser = await p.chromium.launch(executable_path=CHROMIUM)
     context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, accept_downloads=True)
@@ -37,19 +49,19 @@ async def run(p, base, collecting):
         await expect(page.locator("#reportLayer")).to_have_count(0)
         # The layer closes after queuing the draft, before the failed
         # network attempt and its durable status update finish.
-        await page.wait_for_function("async () => (await window.RWDB.get('kv','state')).reportOutbox?.at(-1)?.status === 'failed'")
+        await wait_outbox_status(page, "failed")
         outbox = await page.evaluate("async () => (await window.RWDB.get('kv','state')).reportOutbox")
         assert outbox[-1]["status"] == "failed", outbox
         await context.set_offline(False)
         await page.evaluate("window.dispatchEvent(new Event('online'))")
-        await page.wait_for_function("async () => (await window.RWDB.get('kv','state')).reportOutbox.at(-1).status === 'sent'")
+        await wait_outbox_status(page, "sent")
         await page.goto(base + "/#help")
         await expect(page.locator(".li", has_text="Inaccurate guidance")).to_contain_text("Sent")
         bodies = [b for b in sent if b]
         assert len(bodies) >= 1 and json.loads(bodies[-1])["diagnostics"]["platform"] in ("ios","android","desktop","other")
     else:
         await page.locator("#rpSend").click()
-        await page.wait_for_function("async () => (await window.RWDB.get('kv','state')).reportOutbox?.at(-1)?.status === 'not_collected'")
+        await wait_outbox_status(page, "not_collected")
         await page.goto(base + "/#help")
         item = page.locator(".li", has_text="Inaccurate guidance")
         await expect(item).to_contain_text("Not collected")
