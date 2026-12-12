@@ -884,6 +884,7 @@ window.RWGuidedSession = (() => {
       if (cached || cloudAtStart) {
         try {
           const key=clipKey(text,scope);
+          const ownsClip=()=>owned()&&(!stableEffort||selectedEffortCacheAllowed(scope)&&clipKey(text,scope)===key);
           scope.promptAudio ||= new Map();
           let blob = cached || scope.promptAudio.get(key);
           if (!blob) {
@@ -891,9 +892,10 @@ window.RWGuidedSession = (() => {
             if(stableEffort&&(!owned()||!selectedEffortCacheAllowed(scope)||clipKey(text,scope)!==key))return false;
             scope.promptAudio.set(key, blob);
           }
-          if(stableEffort&&(!owned()||!selectedEffortCacheAllowed(scope)||clipKey(text,scope)!==key))return false;
-          if (await playWorkoutPrompt(blob, signal)){
-            const stillSelected=!stableEffort || (owned()&&selectedEffortCacheAllowed(scope)&&clipKey(text,scope)===key);
+          if(!ownsClip())return false;
+          // Decode/resume can finish after a new voice or workout review took ownership.
+          if (await playWorkoutPrompt(blob, signal, ownsClip)){
+            const stillSelected=ownsClip();
             if(stillSelected)selectedPlayed?.();
             return stillSelected;
           }
@@ -938,11 +940,12 @@ window.RWGuidedSession = (() => {
       const owned=()=>session===scope&&stillValid()&&!signal.aborted&&!document.hidden&&!scope.quiet&&!micMuted();
       if(!owned())return false;
       const key=clipKey(target.question,scope);
+      const ownsClip=()=>owned()&&selectedEffortCacheAllowed(scope)&&clipKey(target.question,scope)===key;
       const clip=cachedSelectedEffort(target.question,scope);
       if(clip){
         try{
-          if(await playWorkoutPrompt(clip,signal)){
-            const stillSelected=owned()&&selectedEffortCacheAllowed(scope)&&clipKey(target.question,scope)===key;
+          if(await playWorkoutPrompt(clip,signal,ownsClip)){
+            const stillSelected=ownsClip();
             if(stillSelected)selectedPlayed?.();
             return stillSelected;
           }
