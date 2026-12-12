@@ -14425,6 +14425,24 @@ function groundedSwapGear(workout,exercise,unavailable){
   const original=exOf(exercise.exId), omit=unavailable?String(original.e||"").split(/[+|]/):[];
   return confirmedEquipment(eq||[]).filter(key=>!omit.includes(key));
 }
+function curatedSteadySwapMachine(exercise){
+  return !!exercise&&!exercise.custom&&!exercise.reference&&exercise.p==="cardio"&&
+    CARDIO_MACHINE_GEAR.has(exercise.e)&&exercise.n.endsWith(" — steady");
+}
+function upcomingSteadySwapSeconds(exercise){
+  const target=exercise?.target, row=exercise?.sets?.[0], library=EXI.get(exercise?.exId);
+  if(exercise?.kind!=="cardio"||!curatedSteadySwapMachine(library)||exercise.name!==library.n||
+     !Array.isArray(exercise.sets)||exercise.sets.length!==1||target?.sets!==1||target.rest!==0||
+     (target.note!=null&&(typeof target.note!=="string"||target.note.trim()))||
+     row?.interval||row?.dist||row?.hr||exercise.distanceMode||exercise.odometerStart||
+     !/^(?:[0-9]{1,2}:[0-5][0-9]|[0-9]+(?:\.[0-9]+)?\s*(?:minutes?|mins?|m|seconds?|secs?|s))$/i.test(target.reps))return 0;
+  const seconds=cardioSeconds(target.reps);
+  return seconds>=2&&seconds<=3600?seconds:0;
+}
+function steadySwapLength(seconds,compound=false){
+  const [value,single]=seconds%60===0?[seconds/60,"minute"]:[seconds,"second"];
+  return compound?value+"-"+single:value+" "+single+(value!==1?"s":"");
+}
 function groundedSwapCandidates(workout,exercise,request){
   const profile=trainingProfile(), original=EXI.get(exercise.exId);
   if(!original||original.custom||workout.readiness?.level==="urgent"||
@@ -14434,14 +14452,14 @@ function groundedSwapCandidates(workout,exercise,request){
   const bounded=back?{...profile,limits:[...new Set([...(profile.limits||[]),"spine"])]}:profile;
   return rankSwaps(exercise,gear,workout.exercises,{...bounded,equipment:gear})
     .filter(({x})=>!x.custom&&!/\b(?:stability ball|swiss ball|exercise ball|slider|towel|suspension trainer)\b/i.test(x.n)&&
-      equipmentModeFit(exercise,x)&&(!back||
+      equipmentModeFit(exercise,x)&&(!workout.interval||exercise.kind!=="cardio"||curatedSteadySwapMachine(x))&&(!back||
       !["hinge","squat","carry","hpull"].includes(x.p)&&!/\b(?:deadlift|good morning|bent over|back extension)\b/i.test(x.n)))
     .slice(0,3).map(({x})=>x);
 }
 function runningIntervalSwapTarget(workout,exercise){
   const timer=workout?.interval;
   if(!timer||workout!==ACTIVE||!coachRemainingAudioWindow(workout)||timer.end-Date.now()<=12000||
-     !exactRunningIntervalStop(workout,timer)||!exercise||exercise.kind!=="strength"||exercise.group||
+     !exactRunningIntervalStop(workout,timer)||!exercise||(exercise.kind!=="strength"&&!upcomingSteadySwapSeconds(exercise))||exercise.group||
      exercise.skipped||exercise.feedback||exercise.sets?.length===0||
      !Array.isArray(exercise.sets)||exercise.sets.some(z=>!z||z.t!=="n"||z.done!==false||z.side||
        z.at!=null||z.feedback||z.excludeFromWorkout||recordedSet(exercise,z))||
@@ -14456,7 +14474,9 @@ async function commitRunningIntervalSwap(workout,exercise,P,lease){
   const exact=P.expectedWorkout, index=workout.exercises.indexOf(exercise);
   const next=JSON.parse(exact), replacement=P.after[index];
   if(P.after.length!==next.exercises.length||!replacement||replacement.uid!==exercise.uid||
-     replacement.exId===exercise.exId||replacement.kind!=="strength"||
+     replacement.exId===exercise.exId||replacement.kind!==exercise.kind||
+     (exercise.kind==="cardio"&&(!upcomingSteadySwapSeconds(exercise)||!curatedSteadySwapMachine(EXI.get(replacement.exId))||
+       replacement.target?.reps!==exercise.target.reps||replacement.target?.sets!==1||replacement.target?.rest!==0))||
      JSON.stringify(replacement.sets.map(z=>z.id))!==JSON.stringify(exercise.sets.map(z=>z.id))||
      P.after.some((row,i)=>i!==index&&JSON.stringify(row)!==JSON.stringify(next.exercises[i])))return refused;
   const timer=workout.interval;
@@ -14508,6 +14528,12 @@ function makeGroundedSwapConversation(visible){
     function review(record,chosen) {
       record.chosen=chosen.id;
       record.reviewed.add(chosen.id);
+      const seconds=record.duringInterval&&upcomingSteadySwapSeconds(record.exercise);
+      if(seconds){
+        const length=steadySwapLength(seconds);
+        return response(`For this workout only: replace ${record.exercise.name} with ${chosen.n} for one continuous block of ${length}? Say yes or no. The running timer and future workouts stay unchanged.`,
+          `Replace the upcoming block with ${chosen.n} for ${length}? Say yes or no.`);
+      }
       return response(`For this workout only: replace the remaining sets of ${record.exercise.name} with ${chosen.n}? Say yes to swap it or no to leave it. Completed sets and future workouts stay unchanged.`,
         `Replace the remaining sets with ${chosen.n} for this workout only? Say yes or no.`);
     }
@@ -14539,7 +14565,7 @@ function makeGroundedSwapConversation(visible){
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;
       if(duringInterval&&!runningIntervalSwapTarget(workout,exercise))
-        return decline("During cardio, I can only swap an unstarted lifting exercise later in this workout and away from a timer change.");
+        return decline("During cardio, I can only swap an unstarted lifting exercise or a supported steady cardio block later in this workout and away from a timer change.");
       const expected=guidedWorkoutKey(workout),programId=rankedProgramId(workout),profile=rankedProfileStamp(S),
         preferences=JSON.stringify(programId?PROGS[programId]?.preferences??null:null);
       const [saved,savedState,savedProgram]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
@@ -15953,20 +15979,30 @@ async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null
     return refused("The workout, equipment or restrictions changed. Ask again.");
   const allowedNow=to=>valid()&&rankedProfileStamp(S)===profile&&rankedProgramId(workout)===programId&&
     JSON.stringify(programId?PROGS[programId]?.preferences??null:null)===preferences&&
-    !namedActiveSwapIssue(workout,exercise,to,offer.duringInterval===true)&&hasEquip(to.e,offer.trustedGear?offer.trustedGear():coachSubstituteGear(exercise,true));
+    !namedActiveSwapIssue(workout,exercise,to,offer.duringInterval===true)&&
+    (!offer.duringInterval||exercise.kind!=="cardio"||curatedSteadySwapMachine(to))&&hasEquip(to.e,offer.trustedGear?offer.trustedGear():coachSubstituteGear(exercise,true));
   const to=offer.ids.filter(id=>!excluded.includes(id)&&(!requiredId||requiredId===id))
     .map(id=>EXI.get(id)).find(candidate=>candidate&&!candidate.custom&&allowedNow(candidate));
   if(!to)return refused("No other substitute from this offer fits what’s available.");
   const prepared=prepareActiveSwap(workout,exercise,to);
   if(prepared.error)return refused(prepared.error);
   const {P,open}=prepared;
+  const cardioSeconds=offer.duringInterval&&upcomingSteadySwapSeconds(exercise);
+  if(cardioSeconds){
+    const replacement=P.after[workout.exercises.indexOf(exercise)];
+    delete replacement.distanceUnit;
+    const unit=newMachineDistanceUnit(to,exercise.distanceUnit??S.settings.cardioDistanceDefault);
+    if(unit)replacement.distanceUnit=unit;
+  }
   P.expectedRankedSwapContext={profile,programId,preferences};
   const apply=async approval=>{
     const lease=()=>approval()&&allowedNow(to);
     if(!lease())return {ok:false,reason:"review-invalid",message:"The workout, equipment or current review changed. Ask again."};
     const result=await (offer.duringInterval?commitRunningIntervalSwap(workout,exercise,P,lease):coachActiveWrite(P,{lease}));
     if(!result.ok)return result;
-    return {...result,message:`Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
+    return {...result,message:cardioSeconds?
+      `Swapped the upcoming continuous ${steadySwapLength(cardioSeconds,true)} block to ${to.n} for this workout.`:
+      `Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
   };
   return {P,open,to,apply};
 }
