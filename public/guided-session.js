@@ -1575,6 +1575,27 @@ window.RWGuidedSession = (() => {
         work:clock.work,recovery:clock.recovery,effort:heartDraftEffort(exercise),...(clock.clockId?{clockId:clock.clockId}:{})};
       return exactHeartDraftRow(draft,workout)?.set===set&&sameHeartDraftRecovery(draft,workout,clock,exercise)?draft:null;
     }
+    // An interruption revokes the old microphone. Keep only an in-memory
+    // exact target for a new deliberate Guided check-in in this recovery.
+    function captureInterruptedRecoveryBpm(){
+      const scope=session, target=prompted, visit=routeEpoch, epoch=privateReviewEpoch, peer=remainingPeerEpoch;
+      const listening=scope?.listening, {ACTIVE:workout}=state(), clock=workout?.interval;
+      if(api.interruptedRecoveryBpmWriter!==true||!currentPrompt(target)||target.type!=="heartRate"||
+         listening?.prompt!==target||target.mixedBpmCapture!==listening.id||target.set?.hrSource||!clock||
+         window.location?.hash!=="#train"||!heartRateOn()||micMuted())return null;
+      const proof=captureHeartDraft(target);
+      if(!proof||hasCurrentIntervalHeartDraft(workout,clock,target.exercise,target.set))return null;
+      const until=Math.min(proof.deadline,Date.now()+25000);
+      const valid=()=>scope===session&&state().ACTIVE===workout&&workout.interval===clock&&
+        routeEpoch===visit&&privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&
+        window.location?.hash==="#train"&&!document.hidden&&available()&&heartRateOn()&&!micMuted()&&
+        state().S.settings.guideHeartRate===true&&state().S.settings.guideSpoken===true&&
+        !scope.pending&&!scope.localTurn&&!scope.conversation&&!scope.applying&&
+        !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        target.valid()&&!target.set.hrSource&&clock.end===proof.deadline&&Date.now()<until&&
+        exactHeartDraftRow(proof,workout)?.set===target.set&&sameHeartDraftRecovery(proof,workout,clock,target.exercise);
+      return {target,valid};
+    }
     function retainHeartDraft(draft,reason,target){
       if(!["storage","busy","unverified"].includes(reason))return false;
       pruneHeartRateDrafts();
@@ -2404,8 +2425,11 @@ window.RWGuidedSession = (() => {
       // iPhone mic route. Explicit Voice check-in keeps its normal input.
       const mixHeartRate=path==="#train"&&prompt?.type==="heartRate"&&
         !explicitFeedback&&source===null&&window.RW_NATIVE?.platform==="ios";
+      const interruptedBpm=session.interruptedRecoveryBpm;
+      delete session.interruptedRecoveryBpm;
+      const recoveryBpmRetry=!prompt&&deliberateScopedReview&&source===null&&interruptedBpm?.valid()?interruptedBpm:null;
       if(mixHeartRate)prompt.mixedBpmCapture=id;
-      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort};
+      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort,recoveryBpmRetry};
       if(preserveWakeMusic){
         session.listening.preserveWakeMusic=true;
         if(!prompt&&!wakeRetry&&!session.pending)session.listening.wakeFirstAt=Date.now();
@@ -2445,7 +2469,7 @@ window.RWGuidedSession = (() => {
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       // The installed iPhone bridge accepts string request IDs. Keep
       // the numeric local epoch for existing review/lease comparisons.
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate?{source:"wake"}:{})});
+      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
@@ -2633,14 +2657,25 @@ window.RWGuidedSession = (() => {
       if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
-      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, wakeFirstAt, mixEffort, interruptedSetReview: repeatOwner} = session.listening;
+      const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, wakeFirstAt, mixEffort, recoveryBpmRetry, interruptedSetReview: repeatOwner} = session.listening;
       session.listening = null;
       // Release only this matched one-shot capture, before any slow save
       // or following question. Stale native IDs cannot stop newer audio.
-      if(mixEffort)native({type:"guidedStop"});
+      if(mixEffort||recoveryBpmRetry)native({type:"guidedStop"});
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
-      if(!text&&preserveWakeMusic&&!prompt&&retryBriefInitialWakeSilence(wakeFirstAt,recognizedCapture,scopedReviewOrigin,notice))return;
+      if(recoveryBpmRetry&&!notice&&RWGuided.parseHeartRate(text)){
+        const exact=()=>recoveryBpmRetry.valid()&&listenId===recognizedCapture;
+        if(!exact()||currentPrompt())return status("That interval changed. No heart rate was saved.");
+        const previous=recoveryBpmRetry.target;
+        const opened=askPrompt({...previous,textOnly:true,valid:exact,interruptedRecoveryBpmLease:exact,mixedBpmCapture:recognizedCapture});
+        const owned=prompted;
+        void opened.then(ok=>{
+          if(ok&&exact()&&currentPrompt(owned))return logHeartRate(text,owned,true);
+        });
+        return;
+      }
+      if(!recoveryBpmRetry&&!text&&preserveWakeMusic&&!prompt&&retryBriefInitialWakeSilence(wakeFirstAt,recognizedCapture,scopedReviewOrigin,notice))return;
       if(!text&&notice==="Voice check-in was interrupted. Try again or type it."&&
          prompt?.type==="confirmation"&&currentPrompt(prompt)&&
          interruptedSetReview(session,session.pending))
@@ -2899,13 +2934,18 @@ window.RWGuidedSession = (() => {
     document.addEventListener("visibilitychange", () => {
       phaseCueVisitStarted=Date.now();
       if(document.hidden)clearPhysicalReadback();
-      if (!document.hidden) return;
+      if (!document.hidden) {
+        if(session?.interruptedRecoveryBpm?.valid()&&!currentPrompt())
+          status("Heart rate wasn’t saved. Check in again and say your BPM for this interval.");
+        return;
+      }
       routeEpoch++;
       if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
       delete session.privateSetUndo;
+      session.interruptedRecoveryBpm=captureInterruptedRecoveryBpm();
       if (prompted?.type === "effort" && validPromptTarget(prompted)) prompted.controller.abort();
       else clearPrompt();
       clearTimeout(listenTimer);
@@ -5024,6 +5064,7 @@ window.RWGuidedSession = (() => {
       pruneHeartRateDrafts();
       clearPrompt();
       if (session?.deferredPrompt?.type === "heartRate") delete session.deferredPrompt;
+      if(session)delete session.interruptedRecoveryBpm;
       session?.conversation?.refreshFeedback?.();
     }
     // RW-10.01: a Coach mode change applies to a running session at once.

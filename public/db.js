@@ -666,8 +666,9 @@ window.RWDB = (() => {
     guardsActiveWriteLease: true,
     guardsRestFeedbackShortcutPolicy: true,
     guardsCompletedDistanceMicPolicy: true,
+    guardsInterruptedRecoveryBpmPolicy: true,
     restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -702,15 +703,19 @@ window.RWDB = (() => {
           } catch (error) { reject(error); }
         };
         const verifyShortcutPolicy=()=>{
-          if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined)return writeActive();
+          if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined&&
+             requireInterruptedRecoveryBpmPolicy===undefined)return writeActive();
           if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
-             requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true)return resolve(false);
+             requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true||
+             requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true)return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
           saved.onsuccess=()=>{
             const settings=saved.result?.settings;
             if(requireRestFeedbackShortcutPolicy&&!allowsRestFeedbackShortcut(saved.result)||
-               requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet))return resolve(false);
+               requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet)||
+               requireInterruptedRecoveryBpmPolicy&&(settings?.guideHeartRate!==true||settings.guideSpoken!==true||
+                 settings.coachMicMuted||settings.guideQuiet))return resolve(false);
             writeActive();
           };
         };
