@@ -1758,7 +1758,7 @@ test("copies a whole planned day onto a free weekday and keeps the original", ()
 test("a reviewed local exercise choice can be explained without committing or reviving stale approval", async () => {
   const vm = require("node:vm");
   const source = readFileSync(require.resolve("../public/app.js"), "utf8");
-  const start = source.indexOf("function makeGroundedSwapConversation(visible)");
+  const start = source.indexOf("function groundedSwapEquipmentFollowup(text)");
   const end = source.indexOf("const groundedGuidedSwaps=", start);
   assert.ok(start >= 0 && end > start);
   const exercise = {uid:"lift", name:"Bench press"}, workout = {id:"fixture", exercises:[exercise]};
@@ -1774,7 +1774,7 @@ test("a reviewed local exercise choice can be explained without committing or re
     groundedSwapRequest:words=>words==="offer"?{name:"bench",next:false}:words==="current"?{name:"this exercise",next:false}:null,
     groundedOfferedDescription:()=>null, groundedSwapMatch:()=>exercise, groundedCurrentSwapMatch:()=>resolvedCurrent,
     guidedWorkoutKey:value=>JSON.stringify(value), rankedProgramId:()=>null,
-    rankedProfileStamp:value=>value?.profile, groundedSwapCandidates:()=>[{id:"alt",n:"Dumbbell bench press"}],
+    rankedProfileStamp:value=>value?.profile, groundedSwapCandidates:(_workout,_exercise,request)=>request.excluded?.includes("db")?[]:[{id:"alt",n:"Dumbbell bench press"}],
     prepareRankedSubstitute:async()=>({apply:async allowed=>{assert.ok(allowed());writes++;return {ok:true,message:"Saved."}}})
   });
   const review=make(()=>true);
@@ -1782,6 +1782,14 @@ test("a reviewed local exercise choice can be explained without committing or re
   assert.match((await review("Why that one?")).text,/same movement pattern.*confirmed equipment.*Nothing changed/);
   assert.equal(writes,0);
   assert.match((await review("yes")).text,/Saved/);
+  assert.equal(writes,1);
+  await review("offer");
+  assert.match((await review("The dumbbells are taken.")).text,/No verified option remains/);
+  assert.match((await review("yes")).text,/No verified option remains/);
+  assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.equal(await review("I don't have dumbbells at my other gym"),null);
+  assert.equal(await review("yes"),null);
   assert.equal(writes,1);
   await review("current");
   resolvedCurrent=null;

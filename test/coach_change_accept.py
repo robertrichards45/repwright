@@ -1,7 +1,7 @@
 """Coach changes workouts, history and plans conversationally: understand → propose → confirm → save → verify → undo.
 Synthetic records, mocked AI, simulated voice (the same entry point live and guided voice use), paid providers blocked.
 Numbers in comments refer to the private directive's acceptance list."""
-import asyncio, copy, json, os, sys
+import asyncio, copy, json, os, re, sys
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
@@ -758,7 +758,7 @@ async def grounded_swap(browser, mode="typed"):
     later_cardio=mode.startswith("guided-cardio-later")
     next_steady=mode.startswith("guided-rest-next-steady")
     current_swap=mode.startswith("guided-swap-current")
-    path="/#train" if current_swap or next_steady or later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
+    path="/#train" if current_swap or next_steady or later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
     if mode.startswith("guided-cardio"):
         await page.clock.install()
     await page.goto(BASE+path)
@@ -778,7 +778,7 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(mode.startsWith('guided-swap-current')||mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
+      if(mode.startsWith('guided-swap-current')||mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-gear','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
         if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
           Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
@@ -835,7 +835,7 @@ async def grounded_swap(browser, mode="typed"):
         return;
       }
       await RWDB.put('kv','active',{id:'grounded-swap',name:'Workout',start:n-120000,swaps:[],
-        ...(plannedGear?{programId:s.activeProgramId}:{equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']}}),
+        ...(plannedGear?{programId:s.activeProgramId}:{equipmentToday:{version:1,available:['multi','gear-revise'].includes(mode)?['db','bn','mc']:['db','bn']}}),
         exercises:[{uid:'main',exId:id,name,kind:'strength',target:{sets:2,reps:'10',rest:60},
           sets:[{id:'done',t:'n',done:true,at:n-30000,r:'10',w:'30',u:'lb'},{id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
           {uid:'other',exId:plannedGear?'barbell-bench-press':'dumbbell-curl',name:plannedGear?'Bench press':'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
@@ -843,7 +843,7 @@ async def grounded_swap(browser, mode="typed"):
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
-    if current_swap or next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+    if current_swap or next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
@@ -1072,6 +1072,18 @@ async def grounded_swap(browser, mode="typed"):
             assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
         first_review=await status.inner_text()
+        if mode=="guided-rest-next-gear":
+            await speak("I don't have dumbbells right now")
+            await expect(status).to_contain_text("No verified option remains")
+            assert await read()==before
+            await speak("yes")
+            await expect(status).to_contain_text("No verified option remains")
+            assert await read()==before
+            await speak("Swap the next exercise")
+            await expect(status).to_contain_text("Option 1:")
+            assert await read()==before
+            await speak("the first one")
+            await expect(status).to_have_text(first_review)
         if mode in ("guided-rest-next","guided-music"):
             await speak("option nine")
             await expect(status).to_contain_text("That option wasn’t offered")
@@ -1201,7 +1213,7 @@ async def grounded_swap(browser, mode="typed"):
             await expect(page.locator("#guidedStatus")).to_contain_text("I don’t have a suitable swap")
             assert await read()==before
     else:
-        if mode=="multi":
+        if mode in ("multi","gear-revise"):
             await expect(reply).to_contain_text("Option 1:")
             await expect(reply).to_contain_text("Option 2:")
             await expect(await say("yes")).to_contain_text("Say the option number first")
@@ -1209,6 +1221,40 @@ async def grounded_swap(browser, mode="typed"):
             reply=await say("the first one")
         await expect(reply).to_contain_text("For this workout only")
         assert await read()==before
+        if mode=="gear-stale":
+            await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');s.profile.equipment=['bn'];await RWDB.put('kv','state',s)}""")
+            await expect(await say("I don't have dumbbells")).to_contain_text("equipment or restrictions changed")
+            assert await read()==before
+            await expect(await say("yes")).not_to_contain_text("Swapped")
+            assert await read()==before and not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
+        if mode in ("gear-revise","gear-none"):
+            state_before=await page.evaluate("()=>RWDB.get('kv','state')")
+            revised=await say("I don't have dumbbells")
+            assert await read()==before
+            if mode=="gear-none":
+                await expect(revised).to_contain_text("No verified option remains")
+                await expect(await say("yes")).to_contain_text("No verified option remains")
+                assert await read()==before
+                assert await page.evaluate("()=>RWDB.get('kv','state')")==state_before
+                await expect(await say("Give me alternatives for cable leg curls")).to_contain_text(re.compile(r"Dumbbell.*leg curl",re.I))
+                assert await read()==before and not traffic and not errors,(traffic,errors)
+                await ctx.close()
+                return
+            await expect(revised).to_contain_text("Option 1:")
+            await expect(revised).to_contain_text("leg curl (machine)")
+            await expect(revised).not_to_contain_text(re.compile(r"Dumbbell.*leg curl",re.I))
+            await expect(await say("yes")).to_contain_text("Say the option number first")
+            assert await read()==before
+            await expect(await say("The dumbbell leg curl sounds good")).not_to_contain_text("Swap saved")
+            assert await read()==before
+            # Start a fresh conversation; the equipment profile and active inventory were not rewritten.
+            await expect(await say("Give me alternatives for cable leg curls")).to_contain_text("Option 1:")
+            await expect(await say("The dumbbells are taken")).to_contain_text("leg curl (machine)")
+            await expect(await say("option one")).to_contain_text("For this workout only")
+            assert await read()==before
+            assert await page.evaluate("()=>RWDB.get('kv','state')")==state_before
         if mode in ("typed","voice"):
             original=(await reply.inner_text()).strip()
             await expect(await say("the second one")).to_contain_text("That option wasn’t offered")
@@ -1240,6 +1286,9 @@ async def grounded_swap(browser, mode="typed"):
                 after_peer=await read()
                 await expect(await say("What did you swap?")).to_contain_text("no longer verify the last swap")
                 assert await read()==after_peer
+            if mode=="gear-revise":
+                assert "leg curl (machine)" in dst["name"].lower()
+                assert after[0]["equipmentToday"]==before[0]["equipmentToday"]
             if mode=="profile-gear-only":
                 assert "dumbbell" in dst["name"].lower()
     assert not traffic and not errors,(traffic,errors)
@@ -2684,7 +2733,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+        for mode in ("typed","multi","gear-revise","gear-none","gear-stale","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
             await grounded_swap(browser,mode)
         for mode in ("guided-swap-current-finished","guided-swap-current-open","guided-swap-current-ready",
                      "guided-swap-current-paused","guided-swap-current-stale"):
