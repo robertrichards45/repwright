@@ -1092,6 +1092,22 @@ async def grounded_swap(browser, mode="typed"):
             assert await read()==before
             await speak("the first one")
             await expect(status).to_have_text(first_review)
+        if mode in ("guided-music","guided-cardio"):
+            # An uncertain equipment correction must not go silent or
+            # reveal what the person said while workout music is playing.
+            spoken_before=await page.evaluate("()=>swapSpeech.length")
+            await speak("I can't use the private resistance station, what else?")
+            await expect(status).to_contain_text("I couldn’t identify that equipment")
+            await page.wait_for_function("""start=>swapSpeech.slice(start).some(
+                x=>x==="I couldn’t identify that equipment. Ask for a fresh swap and say what you can’t use.")""",arg=spoken_before)
+            assert await page.evaluate("""i=>swapSpeech.slice(i).every(x=>!x.includes('private resistance station'))""",spoken_before)
+            assert await read()==before
+            await speak("yes")
+            assert await read()==before
+            await speak(request)
+            await expect(status).to_contain_text("Option 1:")
+            await speak("the first one")
+            await expect(status).to_have_text(first_review)
         if mode in ("guided-rest-next","guided-music"):
             await speak("option nine")
             await expect(status).to_contain_text("That option wasn’t offered")

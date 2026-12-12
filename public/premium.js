@@ -1932,7 +1932,16 @@ window.RWPremium = (() => {
            (pendingMusicStart?.player===player&&pendingMusicStart.stillValid?.()===false))player.pause();
         if(player===musicPlayer)updateMusicControls();
       });
-      player.addEventListener("pause",()=>{if(player===musicPlayer)updateMusicControls();});
+      player.addEventListener("pause",()=>{
+        if(player!==musicPlayer)return;
+        // OS/media interruptions can pause an already playing local file
+        // without a Coach lease. Offer a tap on the same track and playhead,
+        // never replay automatically or second-guess the user's Pause.
+        if(musicWantsPlayback&&musicPlaybackWorkout&&player.paused&&!player.ended&&
+           !(pendingMusicStart&&ownsMusicStart(pendingMusicStart))&&offerPausedMusic(musicPlaybackWorkout))
+          musicNotice="Workout music paused. Tap Resume to continue the same track.";
+        updateMusicControls();
+      });
       player.addEventListener("ended",()=>{
         if(player!==musicPlayer||!player.ended)return;
         if(musicWantsPlayback&&musicIndex+1<musicQueue.length){

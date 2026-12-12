@@ -15277,7 +15277,9 @@ function makeGroundedSwapConversation(visible){
     if(gear)requested=null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
     const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,intervalScoped:!!ACTIVE?.interval,quiet:S.settings.deviceRoutineReadback!==true});
-    const decline=text=>response(text+" Nothing changed.");
+    // The written detail can contain private context. Offer only bounded,
+    // non-sensitive recovery instructions to the existing mixing route.
+    const decline=(text,cue)=>response(text+" Nothing changed.",cue);
     const noAvailable=()=>response("No verified option remains for this review. Nothing changed.",
       "No verified option remains for this review. Nothing changed.");
     if(/^(?:what did you (?:swap|replace)(?: just now)?|what exercise did you swap|did (?:the|that|my) swap save|did you save (?:the|that|my) swap|did you swap (?:it|that))$/.test(text)){
@@ -15312,11 +15314,11 @@ function makeGroundedSwapConversation(visible){
       const clarification=thread;
       thread=null;
       if(!alive()||Date.now()>=clarification.expires||ACTIVE!==clarification.workout||
-         guidedWorkoutKey(ACTIVE)!==clarification.expected)return decline("That exercise question expired. Ask again.");
-      if(no)return decline("Okay.");
-      if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
+         guidedWorkoutKey(ACTIVE)!==clarification.expected)return decline("That exercise question expired. Ask again.","That swap question expired. Ask for a fresh swap.");
+      if(no)return decline("Okay.","Okay. No swap was made.");
+      if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.","Name the exercise you want to swap first.");}
       if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedCurrentSwapWords.test(text)&&!groundedSwapMatch(ACTIVE,text))
-        return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
+        return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.","I couldn’t match that exercise. Try its short name.");
       requested={name:text,unavailable:false,backLimit:false,excluded:clarification.excluded};
     }
     if(!requested&&!thread)return null;
@@ -15328,10 +15330,10 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
-      if(requested.excluded?.length===0)return decline("I couldn’t identify that equipment. Name it before reviewing a replacement.");
+      if(requested.excluded?.length===0)return decline("I couldn’t identify that equipment. Name it before reviewing a replacement.","I couldn’t identify that equipment. Say what you can’t use.");
       if(!requested.name&&!requested.next){
         thread={clarify:true,workout,expected:guidedWorkoutKey(workout),excluded:requested.excluded,expires:Date.now()+45000};
-        return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
+        return decline("Which exercise do you want to swap? Say the short name or say this exercise.","Which exercise do you want to swap? Say its short name.");
       }
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
       if(requested.next&&!exercise)return decline(workout.interval
@@ -15369,7 +15371,8 @@ function makeGroundedSwapConversation(visible){
       (!groundedCurrentSwapWords.test(record.request.name)||groundedCurrentSwapMatch(record.workout)===record.exercise)&&
       rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
-    if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
+    if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.",
+        no?"Okay. No swap was made.":"That swap review changed. Ask for new options.");}
     if(gear){
       // Withdraw approval even when no verified alternative remains. Do not
       // renew the review deadline or treat the correction as assent.
@@ -15379,7 +15382,7 @@ function makeGroundedSwapConversation(visible){
       record.reviewed.clear();
       if(!gear.length){
         thread=null;
-        return decline("I couldn’t identify that equipment. Ask for a fresh swap and name what you can’t use.");
+        return decline("I couldn’t identify that equipment. Ask for a fresh swap and name what you can’t use.","I couldn’t identify that equipment. Ask for a fresh swap and say what you can’t use.");
       }
       record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),...gear])]};
       const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
@@ -15424,7 +15427,7 @@ function makeGroundedSwapConversation(visible){
     if(description){
       record.chosen=null;
       const choice=groundedOfferedChoice(record.choices,description);
-      if(!choice)return decline("I couldn’t verify one offered option from that description. Say the option number.");
+      if(!choice)return decline("I couldn’t verify one offered option from that description. Say the option number.","I couldn’t match that option. Say its number.");
       if(!groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===choice.id))
         return decline("That option no longer fits the workout rules. Ask for new options.");
       return review(record,choice);
@@ -15455,7 +15458,7 @@ function makeGroundedSwapConversation(visible){
        visible()&&!document.hidden&&v===turn&&guidedWorkoutKey(ACTIVE)===saved.appliedWorkout)
       receipt={exact:saved.appliedWorkout,workout:record.workout.id,at:Date.now(),message:saved.message};
     return {...response(saved.ok?saved.message:(saved.message||"I couldn’t verify the swap. Check Train."),
-      saved.ok?"Swap saved for this workout only.":undefined),undo:saved.ok?saved.undo:null};
+      saved.ok?"Swap saved for this workout only.":"I couldn’t confirm the swap. Check Train before trying again."),undo:saved.ok?saved.undo:null};
   };
 }
 const groundedGuidedSwaps=new WeakMap();

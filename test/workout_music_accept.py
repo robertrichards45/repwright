@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False):
     """With Coach off, rest/cardio never steals an observed playing iPhone file."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -147,6 +147,31 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await panel.get_by_role("button",name="Done",exact=True).click()
     num=await page.evaluate("()=>musicGuardPlayers.length")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
+    resume=page.get_by_role("button",name="Resume workout music",exact=True)
+    await expect(resume).to_be_hidden()
+    if unexpected:
+        await page.evaluate("()=>{musicGuardTrack.pause();window.musicGuardPauseAt=musicGuardTrack.currentTime;}")
+        await expect(resume).to_be_visible()
+        await page.clock.run_for(2000)
+        assert await page.evaluate("()=>musicGuardTrack.paused"),"the app must never automatically resume"
+        assert await page.evaluate("()=>musicGuardTrack.currentTime")==await page.evaluate("()=>musicGuardPauseAt")
+        await resume.click()
+        await expect(resume).to_be_hidden()
+        await page.wait_for_function("()=>!musicGuardTrack.paused")
+        assert await page.evaluate("n=>musicGuardPlayers.length===n&&Math.abs(musicGuardTrack.currentTime-musicGuardPauseAt)<1",num)
+        # An interruption from a previous workout must not be offered for a
+        # different workout, even with the old clear-to-resume track loaded.
+        await page.evaluate("()=>musicGuardTrack.pause()")
+        await expect(resume).to_be_visible()
+        await page.get_by_role("button",name="Finish",exact=True).first.click()
+        await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await expect(resume).to_be_hidden()
+        assert await page.evaluate("()=>musicGuardTrack.paused")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS non-Coach music interruption offers deliberate same-file recovery only")
+        return
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
@@ -1897,6 +1922,7 @@ async def run():
         await coach_off_timer_preserves_workout_music(browser)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
         await coach_off_timer_preserves_workout_music(browser,apple=True)
+        await coach_off_timer_preserves_workout_music(browser,unexpected=True)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
         for native in (True,False):
