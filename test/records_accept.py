@@ -102,6 +102,25 @@ async def main():
             record=await page.evaluate("id=>RWDB.get('sessions',id)",f"selected-record-{weight}")
             assert any(f"{weight} lb" in p["text"] for p in record["prs"])
             assert await page.evaluate("()=>passiveRecordVoices")==(["Installed voice"] if enabled else [])
+        # Old summaries can contain a pre-fix total. Report from the detailed
+        # rows without rewriting the stored total or original lifted weights.
+        await page.evaluate("""async()=>{
+          const start=Date.now()-60000;
+          await RWDB.put('sessions','imported-single-side',{id:'imported-single-side',name:'Imported single-side test',
+            start,end:start+30000,source:'legacy-import',setCount:1,volumeLb:1200,prs:[],
+            exercises:[{uid:'single-side',exId:'dumbbell-row',name:'Dumbbell row',kind:'strength',loadBasis:'each',
+              sets:[{id:'single-side-set',t:'n',w:'60',u:'lb',r:'10',side:'L',done:true}]}]});
+        }""")
+        before=await page.evaluate("()=>RWDB.get('sessions','imported-single-side')")
+        await page.goto(BASE+"/#today")
+        await page.reload()
+        details=page.locator("details").filter(has=page.get_by_text("Weekly strength volume breakdown",exact=True))
+        await details.locator("summary").click()
+        await expect(details.get_by_text("Imported single-side test")).to_be_visible()
+        await expect(details.locator("li").filter(has_text="Imported single-side test")).to_contain_text("600 lb")
+        await details.get_by_role("link",name="Imported single-side test").click()
+        await expect(page.locator(".fp-tile").filter(has_text="Volume")).to_contain_text("600")
+        assert await page.evaluate("()=>RWDB.get('sessions','imported-single-side')")==before
         assert not errors, errors
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
