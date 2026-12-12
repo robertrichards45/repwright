@@ -259,7 +259,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
       }});
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     """
-    if watchdog_only=="audible":
+    if watchdog_only in ("audible","editor"):
         bridge_fixture=bridge_fixture.replace("guidedCoach:true","guidedCoach:true,platform:'ios',coachWake:true")
     await ctx.add_init_script(bridge_fixture)
     page=await ctx.new_page()
@@ -322,7 +322,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
               sets:['recorded'],index:0,phase:'work',end:now+420000};
           }
           await RWDB.put('kv','active',workout);
-        }""",[mode,watchdog_only=="audible"])
+        }""",[mode,watchdog_only in ("audible","editor")])
         await page.goto(BASE+"/#train")
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -377,7 +377,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             # A missing native callback and an explicit native no-speech result
             # must both leave the exact final-set question available for retry.
             if watchdog_only:
-                if watchdog_only=="audible":
+                if watchdog_only in ("audible","editor"):
                     # Simulate the installed bridge's mixed capture, without a
                     # speech result. The local cue must not open a new mic.
                     await page.clock.fast_forward(12100)
@@ -392,16 +392,33 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
                 await page.evaluate("id=>effortReply(id,'')",token)
             await expect(status).to_contain_text("Nothing was saved")
             assert await read()==before
-            await page.get_by_role("button",name="Voice check-in",exact=True).click()
+            if watchdog_only=="editor":
+                # The exact set editor opens the same missed question, not
+                # an unrelated new prompt that loses the overall handoff.
+                await page.get_by_role("button",name="How the set felt",exact=True).click()
+                await page.get_by_role("dialog").get_by_role("button",name="Answer by voice",exact=True).click()
+            else:
+                await page.get_by_role("button",name="Voice check-in",exact=True).click()
             after_drop=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
             assert after_drop and after_drop!=token
             await page.evaluate("([id,text])=>effortReply(id,text)",[token,phrase])
             assert await read()==before
+            if watchdog_only=="editor":
+                assert await page.evaluate("()=>effortMic.findLast(x=>x.type==='guidedListen').source")=="wake"
+                await page.evaluate("([id,text])=>effortReply(id,text)",[after_drop,phrase])
+                await expect(status).to_contain_text("This check-in is for the last set.")
+                assert await read()==before
+                await page.get_by_role("button",name="How the set felt",exact=True).click()
+                await page.get_by_role("dialog").get_by_role("button",name="Answer by voice",exact=True).click()
+                retry=await page.evaluate("()=>effortMic.findLast(x=>x.type==='guidedListen')")
+                assert retry["id"] not in (after_drop,token) and retry["source"]=="wake"
+                after_drop=retry["id"]
             set_note="This set felt too hard"
             await page.evaluate("([id,text])=>effortReply(id,text)",[after_drop,set_note])
-            await page.wait_for_function("old=>{const last=effortMic.findLast(x=>x.type==='guidedListen');return last?.id&&last.id!==old}",arg=after_drop)
+            await page.wait_for_function("async()=>!!(await RWDB.get('kv','active')).exercises[0].sets[0].feedback")
             measured["feedback"]={"note":set_note,"effort":"hard","stoppedEarly":False}
             assert await read()==before, "only the exact set feedback may change; keep its assistance and rest"
+            await page.wait_for_function("old=>{const last=effortMic.findLast(x=>x.type==='guidedListen');return last?.id&&last.id!==old}",arg=after_drop)
             overall=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen').id")
             await page.evaluate("([id,text])=>effortReply(id,text)",[after_drop,phrase])
             assert await read()==before
@@ -1087,6 +1104,7 @@ async def main():
         await anchored_automatic_effort(browser)
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only=True)
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only="audible")
+        await anchored_automatic_effort(browser,assisted_only=True,watchdog_only="editor")
         await browser.close()
     print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")
 
