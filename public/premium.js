@@ -2353,7 +2353,14 @@ window.RWPremium = (() => {
     });
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,optionalCoachCueCanPlay,refreshPhotoJournal};
+    const captureLocalWorkoutMusicCue=()=>{
+      const player=musicPlayer, source=musicSource, epoch=musicEpoch;
+      const sameTrack=()=>!!player&&!!source&&musicPlayer===player&&musicSource===source&&musicEpoch===epoch&&
+        !appleMusicSelected&&musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&!player.paused&&!player.ended;
+      return sameTrack()?sameTrack:null;
+    };
+    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,refreshPhotoJournal};
   }
   return {install};
 })();
