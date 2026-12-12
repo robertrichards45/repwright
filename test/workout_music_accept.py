@@ -120,7 +120,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'round-a',t:'n',done:false},{id:'round-b',t:'n',done:false}]};
       const lift={uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:2,reps:'8',rest:90},sets:[{id:'set-a',t:'n',done:true,at:n-1000,w:'135',u:'lb',r:'8'},{id:'set-b',t:'n',done:false}]};
-      await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',start:n-15000,restEnd:n+90000,restFor:lift.name,
+      await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:true,start:n-15000,restEnd:n+90000,restFor:lift.name,
         restSource:{exercise:'press',set:'set-a',at:n-1000},swaps:[],exercises:[lift,bike]});
     }""")
     await page.reload()

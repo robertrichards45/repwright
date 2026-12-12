@@ -4980,7 +4980,9 @@ function intervalCountdown(timer, now, stop) {
     S.settings.intervalCountdown!==false&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
     Math.ceil((end-Date.now())/1000)===left;
   const receipt=intervalCountdownCue={controller,owns};
-  const cue=guide.enabled()&&!protectWorkoutMusicFromTimerMedia()?passiveWorkoutPhoneCue(String(left)):null;
+  // Plain cardio can use the athlete's existing sound preference without
+  // starting Guided Coach. Honor an explicit in-workout Coach Off choice.
+  const cue=!workout.guidanceOff&&!protectWorkoutMusicFromTimerMedia()?passiveWorkoutPhoneCue(String(left)):null;
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
   const ownsTick=()=>owns()&&!peerWorkoutChimeMuted&&!peerWorkoutChimeProbe;
   if(S.settings.sound&&ownsTick()&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
