@@ -1,6 +1,6 @@
-"""Universal editing: individual planned sets are one shared format for the manual day editor and typed Coach.
-Manual edit → Coach sees it and edits another set → the editor shows Coach's change → starting the workout uses
-exactly those sets. Synthetic plan, no AI consent, all non-loopback traffic blocked."""
+"""Shared per-set targets survive manual and reviewed typed edits into training.
+A simulated installed voice read during rest preserves the actual set, timer, plan, and history.
+Synthetic plan, no AI consent, and loopback GET requests only."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright, expect
 
@@ -14,6 +14,8 @@ SEED = """async () => {
   const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
   Object.assign(st, {imported:true, activeProgramId:'ps', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
   Object.assign(st.settings, {units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
+  Object.assign(st.settings,{guideEffort:false,coachMicMuted:false,deviceVoiceFallback:true,deviceRoutineReadback:true,sound:false});
+  st.voiceEngine='device';
   await RWDB.put('kv','state', st); }"""
 BENCH = "async () => (await RWDB.get('programs','ps')).blocks.map(b => ({weeks:b.weeks, item:b.days[0].items[0]}))"
 
@@ -28,12 +30,20 @@ async def main():
         ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block")
         blocked = []
         async def loopback(r):
-            if not r.request.url.startswith(BASE + "/"):
+            if not r.request.url.startswith(BASE + "/") or r.request.method != "GET":
                 blocked.append(r.request.url); return await r.abort()
             if r.request.url.endswith("/api/health"):
                 return await r.fulfill(json={"ok":True, "ai":False, "passcode":False})
             return await r.continue_()
         await ctx.route("**/*", loopback)
+        await ctx.add_init_script("""window.planVoiceBridge=[];window.planVoiceSpeech=[];
+          window.RW_NATIVE={platform:'ios',guidedCoach:true};
+          window.ReactNativeWebView={postMessage:raw=>planVoiceBridge.push(JSON.parse(raw))};
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+          Object.defineProperty(window,'speechSynthesis',{value:{
+            getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+            speak(u){planVoiceSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+          }});""")
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -115,6 +125,39 @@ async def main():
         check(bench["sets"] == [["n","8","185"], ["n","10","185"], ["n","8","195"]], "the started workout uses the revised per-set plan")
         row = next(e for e in active if e["id"] == "barbell-bent-over-row")
         check(len(row["sets"]) == 3 and all(s[0] == "n" for s in row["sets"]), "an untouched lift keeps its normal sets")
+        # 6. Read the exact authored target hands-free after saving a real first working set.
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
+        await page.wait_for_function("""async()=> {
+          const w=await RWDB.get('kv','active');
+          return w?.restEnd>Date.now()&&w.exercises.find(e=>e.exId==='barbell-bench-press').sets[0].done;
+        }""")
+        state=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+        active_before,plans_before,history_before=await state()
+        bench_before=next(e for e in active_before["exercises"] if e["exId"]=="barbell-bench-press")
+        check(bench_before["target"]["reps"]=="8" and bench_before["sets"][1]["r"]=="10" and bench_before["sets"][2]["w"]=="195",
+              "active plan retains the separate manual and reviewed Coach edits")
+        check(active_before["restSource"]["set"]==bench_before["sets"][0]["id"], "the timer belongs to saved set 1")
+        await page.evaluate("()=>{planVoiceSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>planVoiceBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""()=> {
+          const {id}=planVoiceBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'What are the reps and rest for my next set?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Entered reps for this set: 10")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Prescribed rest after this set: 120 seconds")
+        await page.wait_for_function("()=>planVoiceSpeech.some(x=>x.includes('10 reps')&&x.includes('120 seconds'))")
+        check(await state()==[active_before,plans_before,history_before], "simulated spoken read kept the actual set, timer, plan and history unchanged")
+        await page.locator('[data-act="finishW"]').first.click()
+        await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+        active_after,plans_after,history_after=await state()
+        saved=next(s for sid,s in history_after if sid==active_before["id"])
+        check(not active_after and plans_after==plans_before and len(history_after)==len(history_before)+1 and saved["setCount"]==1,
+              "finishing saved only one actual set without changing the authored plan")
+        check(saved["exercises"][0]["sets"]==[bench_before["sets"][0]],
+              "unfinished prescribed targets did not become logged results")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()

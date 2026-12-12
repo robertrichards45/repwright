@@ -13383,11 +13383,36 @@ function nextSetPlateAnswer(saved,e,z,settings,{withSpeech,expected}){
     : `The entered ${load} pounds is the saved empty bar. No plates needed.`;
   return withSpeech?{text,speech,valid}:text;
 }
+// Report a verified stored load, never a recommendation or an actual set.
+function nextSetLoadAnswer(e,z,{withSpeech,expected,active}){
+  const entry=EXI.get(e.exId), exactBasis=e.loadBasis;
+  if(!entry||entry.custom||e.custom||e.group||e.assisted||e.timed||e.sides||z.side||
+     (exactBasis!=null&&!["each","total"].includes(exactBasis))||
+     (exactBasis==null&&defaultLoadBasis(entry)))return "I couldn’t verify this set’s load convention. Check Train.";
+  const entered=z.w!==""&&z.w!=null, token=/^(\d{1,4}(?:\.\d{1,2})?) (lb|kg)$/i.exec(
+    z.t==="n"&&e.plannedSetTargets!==true&&typeof e.target?.load==="string"?e.target.load.trim():"");
+  if(!entered&&!token)return "No single saved weight is verified for this set. Check the weight in Train.";
+  // A malformed explicit value must not fall through to a different load.
+  const raw=entered?z.w:token[1], unit=entered?z.u:token[2].toLowerCase(), load=Number(raw);
+  if(!["number","string"].includes(typeof raw)||!/^\d{1,4}(?:\.\d{1,2})?$/.test(String(raw).trim())||
+     !["lb","kg"].includes(unit)||!Number.isFinite(load)||load<=0||load>2000)
+    return "I couldn’t verify one positive weight and unit for this set. Check Train.";
+  if(e.workoutLoadLimit&&(!RWGuided.equipmentLoadLimit(e)||RWGuided.exceedsEquipmentLoadLimit(e,load,unit)))
+    return "The saved weight needs an equipment limit check. Check Train before loading.";
+  const basis=exactBasis==="each"?" each":exactBasis==="total"?" total":"";
+  const source=entered?"Entered weight":"Planned weight";
+  const slot=z.t==="w"?" for the next warm-up set":" for the next set";
+  const words=unit==="lb"?(load===1?"pound":"pounds"):(load===1?"kilogram":"kilograms");
+  const text=`${source}${slot}: ${load} ${unit}${basis}. This isn’t a logged result.`;
+  const speech=`${source}${slot}: ${load} ${words}${basis}.`;
+  const valid=()=>ACTIVE===active&&guidedWorkoutKey(active)===expected&&coachRemainingAudioWindow(active);
+  return withSpeech?{text,speech:valid()?speech:null,valid}:text;
+}
 async function readNextSetTarget(metric,{withSpeech=false}={}) {
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t an active workout. Open Train to see a next-set target.";
   const [saved,settings]=await Promise.all([RWDB.get("kv","active").catch(()=>null),
-    metric==="plates"?RWDB.get("kv","state").catch(()=>null):null]);
+    ["plates","rest","both"].includes(metric)?RWDB.get("kv","state").catch(()=>null):null]);
   const rows=saved?.exercises;
   const uncertain="I couldn’t verify the next planned set. Check the exact row in Train.";
   if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||!Array.isArray(rows)||
@@ -13397,13 +13422,13 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
   if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. The next set target is in Train.";
   if(saved.interval||saved.outdoorRun)return "Cardio is active. Finish it or check Train before looking up the next lifting set.";
   const paused=pausedLiftingRestMs(saved)>0, resting=paused||saved.restEnd>Date.now();
-  if((metric==="identity"||metric==="plates")&&resting&&!saved.restSource)return uncertain;
+  if(["identity","plates","load"].includes(metric)&&resting&&!saved.restSource)return uncertain;
   if(resting&&saved.restSource){
     const owner=rows.find(e=>e.uid===saved.restSource.exercise);
     const origin=owner?.sets.filter(z=>z.id===saved.restSource.set)??[];
     if(owner?.skipped||origin.length!==1||origin[0].done!==true||!restBelongsToSet(saved,owner,origin[0]))return uncertain;
   }
-  const pending=z=>(metric==="identity"||metric==="plates"||z.t!=="w")&&z.done!==true&&!z.excludeFromWorkout;
+  const pending=z=>(["identity","plates","load"].includes(metric)||z.t!=="w")&&z.done!==true&&!z.excludeFromWorkout;
   let ei=rows.findIndex(e=>!e.skipped&&e.sets.some(pending));
   if(ei<0)return "There are no unfinished working sets in this workout.";
   let e=rows[ei],si=e.sets.findIndex(pending),betweenPair=false;
@@ -13411,7 +13436,7 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
     const resolved=RWGuided.resolvePairedGuidedSet?.(rows,ei);
     if(!resolved)return "I couldn’t verify the next set in this superset. Check Train’s exact paired rows.";
     ({ei,si}=resolved);e=rows[ei];
-    betweenPair=rows.findLastIndex(item=>item.group===e.group)!==ei;
+    betweenPair=rows.findLastIndex(item=>item.group===e.group&&!item.skipped)!==ei;
     if(resting&&saved.restSource?.exercise&&rows.find(owner=>owner.uid===saved.restSource.exercise)?.group===e.group){
       const stamps=rows.filter(item=>item.group===e.group).flatMap(item=>item.sets.filter(z=>z.done===true).map(z=>z.at));
       if(saved.restSource.at!==Math.max(0,...stamps))return uncertain;
@@ -13419,11 +13444,12 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
   }
   const z=e.sets[si];
   if(e.kind==="cardio")return "The next scheduled movement is cardio, not a lifting set. Check Train for its duration or rounds.";
-  if(metric==="plates"){
+  if(metric==="plates"||metric==="load"){
     const pointer=guidedNextOpenSet();
     if(!z||!["n","w"].includes(z.t)||z.done!==false||z.at!=null||typeof z.id!=="string"||!z.id||
        rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1||pointer?.ei!==ei||pointer.si!==si)return uncertain;
-    return nextSetPlateAnswer(saved,e,z,settings?.settings,{withSpeech,expected});
+    return metric==="load"?nextSetLoadAnswer(e,z,{withSpeech,expected,active}):
+      nextSetPlateAnswer(saved,e,z,settings?.settings,{withSpeech,expected});
   }
   if(metric==="identity"){
     if(e.kind!=="strength"||!z||z.done!==false||z.at!=null||typeof z.id!=="string"||!z.id||
@@ -13495,21 +13521,28 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
       unsupported=true;
     }
   }
+  const usesDefault=metric!=="reps"&&!betweenPair&&e.target.rest==null;
+  const savedDefault=settings?.settings?.restDefault;
+  const defaultStillCurrent=()=>!usesDefault||S.settings.restDefault===savedDefault;
   if(metric!=="reps"){
-    const seconds=e.target.rest;
+    const seconds=usesDefault?savedDefault:e.target.rest;
     if(betweenPair){answer.push("No rest between these paired lifts. Rest follows the other lift.");unsupported=true;}
-    else if(Number.isSafeInteger(seconds)&&seconds>0&&seconds<=3600){
-      answer.push(`Prescribed rest after this set: ${seconds} seconds.`);
-      audible.push(`Planned rest after this set: ${seconds} ${seconds===1?"second":"seconds"}.`);
+    else if(defaultStillCurrent()&&Number.isSafeInteger(seconds)&&seconds>=0&&seconds<=3600){
+      const source=usesDefault?"Workout default": "Prescribed rest after this set";
+      answer.push(seconds===0
+        ? usesDefault?"The workout default is no rest after this set.":"This set is explicitly set to no rest."
+        : `${source}: ${seconds} ${seconds===1?"second":"seconds"}.`);
+      audible.push(seconds===0?"No rest is scheduled after this set."
+        : `${usesDefault?"Default rest":"Planned rest"} after this set: ${seconds} ${seconds===1?"second":"seconds"}.`);
     }else{
-      answer.push("No exercise-specific rest duration is saved for after this set.");
+      answer.push("I couldn’t verify how much rest is set to follow this set. Check Train.");
       unsupported=true;
     }
   }
   if(resting)answer.push(`Your current rest timer is ${paused?"paused":"running"}; that’s separate from this target.`);
   const text=`Next planned set: ${name}, set ${label}. ${answer.join(" ")}`;
   const pointer=guidedNextOpenSet();
-  const valid=()=>ACTIVE===active&&guidedWorkoutKey(active)===expected&&coachRemainingAudioWindow(active);
+  const valid=()=>ACTIVE===active&&guidedWorkoutKey(active)===expected&&defaultStillCurrent()&&coachRemainingAudioWindow(active);
   const speakable=!unsupported&&!e.group&&!e.timed&&!e.assisted&&!e.sides&&!e.custom&&z.done===false&&
     pointer?.ei===ei&&pointer.si===si&&(!resting||!!saved.restSource)&&audible.length&&valid();
   return withSpeech?{text,speech:speakable?audible.join(" "):null,valid}:text;
@@ -14956,26 +14989,32 @@ const groundedCurrentSwapWords=/^(?:(?:this|that)(?: (?:exercise|one|movement))?
 function groundedSwapRequest(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:hey(?: coach)?|okay coach|ok coach) /,"").replace(/[.!?]+$/,"");
   if(!text||text.length>240||/\b(?:all (?:future|my)|entire|whole program|moving forward|going forward|from now on|tomorrow|next week|future workouts?)\b/.test(text))return null;
-  const local=text.replace(/ please$/,"").replace(/ (?:just )?(?:today|in this workout|for this workout)(?: only)?$/,"");
+  const suffix=/^(.+?) without (?:using )?(.+?)(?: please)?$/.exec(text);
+  const qualifier=/^(.+?) (?:but|and) (.+)$/.exec(text);
+  const exclusions=suffix?groundedSwapGearNames(suffix[2]):qualifier?groundedSwapEquipmentFollowup(qualifier[2]):null;
+  const lead=exclusions===null?text:(suffix||qualifier)[1];
+  const request=(name,unavailable=false,backLimit=false)=>({
+    ...name,unavailable,backLimit,...(exclusions===null?{}:{excluded:exclusions})
+  });
+  const local=lead.replace(/ please$/,"").replace(/ (?:just )?(?:today|in this workout|for this workout)(?: only)?$/,"");
   if(/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (?:the |my )?(?:next|upcoming) (?:exercise|movement)(?: (?:for|with|to) something else)?(?: please)?$/.test(local))
-    return {next:true,unavailable:false,backLimit:false};
+    return request({next:true});
   const current=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (.+)$/.exec(local);
   if(current&&groundedCurrentSwapWords.test(current[1].replace(/^(?:the|my) /,"")))
-    return {name:"this exercise",unavailable:false,backLimit:false};
-  if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(text))
-    return {name:"",unavailable:false,backLimit:false};
-  const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(text);
+    return request({name:"this exercise"});
+  if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(lead))
+    return request({name:""});
+  const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(lead);
   const m=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (.+?) (?:for something else|with something else|to something else|for another exercise|with another exercise)$/.exec(local)||
     /^(?:(?:can|could|would) you )?(?:give me|show me|suggest|what are) (?:(?:some|the|my) )?(?:options|alternatives|substitutes) (?:for|to) (.+)$/.exec(local)||
     /^what (?:else )?(?:can|could|should) i (?:do|use) instead of (.+)$/.exec(local)||
-    (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(text))||
-    (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(text));
+    (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(lead))||
+    (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(lead));
   if(!m)return null;
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
   if(/^(?:next|upcoming) (?:exercise|movement)$/.test(name))
-    return {next:true,unavailable,backLimit:false};
-  return {name,
-    unavailable,backLimit:/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text)};
+    return request({next:true},unavailable);
+  return request({name},unavailable,/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text));
 }
 function groundedSwapMatch(workout,source){
   const normalize=raw=>RWCoachActions.normalize(raw).replace(/[^a-z0-9 ]/g," ").replace(/\bcurls\b/g,"curl").trim().split(/\s+/)
@@ -15185,20 +15224,27 @@ function groundedOfferedChoice(choices,description){
 }
 // A temporary exclusion applies only to the exact open swap review.
 function groundedSwapEquipmentFollowup(text){
-  const target=/^(?:i (?:don't|do not) have (.+)|(?:the )?(.+?) (?:is|are) (?:taken|occupied|busy|unavailable|not available|broken|not working))$/.exec(
-    text.replace(/^(?:hey coach|okay coach|ok coach) /,"").replace(/ (?:right now|today)$/,""));
-  if(!target)return null;
-  const name=(target[1]||target[2]).replace(/^(?:any|a|an|the) /,"");
+  // A different workout or venue is not a correction to this proposal.
+  if(/\b(?:tomorrow|next week|next time|later today|(?:at|in) (?:my|the|another|a different) (?:other |different )?gym|(?:at|in) (?:my |the )?home(?: gym)?)\b/.test(text))return null;
+  const target=/^(?:i (?:don't|do not) have (.+)|(?:i )?(?:can't|cannot|won't|will not) use (.+)|(?:the )?(.+?) (?:is|are) (?:taken|occupied|busy|unavailable|not available|broken|not working))$/.exec(
+    text.replace(/^(?:hey coach|okay coach|ok coach) /,"")
+      .replace(/ (?:what else|any other options|(?:can you )?give me another option)$/,"").replace(/ (?:right now|today|please)$/,""));
+  return target?groundedSwapGearNames(target[1]||target[2]||target[3]):null;
+}
+function groundedSwapGearNames(raw){
   const aliases={
     dumbbells:"db",dumbbell:"db",barbell:"bb",barbells:"bb",
-    bench:"bn","adjustable bench":"bn","cable machine":"cb","cable tower":"cb",
+    bench:"bn","adjustable bench":"bn",cables:"cb","cable machine":"cb","cable tower":"cb",
     "functional trainer":"cb","squat rack":"rk","power rack":"rk",
     "smith machine":"sm",
     "spin bike":"bk","stationary bike":"bk","air bike":"ab",elliptical:"el",
     "rowing machine":"rw",rower:"rw","row machine":"rw",treadmill:"tm"
   };
-  return Object.hasOwn(aliases,name)?aliases[name]:null;
+  const names=raw.split(/ (?:and|or) /).map(name=>name.replace(/^(?:any|a|an|the) /,""));
+  if(names.length>2||names.some(name=>!Object.hasOwn(aliases,name)))return [];
+  return [...new Set(names.map(name=>aliases[name]))];
 }
+
 function makeGroundedSwapConversation(visible){
   let thread=null, receipt=null, turn=0;
   return async (words, current=()=>true)=>{
@@ -15211,7 +15257,8 @@ function makeGroundedSwapConversation(visible){
       unlistedOption=/^(?:option (?:number )?|number )(?:[0-9]{1,2}|zero|four|five|six|seven|eight|nine|ten)$/.test(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:unlistedOption?-1:null,
       description=!requested&&!yes&&!no&&!another&&thread?.choices&&index===null?groundedOfferedDescription(text,thread.choices):null,
-      gear=thread?.choices?groundedSwapEquipmentFollowup(text):null,
+      equipmentReply=thread?.choices&&!requested?.excluded?groundedSwapEquipmentFollowup(text):null,
+      gear=equipmentReply&&!equipmentReply.length&&requested?.name&&ACTIVE&&groundedSwapMatch(ACTIVE,requested.name)?null:equipmentReply,
       why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
     if(gear)requested=null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
@@ -15256,7 +15303,7 @@ function makeGroundedSwapConversation(visible){
       if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
       if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedCurrentSwapWords.test(text)&&!groundedSwapMatch(ACTIVE,text))
         return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
-      requested={name:text,unavailable:false,backLimit:false};
+      requested={name:text,unavailable:false,backLimit:false,excluded:clarification.excluded};
     }
     if(!requested&&!thread)return null;
     if(!requested&&!yes&&!no&&!another&&index===null&&!description&&!why&&!gear){thread=null;return null;}
@@ -15267,8 +15314,9 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
+      if(requested.excluded?.length===0)return decline("I couldn’t identify that equipment. Name it before reviewing a replacement.");
       if(!requested.name&&!requested.next){
-        thread={clarify:true,workout,expected:guidedWorkoutKey(workout),expires:Date.now()+45000};
+        thread={clarify:true,workout,expected:guidedWorkoutKey(workout),excluded:requested.excluded,expires:Date.now()+45000};
         return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
       }
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
@@ -15315,7 +15363,11 @@ function makeGroundedSwapConversation(visible){
       record.choices=[];
       record.ids=[];
       record.reviewed.clear();
-      record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),gear])]};
+      if(!gear.length){
+        thread=null;
+        return decline("I couldn’t identify that equipment. Ask for a fresh swap and name what you can’t use.");
+      }
+      record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),...gear])]};
       const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
         record.programId?RWDB.get("programs",record.programId):null]).catch(()=>[]);
       if(thread!==record||!alive())return null;
@@ -21036,7 +21088,7 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
   remainingWorkRequested:coachWorkoutRemainingRequested,currentLiftCountRequested:coachCurrentLiftCountRequested,readRemainingWork:({audible,words})=>coachCurrentLiftCountRequested(words)?coachCurrentLiftCount({audible}):coachWorkoutRemaining({audible}),remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",

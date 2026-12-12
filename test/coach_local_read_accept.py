@@ -5,6 +5,105 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def next_set_load_readback(browser, mode):
+    """Exact saved unit and convention, no inferred warm-up or ranged weight."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.loadBridge=[];window.loadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>loadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){loadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page(); errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    if mode=="near-rest": await page.clock.install()
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';s.volumeBasisVersion=1;
+      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      const lift={uid:'lift',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
+        target:{sets:3,reps:'8',load:'185 lb',rest:120},
+        sets:[{id:'logged',t:'n',done:true,at:t-3000,r:'8',w:'150',u:'lb'},{id:'open',t:'n',done:false,r:'8',w:'145',u:'lb'}]};
+      const next=lift.sets[1];
+      if(mode==='default')next.w='';
+      if(mode==='range'){next.w='';lift.target.load='145–185 lb';}
+      if(mode==='warmup'||mode==='warmup-blank'){
+        lift.sets.shift();next.t='w';next.w=mode==='warmup'?'95':'';
+        lift.sets.push({id:'workafter',t:'n',done:false,r:'8',w:'185',u:'lb'});
+      }
+      if(mode==='invalid-unit')next.u='';
+      if(mode==='over-limit')lift.workoutLoadLimit={weight:125,unit:'lb'};
+      if(mode==='metric-each'||mode==='basis-unknown'){
+        Object.assign(lift,{name:'Dumbbell bench press',exId:'dumbbell-bench-press'});
+        if(mode==='metric-each')lift.loadBasis='each';
+        next.w='12.5';next.u='kg';
+      }
+      if(mode==='individual-blank'){lift.plannedSetTargets=true;next.w='';}
+      const w={id:'next-load',name:'Workout',start:t-300000,swaps:[],exercises:[lift]};
+      if(mode==='near-rest'){w.restEnd=t+8000;w.restFor=lift.name;w.restSource={exercise:lift.uid,set:'logged',at:t-3000};}
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    state=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    before=await state()
+    target={
+      "entered":"Entered weight for the next set: 145 lb",
+      "default":"Planned weight for the next set: 185 lb",
+      "range":"No single saved weight is verified",
+      "individual-blank":"No single saved weight is verified",
+      "warmup":"Entered weight for the next warm-up set: 95 lb",
+      "warmup-blank":"No single saved weight is verified",
+      "invalid-unit":"couldn’t verify one positive weight and unit",
+      "over-limit":"saved weight needs an equipment limit check",
+      "metric-each":"Entered weight for the next set: 12.5 kg each",
+      "basis-unknown":"couldn’t verify this set’s load convention",
+      "near-rest":"Entered weight for the next set: 145 lb",
+    }[mode]
+    question="What weight is set for my next set?"
+    await field.fill(question);await field.press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    await expect(reply).to_contain_text(target)
+    assert await state()==before
+    if mode in ("entered","metric-each","warmup","near-rest"):
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{loadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>loadBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""text=>{
+          const {id}=loadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",question)
+        await expect(page.locator("#guidedStatus")).to_contain_text(target)
+        speech={"entered":"145 pounds","metric-each":"12.5 kilograms each","warmup":"95 pounds"}.get(mode)
+        if speech:
+            await page.wait_for_function("phrase=>loadSpeech.some(x=>x.includes(phrase))",arg=speech,timeout=3500)
+        else:
+            assert not await page.evaluate("()=>loadSpeech.some(x=>x.includes('145 pounds'))")
+        assert await state()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS exact next-set load",mode)
+
+
 async def next_set_prescription_readback(browser,mode="individual"):
     """The saved prefill beats the exercise default, and is never a logged set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -35,13 +134,20 @@ async def next_set_prescription_readback(browser,mode="individual"):
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
       Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
-        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false,
+        restDefault:mode==='no-default-rest'?0:75,restDefaultExplicit:true});
       await RWDB.put('kv','state',s);
       const e={uid:'lift',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',plannedSetTargets:true,
         target:{sets:2,reps:'10',rest:95},sets:[{id:'old',t:'n',done:true,at:t-4000,r:'8',w:'135',u:'lb'},
           {id:'planned',t:'n',done:false,r:mode==='fallback'?'':mode==='bad'?'one plus':mode==='zero'?'0':'6',w:'145',u:'lb'}]};
       const w={id:'planned-prescription',name:'Workout',start:t-300000,swaps:[],exercises:[e]};
-      if(mode==='near-rest'){w.restEnd=t+8000;w.restFor=e.name;w.restSource={exercise:e.uid,set:'old',at:t-4000};}
+      if(mode==='no-rest')e.target.rest=0;
+      if(['default-rest','no-default-rest'].includes(mode))delete e.target.rest;
+      if(mode==='bad-rest')e.target.rest='0';
+      if(['near-rest','no-rest','default-rest','no-default-rest','bad-rest'].includes(mode)){
+        w.restEnd=t+(mode==='near-rest'?8000:95000);
+        w.restFor=e.name;w.restSource={exercise:e.uid,set:'old',at:t-4000};
+      }
       await RWDB.put('kv','active',w);
     }""",mode)
     await page.reload()
@@ -49,17 +155,27 @@ async def next_set_prescription_readback(browser,mode="individual"):
     await expect(field).to_be_visible()
     state=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await state()
-    question="What are the reps and rest for my next set?"
+    rest_cases={
+        "no-rest":("explicitly set to no rest","No rest is scheduled after this set."),
+        "default-rest":("Workout default: 75 seconds","Default rest after this set: 75 seconds."),
+        "no-default-rest":("workout default is no rest","No rest is scheduled after this set."),
+        "bad-rest":("couldn’t verify how much rest",None),
+    }
+    expected_rest,rest_voice=rest_cases.get(mode,("Prescribed rest after this set: 95 seconds",None))
+    question="How long do I rest after my next set?" if mode in rest_cases else "What are the reps and rest for my next set?"
     await field.fill(question);await field.press("Enter")
     reply=page.locator("#chat .msg.a").last
-    if mode in ("bad","zero"):
+    if mode in rest_cases:
+        await expect(reply).to_contain_text("Your current rest timer is running")
+        await expect(reply).not_to_contain_text("95 seconds")
+    elif mode in ("bad","zero"):
         await expect(reply).to_contain_text("couldn’t verify the entered rep target")
         await expect(reply).not_to_contain_text("Prescribed reps: 10")
     else:
         await expect(reply).to_contain_text("Prescribed reps: 10" if mode=="fallback" else "Entered reps for this set: 6")
-    await expect(reply).to_contain_text("Prescribed rest after this set: 95 seconds")
+    await expect(reply).to_contain_text(expected_rest)
     assert await state()==before
-    if mode in ("voice","near-rest","bad"):
+    if mode in ("voice","near-rest","bad") or mode in rest_cases:
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
@@ -70,11 +186,13 @@ async def next_set_prescription_readback(browser,mode="individual"):
           const {id}=targetBridge.findLast(x=>x.type==='guidedListen');
           dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
         }""",question)
-        await expect(page.locator("#guidedStatus")).to_contain_text("Prescribed rest after this set: 95 seconds")
+        await expect(page.locator("#guidedStatus")).to_contain_text(expected_rest)
         if mode=="voice":
             await page.wait_for_function("()=>targetSpeech.some(x=>x.includes('6 reps')&&x.includes('95 seconds'))",timeout=3500)
+        elif rest_voice:
+            await page.wait_for_function("phrase=>targetSpeech.includes(phrase)",arg=rest_voice,timeout=3500)
         else:
-            assert not await page.evaluate("()=>targetSpeech.some(x=>x.includes('6 reps')||x.includes('95 seconds'))")
+            assert not await page.evaluate("()=>targetSpeech.some(x=>x.includes('6 reps')||x.includes('95 seconds')||x.includes('No rest')||x.includes('75 seconds'))")
         assert await page.evaluate("()=>targetBridge.filter(x=>x.type==='guidedListen').length")==1
         assert await state()==before
     assert not outside and not errors,(outside,errors)
@@ -639,7 +757,9 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
             await next_set_plate_readback(browser,mode)
-        for mode in ("individual","fallback","bad","zero","voice","near-rest"):
+        for mode in ("entered","default","range","individual-blank","warmup","warmup-blank","invalid-unit","over-limit","metric-each","basis-unknown","near-rest"):
+            await next_set_load_readback(browser,mode)
+        for mode in ("individual","fallback","bad","zero","voice","near-rest","no-rest","default-rest","no-default-rest","bad-rest"):
             await next_set_prescription_readback(browser,mode)
         for mode in ("rest","unstarted","finished","bad-owner","ambiguous","stale","voice"):
             await current_lift_sets_readback(browser,mode)
