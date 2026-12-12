@@ -979,8 +979,17 @@ async def grounded_swap(browser, mode="typed"):
                 await speak("yes")
                 await expect(status).to_contain_text("More than one option is open")
                 assert await read()==before
-                await speak("let's go with the rower")
+                await speak("the first one")
+                await expect(status).to_contain_text("one continuous block of 15 minutes")
+                assert await read()==before
+                await speak("Yeah, the steady one sounds good")
+                await expect(status).to_contain_text("couldn’t verify one offered option",timeout=2500)
+                await speak("yes")
+                await expect(status).to_contain_text("No option is waiting for approval")
+                assert await read()==before
+                await speak("Yeah, the rower sounds good")
                 await expect(status).to_contain_text("Rowing machine — steady")
+                assert await read()==before
             else:
                 await speak("the first one")
             await expect(status).to_contain_text("15 minutes")
@@ -1002,6 +1011,10 @@ async def grounded_swap(browser, mode="typed"):
                 assert a["exId"] in ("spin-bike-steady","rowing-machine-steady") and a["uid"]==original["uid"]
                 if mode=="guided-cardio-later-next":
                     assert a["exId"]=="rowing-machine-steady"
+                    await speak("What did you swap?")
+                    await expect(status).to_contain_text("Last verified swap",timeout=2500)
+                    await expect(status).to_contain_text("continuous 15-minute block to Rowing machine — steady")
+                    assert await read()==after
                 assert len(a["sets"])==1 and a["sets"][0]["id"]=="one-cardio-block" and not a["sets"][0]["done"]
                 assert a["target"]==original["target"] and after[1:]==before[1:]
                 assert after[0]["interval"]==before[0]["interval"] and after[0]["exercises"][0]==before[0]["exercises"][0]
@@ -1202,7 +1215,7 @@ async def grounded_swap(browser, mode="typed"):
             assert await read()==before
             await expect(await say("yes")).to_contain_text("No option is waiting for approval",timeout=2500)
             assert await read()==before
-            reviewed_again=await say("the first one")
+            reviewed_again=await say("Dumbbell leg curls")
             await expect(reviewed_again).to_contain_text("For this workout only")
             assert (await reviewed_again.inner_text()).strip()==original
             assert await read()==before
@@ -1220,6 +1233,13 @@ async def grounded_swap(browser, mode="typed"):
             assert dst["uid"] != src["uid"]
             assert dst["sets"][0]["id"]=="open" and dst["name"] not in ("Standing cable leg curl (ankle strap)","Romanian deadlift (barbell)")
             assert sibling==before[0]["exercises"][1] and after[1:]==before[1:]
+            if mode=="typed":
+                await expect(await say("Did that swap save?")).to_contain_text("Last verified swap",timeout=2500)
+                assert await read()==after
+                await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.name='Changed in another window';await RWDB.put('kv','active',w)}""")
+                after_peer=await read()
+                await expect(await say("What did you swap?")).to_contain_text("no longer verify the last swap")
+                assert await read()==after_peer
             if mode=="profile-gear-only":
                 assert "dumbbell" in dst["name"].lower()
     assert not traffic and not errors,(traffic,errors)
