@@ -3130,11 +3130,15 @@ async def spoken_exact_cardio_split(browser,mode):
       Object.assign(S.settings,{aiConsent:false,guideSpoken:true,guideEffort:false,guideAutoStart:false,guideHeartRate:false,
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
-      S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
+      S.profile.equipment=mode==='unavailable'?['el','bk']:['el','bk','rw'];await RWDB.put('kv','state',S);
       const item=(id,exId,name,min)=>({uid:id,exId,name,kind:'cardio',target:{sets:1,reps:min+' min',rest:0},
         sets:[{id:id+'-row',t:'n',done:false,min:'',dist:''}]});
       const exercises=[item('elliptical','elliptical-steady','Elliptical — steady',20),
         item('bike','spin-bike-steady','Spin bike — steady',2),item('row','rowing-machine-steady','Rowing machine — steady',2)];
+      if(['bike-15','unavailable','wrong-total'].includes(mode)){
+        exercises[0]=item('bike-first','spin-bike-steady','Spin bike — steady',15);
+        exercises[1]=item('elliptical-other','elliptical-steady','Elliptical — steady',2);
+      }
       if(mode==='duplicate')exercises.push(item('second','elliptical-steady','Elliptical — steady',20));
       await RWDB.put('kv','active',{id:'split-fixture',name:'Fixture workout',start:now-90000,swaps:[],restEnd:0,exercises});
     }""",mode)
@@ -3161,11 +3165,16 @@ async def spoken_exact_cardio_split(browser,mode):
 
     before=await read()
     request="Split the 20-minute elliptical block into 5-minute elliptical, 10-minute bike and 5-minute row machine"
+    if mode in ("bike-15","unavailable","wrong-total"):
+        request=f"Split the 15-minute bike block into 8-minute bike and {6 if mode=='wrong-total' else 7}-minute row machine"
     if mode in ("word-form","word-mismatch"):
         duration="twenty-minute" if mode=="word-form" else "thirty minute"
         request=f"Split the {duration} elliptical block into elliptical, bike and row machine"
     await reply(await wake(),request+(" in this workout only" if mode!="ambiguous" else " today and going forward"))
-    if mode in ("confirmed","bare","stale","word-form"):
+    if mode=="bike-15":
+        await expect(status).to_contain_text("This workout only: split the 15-minute bike")
+        await page.wait_for_function("()=>sameWords.some(w=>w.includes('Spin bike')&&w.includes('8 min')&&w.includes('this cardio split'))")
+    elif mode in ("confirmed","bare","stale","word-form","changed-equipment"):
         await expect(status).to_contain_text("This workout only: split the 20-minute elliptical")
         await page.wait_for_function("(mins)=>sameWords.some(w=>w.includes('Spin bike')&&w.includes(mins)&&w.includes('this cardio split'))",arg="7 min" if mode=="word-form" else "10 min")
     else:
@@ -3176,8 +3185,28 @@ async def spoken_exact_cardio_split(browser,mode):
     if mode=="stale":
         read_expect=await page.evaluate("""async()=>{const workout=await RWDB.get('kv','active');
           workout.exercises[1].target.note='New unrelated edit';await RWDB.put('kv','active',workout);return workout;}""")
+    if mode=="changed-equipment":
+        await page.evaluate("""()=>{
+          const write=RWDB.compareAndPutActive.bind(RWDB);
+          RWDB.compareAndPutActive=async(...args)=>{
+            RWDB.compareAndPutActive=write;
+            const state=await RWDB.get('kv','state');
+            state.profile={...state.profile,equipment:['el','bk']};
+            await RWDB.put('kv','state',state);
+            return write(...args);
+          };
+        }""")
     await reply(await wake(),"yes" if mode in ("bare","optout","ambiguous") else "Confirm this cardio split")
-    if mode in ("confirmed","word-form"):
+    if mode=="bike-15":
+        await expect(status).to_contain_text("The exact cardio split was saved for this workout only")
+        after=await read()
+        assert [(e["exId"],e["target"]["reps"],len(e["sets"])) for e in after["exercises"][:2]]==[
+            ("spin-bike-steady","8 min",1),("rowing-machine-steady","7 min",1)]
+        assert after["exercises"][0]["uid"]==before["exercises"][0]["uid"]
+        assert after["exercises"][0]["sets"][0]["id"]==before["exercises"][0]["sets"][0]["id"]
+        assert after["exercises"][2:]==before["exercises"][1:]
+        assert {k:v for k,v in after.items() if k not in ("exercises","adjustLog")}=={k:v for k,v in before.items() if k not in ("exercises","adjustLog")}
+    elif mode in ("confirmed","word-form"):
         await expect(status).to_contain_text("The exact cardio split was saved for this workout only")
         after=await read()
         lengths=["7 min","7 min","6 min"] if mode=="word-form" else ["5 min","10 min","5 min"]
@@ -5526,7 +5555,7 @@ async def main():
             await spoken_numbered_side(browser,mode)
         for mode in ("saved","online","bare","hidden","duplicate"):
             await spoken_amrap(browser,mode)
-        for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch"):
+        for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch","bike-15","wrong-total","unavailable","changed-equipment"):
             await spoken_exact_cardio_split(browser,mode)
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged"):
             await spoken_future_cardio_split(browser,mode)
