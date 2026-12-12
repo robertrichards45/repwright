@@ -1937,6 +1937,7 @@ function coachStartTodayWorkout(words,acceptsInput) {
 async function startTodayFromCoach(acceptsInput) {
   if(document.hidden||!acceptsInput())return {text:"Nothing was started."};
   if(ACTIVE)return {text:"You already have a workout in progress. Nothing new was started."};
+  if(pendingCoachChange()?.scheduledPlan)return {text:"Confirm or cancel the proposed plan change before starting. Nothing was started."};
   if(coachStartLease?.saving||coachStartLease?.view?.isConnected)
     return {text:"Today’s workout already has a check-in open. Nothing new was started."};
   const program=prog();
