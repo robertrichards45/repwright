@@ -73,3 +73,25 @@ The owner’s private Master Checklists (V2.1 Rev 4, Checklist 2, and Checklist 
 | --- | --- | --- | --- | --- |
 | Pre-workout scheduled plan and launch | Plans exposes an editing surface. | Today, tomorrow and next-workout readback and guarded start are deployed through [#593](https://github.com/robertrichards45/repwright/pull/593). | Guided voice routes the explicit start to the same guarded write. Physical-device execution still needs verification. | Verify approved one-time edits feed the started workout and pending previews cannot start a stale version. Extend to approved compound changes, preserved future/history records, and a complete workout. |
 | Remaining manual, text and voice parity | Inventory against the existing requirements status. | Verify supported confirmation and scoped persistence. | Verify the same action result and recovery for supported voice channels. | Prioritize active-workout changes and historical corrections next, while avoiding reserved audio and longitudinal files. Then cover programs, gym and equipment, goals, profile, nutrition, reminders, calendar, Coach preferences and offline conflict recovery. |
+
+## Pull request integration · 2026-12-12
+
+Baseline main was 94ea170 (#587, a verified schedule test synchronization fix). Keep original branch references for comparison. A replacement candidate must pass current checks before its predecessor is considered shipped.
+
+| PRs | Verified disposition or outstanding gate |
+| --- | --- |
+| #419 | Closed. Both estimator and test files were identical to main. All five estimator tests passed. This evidence covers the foundation only. |
+| #385, #386, #399, #403 | Closed as superseded by #406, #461, #549 and #568 as applicable. Existing implementation preserves the local rollover and guarded writes. All 58 workout-day and cardio checks passed. |
+| #394, #396, #415 | Closed as superseded by #417 and subsequent native/audio ownership changes. Hosted replacement checks and 27 focused checks passed. Physical iPhone wake, music and interruption testing stays open under #393. |
+| #199 | Closed. The later approved silent cinematic intro passed both local Chromium startup suites, including offline and missing artwork. The old square emblem is retained on the original branch. |
+| #391, #407, #408, #409 | Closed as duplicate integration candidates consolidated in #413. Exact typed/private readback is separately deployed under #456. The broader profile implementation still needs current-main reconciliation. |
+| #405 | Closed. #456 and #404 provide verified device-local physical readbacks. Do not revive the older automatic export of physical facts into AI context. |
+| #598, #583, #494 | Synchronized to 94ea170 and reran hosted CI. #494 moved out of draft after review. Track exact head, hosted results and merge status on each PR. |
+| #585, #591 | Bob's saved-history adapter is the dependency for the stacked transition planner. Preserve current scoped work. Verify the adapter independently, then review the stacked plan preview and wire it to real saved history with approval before a material update. Issue #418 remains open. |
+| #209 / #640 | Current unilateral multiplier shipped in #401. Fresh #640 candidate brings over the reporting portion. Twelve Node tests and local browser evidence passed, including preservation of raw records. Close #209 when the replacement passes hosted CI and merges. |
+| #388 / #641, #413 | #641 ports ordinary spoken question/reply persistence using the current privacy filter and CAS. Nineteen Node tests passed. Hosted CI is pending. Retain #413 for the remaining guarded profile fields, and leave the separate Realtime flow unverified. |
+| #392, #382, #389 | Current scoped set/movement/cardio paths cover portions through #525 and #636 plus later reviewed editing PRs. Preserve remaining unique compound scopes and guarded AI-suggested bundles. #389 is stacked on #382 and requires a current-main reconciliation, not a direct merge into its old base. |
+| #400, #410 | Separate unresolved safety/privacy gates. #400 needs consistent restriction enforcement and modern private-readback rules. #410 needs committed audio evidence before Live Coach may approve a setting. Keep explicit confirmation and existing policy until both are verified. |
+| #496 | Compare the draft flow with the released #510, #514 and #531 experience, including embedded capture and device permission limitations. |
+| #60 | Conflicts with current voice and server code. Keep request admission and full-session spend enforcement open under #541. No live spend or billing mutations authorized. Reconcile specific safeguards without replacing newer voice behavior. |
+| #639 | Dot owns the active temporary-equipment review. Keep its proposal parser and tests isolated from independent reporting and memory work. |
