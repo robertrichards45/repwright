@@ -812,7 +812,7 @@
     if (!m) return null;
     const dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[2]);
     if (/every|each/.test(m[1] || "") || m[3] === "s" || plural || scope === "program") return {dow, scope:"program"};
-    if (m[1] || scope === "only") return {dow, scope:"date"};
+    if (m[1] || scope === "only") return /next/.test(m[1] || "") ? {dow, scope:"date", next:true} : {dow, scope:"date"};
     return {dow, scope:null};
   }
   function parseExerciseListChange(text) {

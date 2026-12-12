@@ -114,6 +114,16 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put lunges back")
 
+        # "This <today's weekday>" means today's workout, not next week's
+        card = await say(f"Add face pulls to this {DOWL[today]}")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        hits = [d for d in await page.evaluate(DAYS) if "face-pull-cable" in d[2]]
+        check(len(hits) == 1 and hits[0][1] == today and hits[0][0] == [1], f"“this {DOWL[today]}” changed today's workout in week 1 {hits}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo removed it from today")
+
         # A day's only main lift is kept
         r = await say("Remove barbell bench press from my plan")
         await expect(r).to_contain_text("main lift")

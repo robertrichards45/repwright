@@ -1514,7 +1514,7 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(parse("coach, add face pulls 3x15 to every Friday"), {action:"add", exercise:"face pulls", sets:3, reps:15, dow:5, scope:"program"});
     assert.equal(parse("add planks to my Monday workouts").scope, "program");
     assert.equal(parse("add face pulls to Thursday only").scope, "date");
-    assert.equal(parse("add face pulls to next Thursday").scope, "date");
+    assert.equal(parse("add face pulls to next Thursday").next, true);
     assert.equal(parse("add curls to my plan").dow, null);
     assert.equal(parse("add 12 sets of curls to thursday").invalidSets, true);
     assert.deepEqual(parse("remove lunges from my plan"), {action:"remove", exercise:"lunges", dow:null, scope:"program", plan:true});
@@ -1522,7 +1522,8 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(parse("remove lunges"), {action:"remove", exercise:"lunges", dow:null, scope:null});
     assert.equal(parse("remove lunges this week").scope, "week");
     assert.equal(parse("get rid of lunges permanently").scope, "program");
-    assert.deepEqual(parse("cut leg extensions from next Tuesday"), {action:"remove", exercise:"leg extensions", dow:2, scope:"date"});
+    assert.deepEqual(parse("cut leg extensions from next Tuesday"), {action:"remove", exercise:"leg extensions", dow:2, scope:"date", next:true});
+    assert.deepEqual(parse("add face pulls to this Thursday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:4, scope:"date"}, "“this” keeps today when today is Thursday");
     for (const q of ["drop the weight on bench", "take tomorrow off", "remove the last set of curls", "add 10 lb to bench", "add a set to bench",
       "should I add curls to thursday", "add curls and dips to thursday", "replace lunges with step-ups", "add more volume to thursday",
       "remove the first warm-up set of barbell bench press", "Delete my note on the second set of Barbell bench press", "take that back", "add 15 seconds to rest"])

@@ -16157,9 +16157,11 @@ async function coachExerciseList(q,request){
   if(request.invalidSets)return coachPost(q,"I can add 1 to 10 sets of 1 to 100 reps. Nothing changed.");
   if(add&&request.dow==null)return coachPost(q,`Which day should I add ${ex.n} to? For example, “add ${ex.n.toLowerCase()} to Thursday.” Nothing changed.`);
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
+  // "This Thursday" on a Thursday is today's workout, not next week's.
+  if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
   if(!request.scope){
     if(named)return coachAsk(q,`Should I ${add?"add":"remove"} ${ex.n} ${add?"to":"from"} next ${named}’s workout only, or every ${named} in this program?`,
-      {kind:"exerciseList",request},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
+      {kind:"exerciseList",request:{...request,next:true}},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
     return coachAsk(q,`Should I remove ${ex.n} from today’s planned workout only, this week, or all future workouts in this program?`,
       {kind:"exerciseList",request},[["current","Today only"],["week","This week"],["program","All future workouts"]]);
   }
