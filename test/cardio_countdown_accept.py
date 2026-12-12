@@ -1864,8 +1864,8 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False, pa
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
 
-async def spoken_terminal_interval_next(browser, mode="normal"):
-    """A finished interval may announce the next step, never instead of its own chime."""
+async def spoken_terminal_interval_next(browser, mode="normal", *, steady=False):
+    """A natural cardio finish may announce the next step, never instead of its own chime."""
     ctx = await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local(route):
@@ -1896,27 +1896,28 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>window.__rw?.state.S")
-    await page.evaluate("""async mode=>{
+    await page.evaluate("""async ([mode,steady])=>{
       const now=Date.now(),s=window.__rw.state.S;
-      Object.assign(s.settings,{sound:mode!=='sound-off',guideAutoStart:false,guideCardio:false,guideEffort:false,guideSpoken:true,
-        guideHeartRate:false,guideConfirmationMic:false,deviceRoutineReadback:!['optout','music-optout'].includes(mode),deviceVoiceFallback:true,
+      Object.assign(s.settings,{sound:mode!=='sound-off',guideAutoStart:false,guideCardio:false,guideEffort:mode==='effort-priority',guideSpoken:true,
+        guideHeartRate:mode==='hr-priority',guideConfirmationMic:false,deviceRoutineReadback:!['optout','music-optout'].includes(mode),deviceVoiceFallback:true,
         intervalCountdown:false,aiConsent:false,coachMicMuted:false,guidedWarmupOffer:false});
-      if(['music-device','music-optout','music-interrupted'].includes(mode))s.voiceEngine='device';
+      if(['music-device','music-optout','music-interrupted','hr-priority','effort-priority'].includes(mode))s.voiceEngine='device';
       if(mode==='music')s.voiceEngine='coral';
       await RWDB.put('kv','state',s);
-      const bike={uid:'bike',exId:'spin-bike-intervals',name:'Private interval drill',kind:'cardio',
-       target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',done:false}]};
+      const bike={uid:'bike',exId:steady?'stationary-bike':'spin-bike-intervals',name:'Private interval drill',kind:'cardio',
+       target:{sets:1,reps:steady?'30 s':'30 s hard',rest:steady?0:60},sets:[{id:'round',t:'n',done:false}]};
       const lift={uid:'lift',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
        target:{sets:1,reps:'8',rest:45},sets:[{id:'lift-set',t:'n',done:false,r:'',w:''}]};
       await RWDB.put('kv','active',{id:'interval-next-proof',name:'Fixture',start:now-120000,swaps:[],
         prePost:{version:1,warmup:{status:'skipped',category:'general',at:now-20000}},
-        exercises:[bike,lift],interval:{clockId:'exactterminal1',work:30,recovery:60,exercise:bike.uid,
-          exId:bike.exId,sets:['round'],index:0,phase:'recovery',end:now+24000}});
-    }""",mode)
+        exercises:[bike,lift],interval:{clockId:'exactterminal1',work:30,recovery:steady?0:60,exercise:bike.uid,
+          exId:bike.exId,sets:['round'],index:0,phase:steady?'work':'recovery',...(steady?{steady:true}:{}),end:now+24000}});
+    }""",[mode,steady])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
-    await page.locator("#guideEffort").uncheck()
+    await page.locator("#guideEffort").set_checked(mode=="effort-priority")
+    await page.get_by_label("Ask for my heart rate during cardio",exact=True).set_checked(mode=="hr-priority")
     await page.locator("#guideStart").click()
     if mode.startswith("music"):
         import io, wave
@@ -1957,13 +1958,21 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
         pause_at=await page.evaluate("()=>Date.now()+1100")
         await page.clock.pause_at(datetime.fromtimestamp(pause_at/1000,timezone.utc))
     await page.clock.run_for(int(await page.evaluate("end=>end-Date.now()",deadline)+550))
-    await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged",timeout=2500)
-    await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press",timeout=2500)
+    await expect(page.locator("#cardioCompletion")).to_contain_text(("Cardio complete and logged" if steady else "Cardio intervals complete and logged"),timeout=2500)
+    primary={
+        "hr-priority":"What was your average heart rate? Say the number, or say skip.",
+        "effort-priority":"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip.",
+    }.get(mode)
+    if not primary:
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press",timeout=2500)
     done=await page.evaluate("()=>RWDB.get('kv','active')")
     assert "interval" not in done and done["exercises"][1]==initial["exercises"][1]
     record=done["exercises"][0]["sets"][0]
-    assert record["done"] is True and record["at"]==deadline and record["min"]=="1.50"
-    assert not await page.evaluate("()=>__said"),"do not overlap the timer cue"
+    assert record["done"] is True and record["at"]==deadline and record["min"]==("0.50" if steady else "1.50")
+    if primary:
+        assert not await page.evaluate("()=>__said.includes('Your next exercise is ready.')")
+    else:
+        assert not await page.evaluate("()=>__said"),"do not overlap the timer cue"
     if mode=="music-interrupted":
         await page.evaluate("()=>terminalTrack.pause()")
     if mode=="peer-active":
@@ -1997,7 +2006,7 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
       active:await RWDB.get('kv','active'),history:await RWDB.all('sessions')
     })""")
     expected=["Your next exercise is ready."] if mode in ("normal","peer-active","music-device") else []
-    assert evidence["said"]==expected,(mode,evidence)
+    assert evidence["said"]==([primary] if primary else expected),(mode,evidence)
     if mode in ("normal","optout","peer","peer-active","stale"):
         assert evidence["tones"]==[880],(mode,evidence)
     if mode=="sound-off":
@@ -2006,9 +2015,10 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
         assert await page.evaluate("()=>terminalTrack.paused&&terminalTrack.src===terminalTrackState.url&&terminalTrackState.events.join(',')==='pause'")
     elif mode.startswith("music"):
         assert await page.evaluate("()=>!terminalTrack.paused&&terminalTrack.src===terminalTrackState.url&&terminalTrack.currentTime>=7&&!terminalTrackState.events.length")
-    assert not evidence["bridge"] and not evidence["history"] and evidence["active"]==done
+    assert [m["type"] for m in evidence["bridge"]]==(["guidedListen"] if primary else []),(mode,evidence)
+    assert not evidence["history"] and evidence["active"]==done
     assert not blocked and not errors,(blocked,errors)
-    print(f"PASS exact natural interval continuation: {mode}")
+    print(f"PASS exact natural cardio continuation: {mode}, steady={steady}")
     await ctx.close()
 
 
@@ -2017,6 +2027,8 @@ async def main():
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         for mode in ("normal","optout","sound-off","music","music-device","music-optout","music-interrupted","peer","peer-active","route","stale"):
             await spoken_terminal_interval_next(browser,mode)
+        for mode in ("normal","music-device","music-optout","music-interrupted","music","peer","route","stale","hr-priority","effort-priority"):
+            await spoken_terminal_interval_next(browser,mode,steady=True)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await ctx.add_init_script(SPEECH)
