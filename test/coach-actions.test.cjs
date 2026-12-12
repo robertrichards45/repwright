@@ -1718,6 +1718,9 @@ test("reads requests to copy a whole planned day to another weekday", () => {
   assert.equal(C.parseDayCopy("do my Monday workout again on Saturdays").scope, "program");
   assert.equal(C.parseDayCopy("copy Monday to Saturday next week").nextWeek, true);
   assert.equal(C.parseDayCopy("copy Monday to this Saturday").upcoming, true);
+  assert.deepEqual(C.parseDayCopy("copy my Monday workout to next Saturday"), {from:1, to:6, copy:true, scope:"week", upcoming:true, nextDay:true});
+  assert.equal(C.parseDayCopy("copy Monday to this Saturday").nextDay, undefined);
+  assert.equal(C.parseDayMove("move next Tuesday to Wednesday").nextDay, true);
   assert.equal(C.parseDayCopy("copy my Monday workout to Saturday too").to, 6);
   for (const q of ["copy Monday to Monday", "should I copy Monday to Saturday", "copy Monday to Saturday?", "copy today to Saturday",
     "do my Monday workout on Saturday", "copy curls to Friday", "move my Monday workout to Saturday"])

@@ -16326,7 +16326,8 @@ async function coachDayMove(q,request){
     {kind:"dayMove",request},[["week","This week"],["program","Every week"]]);
   let scope=["week","phase","program"].includes(request.scope)?request.scope:"week",week=curWeek();
   if(request.nextWeek)week=Math.min(week+1,total);
-  else if(request.upcoming)week=coachWeekFor(addDays(now,((copy?to:from)-now.getDay()+7)%7));
+  // "Next Saturday" said on a Saturday means a week from today, not today.
+  else if(request.upcoming)week=coachWeekFor(addDays(now,((copy?to:from)-now.getDay()+7)%7||(request.nextDay?7:0)));
   // The date of a weekday in a program week, near today.
   // Unclamped, so the days before a program starts don't count as its first week.
   const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
