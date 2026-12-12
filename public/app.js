@@ -2651,6 +2651,7 @@ function phaseWalkthrough(workout,phase,lift=null){
       pausedPeer:" Timer chimes were turned off in another window.",
       hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
       unavailable:" BeyondRep couldn’t start the chime.",
+    musicProtected:" Chime skipped to protect music.",
       busy:" The chime didn’t play while other timer audio was active.",
     }[stepAlarm.outcome]||"";
     const message="Step time is up. Move on when ready. Nothing was recorded."+detail;
@@ -4032,6 +4033,7 @@ function cardioCompletionText(workout){
     pausedPeer:" Timer chimes were turned off in another window. Reload when done training to use the current setting.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or interrupted.",
     unavailable:" BeyondRep couldn’t start the chime.",
+    musicProtected:" Chime skipped to protect music.",
     busy:" BeyondRep couldn’t start the chime.",
     notPlayed:" The chime wasn’t replayed.",
     started:" BeyondRep started the in-app chime.",
@@ -4762,6 +4764,7 @@ function drawPhaseReached(cue=livePhaseCue()){
   const detail={disabled:" Timer chimes are off in Settings.",pausedPeer:" Timer chimes were turned off in another window.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
     unavailable:" BeyondRep couldn’t start the chime.",
+    musicProtected:" Chime skipped to protect music.",
     busy:" The chime didn’t play while other timer audio was active.",
     elapsedSaved:" This saved timer had already ended. BeyondRep won’t replay its chime."}[outcome]||"";
   const text=cue?cue.message+detail:"";
@@ -4977,7 +4980,7 @@ function intervalCountdown(timer, now, stop) {
     S.settings.intervalCountdown!==false&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
     Math.ceil((end-Date.now())/1000)===left;
   const receipt=intervalCountdownCue={controller,owns};
-  const cue=passiveWorkoutPhoneCue(String(left));
+  const cue=guide.enabled()&&!protectWorkoutMusicFromTimerMedia()?passiveWorkoutPhoneCue(String(left)):null;
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
   const ownsTick=()=>owns()&&!peerWorkoutChimeMuted&&!peerWorkoutChimeProbe;
   if(S.settings.sound&&ownsTick()&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
@@ -4998,10 +5001,17 @@ function localTimerWave(frequency,shortTick=false) {
   }
   return new Blob([bytes],{type:"audio/wav"});
 }
+// Foreground iOS fallback media may activate a second playback session.
+// Prefer the already armed Web Audio tone. If that isn't available, don't
+// start an element over music that the workout can verify is playing.
+function protectWorkoutMusicFromTimerMedia(){
+  return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
+}
 let timerMedia=null;
 function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
+  if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
   // An optional short tick must not interrupt an existing alarm.
@@ -5071,9 +5081,10 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
+  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   onMediaStart?.();
   const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete);
-  if(result==="busy")return "busy";
+  if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
 }
@@ -5122,6 +5133,7 @@ function restCompletionText(workout) {
     pausedPeer:" Timer chimes were turned off in another window. Reload when done training to use the current setting.",
     hidden:" The in-app chime didn’t play while BeyondRep was away or paused.",
     unavailable:" BeyondRep couldn’t start the chime.",
+    musicProtected:" Chime skipped to protect music.",
     elapsedSaved:" This saved timer had already ended. The app will not replay its chime."
   };
   return "Rest is over." + (details[receipt.outcome] || "");

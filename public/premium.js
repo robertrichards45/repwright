@@ -2421,6 +2421,10 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
+    // Read playback only. A loaded or deliberately paused file doesn't
+    // suppress a timer, and checking never calls the native music player.
+    const workoutMusicObservedPlaying=()=>route()==="train"&&!document.hidden&&
+      (Boolean(musicPlayer&&musicSource&&!musicPlayer.paused&&!musicPlayer.ended)||appleWorkoutPlaybackConfirmed());
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
     const captureLocalWorkoutMusicCue=()=>{
@@ -2430,7 +2434,7 @@ window.RWPremium = (() => {
       return sameTrack()?sameTrack:null;
     };
     return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
-      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,refreshPhotoJournal};
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,refreshPhotoJournal};
   }
   return {install};
 })();
