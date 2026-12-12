@@ -16320,32 +16320,50 @@ async function prepareGuidedCooldownRoutine(request,workout,visible){
   return Number.isInteger(request.weekday)?coachFuturePhaseTarget(null,request,shortcut):coachActivePhaseRoutine(null,request,shortcut);
 }
 async function prepareGuidedCardioSplit(request,workout,visible){
-  const denied={error:"I can only review one exact unstarted elliptical block in this workout. Nothing changed."};
-  if(request.scope!=="current"||request.splitScope!=="once"||request.split?.error||
-     request.sourceSeconds!==1200||request.machine!=="elliptical"||request.index!=null||
-     request.split?.segments?.length!==3||
-     request.split.segments.map(x=>x.exId).join(",")!=="elliptical-steady,spin-bike-steady,rowing-machine-steady")return denied;
+  const supported=new Map([["elliptical","elliptical-steady"],["bike","spin-bike-steady"],["rowing","rowing-machine-steady"]]);
+  const denied={error:"Name one exact unstarted steady bike, elliptical or rowing block and at least two available machines. Nothing changed."};
+  const sourceId=supported.get(request.machine), segments=request.split?.segments, seconds=request.sourceSeconds;
+  if(request.scope!=="current"||request.splitScope!=="once"||request.split?.error||!sourceId||request.index!=null||
+     !Number.isInteger(seconds)||seconds<120||seconds>3600||
+     !Array.isArray(segments)||segments.length<2||segments.length>3||
+     !segments.every(x=>curatedSteadySwapMachine(EXI.get(x.exId)))||
+     new Set(segments.map(x=>x.exId)).size!==segments.length)return denied;
+  const recipe=RWCoachActions.allocateCardioSplit(seconds,segments);
+  if(!recipe||recipe.reduce((total,x)=>total+x.seconds,0)!==seconds)
+    return {error:"The parts must add up to the original time. Nothing changed."};
   const day=trainingDay();
-  const owns=()=>visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&
+  const owns=()=>visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&workout.readiness?.level!=="urgent"&&
+    !workout.exercises.some(e=>e.skipped==="pain"||exerciseReportedPain(e))&&
     (!request.calendarToday||trainingDay()===day&&coachCardioActiveIsToday(workout,new Date()));
   if(!visible()||!owns())return denied;
-  const canonical=EXI.get("elliptical-steady"), candidates=workout.exercises.filter(e=>!e.skipped&&
-    e.kind==="cardio"&&e.exId===canonical?.id&&cardioSeconds(e.target?.reps)===1200);
+  const candidates=workout.exercises.filter(e=>!e.skipped&&e.kind==="cardio"&&e.exId===sourceId&&cardioSeconds(e.target?.reps)===seconds);
   if(candidates.length!==1)return denied;
   const e=candidates[0], row=e.sets?.[0], index=workout.exercises.indexOf(e);
-  if(canonical?.custom||e.name!==canonical?.n||!e.uid||!row?.id||row.done!==false||recordedSet(e,row)||row.at!=null||
-     row.excludeFromWorkout||workout.exercises.filter(item=>item.uid===e.uid).length!==1||
-     workout.exercises.flatMap(item=>item.sets).filter(item=>item.id===row.id).length!==1)return denied;
-  const program=workout.programId?PROGS[workout.programId]:prog();
-  const allocation=()=>cardioSplitItems(e.target,request.split.segments,
-    {...trainingProfile(program),equipment:workoutEquipment(workout.exercises)},e.sets.length,e.group);
+  if(upcomingSteadySwapSeconds(e)!==seconds||!e.uid||!row?.id||row.t!=="n"||row.done!==false||recordedSet(e,row)||
+     row.at!=null||row.side||row.feedback||row.excludeFromWorkout||e.feedback||e.group||
+     workout.exercises.filter(item=>item.uid===e.uid).length!==1||
+     workout.exercises.flatMap(item=>item.sets).filter(item=>item?.id===row.id).length!==1)return denied;
+  const programId=rankedProgramId(workout), profile=rankedProfileStamp(S);
+  const preferences=JSON.stringify(programId?PROGS[programId]?.preferences??null:null);
+  const allocation=()=> {
+    const program=programId?PROGS[programId]:null;
+    const equipment=confirmedEquipment(workout.equipmentToday?.version===1&&Array.isArray(workout.equipmentToday.available)
+      ?workout.equipmentToday.available:S.profile?.equipment??[]);
+    return cardioSplitItems(e.target,segments,{...trainingProfile(program),equipment},e.sets.length,e.group);
+  };
   const parts=allocation();
   if(!parts||parts.some(x=>!x))return denied;
-  const plan=activeCardioSplitPlan(workout,index,parts,`Split only ${canonical.n}`), expiry=Date.now()+30000;
-  const current=()=>Date.now()<expiry&&owns()&&guidedWorkoutKey(workout)===plan.expectedWorkout&&sameJson(parts,allocation());
-  const durable=await RWDB.get("kv","active").catch(()=>null);
-  if(!visible()||!current()||guidedWorkoutKey(durable)!==plan.expectedWorkout)return denied;
-  const detail=`This workout only: split the 20-minute elliptical into ${cardioSplitLabel(parts)}. Other exercises and the saved plan stay unchanged.`;
+  const plan=activeCardioSplitPlan(workout,index,parts,"Split only "+e.name), expiry=Date.now()+30000;
+  plan.expectedRankedSwapContext={profile,programId,preferences};
+  const current=()=>Date.now()<expiry&&owns()&&guidedWorkoutKey(workout)===plan.expectedWorkout&&
+    rankedProfileStamp(S)===profile&&rankedProgramId(workout)===programId&&
+    JSON.stringify(programId?PROGS[programId]?.preferences??null:null)===preferences&&sameJson(parts,allocation());
+  const [durable,savedState,savedProgram]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
+    programId?RWDB.get("programs",programId):null]).catch(()=>[]);
+  if(!visible()||!current()||guidedWorkoutKey(durable)!==plan.expectedWorkout||rankedProfileStamp(savedState)!==profile||
+     JSON.stringify(savedProgram?.preferences??null)!==preferences)return denied;
+  const detail="This workout only: split the "+seconds/60+"-minute "+request.machine+
+    " into "+cardioSplitLabel(parts)+". Other exercises and the saved plan stay unchanged.";
   return {detail,expiry,apply:lease=>coachActiveWrite(plan,{lease:()=>lease()&&current()})};
 }
 async function prepareGuidedFutureCardioSplit(request,workout,visible){
