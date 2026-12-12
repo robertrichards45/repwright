@@ -79,6 +79,8 @@ async def main():
         await final_effort_never_generates_audio(browser,after_offline="nonfinal")
         await final_effort_never_generates_audio(browser,after_offline="final")
         await final_effort_never_generates_audio(browser,after_offline="switched")
+        await final_effort_never_generates_audio(browser,after_offline="nonfinal",decode_change=True)
+        await final_effort_never_generates_audio(browser,after_offline="final",decode_change=True)
         await final_effort_never_generates_audio(browser,panel_handoff="online")
         await final_effort_never_generates_audio(browser,panel_handoff="offline")
         await final_effort_never_generates_audio(browser,panel_handoff="close-during-playback")
@@ -89,9 +91,9 @@ async def main():
         await browser.close()
     print("PASS Chromium 390px: generic Coach prefetch uses cache-only requests; cold clips add no generation and warm cues replay locally")
 
-async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None,private_review=None):
+async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_handoff=None,undo_feedback=None,private_review=None,decode_change=False):
     """A cache miss still offers exact written feedback without paid synthesis."""
-    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback or private_review else (True, False)):
+    for warmed in ((True,) if after_offline=="switched" or panel_handoff=="close-during-playback" or undo_feedback or private_review or decode_change else (True, False)):
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
         await ctx.add_init_script("""
           window.RW_NATIVE={guidedCoach:true};
@@ -226,10 +228,24 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
                 await page.evaluate("()=>window.dispatchEvent(new Event('online'))")
                 await page.wait_for_function("()=>window.healthDropSettled===true")
                 await expect(page.locator("#netDot")).to_be_visible()
-        if undo_feedback=="loading":
+        if undo_feedback=="loading" or decode_change:
             await page.evaluate("()=>{window.holdEffortDecode=true}")
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
         status=page.locator("#guidedStatus")
+        if decode_change:
+            await page.wait_for_function("()=>typeof window.releaseEffortDecode==='function'")
+            saved=await page.evaluate("()=>RWDB.get('kv','active')")
+            await page.evaluate("()=>{window.__rw.state.S.voiceEngine='cedar';window.releaseEffortDecode()}")
+            fallback=("Tap Voice check-in or type how this set or exercise felt." if after_offline=="nonfinal"
+                      else "Tap Type check-in to answer or skip this final set.")
+            await expect(status).to_contain_text(fallback)
+            assert await page.evaluate("()=>effortAudio")==["fixture-selected-coral"]
+            audio_mic_traffic=await page.evaluate("()=>[effortPlayed,effortPhone,effortBridge.filter(m=>m.type==='guidedListen'),afterDropVoice]")
+            assert audio_mic_traffic==[[],[],[],[]],audio_mic_traffic
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==saved
+            assert not errors,errors
+            await ctx.close()
+            continue
         if undo_feedback:
             if undo_feedback=="listening":
                 await expect(status).to_contain_text("Listening for your feedback")
