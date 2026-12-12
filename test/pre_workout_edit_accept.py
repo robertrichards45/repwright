@@ -8,8 +8,8 @@ BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
 SEED = """async () => {
   const dow = new Date().getDay();
   await RWDB.put('programs','pw',{id:'pw', name:'Pre-workout plan', weeksTotal:4, blocks:[{name:'Build', weeks:[1,2,3,4], days:[{dow, name:'Lower A', items:[
-    {exId:'barbell-back-squat', ex:'Barbell back squat', kind:'main', sets:3, reps:'5', load:'225 lb', rest:150},
-    {exId:'romanian-deadlift', ex:'Romanian deadlift', kind:'acc', sets:3, reps:'8', load:'', rest:90}]}]}]});
+    {exId:'back-squat', ex:'Back squat', kind:'main', sets:3, reps:'5', load:'225 lb', rest:150},
+    {exId:'romanian-deadlift-barbell', ex:'Romanian deadlift (barbell)', kind:'acc', sets:3, reps:'8', load:'', rest:90}]}]}]});
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
   Object.assign(st, {imported:true, activeProgramId:'pw', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
@@ -43,6 +43,30 @@ async def main():
         await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         original = await page.evaluate(PLAN)
 
+        # A goal-transition preview reads real completed history without writing a plan.
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state');
+          state.profile={...state.profile,equipment:Object.keys(RW.EQUIP),limits:[],limitNotes:'',avoid:''};
+          await RWDB.put('kv','state',state);
+          const start=Date.now()-8*86400000;
+          await RWDB.put('sessions','transition-proof',{id:'transition-proof',name:'Prior squat',start,end:start+1800000,
+            exercises:[{uid:'lift',exId:'back-squat',kind:'strength',loadBasis:'',
+              sets:[{id:'recorded',t:'n',w:'165',u:'lb',r:'8',done:true},
+                    {id:'unfinished',t:'n',w:'400',u:'lb',r:'8',done:false}]}]});
+        }""")
+        await page.goto(BASE + "/#coach")
+        await page.reload()
+        await page.locator("#coachIn").fill("Preview a strength transition from my saved workout history")
+        await page.locator("#coachIn").press("Enter")
+        answer=page.locator("#chat .msg.a").last
+        await expect(answer).to_contain_text("Goal-change preview")
+        await expect(answer).to_contain_text("Back squat: estimated")
+        await expect(answer).to_contain_text("1 saved entry")
+        await expect(answer).to_contain_text("Romanian deadlift (barbell): no comparable saved evidence")
+        check(await page.evaluate(PLAN) == original, "goal preview leaves the saved plan unchanged")
+        check(await page.evaluate("async()=>!!(await RWDB.get('sessions','transition-proof'))"), "history remains available")
+        await page.goto(BASE + "/#today")
+
         # Cancel from the pre-workout editor changes nothing and returns to Today
         edit = page.get_by_role("link", name="Edit today’s workout before starting")
         await edit.click()
@@ -57,7 +81,7 @@ async def main():
         await edit.click()
         await page.locator('input[data-ed="0"][data-k="reps"]').fill("3")
         await page.locator('details[data-plan-sets="0"] summary').click()
-        await page.get_by_label("Barbell back squat Set 3 weight in pounds").fill("245")
+        await page.get_by_label("Back squat Set 3 weight in pounds").fill("245")
         await page.locator("[data-act=edSave]").click()
         await expect(page.locator(".toast")).to_contain_text("Saved for today’s workout")
         await page.wait_for_function("()=>location.hash==='#today'")
@@ -75,7 +99,7 @@ async def main():
         # Wait for that synchronous UI signal before independently reading the save.
         await expect(page).to_have_url(BASE + "/#train")
         active = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises.map(e => ({id:e.exId, sets:e.sets.map(z => [z.t, z.r, z.w])}))")
-        check(active[0]["id"] == "barbell-back-squat" and active[0]["sets"] == [["n","3","225"], ["n","3","225"], ["n","3","245"]], "the started workout uses today's edit")
+        check(active[0]["id"] == "back-squat" and active[0]["sets"] == [["n","3","225"], ["n","3","225"], ["n","3","245"]], "the started workout uses today's edit")
         check(len(active[1]["sets"]) == 3, "the untouched lift keeps its sets")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
