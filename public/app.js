@@ -14801,7 +14801,8 @@ function makeGroundedSwapConversation(visible){
       another=/^(?:(?:(?:can|could|would) you )?(?:give|show|suggest|offer) (?:me )?)?(?:another option|a different option|the next option|next option|another alternative|a different alternative|what else)(?: please)?$/.test(text),
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null,
-      description=!requested&&thread?.choices&&index===null?groundedOfferedDescription(text):null;
+      description=!requested&&thread?.choices&&index===null?groundedOfferedDescription(text):null,
+      why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
     const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,intervalScoped:!!ACTIVE?.interval,quiet:S.settings.deviceRoutineReadback!==true});
     const decline=text=>response(text+" Nothing changed.");
@@ -14828,7 +14829,7 @@ function makeGroundedSwapConversation(visible){
       requested={name:text,unavailable:false,backLimit:false};
     }
     if(!requested&&!thread)return null;
-    if(!requested&&!yes&&!no&&!another&&index===null&&!description){thread=null;return null;}
+    if(!requested&&!yes&&!no&&!another&&index===null&&!description&&!why){thread=null;return null;}
     if(!alive()){thread=null;return decline("That Coach review changed.");}
     if(requested){
       thread=null;
@@ -14873,6 +14874,21 @@ function makeGroundedSwapConversation(visible){
       (!record.request.next||groundedUpcomingSwapMatch(record.workout)===record.exercise)&&rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
     if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
+    if(why){
+      const chosen=record.choices.find(x=>x.id===record.chosen);
+      if(!chosen)return decline("Choose an option first so I can explain it.");
+      const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
+        record.programId?RWDB.get("programs",record.programId):null]).catch(()=>[]);
+      if(thread!==record||!alive())return null;
+      if(!fits()||guidedWorkoutKey(saved)!==record.expected||rankedProfileStamp(settings)!==record.profile||
+         JSON.stringify(program?.preferences??null)!==record.preferences||
+         !groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===chosen.id)){
+        thread=null;
+        return decline("The workout, equipment or restrictions changed. Ask for new options.");
+      }
+      const reason=`${chosen.n} uses the same movement pattern and fits your confirmed equipment. Say yes or no. Nothing changed.`;
+      return response(reason,reason);
+    }
     if(another){
       // Asking for a different option withdraws the old choice. If no
       // unused safe choice remains, a later “yes” must not revive it.

@@ -966,6 +966,12 @@ async def grounded_swap(browser, mode="typed"):
             assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
         first_review=await status.inner_text()
+        if mode=="guided-rest-next":
+            await speak("Why that one?")
+            await expect(status).to_contain_text("same movement pattern")
+            await expect(status).to_contain_text("confirmed equipment")
+            await expect(status).to_contain_text("Say yes or no")
+            assert await read()==before
         if mode=="guided-rest-next-stale":
             await page.get_by_role("button",name="Pause rest timer").click()
             await page.get_by_role("button",name="Resume rest timer").wait_for()
