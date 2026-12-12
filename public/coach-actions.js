@@ -904,6 +904,8 @@
   }
   // Moves one exercise within each planned day that has it (and the anchor exercise, for before/after).
   // Sets, reps and weights stay; completed workouts are never touched.
+  // The review card shows the whole order, so the person sees what comes before and after.
+  const orderText = names => { const t = names.map((n, k) => `${k + 1}. ${n}`).join(", "); return t.length > 120 ? t.slice(0, 119) + "…" : t; };
   function planExerciseOrder(program, {exId, where, otherId = null, dow = null, scope = "program", currentWeek, week = currentWeek}, library) {
     const ex = library.find(x => x.id === exId), other = otherId ? library.find(x => x.id === otherId) : null;
     if (!ex || (otherId && !other)) return {invalid:"I couldn’t find that exercise in the library."};
@@ -925,7 +927,7 @@
       day.items = items;
       count++;
       if (rows.length < 6) rows.push({label:`${day.name} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
-        before:`#${i + 1} of ${names.length}`, after:`#${items.indexOf(item) + 1} of ${names.length}`});
+        before:orderText(names), after:orderText(items.map(x => itemName(x, library)))});
     }
     if (!count) {
       if (already) return {invalid:`${ex.n} is already ${where === "first" ? "first" : where === "last" ? "last" : where + " " + other.n} there. Nothing changed.`, reason:"already"};

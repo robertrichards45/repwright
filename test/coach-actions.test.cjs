@@ -1620,7 +1620,8 @@ test("reads requests to change where one exercise sits in its workout", () => {
   assert.deepEqual(C.parseExerciseOrder("do curls first on next Saturday"), {exercise:"curls", where:"first", dow:6, scope:"date", next:true});
   assert.deepEqual(C.parseExerciseOrder("do curls first on today's workout"), {exercise:"curls", where:"first", dow:"today", scope:"current"});
   assert.equal(C.parseExerciseListChange("put curls first on every Monday"), null, "an order request is not an addition");
-  for (const q of ["do I do curls first", "do curls first?", "move curls to friday", "put a note on bench", "do bench", "put curls after curls"])
+  assert.equal(C.parseExerciseOrder("do my curls first").where, "first");
+  for (const q of ["do I do curls first", "do curls first?", "do my curls first?", "move curls to friday", "put a note on bench", "do bench", "put curls after curls"])
     assert.equal(C.parseExerciseOrder(q), null, q);
 });
 
@@ -1631,7 +1632,8 @@ test("reorders one exercise in every planned day of the scope that has it", () =
   const tue = w => r.next.blocks.find(b => b.weeks.includes(w)).days.find(d => d.dow === 2).items.map(i => i.exId);
   assert.deepEqual(tue(1), ["barbell-bench-press", "barbell-bent-over-row", "dumbbell-lateral-raise"], "week 1 already happened");
   assert.deepEqual(tue(3), ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
-  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["#3 of 3", "#1 of 3"]);
+  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["1. Barbell bench press, 2. Barbell bent-over row, 3. Dumbbell lateral raise",
+    "1. Dumbbell lateral raise, 2. Barbell bench press, 3. Barbell bent-over row"]);
   const after = C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"after", otherId:"barbell-bent-over-row", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
   assert.deepEqual(after.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items.map(i => i.exId), ["barbell-bent-over-row", "barbell-bench-press", "dumbbell-lateral-raise"]);
   assert.equal(C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"first", scope:"program", currentWeek:1}, LIB).reason, "already");
