@@ -1150,10 +1150,12 @@ window.RWGuidedSession = (() => {
       if(sameLift&&row.t==="w")following="Your next warm-up set is ready.";
       if(sameLift&&row.t==="n"&&result.exercise.sets.slice(0,next.si).every(set=>set.t==="w"&&set.done===true))
         following="Your first working set is ready.";
+      const localMusic=api.captureDeviceVoiceOverLocalMusic?.();
+      const audioReady=localMusic??optionalWorkoutCueAudioReady;
       const current=()=>valid()&&scope===session&&workoutTarget(state().ACTIVE)===result.appliedTarget&&
         !scope.pending&&!scope.applying&&!resting()&&
         !document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
-        (!audio||audio.paused)&&optionalWorkoutCueAudioReady?.()===true;
+        (!audio||audio.paused)&&audioReady?.()===true;
       if(!valid()||workoutTarget(state().ACTIVE)!==result.appliedTarget)return;
       const message=result.message+(following?" "+following:"");
       status(message);

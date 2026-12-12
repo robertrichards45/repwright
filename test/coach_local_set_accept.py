@@ -783,7 +783,9 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
         await route.continue_()
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.correctionBridge=[];window.correctionSpeech=[];
-      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};window.rampPlayers=[];
+      const AudioPlayer=window.Audio;
+      window.Audio=class extends AudioPlayer {constructor(...args){super(...args);rampPlayers.push(this);}};
       window.ReactNativeWebView={postMessage:raw=>correctionBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
@@ -796,6 +798,8 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
       const s=window.__rw.state.S,n=Date.now();
       Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+      if(mode==='music-device')s.voiceEngine='device';
+      if(mode==='music')s.voiceEngine='coral';
       await RWDB.put('kv','state',s);
       const done={id:'logged',t:'n',done:true,at:n-30000,r:'7',w:'125',u:'lb',feedback:{note:'keep this note'}};
       const bench={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',
@@ -866,7 +870,7 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
     if mode=="hidden":
         await page.evaluate("""()=>{const cas=RWDB.compareAndPutActive;
           RWDB.compareAndPutActive=(...args)=>new Promise(resolve=>window.releaseRamp=()=>resolve(cas(...args)));}""")
-    if mode=="music":
+    if mode in ("music","music-device"):
         import io, wave
         wav=io.BytesIO()
         with wave.open(wav,"wb") as tone:
@@ -879,6 +883,12 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
         await music.get_by_role("button",name="Play",exact=True).click()
         await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
         await music.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          const player=window.rampPlayer=rampPlayers.find(a=>a.src.startsWith('blob:'));
+          player.currentTime=7;window.rampRecording={src:player.src,events:[]};
+          for(const event of ['pause','play','ended'])player.addEventListener(event,()=>rampRecording.events.push(event));
+        }""")
+        await page.wait_for_function("()=>!rampPlayer.paused&&rampPlayer.currentTime>=7")
     final=await wake(2)
     await reply("unowned-warmup-token","confirm this warm-up set")
     assert await read()==before
@@ -908,8 +918,9 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
         committed=await read()
         await reply(final,"confirm this warm-up set")
         assert await read()==committed
-        if mode=="music":
+        if mode in ("music","music-device"):
             await page.get_by_role("button",name="Workout music",exact=True).click()
+            assert await page.evaluate("()=>!rampPlayer.paused&&rampPlayer.src===rampRecording.src&&rampPlayer.currentTime>=7&&!rampRecording.events.length")
             await expect(music.get_by_role("status")).to_have_text("Playing: Ramp fixture.wav")
     if mode in ("hidden","stale"):
         assert not await page.evaluate("()=>correctionSpeech.some(t=>/saved\\.|working set is ready|next warm-up set is ready/.test(t))")
@@ -5470,6 +5481,7 @@ async def main():
         await plate_calculator_both_modes(browser)
         for mode in ("saved","final","music","ordinal","rest","bare","stale","hidden","pain","phase","missing","extra","typed"):
             await warmup_ramp_shortcut(browser,mode=mode)
+        await warmup_ramp_shortcut(browser,mode="music-device")
         for mode in ("saved","bare","stale","hidden","rest","last","custom","written","ordinal","ordinal-wrong",
                      "ordinal-ambiguous","ordinal-cross-confirm","ordinal-stale","ordinal-hidden",
                      "ordinal-undo","ordinal-undo-stale","ordinal-undo-cross","ordinal-undo-delay","ordinal-undo-expiry"):
