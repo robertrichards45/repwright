@@ -107,7 +107,9 @@ async def main():
         # 5. Starting today's workout uses exactly these sets
         await page.goto(BASE + "/#today")
         await page.locator('button.today-start[data-act="startDay"]').click()
-        await page.wait_for_function("async () => !!(await RWDB.get('kv','active'))")
+        # Train is published only after the IndexedDB start transaction commits.
+        # Wait for that UI signal before checking the persisted set rows.
+        await expect(page).to_have_url(BASE + "/#train")
         active = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises.map(e => ({id:e.exId, sets:e.sets.map(z => [z.t, z.r, z.w])}))")
         bench = next(e for e in active if e["id"] == "barbell-bench-press")
         check(bench["sets"] == [["n","8","185"], ["n","10","185"], ["n","8","195"]], "the started workout uses the revised per-set plan")
