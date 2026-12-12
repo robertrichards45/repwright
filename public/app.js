@@ -12142,6 +12142,11 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return signal.aborted?null:{text,quiet:true};
       }
       if(coachWorkoutBriefRequested(words)||coachUpcomingWorkoutBriefRequest(words)||coachWorkoutRemainingRequested(words)){
+        if(coachCurrentLiftCountRequested(words)){
+          releaseGuidance.revokeUnrelatedReview?.();
+          retirePendingCoachRestReviews({includeIntervals:true});
+          scopedReadOnlyAt=Date.now();
+        }
         const text=await coachLocalSchedule(words,{includePlanNote:false});
         return signal.aborted?null:{text,quiet:true};
       }
@@ -13863,7 +13868,62 @@ function coachWorkoutBriefRequested(words){
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   return /^(?:what do i have planned today|what(?:'s| is) (?:my )?(?:full )?training (?:for )?today|(?:read|show|tell) (?:me )?(?:my |the )?(?:full )?(?:workout|training plan) (?:for )?today|walk me through (?:my |the )?(?:full )?workout (?:for )?today)$/.test(q);
 }
-function coachWorkoutRemainingRequested(words){return RWCoachActions.coachWorkoutRemainingRequested(words);}
+function coachCurrentLiftCountRequested(words){
+  if(typeof words!=="string"||words.length>110)return false;
+  const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
+  return /^(?:how many (?:working )?sets (?:are left|do i have left|remain) (?:on|for|in|of) (?:this|the current) (?:exercise|lift)|is this (?:my |the )?last (?:working )?set (?:on|for|of) (?:this|the current) (?:exercise|lift))$/.test(q);
+}
+function coachWorkoutRemainingRequested(words){return coachCurrentLiftCountRequested(words)||RWCoachActions.coachWorkoutRemainingRequested(words);}
+async function coachCurrentLiftCount({audible=false}={}){
+  const uncertain="I couldn’t verify the working sets for this exercise. Check its exact row in Train.";
+  const active=ACTIVE, expected=guidedWorkoutKey(active);
+  if(!active)return "There isn’t a workout in progress. Open Train to see your working sets.";
+  const owner=audible?await RWDB.readPhaseGuideOwner?.(null).catch(()=>null):null;
+  const saved=owner?.active??await RWDB.get("kv","active").catch(()=>null);
+  const exact=()=>ACTIVE===active&&guidedWorkoutKey(active)===expected;
+  const rows=saved?.exercises;
+  if(!exact()||guidedWorkoutKey(saved)!==expected||!Array.isArray(rows)||
+     rows.some(e=>!e||typeof e.uid!=="string"||!e.uid||!Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
+     new Set(rows.map(e=>e.uid)).size!==rows.length)return uncertain;
+  if(saved.readiness?.level==="urgent"||rows.some(exerciseReportedPain))
+    return "Stop the painful movement if it hurts. Check Train before continuing.";
+  if(saved.phaseTimer||saved.interval||saved.outdoorRun)
+    return "A warm-up, cooldown or cardio timer is active. Check Train for the current movement.";
+  const paused=pausedLiftingRestMs(saved)>0, running=hasExactLiftingRest(saved,restEnd);
+  const fresh=()=>exact()&&(paused?restEnd===0&&pausedLiftingRestMs(active)>0:
+    running?hasExactLiftingRest(active,restEnd)&&active.restEnd===saved.restEnd:!restEnd&&!active.restSource&&!active.restPausedMs);
+  let lift;
+  if(paused||running){
+    lift=rows.find(e=>e.uid===saved.restSource?.exercise);
+    const matches=lift?.sets.filter(z=>z.id===saved.restSource?.set)??[];
+    if(matches.length!==1||matches[0].done!==true||!restBelongsToSet(saved,lift,matches[0]))return uncertain;
+  }else{
+    if(saved.restSource||saved.restPausedMs||saved.restEnd)return uncertain;
+    const pointer=guidedNextOpenSet();
+    if(!pointer)return uncertain;
+    lift=rows[pointer.ei];
+    if(lift?.uid!==pointer.e.uid||lift?.sets[pointer.si]?.id!==pointer.e.sets[pointer.si]?.id)return uncertain;
+  }
+  if(!fresh()||!lift||lift.skipped||lift.kind!=="strength"||lift.group||lift.sides||lift.assisted||lift.timed)return uncertain;
+  const ids=rows.flatMap(e=>e.sets.map(z=>z.id));
+  if(lift.sets.length>99||lift.sets.some(z=>typeof z.id!=="string"||!z.id||ids.filter(id=>id===z.id).length!==1||
+      !["n","w"].includes(z.t)||typeof z.done!=="boolean"||z.side||z.excludeFromWorkout||(!z.done&&z.at!=null)))return uncertain;
+  const name=typeof lift.name==="string"?lift.name.trim().replace(/\s+/g," ").slice(0,75):"";
+  if(!name)return uncertain;
+  const count=lift.sets.filter(z=>z.t==="n"&&!z.done).length;
+  const countText=count===1?"1 working set left":count===0?"No working sets left":count+" working sets left";
+  const text=countText+" for "+name+".";
+  const allowed=prefs=>prefs?.guideSpoken===true&&prefs.deviceRoutineReadback===true&&
+    prefs.deviceVoiceFallback!==false&&!prefs.coachMicMuted&&!prefs.guideQuiet;
+  if(!audible||!owner||!allowed(owner.state?.settings)||!coachRemainingAudioWindow(saved)||!fresh())return text;
+  return {text,speech:countText+" for this exercise.",locallyCurrent:fresh,verifyVoice:async()=>{
+    if(!fresh())return "changed";
+    const checked=await RWDB.readPhaseGuideOwner(null).catch(()=>null);
+    if(!checked)return "written";
+    if(!fresh()||guidedWorkoutKey(checked.active)!==expected)return "changed";
+    return allowed(checked.state?.settings)?"allowed":"written";
+  }};
+}
 async function coachIntervalRoundsLeft(){
   const active=ACTIVE;
   if(!active?.interval||active.interval.steady)return "There isn’t an interval workout running. Steady cardio doesn’t have rounds.";
@@ -14161,6 +14221,7 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true,scheduledDay="to
 // Use the same calendar and one-time overrides as Today. Interpret only exact read-only questions.
 function coachLocalSchedule(question,options) {
   if(RWGuided.nextMovementQuestion?.(question))return coachNextMovement(question);
+  if(coachCurrentLiftCountRequested(question))return coachCurrentLiftCount();
   if(coachWorkoutRemainingRequested(question))return coachWorkoutRemaining();
   if (question.length > 100) return null;
   const q = question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
@@ -18517,6 +18578,11 @@ async function ask(q,{typedHere=false}={}) {
     if(await coachGroundedTypedSwap(q))return;
     if(await coachChangeTurn(q,"answers"))return;
     if((coachScopedDurationRequest(q)||coachSetPairRequested(q)||coachActivePhaseRequest(q)||coachFuturePhaseRequest(q)||coachUnscopedPhaseRequest(q)||coachBulkLiftRequest(q)||coachFutureLiftRequest(q)||coachBulkCardioRequest(q)||RWCoachActions.parseCardioSplit(q)||RWCoachActions.parseCardioSection(q))&&await coachChangeTurn(q,"requests"))return;
+    const liftCountRead=coachCurrentLiftCountRequested(q);
+    if(liftCountRead){
+      coachChangeQuestion=null;
+      retirePendingCoachRestReviews({includeIntervals:true});
+    }
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
     const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
@@ -18527,7 +18593,8 @@ async function ask(q,{typedHere=false}={}) {
       coachBusy=true;
       try {
         const answer=await onDevice;
-        await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:answer,local:true});
+        await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:answer,local:true,
+          ...(liftCountRead?{movementNoWriteAt:Date.now()}:{})});
       } catch(error) { warnSave(error); }
       finally {coachBusy=false;render();}
       return;
@@ -20943,7 +21010,7 @@ function captureDeviceVoiceOverLocalMusic(){
 }
 const guide = RWGuidedSession.install({
   state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
-  remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
+  remainingWorkRequested:coachWorkoutRemainingRequested,currentLiftCountRequested:coachCurrentLiftCountRequested,readRemainingWork:({audible,words})=>coachCurrentLiftCountRequested(words)?coachCurrentLiftCount({audible}):coachWorkoutRemaining({audible}),remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",
   workoutAppleMusicConfirmed:()=>premiumBridge?.appleWorkoutPlaybackConfirmed?.()===true,
