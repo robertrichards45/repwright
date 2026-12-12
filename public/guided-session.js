@@ -3017,8 +3017,31 @@ window.RWGuidedSession = (() => {
       }
       if(scope!==session||!visible())return;
       render();
-      return status(result?.ok?"Exercise feedback saved.":
-        result?.reason==="changed"?exerciseRecoveryNoWrite:"I couldn’t verify that save. Check Train; I won’t retry it automatically.");
+      if(!result?.ok)return status(result?.reason==="changed"?exerciseRecoveryNoWrite:
+        "I couldn’t verify that save. Check Train; I won’t retry it automatically.");
+      status("Exercise feedback saved.",true);
+      // The exact exercise rating has already been read back from storage.
+      // Speak only a generic receipt with the explicitly selected local voice.
+      const exact=workoutTarget(workout), localMusic=api.captureDeviceVoiceOverLocalMusic?.(),
+        synth=window.speechSynthesis, now=Date.now();
+      const owns=()=>scope===session&&visible()&&canSpeakPrivateGuidedReadback(old.spokenOrigin)&&
+        workoutTarget(workout)===exact&&state().S.voiceEngine==="device"&&
+        !scope.pending&&!scope.applying&&!currentPrompt()&&!state().restPaused&&(!resting()||state().restEnd-Date.now()>=10000)&&
+        (!audio||audio.paused)&&!document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
+        (localMusic?localMusic():optionalWorkoutCueAudioReady?.()===true);
+      if(!owns()||synth?.speaking||synth?.pending||request&&request!==finishedRoutineSay)return;
+      let persisted,timeout;
+      try{persisted=await Promise.race([window.RWDB?.get("kv","state"),
+        new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),600);})]);}
+      catch{}finally{clearTimeout(timeout);}
+      const settings=persisted?.settings;
+      if(!owns()||Date.now()-now>=600||synth?.speaking||synth?.pending||request&&request!==finishedRoutineSay||
+         persisted?.voiceEngine!=="device"||settings?.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||
+         settings.guideSpoken!==true||settings.coachMicMuted||settings.guideQuiet)return;
+      const controller=request=new AbortController(), end=Date.now()+2500;
+      const watch=setInterval(()=>{if(!owns()||request!==controller||Date.now()>=end)controller.abort();},100);
+      try{await speakOnDevice("Feedback saved.",controller.signal,scope.style,true);}
+      finally{clearInterval(watch);if(request===controller)request=null;}
     }
     const canSpeakSameLoadReview=origin=>canSpeakWorkoutReview(origin)&&
       !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&optionalWorkoutCueAudioReady?.()===true;
