@@ -6162,10 +6162,12 @@ async function dispatchGuidedAction(action) {
     } else if (action.type === "apply_exercise_substitution") {
       if (!next || next.e.uid !== action.exercise || workout.phaseTimer || exerciseReportedPain(next.e)) return {ok:false, reason:"changed"};
       const context=guidedSubstitutionContext(workout), review=guidedSubstitutionReview, unavailable=action.unavailable===true;
-      if(action.reviewId!==undefined&&(!review||review.reviewId!==action.reviewId||review.workout!==workout||
+      if(!review||review.reviewId!==action.reviewId||review.workout!==workout||
          review.expected!==expected||review.target!==next.e.uid||review.replacement!==action.replacement||
-         review.unavailable!==unavailable||Date.now()>=review.expires||!sameJson(review.context,context)))
+         review.unavailable!==unavailable||Date.now()>=review.expires||!sameJson(review.context,context))
         return {ok:false,reason:"changed"};
+      // Confirmation is single-use, including when the durable save is rejected.
+      guidedSubstitutionReview=null;
       const replacement=groundedSwapCandidates(workout,next.e,{unavailable})
         .find(candidate=>candidate.id===action.replacement);
       if(!replacement||!replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement))return {ok:false,reason:"invalid"};
