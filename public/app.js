@@ -1168,7 +1168,13 @@ VIEWS.today = () => {
   const firstName = (S.profile.firstName || "").trim();
   const weekSess = SESS.filter(s => s.start >= wkStart && !s.completionOnly);
   const weekSets = weekSess.reduce((a, s) => a + (s.setCount || 0), 0);
-  const weekVol = Math.round(weekSess.reduce((a, s) => a + (s.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1));
+  const volumeRows = weekSess.map(session=>({session,lb:sessionStrengthVolumeLb(session)})).filter(row=>row.lb>0);
+  const volumeUnit = S.settings.units === "kg" ? "kg" : "lb";
+  const formatVolume = lb=>Math.round(lb*(volumeUnit==="kg"?KG:1)).toLocaleString();
+  const weekVol = formatVolume(volumeRows.reduce((total,row)=>total+row.lb,0));
+  const volumeDetails = volumeRows.length ? `<details class="stack"><summary>Weekly strength volume breakdown</summary>
+    <p class="small mute">Strength volume adds logged weight × reps. Bilateral per-hand loads count both hands. Separate left and right sets count once each. Warm-up, timed and assisted sets are excluded.</p>
+    <ul class="small">${volumeRows.map(({session,lb})=>`<li><a href="#session/${esc(session.id)}">${esc(session.name||"Workout")}</a> · ${formatVolume(lb)} ${volumeUnit}${hasDetailedVolume(session)?"":" (saved summary)"}</li>`).join("")}</ul></details>` : "";
   const pct = planned ? Math.min(100, Math.round(done / planned * 1000) / 10) : 0;
   const cname = (S.settings.coachName || "").trim() || "Coach";
   const dash = `<header class="fp-greet today-heading"><div><h1>Today</h1><p>${esc(fmtDate(Date.now()))} · Good ${part}${firstName ? ", " + esc(firstName) : ""}</p></div><a class="fp-avatar" href="#settings" aria-label="Profile and settings">${firstName ? esc(firstName[0].toUpperCase()) : ic("you",22)}</a></header>`;
@@ -1177,7 +1183,7 @@ VIEWS.today = () => {
     ${planned ? `<div class="fp-prog-row"><div class="fp-ring" style="--p:${pct}" role="img" aria-label="${done} of ${planned} workouts, ${pctTxt}%"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" class="t"/><circle cx="32" cy="32" r="28" class="v" pathLength="100" style="stroke-dasharray:${pct} 100${pct ? "" : ";opacity:0"}"/></svg><b>${pctTxt}%</b></div>
     <div class="fp-prog-txt"><b>Workout Goal</b><span>${done} of ${planned} workouts</span><div class="fp-bar"><i style="width:${pct}%"></i></div></div></div>`
       : `<p class="fp-sub">${done} workout${done === 1 ? "" : "s"} logged this week. Choose a program to track a weekly goal.</p>`}
-  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol.toLocaleString()}${weekVol ? `<small> ${esc(S.settings.units)}</small>` : ""}</b><span>Total Volume</span></div></div></section>`;
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${done}</b><span>Workouts</span></div><div class="fp-tile">${ic("sets",20)}<b>${weekSets}</b><span>Sets</span></div><div class="fp-tile">${ic("trend",20)}<b>${weekVol}${volumeRows.length ? `<small> ${volumeUnit}</small>` : ""}</b><span>Total Volume</span></div></div>${volumeDetails}</section>`;
   const lbl = S.pause && !ACTIVE ? "Program paused" : ACTIVE ? `In progress · ${fmtDur(Date.now() - ACTIVE.start)}` : ns ? (when === "Today" ? `Today's Workout · Week ${nx.wk}` : `${when} · Week ${nx.wk}`) : p ? "No session scheduled" : "No program yet";
   const cat = S.pause && !ACTIVE ? "recovery" : ACTIVE ? workoutCategory({items:ACTIVE.exercises.filter(e => !e.skipped).map(e => ({ex:e.exId || e.name, kind:e.kind}))}) : ns ? workoutCategory(ns) : p ? "recovery" : null;
   const work = `<section class="hero fp-work today-work" data-cat="${cat || "none"}"${photo(cat || "recovery")} aria-label="Next session">
@@ -1788,9 +1794,23 @@ function showTour(i) {
 function strengthVolumeLb(exercises) {
   let vol = 0;
   for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
-    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e,z);
+    if (!z || !loadCounts(e, z) || z.done === false || !["lb","kg",undefined,""].includes(z.u)) continue;
+    if (!["number","string"].includes(typeof z.w) || !["number","string"].includes(typeof z.r)) continue;
+    const weight=Number(z.w), reps=Number(z.r);
+    if (!Number.isFinite(weight) || weight<=0 || !Number.isSafeInteger(reps) || reps<=0) continue;
+    const volume=toLb(weight, z.u) * reps * handsFor(e,z);
+    if(Number.isFinite(volume)&&Number.isFinite(vol+volume))vol+=volume;
   }
   return Math.round(vol);
+}
+function hasDetailedVolume(session) {
+  return Array.isArray(session.exercises)&&session.exercises.some(exercise=>Array.isArray(exercise?.sets)&&exercise.sets.length>0);
+}
+function sessionStrengthVolumeLb(session) {
+  if(session.completionOnly)return 0;
+  if(hasDetailedVolume(session))return strengthVolumeLb(session.exercises.filter(exercise=>Array.isArray(exercise?.sets)));
+  const stored=Number(session.volumeLb);
+  return Number.isFinite(stored)&&stored>0?stored:0;
 }
 const CARDIO_DISTANCE_UNITS=Object.freeze([["","Choose each time"],["mi","Miles"],["km","Kilometers"],["m","Meters"],["yd","Yards"]]);
 const CARDIO_MACHINE_GEAR=new Set(["tm","el","bk","rw","ab","sk","st"]);
@@ -7632,7 +7652,7 @@ function workoutReviewData(session) {
     completionOnly:!!session.completionOnly,
     ...(work.breakdown?{workingSets:work.strength,cardioEntries:work.cardio,otherWorkoutEntries:work.other}:
        (work.total!==null?{loggedEntries:work.total}:{})),
-    volumeLb:session.volumeLb, goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
+    volumeLb:sessionStrengthVolumeLb(session), goals:S.profile.goals, programGoal:profile.goals?.[0], avoidanceRules:profile.limits,
     limitations:profile.limitNotes, workoutNote:session.workoutNote, workoutCountsNewestWeekFirst:workoutCounts,
     unloggedExercises:session.unloggedExercises,
     ...(window.RWWorkoutPhases?.summary(session).length?{prePostActivities:RWWorkoutPhases.summary(session)}:{}),
@@ -7951,7 +7971,7 @@ let progEx = null, calMonth = null;
 // RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
 function milestonesCard() {
   if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
-  const m = RWRecords.milestones(SESS);
+  const m = RWRecords.milestones(SESS,Date.now(),8,sessionStrengthVolumeLb);
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
@@ -8081,7 +8101,7 @@ VIEWS.progress.after = () => {
     void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
   };
   const wk0 = mondayOf(trainingDate()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => progressWorkoutDay(x)>=ymd(new Date(s)) && progressWorkoutDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + (x.volumeLb || 0), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => progressWorkoutDay(x)>=ymd(new Date(s)) && progressWorkoutDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionStrengthVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const machine=$("#progMachineDistance");
   if(machine){
@@ -8151,7 +8171,7 @@ VIEWS.session = () => {
   const sc = sessionCategory(s);
   return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></header>
   <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
-  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round((s.volumeLb || 0) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
+  ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round(sessionStrengthVolumeLb(s) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
   ${(window.RWWorkoutPhases?.historySummary(s)||[]).length ? `<div class="card"><h3>Preparation and recovery</h3>${RWWorkoutPhases.historySummary(s).map(line=>`<p class="small">${esc(line)}</p>`).join("")}</div>` : ""}
   ${s.workoutNote ? `<div class="card"><h3>Workout notes</h3><p>${esc(s.workoutNote)}</p></div>` : ""}

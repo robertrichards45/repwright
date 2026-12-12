@@ -109,9 +109,10 @@ async def main():
         await other.locator("#b_neck").fill("16")
         await other.locator("#bodyLengthMethod").select_option("tape")
         saveButton = other.get_by_role("button", name="Save measurements", exact=True)
-        handle = await saveButton.element_handle()
         await saveButton.click()
-        await handle.wait_for_element_state("hidden")
+        # The button can stay mounted after a successful save. Wait for the
+        # competing tab's durable write before approving the stale review.
+        await other.wait_for_function("async()=> (await RWDB.get('kv','state'))?.body?.[0]?.neck===16")
         await pending.last.click()
         await page.wait_for_timeout(800)
         st = await stored()
