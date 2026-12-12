@@ -111,6 +111,7 @@ jobs:
             test/pre_workout_edit_accept.py \
             test/coach_undo_words_accept.py \
             test/coach_add_remove_exercise_accept.py \
+            test/coach_move_exercise_accept.py \
             test/coach_change_accept.py \
             test/diagnostics_accept.py \
             test/coach_concurrency_accept.py || remaining_status=$?

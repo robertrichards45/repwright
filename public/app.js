@@ -15727,6 +15727,8 @@ async function coachChangeTurn(q, stage = "all") {
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
   if(listChange&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(listChange.scope))){await coachExerciseList(q,listChange);return true;}
+  const move=C.parseExerciseMove(q);
+  if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
@@ -15948,6 +15950,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
+  if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
     if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
@@ -16204,6 +16207,29 @@ async function coachExerciseList(q,request){
     reason:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+}
+// "Move curls to Friday": one exercise, with its sets, reps and weights, from the day that
+// has it to another weekday, through the same review card, read-back and undo.
+async function coachExerciseMove(q,request){
+  const p=prog(),lib=coachKnownExercises();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
+  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
+  const now=trainingDate(),dayOf=v=>v==="today"?now.getDay():v==="tomorrow"?addDays(now,1).getDay():v;
+  const to=dayOf(request.to),from=request.from==null?null:dayOf(request.from);
+  let scope=request.scope,week=curWeek();
+  if(!scope&&(request.to==="today"||request.to==="tomorrow")){scope="week";week=request.to==="tomorrow"?coachWeekFor(addDays(now,1)):week;}
+  if(!scope)return coachAsk(q,`Should I move ${ex.n} to ${DOWL[to]} this week only, or every week in this program?`,
+    {kind:"exerciseMove",request},[["week","This week"],["program","Every week"]]);
+  if(scope==="week"&&request.nextWeek)week=Math.min(week+1,p.weeksTotal||99);
+  if(!["week","phase","program"].includes(scope))scope="week";
+  const label=scope==="week"?`Week ${week} only`:scope==="phase"?"Rest of this phase":"All future weeks in this program";
+  const plan=RWCoachActions.planExerciseMove(p,{exId:ex.id,from,to,scope,currentWeek:curWeek(),week},lib);
+  const title=`Move ${ex.n} to ${DOWL[to]}`;
+  return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
+    reason:"Its sets, reps and weights move with it. Your other exercises and completed workouts stay as they are.",
+    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
 }
 const rankedDelegationWords=q=>/^(?:whatever you think(?: is best)?|you (?:choose|pick)|pick the best substitute)[.!]?$/i.test(q.trim());
 const rankedSubstituteNoWrite=(q,message)=>coachPost(q,message+" Nothing changed.",{rankedSubstituteNoWrite:true});
