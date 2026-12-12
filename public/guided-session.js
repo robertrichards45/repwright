@@ -3618,8 +3618,8 @@ window.RWGuidedSession = (() => {
       const owned=()=>visible()&&state().ACTIVE===workout&&workoutTarget(workout)===expected&&
         scope.status===result.text&&listenId===id&&privateReviewEpoch===epoch&&remainingPeerEpoch===peer&&
         !micMuted()&&!scope.quiet&&!scope.listening&&!scope.conversation&&!scope.localTurn&&!scope.applying&&!scope.pending&&
-        !currentPrompt()&&!workout.interval&&!workout.outdoorRun&&!workout.phaseTimer&&
-        scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&automaticEffortPhoneAllowed()&&
+        !currentPrompt()&&(!workout.interval||result.intervalScoped&&api.intervalSwapAudioReady?.(workout)===true)&&
+        !workout.outdoorRun&&!workout.phaseTimer&&scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&automaticEffortPhoneAllowed()&&
         state().restEnd===rest&&(!rest||rest-Date.now()>5000)&&Date.now()<until&&
         (!request||request===controller)&&(!audio||audio.paused)&&
         api.restHandoffAudioReady?.()===true&&
@@ -4583,6 +4583,11 @@ window.RWGuidedSession = (() => {
           if(result){
             if(!visible())return;
             status(result.text,true);
+            if(result.intervalScoped){
+              if(!result.quiet&&(preserveWakeMusic||optionalWorkoutCueAudioReady?.()===true))
+                await speakGroundedSwapWithMusic(result,owner,visible,id);
+              return;
+            }
             if(!result.quiet&&!session.listening&&!currentPrompt()&&optionalWorkoutCueAudioReady?.()===true&&
                (!resting()||state().restEnd-Date.now()>7500))
               return say(result.text,true,false,true);
