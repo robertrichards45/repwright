@@ -141,6 +141,7 @@ test("single-side dumbbell rows count once across strength volume paths", () => 
   assert.equal(strengthVolumeLb([ex([set(60,10,{side:"L",done:false})],{loadBasis:"each"})]),0);
   assert.equal(strengthVolumeLb([ex([set(60,10,{side:"R",t:"w"})],{loadBasis:"each"})]),0);
   assert.equal(strengthVolumeLb([ex([set(10,10,{side:"L",u:"kg"})],{loadBasis:"each"})]),220);
+  assert.equal(strengthVolumeLb([ex([set(Infinity,10),set(50,"10 reps"),set(true,12),set(50,4.5),set(10,10,{side:"L"})],{loadBasis:"each"})]),100);
   assert.equal(handsFor({exId:"db"},{side:"L"}),1);
   assert.equal(handsFor({exId:"db"},{}),2);
   assert.equal(handsFor({loadBasis:null},{}),1);

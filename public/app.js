@@ -1794,7 +1794,12 @@ function showTour(i) {
 function strengthVolumeLb(exercises) {
   let vol = 0;
   for (const e of exercises) if (e.kind === "strength" && !e.skipped) for (const z of e.sets) {
-    if (loadCounts(e, z) && z.done !== false && ["lb","kg",undefined,""].includes(z.u)) vol += toLb(+z.w || 0, z.u) * (parseInt(z.r) || 0) * handsFor(e,z);
+    if (!z || !loadCounts(e, z) || z.done === false || !["lb","kg",undefined,""].includes(z.u)) continue;
+    if (!["number","string"].includes(typeof z.w) || !["number","string"].includes(typeof z.r)) continue;
+    const weight=Number(z.w), reps=Number(z.r);
+    if (!Number.isFinite(weight) || weight<=0 || !Number.isSafeInteger(reps) || reps<=0) continue;
+    const volume=toLb(weight, z.u) * reps * handsFor(e,z);
+    if(Number.isFinite(volume)&&Number.isFinite(vol+volume))vol+=volume;
   }
   return Math.round(vol);
 }
