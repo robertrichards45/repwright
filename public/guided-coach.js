@@ -453,6 +453,9 @@
       || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
       || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))
       return {type:"get_rest_timer"};
+    if(source.length<=100&&!/[\r\n;]/.test(source)&&
+      /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)(?: (?:on|in) (?:this|the current|my) timer)?|what(?:'s| is) (?:left|remaining) (?:on|in) (?:this|the current|my) timer)$/.test(restQuestion))
+      return {type:"get_workout_countdown"};
     const more = /^(?:give me )?(\d+|[a-z]+) more (seconds?|minutes?)(?: (?:of )?rest)?$/.exec(text);
     if (more && readNumber(more[1]) > 0) {
       const seconds = readNumber(more[1]) * (more[2].startsWith("minute") ? 60 : 1);
@@ -523,6 +526,9 @@
     }
     if (/^(?:read(?: back)? (?:me )?(?:(?:my|the) )?(?:saved|planned) warm[ -]?up(?: note)?|what(?:'s| is) (?:my|the) (?:saved|planned) warm[ -]?up)$/.test(text))
       return {type:"workout_phase_read",phase:"warmup",mode:"saved"};
+    const phaseReceipt=source.length<=110&&!/[\r\n;]/.test(source)&&
+      /^(?:did (?:you|coach|the timer) (?:save|log|record) (?:my |the )?(warm[ -]?up|cool[ -]?down)|(?:is|was) (?:my |the )?(warm[ -]?up|cool[ -]?down) (?:saved|logged|recorded))$/.exec(text);
+    if(phaseReceipt)return {type:"workout_phase_receipt",phase:(phaseReceipt[1]||phaseReceipt[2]).startsWith("warm")?"warmup":"cooldown"};
     const phaseFinished = /^(?:(?:i (?:just )?(?:finished|completed)|i(?:'m| am) done with) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)|(?:the |my )?(warm[ -]?up|cool[ -]?down) (?:is )?(?:done|finished|complete))$/.exec(text);
     if (phaseFinished) return {type:"workout_phase_finished",phase:(phaseFinished[1]||phaseFinished[2]).startsWith("warm") ? "warmup" : "cooldown"};
     // BR3-28.01: everyday ways of saying the warm-up is done; the dispatcher still asks for actual minutes.

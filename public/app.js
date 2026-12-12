@@ -3852,9 +3852,14 @@ function pausedSteadyMs(timer){
     Number.isSafeInteger(timer.steadyPausedMs)&&timer.steadyPausedMs>0&&timer.steadyPausedMs<=timer.work*1000?timer.steadyPausedMs:0;
 }
 function exactSteadyClock(workout,pause,allowGuidanceOff=false){
-  const t=workout?.interval, now=Date.now();
-  if(!visibleTrainWorkout(workout)||!allowGuidanceOff&&workout.guidanceOff||workout.phaseTimer||workout.outdoorRun||
-     restEnd>now||workout.restEnd>now||pausedLiftingRestMs(workout)||t?.steady!==true||t.phase!=="work"||
+  const now=Date.now();
+  if(!visibleTrainWorkout(workout)||!allowGuidanceOff&&workout.guidanceOff||restEnd>now)return null;
+  return exactSteadyClockFields(workout,pause,now);
+}
+function exactSteadyClockFields(workout,pause,now){
+  const t=workout?.interval;
+  if(!workout||workout.phaseTimer||workout.outdoorRun||
+     workout.restEnd>now||pausedLiftingRestMs(workout)||t?.steady!==true||t.phase!=="work"||
      t.index!==0||t.recovery!==0||t.pausedMs!=null||!Number.isSafeInteger(t.work)||t.work<5||t.work>3600||
      !Array.isArray(t.sets)||t.sets.length!==1||typeof t.sets[0]!=="string"||!t.sets[0]||
      (pause?(hasSteadyPauseMarker(t)||!Number.isSafeInteger(t.end)||t.end<=now||t.end-now>t.work*1000):!pausedSteadyMs(t)))return null;
@@ -4537,6 +4542,86 @@ async function liftingRestReadback() {
     const seconds=Math.ceil((saved.restEnd-Date.now())/1000);
     return seconds>0?`Rest timer: ${seconds} second${seconds===1?"":"s"} remaining.`:"No rest timer is running.";
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
+}
+const workoutTimerReadIntent=type=>type==="get_rest_timer"||type==="get_workout_countdown";
+async function activeWorkoutCountdown(){
+  const active=ACTIVE, expected=guidedWorkoutKey(active);
+  const unknown="I couldn’t verify one current workout countdown. Check Train for the timer you mean.";
+  const text=message=>({message});
+  const saved=await RWDB.get("kv","active").catch(()=>null);
+  if(!active&&!saved)return text("There isn’t an active workout with a countdown.");
+  const current=()=>ACTIVE===active&&guidedWorkoutKey(active)===expected;
+  if(!active||!saved||!current()||guidedWorkoutKey(saved)!==expected||!Array.isArray(saved.exercises)||
+     saved.exercises.some(e=>typeof e?.uid!=="string"||!e.uid||!Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
+     new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return text(unknown);
+  const now=Date.now(), rest=pausedLiftingRestMs(saved), hasRestClock=!!saved.restEnd||saved.restPausedMs!=null;
+  if(Number(!!saved.interval)+Number(!!saved.phaseTimer)+Number(!!saved.outdoorRun)+Number(hasRestClock)>1||
+     intervalClockWrite||restControlWrite||workoutPhaseWrite||finishingWorkout)return text(unknown);
+  const clock=(label,left,paused)=>{
+    if(!Number.isFinite(left)||left<0||left>3600000)return text(unknown);
+    if(left===0)return text(`${label} reached zero. Check Train for the next step.`);
+    const n=Math.ceil(left/1000), min=Math.floor(n/60), sec=n%60;
+    const human=[min?`${min} minute${min===1?"":"s"}`:"",sec?`${sec} second${sec===1?"":"s"}`:""].filter(Boolean).join(" and ");
+    const detail=paused?`${label}${label.includes(", round ")?",":""} is paused with ${human} remaining.`:
+      `${label}: ${human} remaining.`;
+    // Leave the finish cue room rather than speaking an already aging short clock.
+    return {message:detail,voiceSafe:paused||left>8000,stillCurrent:current};
+  };
+  if(saved.outdoorRun)return text("The outdoor tracker counts time up, not down. Check the tracker in Train.");
+  if(saved.phaseTimer){
+    const t=window.RWWorkoutPhases?.timerView(saved,now);
+    if(!t||t.status==="running"&&t.startedAt>now)return text(unknown);
+    const label=t.phase==="warmup"?"Warm-up timer":"Cool-down timer";
+    return t.status==="review"?text(`${label} is waiting for review, not counting down. Open Train.`):
+      clock(label,t.left*1000,t.status==="paused");
+  }
+  if(saved.interval){
+    const t=saved.interval;
+    if(t.steady===true){
+      const paused=pausedSteadyMs(t);
+      if(!exactSteadyClockFields(saved,!paused,now))return text(unknown);
+      return clock("Steady cardio",paused||t.end-now,!!paused);
+    }
+    if(!exactIntervalRound(saved))return text(unknown);
+    const paused=pausedIntervalMs(t), left=t.end-now;
+    if(!paused&&(hasIntervalPauseMarker(t)||!Number.isSafeInteger(t.end)||left<0||left>intervalPhaseMs(t)))return text(unknown);
+    return clock(`Cardio ${t.phase==="recovery"?"recovery":"effort"}, round ${t.index+1}`,paused||left,!!paused);
+  }
+  if(hasRestClock){
+    if(rest&&restEnd!==0||!rest&&(!hasExactLiftingRest(saved,restEnd)||saved.restEnd-now>900000))return text(unknown);
+    if(saved.restSource){
+      const owners=saved.exercises.filter(e=>e.uid===saved.restSource.exercise);
+      const rows=owners[0]?.sets?.filter(z=>z.id===saved.restSource.set);
+      if(owners.length!==1||owners[0].kind!=="strength"||owners[0].skipped||rows?.length!==1||
+         rows[0].done!==true||!restBelongsToSet(saved,owners[0],rows[0]))return text(unknown);
+    }
+    return clock("Lifting rest",rest||saved.restEnd-now,!!rest);
+  }
+  if(saved.restSource||restEnd>now)return text(unknown);
+  return text("No workout countdown is running. Check Train for planned durations or ask what’s next.");
+}
+async function savedWorkoutPhaseReceipt(phase){
+  const active=ACTIVE, expected=guidedWorkoutKey(active);
+  const text=message=>({message});
+  if(!active)return text("There isn’t an active workout. Check History for a finished workout.");
+  const saved=await RWDB.get("kv","active").catch(()=>null), engine=window.RWWorkoutPhases, now=Date.now();
+  const unknown="I couldn’t verify the saved phase record. Check the workout log in Train.";
+  if(!["warmup","cooldown"].includes(phase)||!engine||!saved||ACTIVE!==active||
+     guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||!Number.isFinite(saved.start))return text(unknown);
+  const label=phase==="warmup"?"Warm-up":"Cool-down", row=engine.records(saved)[phase];
+  const timer=engine.timerView(saved,now), key=saved.prePost?.[phase];
+  if(key&&!row||saved.phaseTimer?.phase===phase&&!timer||
+     row&&(row.at<saved.start||row.at>now||timer?.phase===phase))return text(unknown);
+  if(row?.status==="performed")return {message:`${label}: ${row.minutes} minutes saved as reported completed for this workout.`,
+    speech:`${label} was saved as completed. Check Train for the recorded minutes.`};
+  if(row?.status==="skipped")return {message:`${label} was saved as skipped. No minutes were logged.`,
+    speech:`${label} was saved as skipped.`};
+  if(timer?.phase===phase){
+    if(timer.left===0)return text(`${label} timer reached zero, but no completed time has been saved. Log the minutes you actually completed in Train.`);
+    if(timer.status==="review")return text(`${label} timer is waiting for review. No completed time has been saved.`);
+    return text(`${label} timer is ${timer.status}. No completed time has been saved.`);
+  }
+  return text(`No completed ${label.toLowerCase()} time is saved for this workout.`);
 }
 const liftingRestLeaseUpdate="This rest review needs an app update. When done training, use Settings → Reload app update. No timer was changed.";
 async function transitionPausedLiftingRest(workout,change,target,coach=false,reviewVisible) {
@@ -5894,6 +5979,8 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="preview_numbered_timed_set"||action?.type==="log_timed_set")
     return dispatchNumberedTimedSet(workout,action);
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
+  if(action?.type==="get_workout_countdown")return {ok:true,...await activeWorkoutCountdown()};
+  if(action?.type==="workout_phase_receipt")return {ok:true,...await savedWorkoutPhaseReceipt(action.phase)};
   if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
     if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
     return transitionPausedLiftingRest(workout,action.type==="pause_rest_timer"?"pause":"resume",action.target,true,action.guidedReviewVisible);
@@ -12007,12 +12094,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       if(commandEnabled&&!localIntent.casual&&["confirm","cancel"].includes(restIntent)&&releaseGuidance.privateApproval?.(
         Math.max(recentMovementNoWriteReply(words,localIntent)??0,recentRestNoWriteReply(words,localIntent)??0)))
         return releaseGuidance.command?.(words,signal,options);
-      if(!nextSetTargetRequest(words)&&(restIntent==="get_rest_timer"||restTimerEditIntent(restIntent)||intervalEditIntent(restIntent))){
+      if(!nextSetTargetRequest(words)&&(workoutTimerReadIntent(restIntent)||restTimerEditIntent(restIntent)||intervalEditIntent(restIntent))){
         releaseGuidance.revokePrivateReview?.();
         const result=await coachVoiceChange(words);
         return signal.aborted?null:{text:result?.text,quiet:true};
       }
-      const localReadOnly=RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words)||privateSetStatusRequested(words)||timedSetCheckInKind(restIntent);
+      const localReadOnly=RWGuided.nextMovementQuestion?.(words)||RWGuided.machineDistanceQuestion(words)||privateSetStatusRequested(words)||
+        timedSetCheckInKind(restIntent)||restIntent==="workout_phase_receipt";
       if(localReadOnly)releaseGuidance.revokePrivateReview?.();
       if(localReadOnly||recentMovementNoWriteReply(words)!==null){
         const result=await coachVoiceChange(words);
@@ -12177,12 +12265,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return {text:"Use the on-device Coach check-in to read your saved set or round details.",saved:false};
       const parsed=RWGuided.parse(words), timerIntent=parsed.type;
       if(timedSetCheckInKind(timerIntent))return {text:timedSetCheckInHint,saved:false};
+      if(timerIntent==="workout_phase_receipt")return {text:"Use the on-device Coach check-in to verify the warm-up or cool-down log.",saved:false};
       if(setWithRestIntent(timerIntent))return {text:parsed.separateActions?separateSetRestHint:setWithRestHint,saved:false};
       if(separateSetRestAt!==null&&Date.now()-separateSetRestAt<90000&&["confirm","cancel"].includes(timerIntent))
         return {text:"Open the exact workout review before making a change.",saved:false};
       if(intervalEditIntent(timerIntent)||pendingCoachChange()?.intervalTimer)
         return {text:"Use the local cardio timer review in BeyondRep. Nothing was changed here.",saved:false};
-      if(timerIntent==="get_rest_timer"||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
+      if(workoutTimerReadIntent(timerIntent)||restTimerEditIntent(timerIntent)||pendingCoachChange()?.restTimer)
         return {text:"Use the written rest review in BeyondRep to control the timer. Nothing was changed here.",saved:false};
       if(coachNamedSetCorrectionRequest(words)||pendingCoachChange()?.namedSetCorrection||recentNamedSetCorrectionNoWrite(words)!==null)
         return {text:"Use the exact on-screen correction review in BeyondRep. No set was corrected here.",saved:false};
@@ -13889,10 +13978,10 @@ function coachNextMovementFromSaved(question,saved,{describeInterval=false,withS
   return {text:readback,speech:!hasIntervalPauseMarker(saved.interval)&&catalogName(current)&&name&&!earlier?
     `After this cardio block, the next ${cardioOnly?"cardio block":"movement"} is ${name}.`:null};
 }
-function retirePendingCoachRestReviews(){
+function retirePendingCoachRestReviews({includeIntervals=false}={}){
   let retired=false;
   for(const {change} of CHAT){
-    if(change?.restTimer&&change.status==="pending"){
+    if((change?.restTimer||includeIntervals&&change?.intervalTimer)&&change.status==="pending"){
       change.status="cancelled";coachChangeHandlers.delete(change.id);retired=true;
     }
   }
@@ -16168,6 +16257,17 @@ async function coachChangeTurn(q, stage = "all") {
   if(intervalEditIntent(parsed.type)){await coachIntervalTimer(q,parsed.type);return true;}
   if(restTimerEditIntent(parsed.type)){await coachRestTimer(q,parsed.type);return true;}
   if(parsed.type==="get_rest_timer"&&!nextSetTargetRequest(q)){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  if(parsed.type==="get_workout_countdown"){
+    retirePendingCoachRestReviews({includeIntervals:true});
+    const result=await activeWorkoutCountdown();
+    await coachPost(q,result.message,{restNoWriteAt:Date.now()});
+    return true;
+  }
+  if(parsed.type==="workout_phase_receipt"){
+    const result=await savedWorkoutPhaseReceipt(parsed.phase);
+    await coachPost(q,result.message,{movementNoWriteAt:Date.now()});
+    return true;
+  }
   const privateSetRead=privateSetStatusRequested(q);
   if(RWGuided.nextMovementQuestion?.(q)||RWGuided.machineDistanceQuestion(q)||privateSetRead){
     movementReadPending++;
