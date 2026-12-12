@@ -6,7 +6,7 @@ window.RWGuidedSession = (() => {
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
     const intervalEdit=type=>intervalEditIntent?.(type)===true;
     const timerEdit=type=>restEdit(type)||intervalEdit(type);
-    const localRestCommand=type=>type==="get_rest_timer"||timerEdit(type);
+    const localRestCommand=type=>type==="get_rest_timer"||type==="get_workout_countdown"||timerEdit(type);
     const timedSetIntent=type=>type==="numbered_timed_set"||type==="invalid_numbered_timed_set";
     const timedSetWrite=type=>type==="log_timed_set";
     const setWithRestIntent=type=>type==="log_set_with_rest"||type==="invalid_set_with_rest";
@@ -4612,10 +4612,13 @@ window.RWGuidedSession = (() => {
       delete session.restSkipRefusedAt;
       if(localRestCommand(command.type)&&expectedPrompt&&!currentPrompt(expectedPrompt))
         return status("That check-in expired. Your answer wasn’t saved.");
-      if(command.type==="get_rest_timer"){
+      if(command.type==="get_rest_timer"||command.type==="get_workout_countdown"){
         markRestReadOnlyTopic();
-        const scope=session,result=await dispatchAction(command);
-        if(session===scope&&available()&&!document.hidden)return sayPrivateRest(result.message);
+        const scope=session,visit=routeEpoch,result=await dispatchAction(command);
+        if(session===scope&&visit===routeEpoch&&available()&&!document.hidden){
+          if(command.type==="get_rest_timer"||result.voiceSafe&&result.stillCurrent?.()===true)return sayPrivateRest(result.message);
+          return status(result.message);
+        }
         return;
       }
       const captureTimerReviewVisibility=()=>{
@@ -4876,6 +4879,18 @@ window.RWGuidedSession = (() => {
         return reply("I couldn’t read the reps or weight. Say the numbers again, with pounds or kilograms. Nothing was added.");
       if (command.type === "workout_phase_invalid") return reply(command.mode === "start"
         ? "Choose a phase timer between one and fifteen whole minutes." : "Say how many minutes you actually completed, up to sixty.");
+      if(command.type==="workout_phase_receipt"){
+        const scope=session, visit=routeEpoch, exact=workoutTarget(ACTIVE);
+        markRestReadOnlyTopic();
+        scope.movementReadAt=Date.now();
+        const result=await dispatchAction(command);
+        if(scope!==session||visit!==routeEpoch||!available()||document.hidden||
+           state().ACTIVE!==ACTIVE||workoutTarget(ACTIVE)!==exact)return;
+        status(result.message);
+        if(result.speech&&restPhoneReadbackEnabled()&&optionalWorkoutCueAudioReady?.()===true)
+          return say(result.message,true,false,true,result.speech);
+        return;
+      }
       if (command.type === "workout_phase_read") {
         const scope = session;
         const result = await dispatchAction(command);
