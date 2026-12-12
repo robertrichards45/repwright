@@ -101,6 +101,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
   async persist() { await saveActive(); },
+  async persistSettings() { await RWDB.put("kv","state",S); },
   editDraft() { ACTIVE.exercises[0].sets[0].min = "3"; },
   active() { return ACTIVE; },
   screenshot(file) { return readWorkoutScreenshot(file); },
@@ -984,6 +985,7 @@ test("guided substitution preserves completed sets and blocks a proposal after r
   original.sets[0].done = true;
   original.sets[0].min = "3";
   await app.persist();
+  await app.persistSettings();
   const suggested = await app.dispatchGuidedAction({type:"suggest_exercise_substitution"});
   assert.equal(suggested.replacement,"test-bike");
   original.feedback = {effort:"pain"};

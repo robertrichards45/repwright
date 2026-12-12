@@ -5980,14 +5980,24 @@ async function dispatchGuidedAction(action) {
       : {ok:false, reason:"no_history"};
   }
   if (action.type === "suggest_exercise_substitution") {
-    if (!next || workout.interval || workout.outdoorRun || exerciseReportedPain(next.e)) return {ok:false, reason:"invalid"};
-    const eq=workout.equipmentToday?workoutEquipment(workout.exercises):trainingProfile().equipment||[];
-    const candidate=workout.equipmentToday?rankSwaps(next.e,eq,workout.exercises).find(({x})=>equipmentModeFit(next.e,x))?.x:bestSwap(next.e,eq,workout.exercises);
-    return candidate ? {ok:true, name:candidate.n, exercise:next.e.name, exerciseId:next.e.uid, replacement:candidate.id}
-      : {ok:false, reason:"no_exercise"};
+    if (!next || workout.interval || workout.outdoorRun || workout.phaseTimer || exerciseReportedPain(next.e))
+      return {ok:false, reason:"invalid"};
+    const expected=guidedWorkoutKey(workout), context=guidedSubstitutionContext(workout);
+    const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
+      context.programId?RWDB.get("programs",context.programId):null]).catch(()=>[]);
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(saved)!==expected||
+       !sameJson(context,guidedSubstitutionContext(workout))||rankedProfileStamp(settings)!==context.profile||
+       JSON.stringify(program?.preferences??null)!==context.preferences)return {ok:false,reason:"changed"};
+    const unavailable=action.unavailable===true, candidate=groundedSwapCandidates(workout,next.e,{unavailable})[0];
+    if(!candidate)return {ok:false,reason:"no_exercise"};
+    // Keep profile and plan stamps local. Only an opaque review ID leaves the dispatcher.
+    const reviewId=uid();
+    guidedSubstitutionReview={reviewId,workout,expected,context,target:next.e.uid,replacement:candidate.id,unavailable,expires:Date.now()+60000};
+    return {ok:true,name:candidate.n,exercise:next.e.name,exerciseId:next.e.uid,replacement:candidate.id,reviewId};
   }
   if (guidedWrite || workoutPhaseWrite || equipmentTodayWrite || workout.interval || workout.outdoorRun) return {ok:false, reason:"changed"};
   const expected = guidedWorkoutKey(workout);
+  let guidedSwapGuard;
   guidedWrite = true;
   try {
     if (action.type === "log_set") {
@@ -6150,11 +6160,17 @@ async function dispatchGuidedAction(action) {
       draft.restFor = restEnd > now ? restFor : "";
       if(action.type==="start_rest_timer")delete draft.restSource;
     } else if (action.type === "apply_exercise_substitution") {
-      if (!next || next.e.uid !== action.exercise || exerciseReportedPain(next.e)) return {ok:false, reason:"changed"};
-      const profile=workout.equipmentToday?{...trainingProfile(),equipment:workoutEquipment(workout.exercises)}:trainingProfile(),replacement=EXI.get(action.replacement);
-      if (!replacement || (workout.equipmentToday&&!equipmentModeFit(next.e,replacement)) || replacement.p !== exOf(next.e.exId).p ||
-          validateSwap(replacement.id,profile.equipment || [],workout.exercises,next.e.uid,profile,next.e) ||
-          !replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement)) return {ok:false, reason:"invalid"};
+      if (!next || next.e.uid !== action.exercise || workout.phaseTimer || exerciseReportedPain(next.e)) return {ok:false, reason:"changed"};
+      const context=guidedSubstitutionContext(workout), review=guidedSubstitutionReview, unavailable=action.unavailable===true;
+      if(action.reviewId!==undefined&&(!review||review.reviewId!==action.reviewId||review.workout!==workout||
+         review.expected!==expected||review.target!==next.e.uid||review.replacement!==action.replacement||
+         review.unavailable!==unavailable||Date.now()>=review.expires||!sameJson(review.context,context)))
+        return {ok:false,reason:"changed"};
+      const replacement=groundedSwapCandidates(workout,next.e,{unavailable})
+        .find(candidate=>candidate.id===action.replacement);
+      if(!replacement||!replaceWorkoutExercise(draft,draft.exercises[next.ei],replacement))return {ok:false,reason:"invalid"};
+      guidedSwapGuard={expectedRankedSwapContext:context,lease:()=>ACTIVE===workout&&
+        guidedWorkoutKey(workout)===expected&&sameJson(guidedSubstitutionContext(workout),context)};
     } else if (action.type === "defer_exercise") {
       // RW-P49.03: move the unstarted current exercise behind the remaining work, once.
       if (!next || action.exercise !== next.e.uid || !canDeferNextStation(workout,next)) return {ok:false, reason:"invalid"};
@@ -6171,7 +6187,7 @@ async function dispatchGuidedAction(action) {
         exercise.sets.push({id:uid(),t:"n",w:last?.w ?? "",u:last?.u || S.settings.units,r:"",rpe:"",min:"",dist:"",done:false});
       }
     } else return {ok:false, reason:"invalid"};
-    if (!await RWDB.compareAndPutActive(expected,draft) || ACTIVE !== workout) return {ok:false, reason:"changed"};
+    if (!await RWDB.compareAndPutActive(expected,draft,guidedSwapGuard) || ACTIVE !== workout) return {ok:false, reason:"changed"};
     if (guidedWorkoutKey(workout) !== expected) return {ok:false, reason:"changed"};
     if (action.type === "extend_rest_timer" || action.type === "start_rest_timer") {
       invalidateRestCompletion();
@@ -6189,6 +6205,7 @@ async function dispatchGuidedAction(action) {
       return {ok:true, exercise:next.e.name, next:nextOpenSet()?.e.name};
     }
     if (action.type === "apply_exercise_substitution") {
+      if(guidedSubstitutionReview?.workout===workout)guidedSubstitutionReview=null;
       workout.exercises = draft.exercises;
       workout.swaps = draft.swaps;
       render();
@@ -16518,6 +16535,13 @@ function rankedProfileStamp(settings){
   return JSON.stringify({profile:settings?.profile??null,programId:settings?.activeProgramId??null});
 }
 function rankedProgramId(workout,settings=S){return workout.programId||settings?.activeProgramId||null;}
+let guidedSubstitutionReview=null;
+function guidedSubstitutionContext(workout){
+  const programId=rankedProgramId(workout);
+  return {profile:rankedProfileStamp(S),programId,
+    preferences:JSON.stringify(programId?PROGS[programId]?.preferences??null:null)};
+}
+
 async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null,stillCurrent=visible){
   const {workout,exercise,expected,expires}=offer;
   const refused=error=>({error});

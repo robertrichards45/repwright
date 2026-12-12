@@ -111,13 +111,31 @@ async def main():
             await d({"type": t}); assert await page.evaluate(STORED) == before, t
         checked += ["get_current_workout", "get_exercise_history", "get_last_logged_set"]
 
-        # Substitution: suggestion must be applied to the same exercise; a different replacement pattern is refused.
+        # Substitution uses an explicitly saved equipment inventory, not a
+        # default in-memory profile that has never been written.
+        await page.evaluate("""async()=>{
+          const state=window.__rw.state.S;
+          state.profile.equipment=['bb','db','bn','rk','cb','mc'];
+          await RWDB.put('kv','state',state);
+        }""")
+        # Suggestion must be applied to the same exercise; a different pattern is refused.
         sug = await d({"type": "suggest_exercise_substitution"})
         assert sug["ok"], sug
         k = await page.evaluate(KEYS)
         await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": "barbell-curl"}, "invalid")
         await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": "other", "replacement": sug["replacement"]}, "changed")
-        assert (await d({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": sug["replacement"]}))["ok"]
+        apply_swap = {"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"],
+                      "replacement": sug["replacement"], "reviewId": sug["reviewId"]}
+        assert "context" not in sug and "profile" not in sug
+        original_profile = await page.evaluate("""async()=>{
+          const original=await RWDB.get('kv','state');
+          const other=structuredClone(original);other.profile.equipment=[];
+          await RWDB.put('kv','state',other);
+          return original;
+        }""")
+        await unchanged_after(apply_swap, "changed")
+        await page.evaluate("original=>RWDB.put('kv','state',original)",original_profile)
+        assert (await d(apply_swap))["ok"]
         await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": sug["replacement"]}, "changed")
         checked += ["suggest_exercise_substitution", "apply_exercise_substitution"]
 
