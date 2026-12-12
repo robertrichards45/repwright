@@ -2367,13 +2367,29 @@ window.RWGuidedSession = (() => {
         ? "Say your wake phrase again or tap Voice check-in."
         : "Tap Voice check-in or type it.";
     }
+    function rememberFinalFeedbackWake(prompt){
+      const scope=session, visit=routeEpoch, review=privateReviewEpoch, peer=remainingPeerEpoch;
+      const {ACTIVE:workout,restEnd:deadline}=state(), source=workout?.restSource, set=prompt?.set;
+      if(!window.RW_NATIVE?.coachWake||state().S.settings.coachWakeEnabled!==true||
+         !prompt?.finalSetFollowUp||!currentPrompt(prompt)||!set?.done||set.t!=="n"||
+         !source||source.exercise!==prompt.exercise?.uid||source.set!==set.id||source.at!==set.at)return;
+      const until=Math.min(deadline,Date.now()+25000);
+      prompt.finalWakeRecovery=()=>scope===session&&state().ACTIVE===workout&&workout.restSource===source&&
+        window.location?.hash==="#train"&&!document.hidden&&currentPrompt(prompt)&&
+        routeEpoch===visit&&privateReviewEpoch===review&&remainingPeerEpoch===peer&&
+        state().restEnd===deadline&&!state().restPaused&&Date.now()<until&&scope.askEffort&&!micMuted()&&
+        !scope.pending&&!scope.listening&&!scope.localTurn&&!scope.conversation&&!scope.applying;
+    }
     function keepFinalFeedbackAfterMiss(prompt, notice, voicedRetryCapture = null) {
       if(!prompt?.finalSetFollowUp||!currentPrompt(prompt))return false;
       // Silence or echo is not a skip. Only an answer or explicit skip
       // may pass ownership from this set to the overall exercise question.
       const written=(notice||"I didn’t hear how that final set felt.")+" Nothing was saved. "+effortRetryHint();
       status(written);
-      if(voicedRetryCapture!==null)void speakMissedSetFeedback(prompt,voicedRetryCapture,written);
+      if(voicedRetryCapture!==null){
+        rememberFinalFeedbackWake(prompt);
+        void speakMissedSetFeedback(prompt,voicedRetryCapture,written);
+      }
       return true;
     }
     async function speakMissedSetFeedback(prompt, id, written) {
@@ -2413,6 +2429,7 @@ window.RWGuidedSession = (() => {
       if(prompted?.scopedWorkoutReview&&source!==scopedReviewPlaybackProof&&
          !(prompt===prompted&&prompt.shortcutOnly&&prompt.shortcutArmed&&deliberateScopedReview&&source===null))return;
       revokeTypedPortionLease();
+      if(prompt)delete prompt.finalWakeRecovery;
       prompt?.controller.abort();
       silence();
       const id = ++listenId;
@@ -2770,8 +2787,10 @@ window.RWGuidedSession = (() => {
             status(written);
             if(mixEffort&&!text&&(!prompt.followUp||prompt.finalSetFollowUp)&&(
                notice==="I didn’t hear a clear command. Check in again or type it."||
-               notice==="Mic off. Check in again when you’re ready."))
+               notice==="Mic off. Check in again when you’re ready.")){
+              rememberFinalFeedbackWake(prompt);
               void speakMissedSetFeedback(prompt,recognizedCapture,written);
+            }
           }
           return;
         }
@@ -2872,6 +2891,11 @@ window.RWGuidedSession = (() => {
          prompted?.awaitingAudio||document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]'))return false;
       listen(true,false,null,true,null,null,true,wakeRetry===true);
       return session.listening?.preserveWakeMusic===true;
+    }
+    function listenFromNativeWorkoutRecovery(){
+      const finalSet=currentPrompt()&&prompted.finalWakeRecovery?.()===true;
+      const recoveryBpm=!currentPrompt()&&session?.interruptedRecoveryBpm?.valid()===true;
+      return (finalSet||recoveryBpm)&&listenFromNativeWake();
     }
     window.addEventListener("rw-guided-wake", () => {
       if(!enabled()){if(!startCompletedRecapVoice?.())void resumeFromShortcut();return;}
@@ -5094,7 +5118,7 @@ window.RWGuidedSession = (() => {
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
     }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, listenFromNativeWorkoutRecovery, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

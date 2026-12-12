@@ -259,7 +259,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
       }});
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     """
-    if watchdog_only in ("audible","editor"):
+    if watchdog_only in ("audible","editor","quiet-native","quiet-native-silence","quiet-native-expired"):
         bridge_fixture=bridge_fixture.replace("guidedCoach:true","guidedCoach:true,platform:'ios',coachWake:true")
     await ctx.add_init_script(bridge_fixture)
     page=await ctx.new_page()
@@ -322,7 +322,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
               sets:['recorded'],index:0,phase:'work',end:now+420000};
           }
           await RWDB.put('kv','active',workout);
-        }""",[mode,watchdog_only in ("audible","editor")])
+        }""",[mode,watchdog_only in ("audible","editor","quiet-native","quiet-native-silence","quiet-native-expired")])
         await page.goto(BASE+"/#train")
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -377,10 +377,15 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             # A missing native callback and an explicit native no-speech result
             # must both leave the exact final-set question available for retry.
             if watchdog_only:
-                if watchdog_only in ("audible","editor"):
+                wake_before=await page.evaluate("()=>effortMic.findLast(m=>m.type==='coachWakePoll')?.epoch??0")
+                if watchdog_only in ("audible","editor","quiet-native","quiet-native-silence","quiet-native-expired"):
                     # Simulate the installed bridge's mixed capture, without a
                     # speech result. The local cue must not open a new mic.
-                    await page.clock.fast_forward(12100)
+                    if watchdog_only=="quiet-native-silence":
+                        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
+                          notice:'I didn’t hear a clear command. Check in again or type it.'}}))""",token)
+                    else:
+                        await page.clock.fast_forward(12100)
                     cue="I didn’t hear your feedback. Say your wake phrase to try again."
                     await page.wait_for_function("text=>effortSpoken.filter(x=>x===text).length===1",arg=cue)
                     assert await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==1
@@ -397,6 +402,17 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
                 # an unrelated new prompt that loses the overall handoff.
                 await page.get_by_role("button",name="How the set felt",exact=True).click()
                 await page.get_by_role("dialog").get_by_role("button",name="Answer by voice",exact=True).click()
+            elif watchdog_only in ("quiet-native","quiet-native-silence","quiet-native-expired"):
+                await page.clock.run_for(26000 if watchdog_only=="quiet-native-expired" else 2200)
+                await page.wait_for_function("old=>effortMic.some(m=>m.type==='coachWakePoll'&&m.epoch>old)",arg=wake_before)
+                await page.evaluate("""()=>{const {epoch,name}=effortMic.findLast(m=>m.type==='coachWakePoll');
+                  dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{epoch,name}}));}""")
+                await page.clock.run_for(1400)
+                if watchdog_only=="quiet-native-expired":
+                    await expect(status).to_contain_text("Your workout will continue during the Coach conversation.")
+                    assert await read()==before
+                    continue
+                await expect(status).to_contain_text("Listening for your feedback")
             else:
                 await page.get_by_role("button",name="Voice check-in",exact=True).click()
             after_drop=await page.evaluate("()=>effortMic.findLast(m=>m.type==='guidedListen')?.id")
@@ -1105,6 +1121,8 @@ async def main():
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only=True)
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only="audible")
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only="editor")
+        for wake_mode in ("quiet-native","quiet-native-silence","quiet-native-expired"):
+            await anchored_automatic_effort(browser,assisted_only=True,watchdog_only=wake_mode)
         await browser.close()
     print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")
 

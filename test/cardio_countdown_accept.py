@@ -1110,7 +1110,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         const m=JSON.parse(raw);cardioBridge.push(m);
         if(window.automaticBpmTrack&&m.type==="guidedListen"&&m.source!=="wake")automaticBpmTrack.pause();
       }};""")
-    if return_bpm=="native-music":
+    if return_bpm in ("native-music","native-quiet","native-quiet-expired"):
         await ctx.add_init_script("window.RW_NATIVE.coachWake=true;")
     if current_review=="distance-selected":
         await ctx.add_init_script("""window.recoveryDistanceClips=[];
@@ -1139,7 +1139,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
           ...(review?.startsWith('distance-')&&review!=='distance-unknown'?{
             distanceMode:review==='distance-total'?'cumulative':'round',distanceUnit:'mi'}:{}),
           target:{sets:prior?3:2,reps:'30 s hard',rest:60},sets:[{id:'review-first',t:'n'},{id:'review-next',t:'n'},...(prior?[{id:'review-third',t:'n'}]:[])]}]});
-    }""",[bool(prior_review or finished_review=="stopped"),current_review,return_bpm=="native-music"])
+    }""",[bool(prior_review or finished_review=="stopped"),current_review,return_bpm in ("native-music","native-quiet","native-quiet-expired")])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
@@ -1605,7 +1605,10 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         status=page.locator("#guidedStatus")
         await expect(status).to_contain_text("Check in again and say your BPM for this interval.")
         assert await calls()==initial
-        if return_bpm=="native-music":
+        if return_bpm=="native-quiet-expired":
+            await page.clock.run_for(26000)
+            await expect(page.get_by_text("Recover · Round 1 of 2",exact=True)).to_be_visible()
+        if return_bpm in ("native-music","native-quiet","native-quiet-expired"):
             await page.wait_for_function("()=>cardioBridge.some(m=>m.type==='coachWakePoll')")
             await page.evaluate("""()=>{const {epoch,name}=cardioBridge.findLast(m=>m.type==='coachWakePoll');
               dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{epoch,name}}));}""")
@@ -1613,6 +1616,13 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
             await page.wait_for_function("()=>cardioBridge.filter(m=>m.type==='guidedListen').length===4")
         else:
             await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        if return_bpm=="native-quiet-expired":
+            # The timer is still in the same round, but the short retry
+            # window is closed. An ordinary wake opens the normal panel.
+            await expect(status).to_contain_text("Your workout will continue during the Coach conversation.")
+            assert await reads()==before and not unexpected and not errors,(errors,unexpected)
+            await ctx.close()
+            return
         fresh=(await calls())[-1]
         assert fresh["id"]!=old_id and fresh.get("source")=="wake"
         await result(old_id,177)
@@ -2455,7 +2465,7 @@ async def main():
         await successive_spoken_interval_readings(browser,refuse=True)
         for mode in ("normal","short","busy","music","hidden","peer-off","reload"):
             await successive_spoken_interval_readings(browser,resume_bpm=mode)
-        for mode in (True,"expired","hidden-write","peer-mute","command","native-music"):
+        for mode in (True,"expired","hidden-write","peer-mute","command","native-music","native-quiet","native-quiet-expired"):
             await successive_spoken_interval_readings(browser,return_bpm=mode,route_music=mode=="native-music")
         for mode in ("saved","bare","hidden","changed"):
             await successive_spoken_interval_readings(browser,prior_review=mode)

@@ -20398,13 +20398,15 @@ function openCoachAfterWake(){
     setTimeout(()=>{
       try{
         if(valid()){
-          // During in-app music, keep an opted-in Guided wake in Train
-          // instead of acquiring the conversation panel's music lease.
-          // Without a music lease, preserve the full existing wake workflow.
-          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()&&
-             premiumBridge?.optionalCoachCueCanPlay?.()===false){
-            guide.listenFromNativeWake?.();
-            return;
+          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()){
+            // Keep a fresh wake on its exact missed workout check-in
+            // rather than opening a general conversation or provider lease.
+            if(guide.listenFromNativeWorkoutRecovery?.())return;
+            // During in-app music keep the existing music-safe wake path.
+            if(premiumBridge?.optionalCoachCueCanPlay?.()===false){
+              guide.listenFromNativeWake?.();
+              return;
+            }
           }
           liveCoach(false,true);
           if(hadBrowserWake)setTimeout(()=>{if(!browserWake)browserWakeLease(false);},2000);
