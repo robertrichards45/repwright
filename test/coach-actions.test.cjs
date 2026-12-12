@@ -1708,3 +1708,44 @@ test("moves or swaps whole planned days in every week of the scope", () => {
   assert.equal(C.planDayMove(p, {from:0, to:6, scope:"program", currentWeek:1}).reason, "missing");
   assert.equal(C.planDayMove(p, {from:2, to:6, scope:"program", currentWeek:9}).reason, "noweeks");
 });
+
+// -------- copying a whole planned day (universal editing) --------
+test("reads requests to copy a whole planned day to another weekday", () => {
+  assert.deepEqual(C.parseDayCopy("copy my Monday workout to Saturday"), {from:1, to:6, copy:true, scope:null});
+  assert.deepEqual(C.parseDayCopy("repeat Monday's workout on Saturday"), {from:1, to:6, copy:true, scope:null});
+  assert.equal(C.parseDayCopy("duplicate Monday to Saturday every week").scope, "program");
+  assert.equal(C.parseDayCopy("copy my workout from Tuesday to Sunday this week").scope, "week");
+  assert.equal(C.parseDayCopy("do my Monday workout again on Saturdays").scope, "program");
+  assert.equal(C.parseDayCopy("copy Monday to Saturday next week").nextWeek, true);
+  assert.equal(C.parseDayCopy("copy Monday to this Saturday").upcoming, true);
+  assert.deepEqual(C.parseDayCopy("copy my Monday workout to next Saturday"), {from:1, to:6, copy:true, scope:"week", upcoming:true, nextDay:true});
+  assert.equal(C.parseDayCopy("copy Monday to this Saturday").nextDay, undefined);
+  assert.equal(C.parseDayMove("move next Tuesday to Wednesday").nextDay, true);
+  assert.equal(C.parseDayCopy("copy my Monday workout to Saturday too").to, 6);
+  for (const q of ["copy Monday to Monday", "should I copy Monday to Saturday", "copy Monday to Saturday?", "copy today to Saturday",
+    "do my Monday workout on Saturday", "copy curls to Friday", "move my Monday workout to Saturday"])
+    assert.equal(C.parseDayCopy(q), null, q);
+  assert.equal(C.parseDayMove("copy my Monday workout to Saturday"), null, "a copy is not a move");
+  assert.equal(C.parseExerciseListChange("copy my Monday workout to Saturday"), null);
+});
+
+test("copies a whole planned day onto a free weekday and keeps the original", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayMove(p, {from:1, to:6, copy:true, scope:"program", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const days = w => r.next.blocks.find(b => b.weeks.includes(w)).days;
+  assert.deepEqual(days(1).map(d => d.dow), [1, 2, 3, 4, 5], "week 1 already happened");
+  assert.deepEqual(days(3).map(d => `${d.dow}:${d.name}`), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "5:Upper B", "6:Lower A"]);
+  assert.deepEqual(days(3).at(-1).items, days(3)[0].items, "every exercise is copied");
+  days(3).at(-1).items[0].sets = 99;
+  assert.notEqual(days(3)[0].items[0].sets, 99, "the copy is its own day");
+  assert.equal(r.rows[0].before, "Rest day");
+  const wk = C.planDayMove(p, {from:1, to:0, copy:true, scope:"week", currentWeek:1, week:2});
+  assert.deepEqual(wk.next.blocks.find(b => b.weeks.includes(2)).days.map(d => d.dow), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(wk.next.blocks.find(b => b.weeks.includes(3)).days.map(d => d.dow), [1, 2, 3, 4, 5]);
+  const busy = C.planDayMove(p, {from:1, to:2, copy:true, scope:"week", currentWeek:1, week:2});
+  assert.equal(busy.reason, "occupied");
+  assert.match(busy.invalid, /Tuesday already has Upper A/);
+  assert.equal(C.planDayMove(p, {from:1, to:2, copy:true, swap:true, scope:"week", currentWeek:1, week:2}).reason, "occupied");
+  assert.equal(C.planDayMove(p, {from:0, to:6, copy:true, scope:"program", currentWeek:1}).reason, "missing");
+});
