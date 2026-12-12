@@ -14702,7 +14702,7 @@ function groundedSwapMatch(workout,source){
 // set in the workout. Do not jump past an unsupported unfinished exercise.
 function groundedUpcomingSwapMatch(workout){
   const timer=workout?.interval;
-  let anchor;
+  let anchor,liftingRest=false;
   if(timer){
     if(!exactRunningIntervalStop(workout,timer))return null;
     anchor=timer.exercise;
@@ -14728,15 +14728,17 @@ function groundedUpcomingSwapMatch(workout){
          saved?.length!==1||saved[0].t!=="n"||saved[0].side||saved[0].done!==true||
          !Number.isFinite(owner?.at)||saved[0].at!==owner.at||!restBelongsToSet(workout,lift,saved[0]))return null;
       anchor=lift.uid;
+      liftingRest=true;
     }
   }
   const index=workout.exercises.findIndex(e=>e.uid===anchor);
   if(index<0)return null;
   const next=workout.exercises.slice(index+1).find(e=>!e.skipped&&
     (!Array.isArray(e.sets)||!e.sets.length||e.sets.some(z=>z?.done!==true)));
-  if(!timer&&(!next||next.kind!=="strength"||next.group||next.assisted||next.sides||next.timed||next.feedback||
+  if(!timer&&(!next||(next.kind!=="strength"&&!(liftingRest&&upcomingSteadySwapSeconds(next)))||
+     next.group||next.assisted||next.sides||next.timed||next.feedback||
      !next.sets?.length||next.sets.some(z=>!z||z.t!=="n"||z.done!==false||z.side||z.at!=null||
-       z.feedback||z.excludeFromWorkout)))return null;
+       z.feedback||z.excludeFromWorkout||recordedSet(next,z))))return null;
   return next||null;
 }
 function groundedSwapGear(workout,exercise,unavailable){
@@ -14773,7 +14775,7 @@ function groundedSwapCandidates(workout,exercise,request){
   const bounded=back?{...profile,limits:[...new Set([...(profile.limits||[]),"spine"])]}:profile;
   return rankSwaps(exercise,gear,workout.exercises,{...bounded,equipment:gear})
     .filter(({x})=>!x.custom&&!/\b(?:stability ball|swiss ball|exercise ball|slider|towel|suspension trainer)\b/i.test(x.n)&&
-      equipmentModeFit(exercise,x)&&(!workout.interval||exercise.kind!=="cardio"||curatedSteadySwapMachine(x))&&(!back||
+      equipmentModeFit(exercise,x)&&(!(workout.interval||request.next)||exercise.kind!=="cardio"||curatedSteadySwapMachine(x))&&(!back||
       !["hinge","squat","carry","hpull"].includes(x.p)&&!/\b(?:deadlift|good morning|bent over|back extension)\b/i.test(x.n)))
     .slice(0,3).map(({x})=>x);
 }
@@ -14859,7 +14861,8 @@ function makeGroundedSwapConversation(visible){
       no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
       another=/^(?:(?:(?:can|could|would) you )?(?:give|show|suggest|offer) (?:me )?)?(?:another option|a different option|the next option|next option|another alternative|a different alternative|what else)(?: please)?$/.test(text),
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
-      index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null,
+      unlistedOption=/^(?:option (?:number )?|number )(?:[0-9]{1,2}|zero|four|five|six|seven|eight|nine|ten)$/.test(text),
+      index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:unlistedOption?-1:null,
       description=!requested&&thread?.choices&&index===null?groundedOfferedDescription(text):null,
       why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
@@ -14868,7 +14871,7 @@ function makeGroundedSwapConversation(visible){
     function review(record,chosen) {
       record.chosen=chosen.id;
       record.reviewed.add(chosen.id);
-      const seconds=record.duringInterval&&upcomingSteadySwapSeconds(record.exercise);
+      const seconds=(record.duringInterval||record.request.next)&&upcomingSteadySwapSeconds(record.exercise);
       if(seconds){
         const length=steadySwapLength(seconds);
         return response(`For this workout only: replace ${record.exercise.name} with ${chosen.n} for one continuous block of ${length}? Say yes or no. The running timer and future workouts stay unchanged.`,
@@ -14903,7 +14906,7 @@ function makeGroundedSwapConversation(visible){
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
       if(requested.next&&!exercise)return decline(workout.interval
         ?"I couldn't verify the next exercise after the running cardio block."
-        :"I couldn't verify an unstarted lifting exercise after your current lift. Name the exercise you want to swap.");
+        :"I couldn't verify an unstarted lift or steady cardio block after your current lift. Name the exercise you want to swap.");
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;
@@ -14967,12 +14970,20 @@ function makeGroundedSwapConversation(visible){
       return review(record,choice);
     }
     if(index!==null){
+      // A later selection supersedes the earlier review even if the
+      // number was misheard or never offered. Never approve the old row.
+      record.chosen=null;
       const choice=record.choices[index];
-      return choice?review(record,choice):decline("Choose one of the options I just listed.");
+      if(choice)return review(record,choice);
+      const retry="That option wasn’t offered. Say one of the options I listed.";
+      return response(retry+" Nothing changed.",retry);
     }
-    if(!record.chosen)return decline(record.reviewed.size
-      ?"No option is waiting for approval. Say an earlier option number to review it."
-      :"More than one option is open. Say the option number first.");
+    if(!record.chosen){
+      const retry=record.reviewed.size
+        ?"No option is waiting for approval. Say an earlier option number to review it."
+        :"More than one option is open. Say the option number first.";
+      return response(retry+" Nothing changed.",retry);
+    }
     thread=null;
     const allowed=()=>fits()&&groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===record.chosen);
     if(!allowed())return decline("That option no longer fits the workout rules. Ask for new options.");
@@ -16639,7 +16650,7 @@ async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null
        JSON.stringify(programId?PROGS[programId]?.preferences??null:null)!==preferences)return false;
     const confirmed=offer.trustedGear?offer.trustedGear():null;
     return !namedActiveSwapIssue(workout,exercise,to,offer.duringInterval===true,confirmed)&&
-      (!offer.duringInterval||exercise.kind!=="cardio"||curatedSteadySwapMachine(to))&&
+      (!(offer.duringInterval||offer.request?.next)||exercise.kind!=="cardio"||curatedSteadySwapMachine(to))&&
       hasEquip(to.e,confirmed??coachSubstituteGear(exercise,true));
   };
   const to=offer.ids.filter(id=>!excluded.includes(id)&&(!requiredId||requiredId===id))
@@ -16648,9 +16659,13 @@ async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null
   const prepared=prepareActiveSwap(workout,exercise,to);
   if(prepared.error)return refused(prepared.error);
   const {P,open}=prepared;
-  const cardioSeconds=offer.duringInterval&&upcomingSteadySwapSeconds(exercise);
+  const cardioSeconds=(offer.duringInterval||offer.request?.next)&&upcomingSteadySwapSeconds(exercise);
   if(cardioSeconds){
     const replacement=P.after[workout.exercises.indexOf(exercise)];
+    if(replacement?.uid!==exercise.uid||replacement.kind!=="cardio"||replacement.sets?.length!==1||
+       replacement.sets[0].id!==exercise.sets[0].id||replacement.target?.reps!==exercise.target.reps||
+       replacement.target?.sets!==1||replacement.target?.rest!==0)
+      return refused("I couldn’t preserve the exact continuous cardio block. Nothing changed.");
     delete replacement.distanceUnit;
     const unit=newMachineDistanceUnit(to,exercise.distanceUnit??S.settings.cardioDistanceDefault);
     if(unit)replacement.distanceUnit=unit;
