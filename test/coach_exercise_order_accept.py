@@ -12,7 +12,8 @@ SEED = """async () => {
     {dow, name:'Upper A', items:[{exId:'barbell-bench-press', ex:'Barbell bench press', kind:'main', sets:3, reps:'8', load:'185 lb', rest:120},
       {exId:'dumbbell-lateral-raise', ex:'Dumbbell lateral raise', kind:'acc', sets:3, reps:'12', load:'', rest:60}]},
     {dow:next, name:'Lower A', items:[{exId:'back-squat', ex:'Back squat', kind:'main', sets:3, reps:'5', load:'225 lb', rest:180},
-      {exId:'dumbbell-walking-lunge', ex:'Dumbbell walking lunge', kind:'acc', sets:3, reps:'10', load:'', rest:90}]}]}]});
+      {exId:'dumbbell-walking-lunge', ex:'Dumbbell walking lunge', kind:'acc', sets:3, reps:'10', load:'', rest:90},
+      {exId:'dumbbell-lateral-raise', ex:'Dumbbell lateral raise', kind:'acc', sets:3, reps:'12', load:'', rest:60}]}]}]});
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
   Object.assign(st, {imported:true, activeProgramId:'pa', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
@@ -88,6 +89,16 @@ async def main():
         r = await say("take that back")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "“take that back” restored the order")
+
+        # "Today's workout" changes only today's day, not every day this week that has the exercise
+        card = await say("Do lateral raises first on today's workout")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        hits = [d for d in await page.evaluate(DAYS) if d[2][:1] == ["dumbbell-lateral-raise"]]
+        check(len(hits) == 1 and hits[0][1] == today and len(hits[0][0]) == 1, f"only today's workout changed {hits}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored today's order")
 
         # Already in place changes nothing
         r = await say("Do barbell bench press first every week")

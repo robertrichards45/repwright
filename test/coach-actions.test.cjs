@@ -1617,6 +1617,8 @@ test("reads requests to change where one exercise sits in its workout", () => {
   assert.equal(C.parseExerciseOrder("put lateral raises before bench every week").scope, "program");
   assert.equal(C.parseExerciseOrder("do curls last this week").scope, "week");
   assert.equal(C.parseExerciseOrder("put curls first on every Monday").scope, "program");
+  assert.deepEqual(C.parseExerciseOrder("do curls first on next Saturday"), {exercise:"curls", where:"first", dow:6, scope:"date", next:true});
+  assert.deepEqual(C.parseExerciseOrder("do curls first on today's workout"), {exercise:"curls", where:"first", dow:"today", scope:"current"});
   assert.equal(C.parseExerciseListChange("put curls first on every Monday"), null, "an order request is not an addition");
   for (const q of ["do I do curls first", "do curls first?", "move curls to friday", "put a note on bench", "do bench", "put curls after curls"])
     assert.equal(C.parseExerciseOrder(q), null, q);

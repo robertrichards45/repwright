@@ -900,7 +900,7 @@
     } else return null;
     if (!exercise || exercise === other) return null;
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : day?.scope || null;
-    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(tail === "next week" ? {nextWeek:true} : {})};
+    return {exercise, where, ...(other ? {other} : {}), dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {})};
   }
   // Moves one exercise within each planned day that has it (and the anchor exercise, for before/after).
   // Sets, reps and weights stay; completed workouts are never touched.

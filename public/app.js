@@ -16191,7 +16191,7 @@ async function coachExerciseList(q,request){
   if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Make that change in Train, or name a future workout to change. Nothing changed.");
   const target=coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:q);
   let dow=target.dow,label=target.label;
-  if(named&&["week","phase","program"].includes(target.scope)){
+  if(named&&["week","phase","program"].includes(request.scope)){
     dow=request.dow;
     label=target.scope==="program"?`Every ${named} in this program`:target.scope==="phase"?`Every ${named} for the rest of this phase`:`${named} in week ${target.week}`;
   }
@@ -16260,7 +16260,8 @@ async function coachExerciseOrder(q,request){
   if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change the order in Train, or name a future workout to change. Nothing changed.");
   const target=coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
   let dow=target.dow,label=target.label;
-  if(["week","phase","program"].includes(target.scope)){
+  // "Today" comes back as a one-day week target; only a week or wider request spans every day.
+  if(["week","phase","program"].includes(request.scope)){
     dow=named?request.dow:null;
     if(named)label=target.scope==="program"?`Every ${named} in this program`:target.scope==="phase"?`Every ${named} for the rest of this phase`:`${named} in week ${target.week}`;
   }
