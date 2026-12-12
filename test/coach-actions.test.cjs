@@ -1749,3 +1749,35 @@ test("copies a whole planned day onto a free weekday and keeps the original", ()
   assert.equal(C.planDayMove(p, {from:1, to:2, copy:true, swap:true, scope:"week", currentWeek:1, week:2}).reason, "occupied");
   assert.equal(C.planDayMove(p, {from:0, to:6, copy:true, scope:"program", currentWeek:1}).reason, "missing");
 });
+
+test("a reviewed local exercise choice can be explained without committing or reviving stale approval", async () => {
+  const vm = require("node:vm");
+  const source = readFileSync(require.resolve("../public/app.js"), "utf8");
+  const start = source.indexOf("function makeGroundedSwapConversation(visible)");
+  const end = source.indexOf("const groundedGuidedSwaps=", start);
+  assert.ok(start >= 0 && end > start);
+  const exercise = {uid:"lift", name:"Bench press"}, workout = {id:"fixture", exercises:[exercise]};
+  const state = {profile:"confirmed",settings:{deviceRoutineReadback:false}};
+  let writes = 0, savedProfile = "confirmed";
+  const make = vm.runInNewContext(source.slice(start,end)+"\nmakeGroundedSwapConversation", {
+    document:{hidden:false}, ACTIVE:workout, S:state, PROGS:{}, RWCoachActions:C,
+    RWGuided:{isUnscopedPresentPain:()=>false},
+    RWDB:{get:async(_store,key)=>key==="active"?structuredClone(workout):{profile:savedProfile}},
+    groundedSwapRequest:words=>words==="offer"?{name:"bench",next:false}:null,
+    groundedOfferedDescription:()=>null, groundedSwapMatch:()=>exercise,
+    guidedWorkoutKey:value=>JSON.stringify(value), rankedProgramId:()=>null,
+    rankedProfileStamp:value=>value?.profile, groundedSwapCandidates:()=>[{id:"alt",n:"Dumbbell bench press"}],
+    prepareRankedSubstitute:async()=>({apply:async allowed=>{assert.ok(allowed());writes++;return {ok:true,message:"Saved."}}})
+  });
+  const review=make(()=>true);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("Why that one?")).text,/same movement pattern.*confirmed equipment.*Nothing changed/);
+  assert.equal(writes,0);
+  assert.match((await review("yes")).text,/Saved/);
+  assert.equal(writes,1);
+  await review("offer");
+  savedProfile="changed";
+  assert.match((await review("Why that one?")).text,/restrictions changed/);
+  await review("yes");
+  assert.equal(writes,1);
+});
