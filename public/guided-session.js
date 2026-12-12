@@ -54,7 +54,7 @@ window.RWGuidedSession = (() => {
     let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
     let nativeRoutineCueUntil = 0, finishedRoutineSay = null;
-    const {remainingWorkRequested,readRemainingWork,remainingAudioWindow}=api;
+    const {remainingWorkRequested,currentLiftCountRequested,readRemainingWork,remainingAudioWindow}=api;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
     let phaseCueVisitStarted=Date.now();
     const manualPortionTap=Symbol("on-screen Guided Voice check-in");
@@ -4669,6 +4669,7 @@ window.RWGuidedSession = (() => {
         return S.settings.deviceRoutineReadback===true?say(walkthrough,true,false,true,hint):status(walkthrough);
       }
       if(remainingWorkRequested?.(text)&&readRemainingWork){
+        if(currentLiftCountRequested?.(text))markRestReadOnlyTopic();
         const scope=session,workout=state().ACTIVE,origin=scopedReviewOrigin,visit=routeEpoch,id=listenId,peer=remainingPeerEpoch;
         const path=window.location?.hash, exact=workoutTarget(workout);
         const visible=()=>scope===session&&available()&&state().ACTIVE===workout&&visit===routeEpoch&&
@@ -4679,7 +4680,7 @@ window.RWGuidedSession = (() => {
           !document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')&&remainingAudioWindow?.(workout)===true&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
         scope.movementReadAt=Date.now();
-        const result=await readRemainingWork({audible:current()});
+        const result=await readRemainingWork({audible:current(),words:text});
         if(!visible())return;
         status(typeof result==="string"?result:result?.text||"Check Train for what’s left.");
         if(!result?.speech||!current())return;

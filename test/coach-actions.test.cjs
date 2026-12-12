@@ -1801,3 +1801,18 @@ test("a reviewed local exercise choice can be explained without committing or re
   await review("yes");
   assert.equal(writes,1);
 });
+
+
+test("current lifting set count accepts one scoped read without parsing edits", () => {
+  const vm = require("node:vm");
+  const source = readFileSync(require.resolve("../public/app.js"), "utf8");
+  const start=source.indexOf("function coachCurrentLiftCountRequested(words)");
+  const end=source.indexOf("function coachWorkoutRemainingRequested(words)",start);
+  assert.ok(start>=0&&end>start);
+  const read=vm.runInNewContext(source.slice(start,end)+"coachCurrentLiftCountRequested",{RWCoachActions:C});
+  for(const words of ["How many sets do I have left on this exercise?","Hey Coach, how many working sets remain on the current lift?",
+    "Is this my last working set for this exercise?"]) assert.equal(read(words),true,words);
+  for(const words of ["How many sets are left in this workout?","Remove the last set of this lift.","How many sets are left on Bench Press?",
+    "How many sets are left on this exercise and pause my rest timer?","How many sets are left on this exercise tomorrow?"])
+    assert.equal(read(words),false,words);
+});

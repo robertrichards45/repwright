@@ -5,6 +5,99 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def current_lift_sets_readback(browser,mode="rest"):
+    """A scoped count must follow the current lift, not sum the workout or advance it."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.liftReadBridge=[];window.liftReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>liftReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){liftReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      const lift={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:3,reps:'8',rest:90},sets:[{id:'warm',t:'w',done:false},
+          {id:'logged',t:'n',done:true,at:t-4000,w:'135',r:'8',u:'lb'},
+          {id:'open-a',t:'n',done:mode==='finished',...(mode==='finished'?{at:t-3000,w:'135',r:'8',u:'lb'}:{})},
+          {id:'open-b',t:'n',done:mode==='finished',...(mode==='finished'?{at:t-2000,w:'135',r:'8',u:'lb'}:{})}]};
+      const next={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:4,reps:'8',rest:60},
+        sets:Array.from({length:4},(_,i)=>({id:'curl-'+i,t:'n',done:false}))};
+      const w={id:'current-lift-count',name:'Workout',start:t-300000,swaps:[],exercises:[lift,next]};
+      if(mode!=='unstarted'){w.restEnd=t+85000;w.restFor=lift.name;
+        w.restSource={exercise:lift.uid,set:mode==='bad-owner'?'not-a-row':mode==='finished'?'open-b':'logged',
+          at:mode==='finished'?t-2000:t-4000};}
+      if(mode==='ambiguous')lift.sets[3].id='open-a';
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.exercises[0].sets.pop();await RWDB.put('kv','active',w)}""")
+    snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    before=await snapshot()
+    review=page.locator('#chat [data-act="coachChangeConfirm"]')
+    if mode=="rest":
+        await field.fill("Pause my rest timer")
+        await field.press("Enter")
+        await expect(review).to_have_count(1)
+        assert await snapshot()==before
+    await page.locator("#coachIn").fill("How many sets do I have left on this exercise?")
+    await page.locator("#coachIn").press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    if mode in ("rest","unstarted","voice"):
+        await expect(reply).to_contain_text("2 working sets left for Barbell bench press",timeout=3500)
+    elif mode=="finished":
+        await expect(reply).to_contain_text("No working sets left for Barbell bench press",timeout=3500)
+    else:
+        await expect(reply).to_contain_text("couldn’t verify the working sets for this exercise",timeout=3500)
+    await expect(reply).not_to_contain_text("Dumbbell curl")
+    if mode=="rest":
+        await expect(review).to_have_count(0)
+        await field.fill("yes")
+        await field.press("Enter")
+        await expect(reply).to_contain_text("That was just a readback")
+    assert await snapshot()==before
+    if mode=="voice":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{liftReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>liftReadBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""()=>{
+          const {id}=liftReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'How many sets are left on this lift?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("2 working sets left for Barbell bench press")
+        await page.wait_for_function("()=>liftReadSpeech.some(x=>x.includes('2 working sets left for this exercise'))",timeout=3500)
+        assert await page.evaluate("()=>liftReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await snapshot()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS local current-lift set count",mode)
+
+
 async def phase_receipt_readback(browser,mode="expired"):
     """Timer elapsed is not a workout log receipt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -469,6 +562,8 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
             await next_set_plate_readback(browser,mode)
+        for mode in ("rest","unstarted","finished","bad-owner","ambiguous","stale","voice"):
+            await current_lift_sets_readback(browser,mode)
         for mode in ("expired","paused","saved","skipped","stale","malformed","none"):
             await phase_receipt_readback(browser,mode)
         for mode in ("rest","rest-paused","interval","cardio-paused","steady","phase","conflict","stale","idle"):
