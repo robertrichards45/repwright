@@ -804,6 +804,8 @@ test("only an exact current or scheduled workout imperative can start Guided",()
     "begin my scheduled workout",
     "start today’s guided workout",
     "Coach, let’s start today’s workout",
+    "Hey Coach, let’s start my workout.",
+    "Let’s begin my guided workout now",
     "Hey, Coach: please begin the scheduled workout.",
     "Begin my guided workout for today, please!",
     "Please start the workout scheduled for today",
@@ -814,6 +816,7 @@ test("only an exact current or scheduled workout imperative can start Guided",()
 test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
   for(const text of [
     "", "  ", null, {}, "start", "start workout", "start my workout", "start guided coach",
+    "let’s start", "let’s start my workout tomorrow", "let’s start my workout if I feel better",
     "start my warm-up today", "start the timer", "start my next workout", "start my scheduled workout tomorrow",
     "start the workout I missed yesterday", "begin yesterday’s workout", "start next Monday’s workout",
     "begin my workout later today", "start today’s workout at 6", "what’s my workout today?",
