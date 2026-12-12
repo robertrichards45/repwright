@@ -2343,11 +2343,13 @@ window.RWGuidedSession = (() => {
         ? "Say your wake phrase again or tap Voice check-in."
         : "Tap Voice check-in or type it.";
     }
-    function keepFinalFeedbackAfterMiss(prompt, notice) {
+    function keepFinalFeedbackAfterMiss(prompt, notice, voicedRetryCapture = null) {
       if(!prompt?.finalSetFollowUp||!currentPrompt(prompt))return false;
       // Silence or echo is not a skip. Only an answer or explicit skip
       // may pass ownership from this set to the overall exercise question.
-      status((notice||"I didn’t hear how that final set felt.")+" Nothing was saved. "+effortRetryHint());
+      const written=(notice||"I didn’t hear how that final set felt.")+" Nothing was saved. "+effortRetryHint();
+      status(written);
+      if(voicedRetryCapture!==null)void speakMissedSetFeedback(prompt,voicedRetryCapture,written);
       return true;
     }
     async function speakMissedSetFeedback(prompt, id, written) {
@@ -2445,7 +2447,7 @@ window.RWGuidedSession = (() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
-        if(keepFinalFeedbackAfterMiss(prompt))return;
+        if(keepFinalFeedbackAfterMiss(prompt,undefined,mixEffort&&automaticEffort?id:null))return;
         const written=mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
           preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.";
         status(written);
@@ -2728,7 +2730,7 @@ window.RWGuidedSession = (() => {
             const written=(!text&&notice ? "Mic off. "+notice
               : "Mic off. I didn’t hear set or exercise feedback.")+" Nothing was saved. "+effortRetryHint();
             status(written);
-            if(mixEffort&&!text&&!prompt.followUp&&(
+            if(mixEffort&&!text&&(!prompt.followUp||prompt.finalSetFollowUp)&&(
                notice==="I didn’t hear a clear command. Check in again or type it."||
                notice==="Mic off. Check in again when you’re ready."))
               void speakMissedSetFeedback(prompt,recognizedCapture,written);
