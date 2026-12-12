@@ -14527,11 +14527,27 @@ function groundedSwapMatch(workout,source){
 // set in the workout. Do not jump past an unsupported unfinished exercise.
 function groundedUpcomingSwapMatch(workout){
   const timer=workout?.interval;
-  if(!timer||!exactRunningIntervalStop(workout,timer))return null;
-  const index=workout.exercises.findIndex(e=>e.uid===timer.exercise);
+  let anchor;
+  if(timer){
+    if(!exactRunningIntervalStop(workout,timer))return null;
+    anchor=timer.exercise;
+  }else{
+    if(workout!==ACTIVE||!hasExactLiftingRest(workout,restEnd)||pausedLiftingRestMs(workout)||restEnd-Date.now()<=12000)return null;
+    const owner=workout.restSource, lifts=workout.exercises.filter(e=>e?.uid===owner?.exercise), lift=lifts[0];
+    const saved=lift?.sets?.filter(z=>z?.id===owner?.set);
+    if(lifts.length!==1||lift.kind!=="strength"||lift.skipped||lift.group||lift.assisted||lift.timed||lift.sides||
+       saved?.length!==1||saved[0].t!=="n"||saved[0].side||saved[0].done!==true||
+       !Number.isFinite(owner?.at)||saved[0].at!==owner.at||!restBelongsToSet(workout,lift,saved[0]))return null;
+    anchor=lift.uid;
+  }
+  const index=workout.exercises.findIndex(e=>e.uid===anchor);
   if(index<0)return null;
-  return workout.exercises.slice(index+1).find(e=>!e.skipped&&
-    (!Array.isArray(e.sets)||!e.sets.length||e.sets.some(z=>z?.done!==true)))||null;
+  const next=workout.exercises.slice(index+1).find(e=>!e.skipped&&
+    (!Array.isArray(e.sets)||!e.sets.length||e.sets.some(z=>z?.done!==true)));
+  if(!timer&&(!next||next.kind!=="strength"||next.group||next.assisted||next.sides||next.timed||next.feedback||
+     !next.sets?.length||next.sets.some(z=>!z||z.t!=="n"||z.done!==false||z.side||z.at!=null||
+       z.feedback||z.excludeFromWorkout)))return null;
+  return next||null;
 }
 function groundedSwapGear(workout,exercise,unavailable){
   const profile=trainingProfile();
@@ -14671,14 +14687,14 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
-      if(requested.next&&!workout.interval)
-        return decline("Name the exercise you want to swap so I don't pick the wrong one.");
       if(!requested.name&&!requested.next){
         thread={clarify:true,workout,expected:guidedWorkoutKey(workout),expires:Date.now()+45000};
         return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
       }
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
-      if(requested.next&&!exercise)return decline("I couldn't verify the next exercise after the running cardio block.");
+      if(requested.next&&!exercise)return decline(workout.interval
+        ?"I couldn't verify the next exercise after the running cardio block."
+        :"I couldn't verify an unstarted lifting exercise after the current rest. Name the exercise you want to swap.");
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;

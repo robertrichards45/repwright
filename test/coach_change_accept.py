@@ -756,7 +756,7 @@ async def grounded_swap(browser, mode="typed"):
     page=await ctx.new_page()
     page.on("pageerror",lambda e:errors.append(str(e)))
     later_cardio=mode.startswith("guided-cardio-later")
-    path="/#train" if later_cardio or mode in ("voice","guided","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
+    path="/#train" if later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
     if mode.startswith("guided-cardio"):
         await page.clock.install()
     await page.goto(BASE+path)
@@ -769,7 +769,7 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(mode.startsWith('guided-cardio')||['guided','guided-music'].includes(mode)){
+      if(mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-paused','guided-rest-next-stale','guided-music'].includes(mode)){
         if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
           Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
@@ -814,7 +814,7 @@ async def grounded_swap(browser, mode="typed"):
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
-    if later_cardio or mode in ("guided","guided-music","guided-cardio","guided-cardio-stale"):
+    if later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-music","guided-cardio","guided-cardio-stale"):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
@@ -904,7 +904,17 @@ async def grounded_swap(browser, mode="typed"):
             await speak("Hey, swap out the spin bike for something else")
             await expect(status).to_contain_text("only swap an unstarted lifting exercise")
             assert await read()==before
-        await speak("Hey, swap out the bench press for something else")
+        if mode=="guided-rest-next-paused":
+            await page.get_by_role("button",name="Pause rest timer").click()
+            await page.get_by_role("button",name="Resume rest timer").wait_for()
+            paused=await read()
+            await speak("Hey, swap the next exercise")
+            await expect(status).to_contain_text("Nothing changed.")
+            await speak("yes")
+            assert await read()==paused and not traffic and not errors
+            await ctx.close()
+            return
+        await speak("Hey, swap the next exercise" if mode in ("guided-rest-next","guided-rest-next-stale") else "Hey, swap out the bench press for something else")
         await expect(status).to_contain_text("Option 1:")
         listed=await status.inner_text()
         if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
@@ -917,6 +927,16 @@ async def grounded_swap(browser, mode="typed"):
             assert await page.evaluate("()=>swapSpeech.some(x=>x.startsWith('Replace the remaining sets with'))")
         assert await read()==before
         first_review=await status.inner_text()
+        if mode=="guided-rest-next-stale":
+            await page.get_by_role("button",name="Pause rest timer").click()
+            await page.get_by_role("button",name="Resume rest timer").wait_for()
+            paused=await read()
+            await speak("yeah, that sounds good")
+            await expect(status).to_contain_text("Nothing changed.")
+            assert await read()==paused and paused[0]["exercises"]==before[0]["exercises"]
+            assert not traffic and not errors
+            await ctx.close()
+            return
         if mode=="guided-cardio-stale":
             now=await page.evaluate("()=>Date.now()")
             await page.clock.fast_forward(before[0]["interval"]["end"]-now+1000)
@@ -2472,7 +2492,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-music","guided-cardio","guided-cardio-stale"):
+        for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-music","guided-cardio","guided-cardio-stale"):
             await grounded_swap(browser,mode)
         for mode in ("guided-cardio-later-steady","guided-cardio-later-stale","guided-cardio-later-unsupported","guided-cardio-later-next"):
             await grounded_swap(browser,mode)
