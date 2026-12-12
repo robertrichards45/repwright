@@ -3950,10 +3950,10 @@ function noteCardioCompletion(workout,exercise,row,intervals,signal){
     drawCardioCompletion();
   });
 }
-async function speakCompletedIntervalNext(workout,exercise,row,receipt,boundary,signal,visit,expected){
+async function speakCompletedCardioNext(workout,exercise,row,receipt,boundary,signal,visit,expected,intervals){
   // This optional cue follows the timer chime. It is never replayed on a
   // resumed visit, after a failed write, or instead of a disabled chime.
-  const owns=()=>visit?.()===true&&cardioCompletion===receipt&&receipt?.row===row&&receipt.intervals&&
+  const owns=()=>visit?.()===true&&cardioCompletion===receipt&&receipt?.row===row&&receipt.intervals===intervals&&
     ["started","media"].includes(receipt.outcome)&&visibleTrainWorkout(workout)&&ownsCardioCompletion(receipt,workout)&&
     guidedWorkoutKey(workout)===expected&&!peerWorkoutChimeMuted&&S.settings.sound===true;
   // An installed device-voice cue can mix with the same playing local
@@ -4129,6 +4129,7 @@ function commitSteadyFinish(workout,timer,exercise,now,stop,review=null) {
   const retry=steadySaveIssue?.timer===timer;
   const terminal=eligible&&!stop&&now>=timer.end?cardioTerminalSignal(workout,timer,timer.end,now,retry):null;
   const steadyVisit=terminal&&guide.captureSteadyVisit?.();
+  const cueVisit=terminal&&guide.captureSteadyVisit?.(true);
   // A chime is a timer event, not a claim that the measured data was saved.
   guidedWrite=true;
   const promise=(async()=>{
@@ -4165,7 +4166,12 @@ function commitSteadyFinish(workout,timer,exercise,now,stop,review=null) {
             const owns=()=>steadyVisit?.()===true&&cardioCompletion===receipt&&receipt?.row===set&&!receipt.intervals&&
               visibleTrainWorkout(workout)&&ownsCardioCompletion(receipt,workout);
             if(owns()&&guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===expectedDone&&
-               owns()&&guidedWorkoutKey(workout)===expectedDone)void guide.steadyDone?.(exercise,set,owns);
+               owns()&&guidedWorkoutKey(workout)===expectedDone){
+              // The existing heart-rate or effort check takes precedence.
+              // Its prompt still owns the turn when the optional cue checks.
+              void guide.steadyDone?.(exercise,set,owns);
+              if(cueVisit)void speakCompletedCardioNext(workout,exercise,set,receipt,timer.end,terminal,cueVisit,expectedDone,false);
+            }
           } else if(!review&&!document.hidden)void guide.afterSet(set,exercise);
         }
       } else {
@@ -4385,8 +4391,8 @@ function commitIntervalTransition(workout,timer,now,stop,retry,review=null){
         const final=terminalRow&&live.sets.find(row=>row.id===terminalRow.id);
         if(final){
           void guide.intervalDone?.(live,final);
-          if(continuationVisit&&terminal)void speakCompletedIntervalNext(workout,live,final,cardioCompletion,
-            boundary,terminal,continuationVisit,guidedWorkoutKey(draft));
+          if(continuationVisit&&terminal)void speakCompletedCardioNext(workout,live,final,cardioCompletion,
+            boundary,terminal,continuationVisit,guidedWorkoutKey(draft),true);
         }
         else void guide.exerciseDone?.(live);
       }
