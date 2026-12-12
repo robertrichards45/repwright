@@ -456,6 +456,13 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             assert await read()==before
             await page.reload()
             await expect(banner).to_be_visible()
+            await page.goto(BASE+"/#coach")
+            await page.locator("#coachIn").fill("Did you save my last exercise feedback?")
+            await page.locator("#coachIn").press("Enter")
+            await expect(page.locator("#chat .msg.a").last).to_contain_text("Your answer for Spin bike is still unsaved")
+            await expect(page.locator("#chat .msg.a").last).not_to_contain_text(phrase)
+            assert await read()==before and await page.evaluate("()=>RWDB.all('sessions')")==history
+            await page.goto(BASE+"/#train")
             await banner.get_by_role("button",name="Review Spin bike · Overall",exact=True).click()
             editor=page.locator("#exerciseFeedbackForm")
             await expect(editor.locator("textarea")).to_have_value(phrase)

@@ -935,6 +935,50 @@
     }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
+  // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb tomorrow",
+  // "change the rest on squats to 3 minutes next week". Needs a day or week; "from now on" stays with the
+  // future-lift editor. changes holds sets, reps, load and/or rest (seconds).
+  function parseScopedPrescription(text) {
+    const t = listWords(text);
+    if (!t || ADVICE.test(t) || /\b(?:and then|also|instead|rather| or |if|maybe|swap|replace|every (?:set|exercise|lift))\b/.test(t) || String(text).includes("?")) return null;
+    let tail = null, day = null, body = t, m;
+    const s = / (this week only|this week|next week)$/.exec(body);
+    if (s) { tail = s[1]; body = body.slice(0, s.index); }
+    const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body)
+      || / ((?:today|tomorrow))$/.exec(body);
+    if (d) { day = listDayRef(d[1]); if (!day || day.plan) return null; body = body.slice(0, d.index); }
+    if (!tail && !day) return null;
+    const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
+    const range = String.raw`(\d{1,3}(?: ?[-–] ?\d{1,3})?|${words})`;
+    const load = String.raw`(\d{1,4}(?:\.\d{1,2})? ?(?:lb|kg)|rpe ?\d(?:\.5)?|\d{1,3} ?%)`;
+    const restUnit = String.raw`(\d{1,3}|${words}) ?(sec|secs|seconds?|s|min|mins|minutes?)`;
+    const lead = String.raw`^(?:change|make|set|put|adjust|update|bump|drop|lower|raise) `;
+    const changes = {};
+    let name;
+    const restSecs = (v, u) => { const x = num(v); return /^m/.test(u) ? x * 60 : x; };
+    if ((m = new RegExp(lead + String.raw`(?:the )?rest (?:on|for|between sets of) (.+?) (?:to )?${restUnit}$`).exec(body))
+      || (m = new RegExp(lead + String.raw`(.+?)(?:'s)? rest (?:to )?${restUnit}$`).exec(body))) {
+      name = m[1]; changes.rest = restSecs(m[2], m[3]);
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} ?(?:x|by|sets? of) ?${range}(?: reps?)?(?: (?:at|with|using) ${load})?$`).exec(body))) {
+      name = m[1]; changes.sets = num(m[2]); changes.reps = /^\d/.test(m[3]) ? m[3].replace(/ ?[-–] ?/, "-") : String(num(m[3])); if (m[4]) changes.load = m[4];
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} sets?$`).exec(body))) {
+      name = m[1]; changes.sets = num(m[2]);
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${range} reps?$`).exec(body))) {
+      name = m[1]; changes.reps = /^\d/.test(m[2]) ? m[2].replace(/ ?[-–] ?/, "-") : String(num(m[2]));
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${load}$`).exec(body))) {
+      name = m[1]; changes.load = m[2];
+    } else return null;
+    const exercise = listName(String(name).replace(/ (?:working )?(?:weight|load)$/, ""));
+    if (!exercise) return null;
+    if (changes.load) changes.load = changes.load.replace(/^rpe ?/, "RPE ").replace(/ ?%$/, "%").replace(/(\d) ?(lb|kg)$/, "$1 $2");
+    const invalid = (changes.sets != null && !(Number.isInteger(changes.sets) && changes.sets >= 1 && changes.sets <= 10))
+      || (changes.rest != null && !(Number.isFinite(changes.rest) && changes.rest >= 0 && changes.rest <= 600))
+      || (changes.reps != null && !(/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps)
+        && changes.reps.split("-").every(r => Number(r) >= 1 && Number(r) <= 100)
+        && Number(changes.reps.split("-")[0]) <= Number(changes.reps.split("-").at(-1))));
+    const scope = tail ? "week" : day.scope;
+    return {exercise, changes, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
+  }
   function parseExerciseListChange(text) {
     if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
@@ -2042,7 +2086,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
