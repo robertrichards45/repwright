@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
 SEED = """async () => {
-  const dow = new Date().getDay(), next = (dow + 1) % 7;
+  const a = (new Date().getDay() + 2) % 7, b = (new Date().getDay() + 4) % 7;
   await RWDB.put('programs','pa',{id:'pa', name:'List plan', weeksTotal:4, blocks:[{name:'Build', weeks:[1,2,3,4], days:[
     {dow:a, name:'Upper A', items:[{exId:'barbell-bench-press', ex:'Barbell bench press', kind:'main', sets:3, reps:'8', load:'185 lb', rest:120},
       {exId:'dumbbell-lateral-raise', ex:'Dumbbell lateral raise', kind:'acc', sets:3, reps:'12', load:'', rest:60}]},

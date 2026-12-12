@@ -16324,13 +16324,16 @@ async function coachDayMove(q,request){
   if(request.nextWeek)week=Math.min(week+1,total);
   else if(request.upcoming)week=coachWeekFor(addDays(now,(from-now.getDay()+7)%7));
   // The date of a weekday in a program week, near today.
-  const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&coachWeekFor(d)===wk)return d;}return null;};
+  // Unclamped, so the days before a program starts don't count as its first week.
+  const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
   const today=ymd(now);
   const blocked=wk=>{
     const days=[from,to];
     if(SESS.some(s=>days.some(d=>matchesPlanDay(s,p,wk,d))))return "done";
     if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===wk&&days.includes(ACTIVE.dow))return "running";
-    if(Object.values(S.dayOverrides||{}).some(o=>o&&o.wk===wk&&days.includes(o.dow)))return "moved";
+    // A one-time move is keyed by date and keeps the original day, so check both.
+    const dates=days.map(d=>dateOf(wk,d)).filter(Boolean).map(ymd);
+    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>dates.includes(key)||o&&o.wk===wk&&days.includes(o.dow)))return "moved";
     const moving=[to,...(swap?[from]:[])].map(d=>dateOf(wk,d)).filter(Boolean);
     if(moving.some(d=>ymd(d)<today))return "past";
     return null;
@@ -16344,6 +16347,9 @@ async function coachDayMove(q,request){
   }else{
     skipped=blocked(currentWeek);
     if(skipped)currentWeek++;
+    // One-time moves reach up to a week ahead, so next week can hold one too.
+    if(curWeek()<total&&blocked(curWeek()+1)==="moved")
+      return coachPost(q,"One of those days next week already has a one-time move from Today. Ask me again after that workout. Nothing changed.");
     if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
   }
   const plan=RWCoachActions.planDayMove(p,{from,to,swap,scope,currentWeek,week});
