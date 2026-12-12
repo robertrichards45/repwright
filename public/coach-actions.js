@@ -902,33 +902,59 @@
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
     return {from:a.dow, to:b.dow, swap, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true} : {})};
   }
+  // "Copy my Monday workout to Saturday", "repeat Monday's workout on Saturday every week".
+  // The copy goes on a day with no workout; scope is null when unsaid.
+  function parseDayCopy(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || (ADVICE.test(t) && !/^(?:copy|duplicate|repeat|clone|do (?:my|the|our) )\b/.test(t))) return null;
+    let tail = null, m;
+    const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week only|next week)$/.exec(t);
+    let body = s ? t.slice(0, s.index) : t;
+    if (s) tail = s[1];
+    body = body.replace(/ (?:too|as well|also)$/, "");
+    const WD = "(?:every |each |this |next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:s|'s)?";
+    const thing = "(?: (?:workouts?|sessions?|training|lifts?|day))";
+    const own = "(?:my |the |our )?";
+    if (!((m = new RegExp(`^(?:copy|duplicate|repeat|clone) ${own}(${WD})${thing}? (?:to|on|onto|for) (?:a |on )?(${WD})${thing}?$`).exec(body)) ||
+          (m = new RegExp(`^(?:copy|duplicate|repeat|clone) ${own}(?:workout|session|training) (?:on |from )(${WD}) (?:to|on|onto) (${WD})$`).exec(body)) ||
+          (m = new RegExp(`^do ${own}(${WD})${thing} again on (${WD})$`).exec(body)))) return null;
+    const a = listDayRef(m[1]), b = listDayRef(m[2]);
+    if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
+    const every = [a.scope, b.scope].includes("program"), dated = b.scope === "date";
+    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    return {from:a.dow, to:b.dow, copy:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true} : {})};
+  }
   // Moves one whole planned day, with every exercise, to another weekday (or swaps two days) in each
   // week of the scope. Completed weeks are never touched; the caller leaves out a week already started.
-  function planDayMove(program, {from, to, swap = false, scope = "program", currentWeek, week = currentWeek}) {
+  // With copy, the day stays and a copy of it goes on the other weekday, which must be free.
+  function planDayMove(program, {from, to, swap = false, copy = false, scope = "program", currentWeek, week = currentWeek}) {
     if (![from, to].every(d => Number.isInteger(d) && d >= 0 && d <= 6) || from === to) return {invalid:"Which day should that workout move to?"};
     const day = d => DAYS[d].replace(/^./, c => c.toUpperCase());
     const [a, b] = weekRange(program, scope, currentWeek, week);
     if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed.", reason:"noweeks"};
     const blocks = isolateWeeks(program, a, b), rows = [];
-    let count = 0, missing = 0, occupied = 0;
+    let count = 0, missing = 0, occupied = null;
     for (const block of blocks.filter(x => x._target)) {
       const src = block.days.find(d => d.dow === from), dst = block.days.find(d => d.dow === to);
       if (!src) { missing++; continue; }
-      if (dst && !swap) { occupied++; continue; }
+      if (dst && (!swap || copy)) { occupied = occupied || dst.name; continue; }
       const order = block.days.map(d => d.dow), mondayFirst = order.every((d, i) => !i || (order[i - 1] + 6) % 7 <= (d + 6) % 7);
       const ascending = order.every((d, i) => !i || order[i - 1] <= d);
-      src.dow = to;
+      if (copy) block.days.push({...clone(src), dow:to});
+      else src.dow = to;
       if (dst) dst.dow = from;
       if (ascending) block.days.sort((x, y) => x.dow - y.dow);
       else if (mondayFirst) block.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
       count++;
       if (rows.length < 6) {
         const weeks = `week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
-        rows.push({label:`${src.name} · ${weeks}`, before:day(from), after:day(to)});
+        rows.push(copy ? {label:`${day(to)} · ${weeks}`, before:"Rest day", after:`${src.name} (same as ${day(from)})`}
+          : {label:`${src.name} · ${weeks}`, before:day(from), after:day(to)});
         if (dst) rows.push({label:`${dst.name} · ${weeks}`, before:day(to), after:day(from)});
       }
     }
     if (!count) {
+      if (occupied && copy) return {invalid:`${day(to)} already has ${occupied}. Move it to a free day first, or say “swap ${day(from)} and ${day(to)}”. Nothing changed.`, reason:"occupied"};
       if (occupied) return {invalid:`You already have a workout on ${day(to)}. Say “swap ${day(from)} and ${day(to)}” to trade them. Nothing changed.`, reason:"occupied"};
       return {invalid:`There’s no ${day(from)} workout in that part of your plan. Nothing changed.`, reason:"missing"};
     }
@@ -2144,7 +2170,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, planDayMove, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
