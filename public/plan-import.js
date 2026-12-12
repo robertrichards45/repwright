@@ -47,8 +47,12 @@
   const countPattern=String.raw`(?:\d{1,4}|[a-z]{2,9}(?:[- ][a-z]{2,9})?)`;
   const timeUnits='s|secs?|seconds?|mins?|minutes?';
   const plainPattern=new RegExp(String.raw`^(.{1,120}?):\s*(${countPattern})\s*(?:sets?\s+of|x|×|times)\s*(${countPattern})(?:\s*(?:[-–]|\bto\b)\s*(${countPattern}))?\s+(reps?|${timeUnits})\s*,\s*rest\s+(?:for\s+)?(${countPattern})\s+(${timeUnits})(?:\s*,\s*load\s+([^,]{1,80}))?(?:\s*,\s*notes?\s+(.{1,240}))?$`,'i');
+  // "90s", "20min", "10reps" mean "90 s", "20 min", "10 reps". Only digits directly followed by a unit word are split.
+  const spaceUnits=value=>value.replace(/(\d)(?=(?:s|secs?|seconds?|mins?|minutes?|reps?)\b)/gi,'$1 ');
   function plainExercise(line){
-    const m=plainPattern.exec(line);
+    const colon=line.indexOf(':'),tail=colon<0?'':line.slice(colon+1),extra=tail.search(/,\s*(?:load|notes?)\s/i);
+    const prescription=extra<0?tail:tail.slice(0,extra),trailing=extra<0?'':tail.slice(extra);
+    const m=plainPattern.exec(colon<0?line:line.slice(0,colon+1)+spaceUnits(prescription)+trailing);
     if(!m)return null;
     const sets=explicitNumber(m[2]),lo=explicitNumber(m[3]),hi=m[4]?explicitNumber(m[4]):null,rest=explicitNumber(m[6]);
     if(sets===null||lo===null||m[4]&&hi===null||rest===null)return null;
@@ -86,7 +90,7 @@
         continue;
       }
       const withDash=/^[-•]\s/.test(value), exerciseLine=withDash?value.slice(1).trim():value;
-      const chunks=withDash&&value.includes('|')?exerciseLine.split('|').map(s=>s.trim()):plainExercise(exerciseLine);
+      const chunks=withDash&&value.includes('|')?exerciseLine.split('|').map((s,n)=>n>=1&&n<=3?spaceUnits(s.trim()):s.trim()):plainExercise(exerciseLine);
       if(!chunks||chunks.length<4||chunks.length>6)error(at,'use a weekday heading like Monday: Strength, or state the exercise, sets, reps or time, and rest explicitly.');
       if(!weekday)error(at,'add a weekday and workout name above this exercise.');
       const [exercise,sets,effort,rest,load='',note='']=chunks;
