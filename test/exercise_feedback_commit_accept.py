@@ -249,7 +249,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
         return await r.continue_()
     await ctx.route("**/*",no_provider)
-    await ctx.add_init_script("""
+    bridge_fixture="""
       window.RW_NATIVE={guidedCoach:true};
       window.effortMic=[];window.effortSpoken=[];
       window.ReactNativeWebView={postMessage(raw){effortMic.push(JSON.parse(raw));}};
@@ -258,7 +258,10 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
         cancel(){},speak(utterance){effortSpoken.push(utterance.text);setTimeout(()=>{if(window.fixtureFinalPlaybackFails&&/How did that set feel/.test(utterance.text))utterance.onerror?.();else utterance.onend?.();},0);}
       }});
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
-    """)
+    """
+    if watchdog_only=="audible":
+        bridge_fixture=bridge_fixture.replace("guidedCoach:true","guidedCoach:true,platform:'ios',coachWake:true")
+    await ctx.add_init_script(bridge_fixture)
     page=await ctx.new_page()
     if watchdog_only: await page.clock.install()
     page.set_default_timeout(8000)
@@ -292,12 +295,13 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
         ("cardio","I stopped four minutes early",True),
         ("cardio-draft","I stopped four minutes early",True),
     ]:
-        await page.evaluate("""async mode=>{
+        await page.evaluate("""async([mode,audible])=>{
           const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
           Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,
             guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:mode.startsWith("exercise-draft-shortcut"),
             guideConfirmationMic:mode.startsWith("exercise-draft-shortcut"),coachMicMuted:false,aiConsent:false});
-          if(mode.startsWith("exercise-draft-shortcut"))state.voiceEngine="device";
+          if(mode.startsWith("exercise-draft-shortcut")||audible)state.voiceEngine="device";
+          if(audible)Object.assign(state.settings,{coachWakeEnabled:true,deviceRoutineReadback:true});
           await RWDB.put('kv','state',state);
           const row=(id)=>({id,t:'n',w:'125',r:'8',u:'lb'});
           const lift=(uid,exId,name,sets)=>({uid,exId,name,kind:'strength',
@@ -318,7 +322,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
               sets:['recorded'],index:0,phase:'work',end:now+420000};
           }
           await RWDB.put('kv','active',workout);
-        }""",mode)
+        }""",[mode,watchdog_only=="audible"])
         await page.goto(BASE+"/#train")
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -373,7 +377,15 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             # A missing native callback and an explicit native no-speech result
             # must both leave the exact final-set question available for retry.
             if watchdog_only:
-                await page.clock.fast_forward(18100)
+                if watchdog_only=="audible":
+                    # Simulate the installed bridge's mixed capture, without a
+                    # speech result. The local cue must not open a new mic.
+                    await page.clock.fast_forward(12100)
+                    cue="I didn’t hear your feedback. Say your wake phrase to try again."
+                    await page.wait_for_function("text=>effortSpoken.filter(x=>x===text).length===1",arg=cue)
+                    assert await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==1
+                else:
+                    await page.clock.fast_forward(18100)
                 assert not await page.evaluate("()=>effortSpoken.some(x=>x.includes('exercise feel overall'))")
                 await page.evaluate("id=>effortReply(id,'This set felt good')",token)
             else:
@@ -1074,6 +1086,7 @@ async def main():
             await same_turn_selected_feedback_receipt(browser,selected_result)
         await anchored_automatic_effort(browser)
         await anchored_automatic_effort(browser,assisted_only=True,watchdog_only=True)
+        await anchored_automatic_effort(browser,assisted_only=True,watchdog_only="audible")
         await browser.close()
     print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")
 
