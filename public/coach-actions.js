@@ -1955,10 +1955,13 @@
       return {metric:"plates"};
     const metrics=String.raw`(reps and rest(?: time)?|rest(?: time)? and reps|reps|rep(?:etition)? target|rest(?: time| duration)?)`;
     const next=String.raw`(?:(?:my|the) )?next (?:working |lifting )?set`;
+    const short=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?${metrics} (for|on|after) ${next}(?: in this workout)?$`);
+    const shortReps=new RegExp(String.raw`^how many reps (?:for|on) ${next}(?: in this workout)?$`);
+    if(shortReps.test(raw))return {metric:"reps"};
     const prefix=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?(?:prescribed|planned) ${metrics} (for|on|after) ${next}(?: in this workout)?$`);
     const after=new RegExp(String.raw`^what ${metrics} (?:is|are) (?:prescribed|planned) (for|on|after) ${next}(?: in this workout)?$`);
     const amount=new RegExp(String.raw`^how (?:many (reps)|much (rest(?: time)?)) (?:is|are) (?:prescribed|planned) (for|on|after) ${next}(?: in this workout)?$`);
-    const regular=prefix.exec(raw)||after.exec(raw), alternate=!regular&&amount.exec(raw);
+    const regular=prefix.exec(raw)||after.exec(raw)||short.exec(raw), alternate=!regular&&amount.exec(raw);
     const value=regular?.[1]||(alternate&&(alternate[1]||alternate[2]));
     if(!value)return null;
     const metric=value.includes(" and ")?"both":value.startsWith("rest")?"rest":"reps";
