@@ -2343,6 +2343,13 @@ window.RWGuidedSession = (() => {
         ? "Say your wake phrase again or tap Voice check-in."
         : "Tap Voice check-in or type it.";
     }
+    function keepFinalFeedbackAfterMiss(prompt, notice) {
+      if(!prompt?.finalSetFollowUp||!currentPrompt(prompt))return false;
+      // Silence or echo is not a skip. Only an answer or explicit skip
+      // may pass ownership from this set to the overall exercise question.
+      status((notice||"I didn’t hear how that final set felt.")+" Nothing was saved. "+effortRetryHint());
+      return true;
+    }
     async function speakMissedSetFeedback(prompt, id, written) {
       const scope=session, visit=routeEpoch, epoch=privateReviewEpoch, peer=remainingPeerEpoch;
       const {ACTIVE:workout,restEnd:deadline}=state(), source=workout?.restSource, set=prompt?.set;
@@ -2438,6 +2445,7 @@ window.RWGuidedSession = (() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
         native({type:"guidedStop"});
+        if(keepFinalFeedbackAfterMiss(prompt))return;
         const written=mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
           preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.";
         status(written);
@@ -2743,6 +2751,7 @@ window.RWGuidedSession = (() => {
       const selfEcho=text&&heardOwnVoice(text,silentMeasuredSet);
       const repeated=text&&!selfEcho&&repeatedResult(text);
       if (selfEcho || repeated&&!exactEffortReply&&!retryingUnsavedEffort) {
+        if(keepFinalFeedbackAfterMiss(prompt,"That sounded like my own voice."))return;
         status("That sounded like my own voice. Say it again or type it.");
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);
         return;
@@ -2786,6 +2795,7 @@ window.RWGuidedSession = (() => {
       else if (!prompt && text && target === targetKey(currentSet())) void submit(text,undefined,false,notice?null:scopedReviewOrigin,!notice&&deliberateNativeReview===true,!notice&&preserveWakeMusic===true);
       else {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
+        if(!text&&keepFinalFeedbackAfterMiss(prompt,notice))return;
         status(preserveWakeMusic&&!text?
           "That command ended. Say your wake phrase again or tap Voice check-in.":
           notice || (!text ? "I didn’t hear anything. Mic off — check in again or type it."

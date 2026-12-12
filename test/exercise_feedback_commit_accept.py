@@ -235,7 +235,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
         assert await page.evaluate("()=>selectedCue")==["Q","S","O"]
     await ctx.close()
 
-async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False, exact_final_only=False):
+async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=False, exact_final_only=False, watchdog_only=False):
     """Recognized native replies are accepted only in the exact open effort prompt."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     posts=[]
@@ -260,6 +260,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
       window.effortReply=(id,text)=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
     """)
     page=await ctx.new_page()
+    if watchdog_only: await page.clock.install()
     page.set_default_timeout(8000)
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
@@ -369,9 +370,14 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             assert before["restSource"]=={"exercise":"bench","set":"recorded","at":measured["at"]}
             assert before["restEnd"]==measured["at"]+120000
             assert await page.evaluate("()=>effortSpoken.some(text=>text.includes('How did that set feel?'))")
-            # A native dropout consumes its own token without changing
-            # this exact final set or advancing to the overall question.
-            await page.evaluate("id=>effortReply(id,'')",token)
+            # A missing native callback and an explicit native no-speech result
+            # must both leave the exact final-set question available for retry.
+            if watchdog_only:
+                await page.clock.fast_forward(18100)
+                assert not await page.evaluate("()=>effortSpoken.some(x=>x.includes('exercise feel overall'))")
+                await page.evaluate("id=>effortReply(id,'This set felt good')",token)
+            else:
+                await page.evaluate("id=>effortReply(id,'')",token)
             await expect(status).to_contain_text("Nothing was saved")
             assert await read()==before
             await page.get_by_role("button",name="Voice check-in",exact=True).click()
@@ -1067,6 +1073,7 @@ async def main():
         for selected_result in ("cached","miss","unverified","final"):
             await same_turn_selected_feedback_receipt(browser,selected_result)
         await anchored_automatic_effort(browser)
+        await anchored_automatic_effort(browser,assisted_only=True,watchdog_only=True)
         await browser.close()
     print("PASS exercise and private whole-workout feedback commit locally; manual and Guided finishes, retry, skip, History, automatic effort and privacy checks passed.")
 
