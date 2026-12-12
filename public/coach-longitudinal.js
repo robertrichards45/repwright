@@ -70,5 +70,60 @@ function nutrition(rows,{now}={}){
  if(e.length<7)return null;
  return {observedAverageCalories:Math.round(e.reduce((s,r)=>s+r.calories,0)/e.length),loggedDays:e.length,evidenceIds:e.map(r=>r.id),isPrescription:false};
 }
-return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition});
+// Goal templates for the first week of a new program. Reps stay within the estimator's 1-12 range.
+const GOALS=Object.freeze({strength:{sets:4,reps:5,rest:180},powerlifting:{sets:5,reps:3,rest:240},hypertrophy:{sets:3,reps:10,rest:90},
+ endurance:{sets:3,reps:12,rest:60},"fat-loss":{sets:3,reps:10,rest:75},general:{sets:3,reps:8,rest:120}});
+const isoDay=t=>new Date(t).toISOString().slice(0,10);
+const median=a=>{const s=[...a].sort((x,y)=>x-y);return s[Math.floor((s.length-1)/2)];};
+// A preview of the first week after a goal change, built from saved workouts only. Nothing is saved or changed;
+// exercises without recent completed evidence get a calibration step instead of an invented load.
+function transitionPlan(sessions,{goal,exercises,unit,now}={}){
+ const t=GOALS[goal];
+ if(!t||!Array.isArray(exercises)||!["lb","kg"].includes(unit)||!Number.isFinite(now))return null;
+ const lifts=strengthObservations(sessions),runs=cardioObservations(sessions);
+ const items=exercises.filter(x=>x&&typeof x.exerciseId==="string"&&x.exerciseId).map(x=>{
+  const base={exerciseId:x.exerciseId,kind:x.kind==="cardio"?"cardio":"strength"};
+  if(x.restricted)return {...base,status:"restricted",load:null,reason:"restricted"};
+  if(base.kind==="cardio"){
+   const c=cardio(runs,{modality:x.exerciseId,now});
+   if(!c)return {...base,status:"calibrate",minutes:null,reason:"no recent completed sessions"};
+   const used=runs.filter(r=>c.evidenceIds.includes(r.id));
+   return {...base,status:"estimated",minutes:c.minutes,intensity:c.intensity,confidence:c.confidence,evidenceIds:c.evidenceIds,from:isoDay(Math.min(...used.map(r=>r.at))),to:isoDay(Math.max(...used.map(r=>r.at)))};
+  }
+  const loadBasis=typeof x.loadBasis==="string"?x.loadBasis:"",plan={sets:t.sets,reps:t.reps,rest:t.rest};
+  const s=strength(lifts,{exerciseId:x.exerciseId,loadBasis,reps:t.reps,sets:t.sets,unit,increment:x.increment,maximum:x.maximum,now});
+  if(!s)return {...base,...plan,loadBasis,status:"calibrate",load:null,reason:"no recent completed working sets"};
+  const used=lifts.filter(r=>s.evidenceIds.includes(r.id)),notes=[];
+  let load=s.load;
+  // Logged RIR near failure or a recent painful/stopped set for this lift makes the first week one increment lighter.
+  const rir=used.filter(r=>Number.isFinite(r.rir)).map(r=>r.rir);
+  if(rir.length&&median(rir)<=1){load-=x.increment;notes.push("logged sets were close to failure");}
+  if(lifts.some(r=>r.exerciseId===x.exerciseId&&(r.loadBasis||"")===loadBasis&&(r.pain||r.failed)&&r.at<=now&&now-r.at<=21*DAY)){load-=x.increment;notes.push("a recent set was painful or stopped early");}
+  if(!positive(load))return {...base,...plan,loadBasis,status:"calibrate",load:null,reason:"evidence too limited after adjustments"};
+  if(!rir.length)notes.push("no RIR logged");
+  return {...base,...plan,loadBasis,status:"estimated",load,unit,estimatedMax:s.estimatedMax,confidence:s.confidence,evidenceIds:s.evidenceIds,
+   from:isoDay(Math.min(...used.map(r=>r.at))),to:isoDay(Math.max(...used.map(r=>r.at))),notes};
+ });
+ return {goal,unit,items,isPreview:true,requiresConfirmation:true};
+}
+// After the first session of a new program: the next load for this exercise only. Completed history and the
+// preview item are left as they were.
+function firstSessionUpdate(item,completedSets,{increment,maximum}={}){
+ if(!item||item.status!=="estimated"||item.kind!=="strength"||!positive(item.load)||!positive(increment)||!Array.isArray(completedSets))return null;
+ const done=completedSets.filter(z=>z&&z.done===true&&(z.t==null||z.t!=="w"));
+ if(!done.length)return {nextLoad:item.load,reason:"no completed sets"};
+ if(done.some(z=>z.feedback?.effort==="pain"))return {nextLoad:item.load,reason:"pain reported; hold and review"};
+ const reps=done.map(z=>reading(z.r));
+ if(done.length<item.sets||reps.some(r=>!Number.isFinite(r)||r<item.reps)||done.some(z=>z.feedback?.stoppedEarly===true)){
+  const next=item.load-increment;
+  return positive(next)?{nextLoad:next,reason:"missed target reps"}:{nextLoad:item.load,reason:"missed target reps; already at the lightest step"};
+ }
+ const rir=done.map(z=>reading(z.rir)).filter(Number.isFinite);
+ if((rir.length&&median(rir)>=3)||done.every(z=>z.feedback?.effort==="easy")){
+  const next=item.load+increment;
+  return maximum!=null&&next>maximum?{nextLoad:item.load,reason:"equipment limit"}:{nextLoad:next,reason:"all target reps with reps to spare"};
+ }
+ return {nextLoad:item.load,reason:"target reps met"};
+}
+return Object.freeze({strengthObservations,cardioObservations,strength,cardio,nutrition,transitionPlan,firstSessionUpdate,GOALS});
 });
