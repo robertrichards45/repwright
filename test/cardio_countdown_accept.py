@@ -2022,9 +2022,46 @@ async def spoken_terminal_interval_next(browser, mode="normal", *, steady=False)
     await ctx.close()
 
 
+async def starting_reading_draft(browser,mode):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    await ctx.add_init_script(SPEECH)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>RWDB.put('kv','active',{id:'odometer-draft',name:'Cardio',start:Date.now(),swaps:[],
+      exercises:[{uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',odometerStart:'3 km',
+      target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'first',t:'n'},{id:'second',t:'n'}]}]})""")
+    await page.reload()
+    field=page.get_by_label("Starting machine reading (optional)")
+    if mode=="clear":
+        await field.fill("")
+    else:
+        await field.fill("0 km")
+    await page.evaluate("""mode=>{
+      window.odometerOldField=document.querySelector('[data-odometer-start] input');
+      if(mode==='changed')window.__rw.state.ACTIVE.exercises[0].exId='air-bike-intervals';
+      if(mode==='new-baseline')window.__rw.state.ACTIVE.exercises[0].odometerStart='9 km';
+      dispatchEvent(new HashChangeEvent('hashchange'));
+    }""",mode)
+    assert await page.evaluate("()=>!odometerOldField.isConnected")
+    expected={"save":"0 km","clear":"","changed":"3 km","new-baseline":"9 km"}[mode]
+    await expect(field).to_have_value(expected)
+    if mode in ("save","clear"):
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="3 km"
+        await page.get_by_role("button",name="Save starting reading").click()
+        await expect(page.get_by_text(f"Starting reading {'saved' if mode=='save' else 'cleared'}.",exact=True)).to_be_visible()
+        exercise=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]
+        assert exercise.get("odometerStart")==("0 km" if mode=="save" else None)
+    print(f"PASS starting distance draft during Train redraw: {mode}")
+    await ctx.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        for draft_mode in ("save","clear","changed","new-baseline"):
+            await starting_reading_draft(browser,draft_mode)
         for mode in ("normal","optout","sound-off","music","music-device","music-optout","music-interrupted","peer","peer-active","route","stale"):
             await spoken_terminal_interval_next(browser,mode)
         for mode in ("normal","music-device","music-optout","music-interrupted","music","peer","route","stale","hr-priority","effort-priority"):
@@ -2042,6 +2079,7 @@ async def main():
         await page.reload(); await page.clock.run_for(800)
         await page.goto(BASE + "/#train"); await page.clock.run_for(400)
         await page.get_by_label("Starting machine reading (optional)").fill("0 km")
+        await page.evaluate("()=>dispatchEvent(new HashChangeEvent('hashchange'))")
         await page.get_by_role("button",name="Save starting reading").click()
         await expect(page.get_by_text("Starting reading saved.",exact=True)).to_be_visible()
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="0 km"

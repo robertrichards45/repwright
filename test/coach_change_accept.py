@@ -769,8 +769,8 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(['guided','guided-music','guided-cardio','guided-cardio-stale','guided-cardio-later-steady','guided-cardio-later-stale','guided-cardio-later-unsupported'].includes(mode)){
-        if(['guided-music','guided-cardio','guided-cardio-stale','guided-cardio-later-steady','guided-cardio-later-stale','guided-cardio-later-unsupported'].includes(mode)){
+      if(mode.startsWith('guided-cardio')||['guided','guided-music'].includes(mode)){
+        if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
           Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
           await RWDB.put('kv','state',s);
@@ -797,7 +797,7 @@ async def grounded_swap(browser, mode="typed"):
           await RWDB.put('kv','active',{id:'guided-cardio-swap',name:'Workout',start:n-120000,swaps:[],
             interval:{clockId:'swapstable1',exercise:bike.uid,exId:bike.exId,sets:['bike-active','bike-next'],
               work:60,recovery:60,phase:'work',index:0,end:n+55000},
-            equipmentToday:{version:1,available:later?['bk','el','rw','ab']:['db','bn']},exercises:[bike,later?elliptical:bench]});
+            equipmentToday:{version:1,available:later?['bk','el','rw','ab']:['db','bn']},exercises:later?[bike,elliptical,bench]:[bike,bench]});
           return;
         }
         await RWDB.put('kv','active',{id:'guided-later-swap',name:'Workout',start:n-120000,swaps:[],
@@ -855,8 +855,9 @@ async def grounded_swap(browser, mode="typed"):
             await speak("Hey, swap out the air bike for something else")
             await expect(status).to_contain_text("Nothing changed.")
             assert await read()==before
-            await speak("Hey, swap out the elliptical for something else")
+            await speak("Hey, swap the next exercise" if mode in ("guided-cardio-later-next","guided-cardio-later-unsupported","guided-cardio-later-stale") else "Hey, swap out the elliptical for something else")
             if mode=="guided-cardio-later-unsupported":
+                await expect(status).to_contain_text("only swap an unstarted lifting exercise or a supported steady cardio block")
                 await expect(status).to_contain_text("Nothing changed.")
                 assert await read()==before
                 await speak("yes")
@@ -888,6 +889,7 @@ async def grounded_swap(browser, mode="typed"):
                 assert len(a["sets"])==1 and a["sets"][0]["id"]=="one-cardio-block" and not a["sets"][0]["done"]
                 assert a["target"]==original["target"] and after[1:]==before[1:]
                 assert after[0]["interval"]==before[0]["interval"] and after[0]["exercises"][0]==before[0]["exercises"][0]
+                assert after[0]["exercises"][2:]==before[0]["exercises"][2:]
                 now=await page.evaluate("()=>Date.now()")
                 await page.clock.fast_forward(after[0]["interval"]["end"]-now+1000)
                 await page.wait_for_function("()=>RWDB.get('kv','active').then(w=>w?.interval?.phase==='recovery')")
@@ -2472,7 +2474,7 @@ async def main():
             await exact_single_next_set_refusal(browser,timer_words)
         for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-music","guided-cardio","guided-cardio-stale"):
             await grounded_swap(browser,mode)
-        for mode in ("guided-cardio-later-steady","guided-cardio-later-stale","guided-cardio-later-unsupported"):
+        for mode in ("guided-cardio-later-steady","guided-cardio-later-stale","guided-cardio-later-unsupported","guided-cardio-later-next"):
             await grounded_swap(browser,mode)
         await exact_named_swap_with_rest(browser)
         await exact_cardio_split_source_duration(browser)

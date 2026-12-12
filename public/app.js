@@ -868,6 +868,29 @@ const route = () => (location.hash || "#today").slice(1).split("/")[0] || "today
 const routeArg = () => decodeURIComponent((location.hash || "").split("/").slice(1).join("/"));
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 let lastRoute = null, appLoaded = false;
+// Train can redraw while a machine reading is being edited. Preserve only
+// unsaved input for this visit, exact workout/exercise and unchanged baseline.
+function trainOdometerDrafts(){
+  const drafts=new Map();
+  for(const form of $$("[data-odometer-owner]")){
+    const key=form.dataset.odometerOwner,input=form.elements.baseline;
+    if(!key||!input||input.value===input.defaultValue)continue;
+    drafts.set(key,{value:input.value,baseline:input.defaultValue,focused:document.activeElement===input,
+      start:input.selectionStart,end:input.selectionEnd});
+  }
+  return drafts;
+}
+function restoreTrainOdometerDrafts(drafts){
+  for(const form of $$("[data-odometer-owner]")){
+    const draft=drafts.get(form.dataset.odometerOwner),input=form.elements.baseline;
+    if(!draft||!input||input.defaultValue!==draft.baseline)continue;
+    input.value=draft.value;
+    if(draft.focused&&document.activeElement===document.body){
+      input.focus({preventScroll:true});
+      input.setSelectionRange(draft.start,draft.end);
+    }
+  }
+}
 function render() {
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
@@ -897,6 +920,7 @@ function render() {
     start:composer.selectionStart,end:composer.selectionEnd} : null;
   const priorChat = composer ? $("#chat") : null;
   const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
+  const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
   $("#view").innerHTML = v();
   if (r === "coach") {
     const log = $("#chat");
@@ -904,6 +928,7 @@ function render() {
   }
   if (v.after) v.after();
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
+  if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
   if (coachDraft) {
     const field=$("#coachIn");
     if(field){
@@ -3021,6 +3046,9 @@ function quickLog(ei, si) {
   };
 }
 function cardioDistanceFields(exercise, ei, id = "", draft = false) {
+  const owner=!id&&!draft&&Number.isFinite(ACTIVE?.start)&&ACTIVE.exercises[ei]===exercise&&exercise.uid&&
+    ACTIVE.exercises.filter(row=>row.uid===exercise.uid).length===1
+    ?JSON.stringify([ACTIVE.id??null,ACTIVE.start,exercise.uid,exercise.exId]):"";
   const field = draft ? "data-field" : `data-distance-exercise="${ei}" data-session="${esc(id)}" data-distance-field`;
   return `<div class="grid2"><label class="f">Distance reading<select ${field}="distanceMode">
     <option value="cumulative" ${cardioDistanceMode(exercise) === "cumulative" ? "selected" : ""}>Running machine total</option>
@@ -3030,7 +3058,7 @@ function cardioDistanceFields(exercise, ei, id = "", draft = false) {
     ${[["","Choose unit"],["mi","Miles"],["km","Kilometers"],["m","Meters"],["yd","Yards"]].map(([value,label]) =>
       `<option value="${value}" ${(exercise.distanceUnit || "") === value ? "selected" : ""}>${label}</option>`).join("")}
   </select></label></div>${!draft&&cardioDistanceMode(exercise)==="cumulative"?`
-    <form class="stack" data-odometer-start="${ei}" data-session="${esc(id)}">
+    <form class="stack" data-odometer-start="${ei}" data-session="${esc(id)}" data-odometer-owner="${esc(owner)}">
       <label class="f">Starting machine reading (optional)<input name="baseline" maxlength="32" autocomplete="off" placeholder="For example, 0 mi" value="${esc(exercise.odometerStart||"")}"></label>
       <p class="small mute">Enter the counter before this exercise began, with its unit. Leave blank if unknown. Changing it doesn’t change your logged readings.</p>
       <div><button type="submit" class="btn sm">Save starting reading</button></div><p class="small" role="status"></p>
@@ -14397,6 +14425,8 @@ function coachSubstitutes(exercise, limit = 3, busy = false) {
 function groundedSwapRequest(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:hey(?: coach)?|okay coach|ok coach) /,"").replace(/[.!?]+$/,"");
   if(!text||text.length>240)return null;
+  if(/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (?:the |my )?(?:next|upcoming) (?:exercise|movement)(?: (?:for|with|to) something else)?(?: please)?$/.test(text))
+    return {next:true,unavailable:false,backLimit:false};
   if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(text))
     return {name:"",unavailable:false,backLimit:false};
   const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(text);
@@ -14417,6 +14447,16 @@ function groundedSwapMatch(workout,source){
   const rows=workout.exercises.filter(e=>!e.skipped&&Array.isArray(e.sets)&&e.sets.some(z=>!recordedSet(e,z))&&
     [e.name,EXI.get(e.exId)?.n].filter(Boolean).some(name=>{const got=normalize(name);return want.every(w=>got.includes(w));}));
   return rows.length===1?rows[0]:null;
+}
+// Resolve “next” relative to the exact running block, not the first open
+// set in the workout. Do not jump past an unsupported unfinished exercise.
+function groundedUpcomingSwapMatch(workout){
+  const timer=workout?.interval;
+  if(!timer||!exactRunningIntervalStop(workout,timer))return null;
+  const index=workout.exercises.findIndex(e=>e.uid===timer.exercise);
+  if(index<0)return null;
+  return workout.exercises.slice(index+1).find(e=>!e.skipped&&
+    (!Array.isArray(e.sets)||!e.sets.length||e.sets.some(z=>z?.done!==true)))||null;
 }
 function groundedSwapGear(workout,exercise,unavailable){
   const profile=trainingProfile();
@@ -14556,11 +14596,14 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
-      if(!requested.name){
+      if(requested.next&&!workout.interval)
+        return decline("Name the exercise you want to swap so I don't pick the wrong one.");
+      if(!requested.name&&!requested.next){
         thread={clarify:true,workout,expected:guidedWorkoutKey(workout),expires:Date.now()+45000};
         return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
       }
-      const exercise=groundedSwapMatch(workout,requested.name);
+      const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
+      if(requested.next&&!exercise)return decline("I couldn't verify the next exercise after the running cardio block.");
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;
@@ -14586,7 +14629,8 @@ function makeGroundedSwapConversation(visible){
     const record=thread;
     if(!record)return null;
     const fits=()=>alive()&&ACTIVE===record.workout&&guidedWorkoutKey(ACTIVE)===record.expected&&Date.now()<record.expires&&
-      (!record.duringInterval||runningIntervalSwapTarget(record.workout,record.exercise))&&rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
+      (!record.duringInterval||runningIntervalSwapTarget(record.workout,record.exercise))&&
+      (!record.request.next||groundedUpcomingSwapMatch(record.workout)===record.exercise)&&rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
     if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
     if(another){
