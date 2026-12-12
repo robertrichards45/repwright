@@ -4466,8 +4466,9 @@ window.RWGuidedSession = (() => {
           "On your next Guided Shortcut, report the entire set again: the set number, reps, and the actual weight and unit, or say bodyweight. Nothing was logged.");
       }
       const lastSetStatus=scopedReviewOrigin?.shortcut===true&&nativeReview?guidedLastSetStatusMode?.(text):null;
-      const nextSetPlates=api.nextSetPlatesRequested?.(text)===true;
-      if(lastSetStatus||nextSetPlates||nextSetIdentityRequested?.(text)){
+      const nextSetPlates=api.nextSetPlatesRequested?.(text)===true, prescription=api.nextSetPrescription?.(text);
+      const measuredRead=nextSetPlates||!!prescription;
+      if(lastSetStatus||measuredRead||nextSetIdentityRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
         const scope=session,workout=state().ACTIVE,visit=routeEpoch,path=window.location?.hash;
         const exact=workoutTarget(workout),origin=scopedReviewOrigin,id=listenId,peer=remainingPeerEpoch;
@@ -4479,24 +4480,24 @@ window.RWGuidedSession = (() => {
         if(pending)render();
         scope.movementReadAt=Date.now();
         const answer=lastSetStatus?await readGuidedLastSetStatus?.(lastSetStatus):
-          nextSetPlates?await api.readNextSetPlates?.():await readNextSetIdentity?.();
+          nextSetPlates?await api.readNextSetPlates?.():prescription?await api.readNextSetPrescription?.(prescription):await readNextSetIdentity?.();
         const message=typeof answer==="string"?answer:answer?.text;
         if(!message||scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==workout||window.location?.hash!==path||routeEpoch!==visit)return;
         status(message);
-        // Keep plate arithmetic readable without talking over the next-set
-        // transition. Don't start a longer cue late or keep it on a new clock.
-        const plateVoiceClockSafe=lead=>!nextSetPlates||(state().restEnd===deadline&&
+        // Keep numerical readbacks off the voice channel near a timer
+        // transition. Never keep speaking them on a different clock.
+        const measuredVoiceClockSafe=lead=>!measuredRead||(state().restEnd===deadline&&
           state().restPaused===restPaused&&(!deadline||restPaused||deadline-Date.now()>=lead));
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
-          (!nextSetPlates&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
+          (!measuredRead&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
            api.restHandoffAudioReady?.()===true&&(!deadline||restPaused||deadline-Date.now()>6500));
         const current=()=>origin?.shortcut===true&&nativeReview&&listenId===id&&origin.workoutKey===exact&&
           workoutTarget(state().ACTIVE)===exact&&remainingPeerEpoch===peer&&
           canSpeakPrivateGuidedReadback(origin)&&cueReady()&&scope.status===message&&
-          (!nextSetPlates||answer?.valid?.()===true)&&plateVoiceClockSafe(3500)&&!scope.applying&&!scope.pending&&
+          (!measuredRead||answer?.valid?.()===true)&&measuredVoiceClockSafe(3500)&&!scope.applying&&!scope.pending&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
-        if(!answer?.speech||!plateVoiceClockSafe(15000)||!current())return;
+        if(!answer?.speech||!measuredVoiceClockSafe(15000)||!current())return;
         const synth=window.speechSynthesis;
         if(!synth||synth.speaking||synth.pending)return;
         const controller=request=new AbortController();

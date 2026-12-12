@@ -1247,6 +1247,9 @@ test("recorded reps, load, or reserve can be requested for one exact named activ
 test("read the existing next-set prescription rather than a timer, result or advice",()=>{
   for(const [text,metric] of [
     ["What are the prescribed reps and rest for my next set?","both"],
+    ["What are the reps and rest for my next set?","both"],
+    ["How many reps for the next set?","reps"],
+    ["What is my rest after the next lifting set?","rest"],
     ["Hey Coach, what rest time and reps are planned for my next working set?","both"],
     ["What's my planned rest after the next set?","rest"],
     ["How much rest is planned after my next lifting set in this workout?","rest"],
