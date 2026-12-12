@@ -1504,3 +1504,69 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.startingSetRows({exId:"x", sets:3, reps:"8"}, "lb"), null);
   });
 }
+
+// -------- adding and removing one exercise (universal editing) --------
+{
+  const parse = C.parseExerciseListChange;
+  test("reads everyday requests to add or remove one exercise, and leaves set, load and advice wording alone", () => {
+    assert.deepEqual(parse("Add face pulls to Thursday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:4, scope:null});
+    assert.deepEqual(parse("add 3 sets of 12 face pulls to tomorrow's workout"), {action:"add", exercise:"face pulls", sets:3, reps:12, dow:"tomorrow", scope:"tomorrow"});
+    assert.deepEqual(parse("coach, add face pulls 3x15 to every Friday"), {action:"add", exercise:"face pulls", sets:3, reps:15, dow:5, scope:"program"});
+    assert.equal(parse("add planks to my Monday workouts").scope, "program");
+    assert.equal(parse("add face pulls to Thursday only").scope, "date");
+    assert.equal(parse("add face pulls to next Thursday").next, true);
+    assert.equal(parse("add curls to my plan").dow, null);
+    assert.equal(parse("add 12 sets of curls to thursday").invalidSets, true);
+    assert.deepEqual(parse("remove lunges from my plan"), {action:"remove", exercise:"lunges", dow:null, scope:"program", plan:true});
+    assert.deepEqual(parse("take curls out of today's workout"), {action:"remove", exercise:"curls", dow:"today", scope:"current"});
+    assert.deepEqual(parse("remove lunges"), {action:"remove", exercise:"lunges", dow:null, scope:null});
+    assert.equal(parse("remove lunges this week").scope, "week");
+    assert.equal(parse("get rid of lunges permanently").scope, "program");
+    assert.deepEqual(parse("cut leg extensions from next Tuesday"), {action:"remove", exercise:"leg extensions", dow:2, scope:"date", next:true});
+    assert.deepEqual(parse("add face pulls to this Thursday"), {action:"add", exercise:"face pulls", sets:null, reps:null, dow:4, scope:"date"}, "“this” keeps today when today is Thursday");
+    for (const q of ["drop the weight on bench", "take tomorrow off", "remove the last set of curls", "add 10 lb to bench", "add a set to bench",
+      "should I add curls to thursday", "add curls and dips to thursday", "replace lunges with step-ups", "add more volume to thursday",
+      "remove the first warm-up set of barbell bench press", "Delete my note on the second set of Barbell bench press", "take that back", "add 15 seconds to rest"])
+      assert.equal(parse(q), null, q);
+  });
+
+  test("adds one exercise to one weekday in scope, after the lifts and before a cool-down, and never touches other days", () => {
+    const p = program(), snapshot = JSON.stringify(p);
+    const r = C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:2, scope:"program", currentWeek:2, sets:3, reps:"15", load:"Could do 2 more reps"}, LIB);
+    assert.equal(JSON.stringify(p), snapshot, "the input program is not mutated");
+    assert.equal(r.count, 1);
+    const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+    assert.deepEqual(wk(1).days.find(d => d.dow === 2).items.map(i => i.exId), ["barbell-bench-press", "barbell-bent-over-row", "dumbbell-lateral-raise"], "week 1 already happened");
+    const added = wk(3).days.find(d => d.dow === 2).items.at(-1);
+    assert.deepEqual([added.exId, added.kind, added.sets, added.reps, added.load], ["face-pull-cable", "acc", 3, "15", "Could do 2 more reps"]);
+    assert.equal(wk(3).days.find(d => d.dow === 1).items.length, 3, "Monday is unchanged");
+    const cool = program();
+    cool.blocks[0].days[1].items.push({exId:"treadmill-run", ex:"Cool-down walk", kind:"cardio", sets:1, reps:"5 min", rest:0});
+    const c = C.planExerciseListChange(cool, {action:"add", exId:"face-pull-cable", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+    assert.deepEqual(c.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items.slice(-2).map(i => i.exId), ["face-pull-cable", "treadmill-run"]);
+    assert.equal(C.planExerciseListChange(p, {action:"add", exId:"barbell-bent-over-row", dow:2, scope:"program", currentWeek:1}, LIB).reason, "present");
+    assert.equal(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:0, scope:"program", currentWeek:1}, LIB).reason, "noday");
+    assert.match(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:null, scope:"program", currentWeek:1}, LIB).invalid, /Which day/);
+    assert.match(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:2, sets:11, scope:"program", currentWeek:1}, LIB).invalid, /1–10/);
+  });
+
+  test("plural exercise names match their singular library names", () => {
+    const ctx = ["dumbbell-walking-lunge", "barbell-bench-press"];
+    assert.equal(C.matchExercise("lunges", LIB, ctx)?.id, "dumbbell-walking-lunge");
+    assert.equal(C.matchExercise("bench presses", LIB, ctx)?.id, "barbell-bench-press");
+    assert.equal(C.matchExercise("leg extensions", LIB, ctx)?.id, "leg-extension-machine");
+  });
+
+  test("removes one exercise everywhere in scope but keeps a day's only main lift", () => {
+    const p = program();
+    const r = C.planExerciseListChange(p, {action:"remove", exId:"dumbbell-lateral-raise", scope:"program", currentWeek:1}, LIB);
+    assert.equal(r.count, 1);
+    assert.ok(!r.next.blocks.flatMap(b => b.days.flatMap(d => d.items)).some(i => i.exId === "dumbbell-lateral-raise"));
+    assert.deepEqual(r.rows[0].after, "removed");
+    const w = C.planExerciseListChange(p, {action:"remove", exId:"dumbbell-lateral-raise", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+    const days = w.next.blocks.filter(b => b.days.some(d => d.dow === 2)).map(b => [b.weeks.join(","), b.days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise")]);
+    assert.deepEqual(days, [["1", true], ["2", false], ["3,4", true]]);
+    assert.equal(C.planExerciseListChange(p, {action:"remove", exId:"back-squat", scope:"program", currentWeek:1}, LIB).reason, "main");
+    assert.equal(C.planExerciseListChange(p, {action:"remove", exId:"face-pull-cable", scope:"program", currentWeek:1}, LIB).reason, "missing");
+  });
+}
