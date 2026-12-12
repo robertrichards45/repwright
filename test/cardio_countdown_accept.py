@@ -149,9 +149,11 @@ async def observe_peer_chime_off(page):
     await page.evaluate("""()=>{
       const read=RWDB.readTimerChimeSetting;
       window.fixtureObservedChimeOff=false;
+      window.fixtureObservedChimeOn=false;
       RWDB.readTimerChimeSetting=async()=>{
         const result=await read();
         if(result===false)window.fixtureObservedChimeOff=true;
+        if(result===true)window.fixtureObservedChimeOn=true;
         return result;
       };
     }""")
@@ -450,8 +452,14 @@ async def wake_handoff_at_final_recovery(browser, *, peer_sound=None):
         sound=settings.get_by_label("Timer chimes",exact=True)
         await expect(sound).to_be_checked()
         if peer_sound=="unrelated":
+            await page.evaluate("()=>{window.fixtureObservedChimeOn=false}")
             await settings.locator("#coachIntensitySetting").select_option("low")
             await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.coachIntensity==='low'")
+            # The fixture's clock is artificial but IndexedDB and its peer
+            # notification are not. Let the real probe observe this persisted
+            # unrelated edit before advancing simulated time to expiration.
+            # A separate scenario drives a still-pending probe to the deadline.
+            await page.wait_for_function("()=>window.fixtureObservedChimeOn===true")
         else:
             await sound.uncheck()
             await settings.wait_for_function("async()=> (await RWDB.get('kv','state')).settings.sound===false")
