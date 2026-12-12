@@ -1100,6 +1100,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     paid=[]
     selected=voice_cue in ("single-selected","single-selected-failure")
+    music_device=voice_cue in ("single-music-device","single-music-muted")
     cache_hit=[]
     cache_ready=asyncio.Event()
     async def route(r):
@@ -1126,7 +1127,9 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
       window.ReactNativeWebView={postMessage:raw=>fixtureCardioMic.push(JSON.parse(raw))};
     """)
     if voice_cue:
-        await ctx.add_init_script("""window.metricSpeech=[];
+        await ctx.add_init_script("""window.metricSpeech=[];window.distancePlayers=[];
+          const AudioPlayer=window.Audio;
+          window.Audio=class extends AudioPlayer{constructor(...args){super(...args);distancePlayers.push(this);}};
           window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
           Object.defineProperty(window,'speechSynthesis',{value:{
             getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
@@ -1159,6 +1162,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await expect(field).to_be_visible()
         await page.evaluate("""async mode=>{
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
+          if(mode.startsWith("music")){s.voiceEngine="device";s.settings.deviceRoutineReadback=true;s.settings.deviceVoiceFallback=true;}
           if(mode.startsWith("selected")){s.voiceEngine="coral";s.voiceStyle="calm";}
           Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
             guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
@@ -1199,10 +1203,10 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
 
     if voice_cue and voice_cue.startswith("single-"):
         mode=voice_cue.removeprefix("single-")
-        await seed(mode if selected or mode.startswith("cumulative") else "round")
+        await seed(mode if selected or music_device or mode.startswith("cumulative") else "round")
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
-        await page.get_by_label("Speak workout cues",exact=True).set_checked(selected)
+        await page.get_by_label("Speak workout cues",exact=True).set_checked(selected or music_device)
         await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         if selected:
@@ -1212,6 +1216,24 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
             assert all(url.endswith("/api/guided-voice") for url in paid) and len(paid)<=1,paid
             paid.clear()
             await page.evaluate("()=>metricSpeech.length=0")
+        if music_device:
+            import io, wave
+            wav=io.BytesIO()
+            with wave.open(wav,"wb") as tone:
+                tone.setparams((1,2,8000,0,"NONE","not compressed"))
+                tone.writeframes(bytes(2*8000*30))
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            music=page.get_by_role("dialog",name="Workout music")
+            await music.locator("#rwAudioFile").set_input_files({"name":"Distance fixture.wav","mimeType":"audio/wav","buffer":wav.getvalue()})
+            await music.get_by_role("button",name="Play",exact=True).click()
+            await expect(music.get_by_role("status")).to_have_text("Playing: Distance fixture.wav")
+            await music.get_by_role("button",name="Done",exact=True).click()
+            await page.evaluate("""()=>{
+              const a=window.distancePlayer=distancePlayers.find(p=>p.src.startsWith('blob:'));
+              a.currentTime=7; window.distancePlayState={src:a.src,events:[]};
+              for(const event of ['pause','play','ended'])a.addEventListener(event,()=>distancePlayState.events.push(event));
+            }""")
+            await page.wait_for_function("()=>!distancePlayer.paused&&distancePlayer.currentTime>=7")
         before=await read()
         ids=lambda:page.evaluate("()=>fixtureCardioMic.filter(x=>x.type==='guidedListen').map(x=>x.id)")
         async def result(id,text):
@@ -1237,7 +1259,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         assert len(await ids())==1 and await read()==before
         await result(first,"confirm this cardio distance")
         assert await read()==before
-        if mode in ("failure","selected-failure","peer-mute","false-success"):
+        if mode in ("failure","selected-failure","peer-mute","false-success","music-muted"):
             await page.evaluate("""mode=>{
               const original=RWDB.compareAndPutActive;
               RWDB.compareAndPutActive=async(...args)=>{
@@ -1245,7 +1267,8 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
                 if(mode==='failure'||mode==='selected-failure')throw Error('fixture failed before commit');
                 if(mode==='false-success')return true;
                 const state=await RWDB.get('kv','state');
-                state.settings.coachMicMuted=true;
+                if(mode==="music-muted")state.settings.deviceRoutineReadback=false;
+                else state.settings.coachMicMuted=true;
                 await RWDB.put('kv','state',state);
                 return original(...args);
               };
@@ -1262,7 +1285,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         second=await wake()
         await result(second,"yes" if mode=="bare" else "confirm this cardio distance")
         await result(second,"confirm this cardio distance")
-        if mode in ("saved","selected","cumulative-saved"):
+        if mode in ("saved","selected","cumulative-saved","music-device","music-muted"):
             await expect(status).to_contain_text("Saved 0.8 mi "+meaning)
             before[0]["exercises"][0]["sets"][1]["dist"]="0.8 mi"
         elif mode=="false-success":
@@ -1275,7 +1298,17 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         elif mode=="selected-failure":
             assert await page.evaluate("()=>distanceClips")==[]
         assert await read()==before and len(await ids())==(3 if mode=="replaced-review" else 2) and not errors and not paid
-        assert await page.evaluate("()=>metricSpeech")==[]
+        if mode=="music-device":
+            await page.wait_for_function("()=>metricSpeech.includes('Distance saved.')",timeout=2500)
+        if mode=="music-muted":
+            # Outlast the bounded durable settings read, including its fallback.
+            await page.wait_for_timeout(700)
+        if music_device:
+            assert await page.evaluate("()=>!distancePlayer.paused&&distancePlayer.src===distancePlayState.src&&distancePlayer.currentTime>=7&&!distancePlayState.events.length")
+        expected=["Distance saved."] if mode=="music-device" else []
+        assert await page.evaluate("()=>metricSpeech.filter(x=>x==='Distance saved.')")==expected
+        if not music_device:
+            assert await page.evaluate("()=>metricSpeech")==[]
         await ctx.close()
         return
 
@@ -5536,6 +5569,8 @@ async def main():
         await written_preview_is_not_spoken_echo(browser)
         for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",
                      "wrong-mode","wrong-unit","changed","replaced-review"):
+            await paired_cardio_metrics(browser,voice_cue="single-"+mode)
+        for mode in ("music-device","music-muted"):
             await paired_cardio_metrics(browser,voice_cue="single-"+mode)
         await browser.close()
     print("PASS Chromium: typed and deliberate Guided ordinal strength entry require review and save only the exact next set; incomplete and wrong ordinals, stale edits, and written guides do not write or call AI.")

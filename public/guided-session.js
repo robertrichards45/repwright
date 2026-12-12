@@ -3531,27 +3531,35 @@ window.RWGuidedSession = (() => {
     async function completedDistanceReceipt(result, visible){
       if(!visible())return;
       status(result.message,true);
-      const scope=session, line="Feedback saved.", key=clipKey(line,scope), blob=cachedSelectedEffort(line,scope);
+      const scope=session, line="Feedback saved.", key=clipKey(line,scope), blob=cachedSelectedEffort(line,scope),
+        localMusic=api.captureDeviceVoiceOverLocalMusic?.();
       const beforeAudio=()=>visible()&&scope.spoken&&state().S.settings.guideSpoken===true&&
-        workoutTarget(state().ACTIVE)===result.appliedTarget&&clipKey(line,scope)===key&&selectedEffortCacheAllowed(scope)&&
-        !scope.pending&&!currentPrompt()&&!resting()&&(!result.recoveryEnd||result.recoveryEnd-Date.now()>10000)&&optionalWorkoutCueAudioReady?.()===true&&
+        workoutTarget(state().ACTIVE)===result.appliedTarget&&
+        (localMusic?localMusic()&&restPhoneReadbackEnabled():
+          clipKey(line,scope)===key&&selectedEffortCacheAllowed(scope)&&optionalWorkoutCueAudioReady?.()===true)&&
+        !scope.pending&&!currentPrompt()&&!resting()&&(!result.recoveryEnd||result.recoveryEnd-Date.now()>10000)&&
         !window.speechSynthesis?.speaking&&!window.speechSynthesis?.pending&&(!audio||audio.paused);
-      if(!blob||request||!beforeAudio())return;
+      if((!blob&&!localMusic)||request||!beforeAudio())return;
       let saved, timeout;
       try{
         saved=await Promise.race([window.RWDB?.get("kv","state"),
           new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),600);})]);
       }catch{}finally{clearTimeout(timeout);}
-      if(!beforeAudio()||request||saved?.settings?.aiConsent!==true||saved.settings.aiConsentProvider!=="openai"||
-         saved.settings.coachMicMuted||saved.settings.guideQuiet||saved.settings.guideSpoken!==true||
+      const settings=saved?.settings;
+      if(!beforeAudio()||request||settings?.coachMicMuted||settings?.guideQuiet||settings?.guideSpoken!==true)return;
+      if(localMusic){
+        if(saved.voiceEngine!=="device"||settings.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false)return;
+      }else if(settings.aiConsent!==true||settings.aiConsentProvider!=="openai"||
          saved.voiceEngine==="device"||RWGuided.preferredVoice(saved)!==scope.voice||(saved.voiceStyle||"motivational")!==scope.style||
-         RWGuided.personalities.intensityKey(saved.settings.coachIntensity)!==coachPrefs().intensity||
-         (saved.settings.coachAdultLanguage===true)!==coachPrefs().adult)return;
+         RWGuided.personalities.intensityKey(settings.coachIntensity)!==coachPrefs().intensity||
+         (settings.coachAdultLanguage===true)!==coachPrefs().adult)return;
       const controller=request=new AbortController(), end=Date.now()+3000;
       const exact=()=>beforeAudio()&&request===controller&&Date.now()<end;
       const watchdog=setInterval(()=>{if(!exact())controller.abort();},100);
-      try{await playWorkoutPrompt(blob,controller.signal,exact);}
-      finally{clearInterval(watchdog);if(request===controller)request=null;}
+      try{
+        if(localMusic)await speakOnDevice("Distance saved.",controller.signal,scope.style,true);
+        else await playWorkoutPrompt(blob,controller.signal,exact);
+      }finally{clearInterval(watchdog);if(request===controller)request=null;}
     }
     async function completedDistanceTurn(text, expectedPrompt, origin, nativeReview){
       const approval=/^(confirm|cancel) this (cardio|interval) distance[.!]?$/i.exec(text.trim());
