@@ -1066,6 +1066,16 @@ async def grounded_swap(browser, mode="typed"):
         await expect(reply).to_contain_text("couldn’t verify a same-movement option")
         assert "dumbbell" not in (await reply.inner_text()).lower()
         assert await read()==before
+        if mode=="planned-gear-only":
+            await page.goto(BASE+"/#train")
+            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.get_by_label("Speak workout cues",exact=True).uncheck()
+            await page.get_by_role("button",name="Start guided workout",exact=True).click()
+            await page.get_by_role("button",name="Type check-in",exact=True).click()
+            await page.locator("#guideInput").fill("Find a substitute")
+            await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+            await expect(page.locator("#guidedStatus")).to_contain_text("I don’t have a suitable swap")
+            assert await read()==before
     else:
         if mode=="multi":
             await expect(reply).to_contain_text("Option 1:")

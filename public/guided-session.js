@@ -4650,7 +4650,7 @@ window.RWGuidedSession = (() => {
       }
       if(command.type==="workout_scope_review")return reply(RWGuided.workoutScopeNotice(command.scope));
       // "I don't have that machine" goes straight to the existing ranked substitution (RW-P49.01/02).
-      if (command.type === "equipment_missing") command.type = "suggest_exercise_substitution";
+      if(command.type==="equipment_missing"){command.type="suggest_exercise_substitution";command.unavailable=true;}
       const n = currentSet();
       if (command.type === "mute_coach_mic") { setMicMuted(true); return; }
       if (command.type === "pause_coach" || command.type === "resume_coach") {
@@ -4833,7 +4833,8 @@ window.RWGuidedSession = (() => {
         const result = await dispatchAction(command);
         if (!available() || workoutTarget(state().ACTIVE) !== target) return;
         if (!result.ok) return reply("I don’t have a suitable swap for this exercise. Use the exercise options if you want to move on.");
-        return propose({kind:"action",command:{type:"apply_exercise_substitution",target,exercise:result.exerciseId,replacement:result.replacement}},
+        return propose({kind:"action",command:{type:"apply_exercise_substitution",target,exercise:result.exerciseId,replacement:result.replacement,
+          reviewId:result.reviewId,unavailable:command.unavailable===true}},
           `Swap the remaining sets of ${result.exercise} to ${result.name} for today? Confirm or cancel.`);
       }
       // RW-P50.02: explicit preferences are saved or applied only after confirmation.
