@@ -101,6 +101,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   addLibraryExercise(exercise) { registerEx(exercise); },
   workoutTarget() { return guidedWorkoutKey(ACTIVE); },
   async persist() { await saveActive(); },
+  async persistSettings() { await RWDB.put("kv","state",S); },
   editDraft() { ACTIVE.exercises[0].sets[0].min = "3"; },
   active() { return ACTIVE; },
   screenshot(file) { return readWorkoutScreenshot(file); },
@@ -984,15 +985,22 @@ test("guided substitution preserves completed sets and blocks a proposal after r
   original.sets[0].done = true;
   original.sets[0].min = "3";
   await app.persist();
+  await app.persistSettings();
   const suggested = await app.dispatchGuidedAction({type:"suggest_exercise_substitution"});
   assert.equal(suggested.replacement,"test-bike");
+  const beforeReview=app.workoutTarget();
+  const unreviewed={type:"apply_exercise_substitution",target:beforeReview,exercise:"bike",replacement:"test-bike"};
+  assert.equal((await app.dispatchGuidedAction(unreviewed)).ok,false,"a bare swap without its review must not write");
+  assert.equal(app.workoutTarget(),beforeReview);
   original.feedback = {effort:"pain"};
   await app.persist();
-  const request = {type:"apply_exercise_substitution",target:app.workoutTarget(),exercise:"bike",replacement:"test-bike"};
+  const request = {type:"apply_exercise_substitution",target:app.workoutTarget(),exercise:"bike",replacement:"test-bike",reviewId:suggested.reviewId};
   assert.equal((await app.dispatchGuidedAction(request)).ok,false);
   delete original.feedback;
   await app.persist();
-  assert.equal((await app.dispatchGuidedAction({...request,target:app.workoutTarget()})).ok,true);
+  const fresh = await app.dispatchGuidedAction({type:"suggest_exercise_substitution"});
+  assert.ok(fresh.reviewId && fresh.reviewId !== suggested.reviewId);
+  assert.equal((await app.dispatchGuidedAction({...request,target:app.workoutTarget(),reviewId:fresh.reviewId})).ok,true);
   await app.load();
   const [first,second] = app.active().exercises;
   assert.equal(first.sets[0].min,"3");
