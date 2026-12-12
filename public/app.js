@@ -14971,12 +14971,12 @@ function groundedUpcomingSwapMatch(workout){
        z.feedback||z.excludeFromWorkout||recordedSet(next,z))))return null;
   return next||null;
 }
-function groundedSwapGear(workout,exercise,unavailable){
+function groundedSwapGear(workout,exercise,unavailable,excluded=[]){
   // Plan preferences describe a prescription, not the athlete’s inventory.
   const eq=workout.equipmentToday?.version===1&&Array.isArray(workout.equipmentToday.available)
     ?workout.equipmentToday.available:S.profile?.equipment;
   const original=exOf(exercise.exId), omit=unavailable?String(original.e||"").split(/[+|]/):[];
-  return confirmedEquipment(eq||[]).filter(key=>!omit.includes(key));
+  return confirmedEquipment(eq||[]).filter(key=>!omit.includes(key)&&!excluded.includes(key));
 }
 function curatedSteadySwapMachine(exercise){
   return !!exercise&&!exercise.custom&&!exercise.reference&&exercise.p==="cardio"&&
@@ -15000,7 +15000,7 @@ function groundedSwapCandidates(workout,exercise,request){
   const profile=trainingProfile(), original=EXI.get(exercise.exId);
   if(!original||original.custom||workout.readiness?.level==="urgent"||
      workout.exercises.some(e=>e.skipped==="pain"||exerciseReportedPain(e)))return [];
-  const gear=groundedSwapGear(workout,exercise,request.unavailable);
+  const gear=groundedSwapGear(workout,exercise,request.unavailable,request.excluded);
   const back=request.backLimit||(profile.limits||[]).includes("spine")||backRestrictionRecorded(profile);
   const bounded=back?{...profile,limits:[...new Set([...(profile.limits||[]),"spine"])]}:profile;
   return rankSwaps(exercise,gear,workout.exercises,{...bounded,equipment:gear})
@@ -15095,6 +15095,22 @@ function groundedOfferedChoice(choices,description){
   const matches=matchingGroundedOfferedChoices(choices,groundedOfferedTokens(description));
   return matches.length===1?matches[0]:null;
 }
+// A temporary exclusion applies only to the exact open swap review.
+function groundedSwapEquipmentFollowup(text){
+  const target=/^(?:i (?:don't|do not) have (.+)|(?:the )?(.+?) (?:is|are) (?:taken|occupied|busy|unavailable|not available|broken|not working))$/.exec(
+    text.replace(/^(?:hey coach|okay coach|ok coach) /,"").replace(/ (?:right now|today)$/,""));
+  if(!target)return null;
+  const name=(target[1]||target[2]).replace(/^(?:any|a|an|the) /,"");
+  const aliases={
+    dumbbells:"db",dumbbell:"db",barbell:"bb",barbells:"bb",
+    bench:"bn","adjustable bench":"bn","cable machine":"cb","cable tower":"cb",
+    "functional trainer":"cb","squat rack":"rk","power rack":"rk",
+    "smith machine":"sm",
+    "spin bike":"bk","stationary bike":"bk","air bike":"ab",elliptical:"el",
+    "rowing machine":"rw",rower:"rw","row machine":"rw",treadmill:"tm"
+  };
+  return Object.hasOwn(aliases,name)?aliases[name]:null;
+}
 function makeGroundedSwapConversation(visible){
   let thread=null, receipt=null, turn=0;
   return async (words, current=()=>true)=>{
@@ -15107,10 +15123,14 @@ function makeGroundedSwapConversation(visible){
       unlistedOption=/^(?:option (?:number )?|number )(?:[0-9]{1,2}|zero|four|five|six|seven|eight|nine|ten)$/.test(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:unlistedOption?-1:null,
       description=!requested&&!yes&&!no&&!another&&thread?.choices&&index===null?groundedOfferedDescription(text,thread.choices):null,
+      gear=thread?.choices?groundedSwapEquipmentFollowup(text):null,
       why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
+    if(gear)requested=null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
     const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,intervalScoped:!!ACTIVE?.interval,quiet:S.settings.deviceRoutineReadback!==true});
     const decline=text=>response(text+" Nothing changed.");
+    const noAvailable=()=>response("No verified option remains for this review. Nothing changed.",
+      "No verified option remains for this review. Nothing changed.");
     if(/^(?:what did you (?:swap|replace)(?: just now)?|what exercise did you swap|did (?:the|that|my) swap save|did you save (?:the|that|my) swap|did you swap (?:it|that))$/.test(text)){
       // A receipt lookup is not assent to a newer unfinished review.
       thread=null;
@@ -15151,7 +15171,7 @@ function makeGroundedSwapConversation(visible){
       requested={name:text,unavailable:false,backLimit:false};
     }
     if(!requested&&!thread)return null;
-    if(!requested&&!yes&&!no&&!another&&index===null&&!description&&!why){thread=null;return null;}
+    if(!requested&&!yes&&!no&&!another&&index===null&&!description&&!why&&!gear){thread=null;return null;}
     if(!alive()){thread=null;return decline("That Coach review changed.");}
     if(requested){
       thread=null;
@@ -15200,6 +15220,28 @@ function makeGroundedSwapConversation(visible){
       rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
     if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
+    if(gear){
+      // Withdraw approval even when no verified alternative remains. Do not
+      // renew the review deadline or treat the correction as assent.
+      record.chosen=null;
+      record.choices=[];
+      record.ids=[];
+      record.reviewed.clear();
+      record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),gear])]};
+      const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
+        record.programId?RWDB.get("programs",record.programId):null]).catch(()=>[]);
+      if(thread!==record||!alive())return null;
+      if(!fits()||guidedWorkoutKey(saved)!==record.expected||rankedProfileStamp(settings)!==record.profile||
+         JSON.stringify(program?.preferences??null)!==record.preferences){
+        thread=null;
+        return decline("The workout, equipment or restrictions changed. Ask for new options.");
+      }
+      record.choices=groundedSwapCandidates(record.workout,record.exercise,record.request);
+      record.ids=record.choices.map(x=>x.id);
+      if(!record.choices.length)return noAvailable();
+      const options=record.choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it.";
+      return response(options+" Nothing changed.",options);
+    }
     if(why){
       const chosen=record.choices.find(x=>x.id===record.chosen);
       if(!chosen)return decline("Choose an option first so I can explain it.");
@@ -15243,15 +15285,16 @@ function makeGroundedSwapConversation(visible){
       return response(retry+" Nothing changed.",retry);
     }
     if(!record.chosen){
+      if(!record.choices.length)return noAvailable();
       const retry=record.reviewed.size
         ?"No option is waiting for approval. Say an earlier option number to review it."
-        :"More than one option is open. Say the option number first.";
+        :record.choices.length===1?"Say option one to review it first.":"More than one option is open. Say the option number first.";
       return response(retry+" Nothing changed.",retry);
     }
     thread=null;
     const allowed=()=>fits()&&groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===record.chosen);
     if(!allowed())return decline("That option no longer fits the workout rules. Ask for new options.");
-    const result=await prepareRankedSubstitute({...record,trustedGear:()=>groundedSwapGear(record.workout,record.exercise,record.request.unavailable)},allowed,[],record.chosen,allowed);
+    const result=await prepareRankedSubstitute({...record,trustedGear:()=>groundedSwapGear(record.workout,record.exercise,record.request.unavailable,record.request.excluded)},allowed,[],record.chosen,allowed);
     if(result.error)return decline(result.error);
     const saved=await result.apply(allowed);
     if(saved.ok&&typeof saved.appliedWorkout==="string"&&ACTIVE?.id===record.workout.id&&
