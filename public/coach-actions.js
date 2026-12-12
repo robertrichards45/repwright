@@ -1951,6 +1951,8 @@
       .replace(/^(?:(?:hey|okay|ok) )?coach[:,]? +/,"").replace(/^please +/,"").replace(/[?!.]$/,"").replace(/ +/g," ");
     if(/^(?:what(?:'s| is)|which is) (?:my |the )?next (?:lifting )?set(?: in this workout)?$/.test(raw))
       return {metric:"identity"};
+    if(/^(?:what plates (?:do i need|should i use)|which plates (?:go on|should i put on) each side) for (?:my|the) next (?:lifting )?set(?: in this workout)?$/.test(raw))
+      return {metric:"plates"};
     const metrics=String.raw`(reps and rest(?: time)?|rest(?: time)? and reps|reps|rep(?:etition)? target|rest(?: time| duration)?)`;
     const next=String.raw`(?:(?:my|the) )?next (?:working |lifting )?set`;
     const prefix=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?(?:prescribed|planned) ${metrics} (for|on|after) ${next}(?: in this workout)?$`);

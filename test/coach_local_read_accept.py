@@ -5,9 +5,100 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def next_set_plate_readback(browser, mode="ready"):
+    """A spoken read-only question never guesses an unplanned load or writes a set."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method!="GET":
+            unexpected.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.plateReadSpeech=[];window.plateReadBridge=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>plateReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Local fixture',lang:'en-US',localService:true}],cancel(){},
+        speak(u){plateReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{bar:45,plates:[45,25,10,5,2.5],units:'lb',guideSpoken:true,
+        guideAutoStart:false,guideEffort:false,guidedWarmupOffer:false,deviceVoiceFallback:true,
+        deviceRoutineReadback:true,coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const e=mode==='other'?{exId:'dumbbell-curl',name:'Dumbbell curl'}:
+        {exId:'barbell-bench-press',name:'Barbell bench press'};
+      const w=mode==='empty'?'':mode==='odd'?'224':mode==='bare'?'45':mode==='metric'?'100':'225';
+      await RWDB.put('kv','active',{id:'plate-read-fixture',name:'Plate fixture',start:Date.now()-10000,swaps:[],
+        ...(mode==='unavailable'?{equipmentToday:{version:1,available:['db']}}:{}),
+        exercises:[{uid:'lift',...e,kind:'strength',target:{sets:1,reps:8,rest:60},
+          ...(mode==='cap'?{workoutLoadLimit:{weight:200,unit:'lb'}}:{}),
+          sets:[{id:'row',t:'n',r:'8',w,u:mode==='metric'?'kg':'lb',done:false}]}]});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.evaluate("""()=>{
+      window.plateReadSpeech=[];
+      dispatchEvent(new Event('rw-guided-wake'));
+    }""")
+    await page.wait_for_function("()=>plateReadBridge.filter(x=>x.type==='guidedListen').length===1")
+    if mode=="stale-setup":
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          RWDB.get=(store,key)=>{
+            if(store!=='kv'||key!=='state')return read(store,key);
+            RWDB.get=read;
+            return read(store,key).then(value=>new Promise(resolve=>window.releasePlateSettings=()=>resolve(value)));
+          };
+        }""")
+    await page.evaluate("""()=>{
+      const request=plateReadBridge.findLast(x=>x.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text:'What plates do I need for my next set?'}}));
+    }""")
+    if mode=="stale-setup":
+        await page.wait_for_function("()=>typeof releasePlateSettings==='function'")
+        await page.evaluate("()=>{window.__rw.state.S.settings.bar=35;releasePlateSettings()}")
+    status=page.locator("#guidedStatus")
+    messages={"ready":"2 × 45 lb on each side","empty":"No entered weight","odd":"can’t make that exact weight",
+      "other":"not a supported barbell set","unavailable":"barbell isn’t confirmed","cap":"Check today’s equipment limit",
+      "metric":"uses your saved pound plates","bare":"No plates needed.","stale-setup":"couldn’t verify the saved bar and plate sizes"}
+    await expect(status).to_contain_text(messages[mode],timeout=3500)
+    if mode=="ready":
+        await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('2 plates at 45 pounds on each side'))")
+    elif mode=="bare":
+        await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('empty bar'))")
+    else:
+        assert not await page.evaluate("()=>plateReadSpeech.some(x=>x.includes('plates at'))")
+    assert await page.evaluate("()=>plateReadBridge.filter(x=>x.type==='guidedListen').length")==1
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    if mode=="ready":
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Which plates go on each side for the next lifting set?")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(page.get_by_text("2 × 45 lb on each side",exact=False)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not unexpected,unexpected
+    await ctx.close()
+    print("PASS local plate readback",mode)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup"):
+            await next_set_plate_readback(browser,mode)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []
         voice_calls = []

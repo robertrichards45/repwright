@@ -4464,7 +4464,8 @@ window.RWGuidedSession = (() => {
           "On your next Guided Shortcut, report the entire set again: the set number, reps, and the actual weight and unit, or say bodyweight. Nothing was logged.");
       }
       const lastSetStatus=scopedReviewOrigin?.shortcut===true&&nativeReview?guidedLastSetStatusMode?.(text):null;
-      if(lastSetStatus||nextSetIdentityRequested?.(text)){
+      const nextSetPlates=api.nextSetPlatesRequested?.(text)===true;
+      if(lastSetStatus||nextSetPlates||nextSetIdentityRequested?.(text)){
         if(expectedPrompt&&!currentPrompt(expectedPrompt))return status("That check-in expired.");
         const scope=session,workout=state().ACTIVE,visit=routeEpoch,path=window.location?.hash;
         const exact=workoutTarget(workout),origin=scopedReviewOrigin,id=listenId,peer=remainingPeerEpoch;
@@ -4475,20 +4476,21 @@ window.RWGuidedSession = (() => {
         if(currentPrompt()&&prompted.type==="confirmation")clearPrompt();
         if(pending)render();
         scope.movementReadAt=Date.now();
-        const answer=lastSetStatus?await readGuidedLastSetStatus?.(lastSetStatus):await readNextSetIdentity?.();
+        const answer=lastSetStatus?await readGuidedLastSetStatus?.(lastSetStatus):
+          nextSetPlates?await api.readNextSetPlates?.():await readNextSetIdentity?.();
         const message=typeof answer==="string"?answer:answer?.text;
         if(!message||scope!==session||!available()||scope.localTurn?.signal.aborted||document.hidden||
            state().ACTIVE!==workout||window.location?.hash!==path||routeEpoch!==visit)return;
         status(message);
-        // The next-set reader's voice line contains only a built-in
-        // exercise and set ordinal. Never mix a saved set note/weight readback.
+        // Only verified on-device readbacks are eligible here. A plate
+        // layout isn't a generic spoken cue to mix into the rest deadline.
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
-          (!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
+          (!nextSetPlates&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
            api.restHandoffAudioReady?.()===true&&(!deadline||restPaused||deadline-Date.now()>6500));
         const current=()=>origin?.shortcut===true&&nativeReview&&listenId===id&&origin.workoutKey===exact&&
           workoutTarget(state().ACTIVE)===exact&&remainingPeerEpoch===peer&&
           canSpeakPrivateGuidedReadback(origin)&&cueReady()&&scope.status===message&&
-          !scope.applying&&!scope.pending&&
+          (!nextSetPlates||answer?.valid?.()===true)&&!scope.applying&&!scope.pending&&
           Date.now()>=origin.started&&Date.now()-origin.started<18000;
         if(!answer?.speech||!current())return;
         const synth=window.speechSynthesis;
