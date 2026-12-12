@@ -702,7 +702,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     print("PASS Chromium mock native: verified steady handoff audio policy:",handoff) if handoff else print(
         "PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
-async def complete_shortcut_journey(browser, *, close_preflight=False):
+async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -728,17 +728,19 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
             setTimeout(()=>{if(pendingRecap===u){pendingRecap=null;journeyRecapAudio.push('end');u.onend?.();}},650);
           }else queueMicrotask(()=>u.onend?.());}
       }});""")
+    if interrupt_journey:
+        await ctx.add_init_script("window.RW_NATIVE.coachWake=true;")
     page=await ctx.new_page()
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async interrupted=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,
         guideSpoken:true,guideHeartRate:true,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
-        coachMicMuted:false,automaticWorkoutReviews:false});
+        coachMicMuted:false,coachWakeEnabled:interrupted,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'whole-shortcut',name:'Hands-free mixed workout',start:Date.now()-600000,
         swaps:[],equipmentToday:{version:1,available:['bb','bn','bk','rw']},phaseTargets:{version:1,warmup:2,cooldown:2},
@@ -747,7 +749,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
           target:{sets:1,reps:'8',rest:30},sets:[{id:'one',t:'n',u:'lb',r:'',w:'',done:false}]},
           {uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',target:{sets:2,reps:'30 s hard',rest:60},
            sets:[{id:'round-1',t:'n',done:false},{id:'round-2',t:'n',done:false}]}]});
-    }""")
+    }""",interrupt_journey)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
@@ -770,6 +772,33 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
         ident=await await_listen(count+1)
         await reply(ident,text)
         return ident
+    async def resume_after_interruption(old, stale_words):
+        before=await active()
+        count=len(await ids())
+        old_epoch=await page.evaluate("()=>journeyBridge.findLast(x=>x.type==='coachWakePoll')?.epoch??0")
+        await page.evaluate("""()=>{
+          Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        await reply(old,stale_words)
+        assert await active()==before and len(await ids())==count
+        await page.evaluate("""()=>{
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        await page.clock.run_for(2200)
+        assert await active()==before and len(await ids())==count
+        await page.wait_for_function("old=>journeyBridge.some(x=>x.type==='coachWakePoll'&&x.epoch>old)",arg=old_epoch)
+        await page.evaluate("""()=>{const {epoch,name}=journeyBridge.findLast(x=>x.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{epoch,name}}));}""")
+        await page.clock.run_for(1400)
+        fresh=await await_listen(count+1)
+        assert fresh!=old
+        assert await page.evaluate("()=>journeyBridge.findLast(x=>x.type==='guidedListen')?.source")== "wake"
+        await expect(page.get_by_role("dialog")).to_have_count(0)
+        await reply(old,stale_words)
+        assert await active()==before
+        return fresh
     # No click, key, mic button or typed input from this point on. The mock
     # names and timestamps match RN's existing one-shot recognition events.
     initial=await active()
@@ -797,6 +826,8 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
 
     await page.wait_for_function("()=>journeySpeech.some(t=>t.includes('How did that set feel'))",timeout=2500)
     feedback=await await_listen(count+3)
+    if interrupt_journey:
+        feedback=await resume_after_interruption(feedback,"This set felt easy")
     await reply(feedback,"This set felt hard, and I had zero reps left")
     await expect(status).to_contain_text("0 reps in reserve",timeout=2500)
     row=(await active())["exercises"][0]["sets"][0]
@@ -824,6 +855,8 @@ async def complete_shortcut_journey(browser, *, close_preflight=False):
         await interval_boundary()
         await expect(page.get_by_text(f"Recover · Round {index} of 2",exact=True)).to_be_visible(timeout=2500)
         answer=await await_listen(count+1)
+        if interrupt_journey and index==1:
+            answer=await resume_after_interruption(answer,"My heart rate was 179 BPM")
         await reply(previous,"My heart rate was 179 BPM")
         await reply(answer,f"My heart rate was {bpm} BPM")
         await reply(answer,"My heart rate was 188 BPM")
@@ -1818,6 +1851,7 @@ async def main():
         await steady_start_shortcut(browser,natural=True)
         await complete_shortcut_journey(browser)
         await complete_shortcut_journey(browser,close_preflight=True)
+        await complete_shortcut_journey(browser,interrupt_journey=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
         for stale_edit in ("timer-canceled","cursor-roundtrip"):

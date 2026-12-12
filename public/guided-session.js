@@ -2893,9 +2893,14 @@ window.RWGuidedSession = (() => {
       return session.listening?.preserveWakeMusic===true;
     }
     function listenFromNativeWorkoutRecovery(){
-      const finalSet=currentPrompt()&&prompted.finalWakeRecovery?.()===true;
+      const finalSet=currentPrompt()&&prompted.finalWakeRecovery?.()===true?prompted:null;
       const recoveryBpm=!currentPrompt()&&session?.interruptedRecoveryBpm?.valid()===true;
-      return (finalSet||recoveryBpm)&&listenFromNativeWake();
+      if(!(finalSet||recoveryBpm)||!listenFromNativeWake())return false;
+      // A deliberate retry should preserve the original exact effort/RIR
+      // answer format, without narrowing other explicit feedback replies.
+      if(finalSet&&session.listening?.prompt===finalSet)
+        session.listening.automaticRir=automaticRirLease(finalSet);
+      return true;
     }
     window.addEventListener("rw-guided-wake", () => {
       if(!enabled()){if(!startCompletedRecapVoice?.())void resumeFromShortcut();return;}
@@ -2961,6 +2966,8 @@ window.RWGuidedSession = (() => {
       if (!document.hidden) {
         if(session?.interruptedRecoveryBpm?.valid()&&!currentPrompt())
           status("Heart rate wasn’t saved. Check in again and say your BPM for this interval.");
+        else if(currentPrompt()&&prompted.finalWakeRecovery?.())
+          status("That final-set reply wasn’t saved. "+effortRetryHint());
         return;
       }
       routeEpoch++;
@@ -2970,6 +2977,11 @@ window.RWGuidedSession = (() => {
       delete session.stationChoice;
       delete session.privateSetUndo;
       session.interruptedRecoveryBpm=captureInterruptedRecoveryBpm();
+      // An automatic final-set question interrupted by the app moving away
+      // can still be retried by a fresh deliberate wake in the same rest.
+      const interruptedSet=session.listening;
+      if(interruptedSet?.automaticEffort&&interruptedSet.mixEffort)
+        rememberFinalFeedbackWake(interruptedSet.prompt);
       if (prompted?.type === "effort" && validPromptTarget(prompted)) prompted.controller.abort();
       else clearPrompt();
       clearTimeout(listenTimer);
