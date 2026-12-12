@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -296,6 +296,56 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert capture["source"]=="wake"
         await expect(page.get_by_role("dialog")).to_have_count(0)
         return epoch,capture["id"]
+    if shortcut_mix:
+        await page.clock.install()
+        if shortcut_mix=="paused":
+            await page.get_by_role("button",name="Workout music",exact=True).click()
+            view=page.get_by_role("dialog",name="Workout music",exact=True)
+            await view.get_by_role("button",name="Pause",exact=True).click()
+            await view.get_by_role("button",name="Done",exact=True).click()
+            assert await page.evaluate("()=>playingTestMusic.paused")
+        await page.evaluate("""()=>{
+          window.simulateIOSRecordingRoute=true;wakeGuidedTrace.length=0;
+          window.shortcutTrackSrc=playingTestMusic.src;window.shortcutPauses=testMusicPauses;
+          dispatchEvent(new Event('rw-guided-wake'));
+        }""")
+        await page.wait_for_function("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===1")
+        capture=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert capture.get("source")== (None if shortcut_mix=="paused" else "wake"),capture
+        status=page.locator("#guidedStatus")
+        async def spoken(id,text=None,notice=None):
+            await page.evaluate("""detail=>dispatchEvent(new CustomEvent('rw-guided-result',{detail}))""",
+                {"id":id,"text":text,"notice":notice})
+        if shortcut_mix=="silence":
+            await spoken(capture["id"],notice="I didn’t hear a clear command. Check in again or type it.")
+            await expect(status).to_contain_text("I didn’t hear")
+            await page.clock.run_for(2200)
+        elif shortcut_mix=="set":
+            await spoken(capture["id"],"First set done: 8 reps at 135 pounds")
+            await expect(status).to_contain_text("Listening for confirm or cancel")
+            second=await page.evaluate("()=>wakeGuidedTrace.findLast(x=>x.type==='guidedListen')")
+            assert second.get("source")=="wake" and second["id"]!=capture["id"]
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            await spoken(capture["id"],"confirm")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            await spoken(second["id"],"confirm")
+            await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done")
+            new=await page.evaluate("()=>RWDB.get('kv','active')")
+            assert new["exercises"][0]["sets"][0]["w"]=="135" and new["exercises"][0]["sets"][0]["r"]=="8"
+            assert new["exercises"][0]["sets"][1:]==before["exercises"][0]["sets"][1:]
+            assert new["restSource"]["set"]=="bench-set"
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='restStart').length")==1
+        else:
+            await spoken(capture["id"],"What’s next?")
+            await expect(status).to_contain_text("Barbell bench press")
+        if shortcut_mix!="set":
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==1
+        assert await page.evaluate("paused=>playingTestMusic.paused===paused&&playingTestMusic.src===shortcutTrackSrc&&testMusicPauses===shortcutPauses",shortcut_mix=="paused")
+        assert not outside,outside
+        await ctx.close()
+        print("PASS native Workout Coach Check-in with local music",shortcut_mix)
+        return
     if journey:
         await page.clock.install()
         await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;musicWarmupSpeech.length=0;}")
@@ -1435,6 +1485,8 @@ async def run():
         await guided_wake_while_music_plays(browser,working_rest=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,journey=True)
+        for shortcut_mode in (True,"silence","set","paused"):
+            await guided_wake_while_music_plays(browser,journey=True,shortcut_mix=shortcut_mode)
         await guided_wake_while_music_plays(browser,journey=True,background_effort=True)
         await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True)
         await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True,retry_near_rest_end=True)

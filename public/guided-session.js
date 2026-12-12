@@ -2486,7 +2486,10 @@ window.RWGuidedSession = (() => {
         : prompt ? "Listening for your feedback…" : "Listening for one command…");
       // The installed iPhone bridge accepts string request IDs. Keep
       // the numeric local epoch for existing review/lease comparisons.
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry?{source:"wake"}:{})});
+      // App-owned playback uses the existing stereo-compatible capture
+      // route. This does not confer wake authority, extend a mic, or retry it.
+      const workoutMusicMix=path==="#train"&&window.RW_NATIVE?.platform==="ios"&&api.workoutMusicOwnsPlayback?.()===true;
+      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
