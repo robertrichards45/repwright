@@ -1662,6 +1662,8 @@ test("reads one-day and one-week prescription changes and leaves open-ended ones
   assert.equal(r("make curls 15 reps on every Friday").scope, "program");
   assert.equal(r("set squat weight to 225 pounds on tomorrow's workout").changes.load, "225 lb");
   assert.equal(r("change bench to 12 sets this week").invalid, true);
+  for (const q of ["make bench 0 reps tomorrow", "make bench 3x0 this week", "make bench 3x0-8 this week", "make bench 3x10-8 this week"])
+    assert.equal(r(q).invalid, true, q);
   for (const q of ["make rows 3x8", "change bench to 4 sets from now on", "make the second set of bench 10 reps tomorrow", "should I make rows 3x8 this week", "make curls easier this week"])
     assert.equal(r(q), null, q);
 });

@@ -973,7 +973,9 @@
     if (changes.load) changes.load = changes.load.replace(/^rpe ?/, "RPE ").replace(/ ?%$/, "%").replace(/(\d) ?(lb|kg)$/, "$1 $2");
     const invalid = (changes.sets != null && !(Number.isInteger(changes.sets) && changes.sets >= 1 && changes.sets <= 10))
       || (changes.rest != null && !(Number.isFinite(changes.rest) && changes.rest >= 0 && changes.rest <= 600))
-      || (changes.reps != null && !/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps));
+      || (changes.reps != null && !(/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps)
+        && changes.reps.split("-").every(r => Number(r) >= 1 && Number(r) <= 100)
+        && Number(changes.reps.split("-")[0]) <= Number(changes.reps.split("-").at(-1))));
     const scope = tail ? "week" : day.scope;
     return {exercise, changes, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
   }
