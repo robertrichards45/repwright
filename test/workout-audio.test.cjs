@@ -231,11 +231,15 @@ test('boot guard and launch are preloaded and start before the ordered deferred 
 test('Apple Music bridge correlates results, cleans up, and declines unavailable builds',async()=>{
   const premium=readFileSync(require.resolve('../public/premium.js'),'utf8');
   const code=premium.slice(premium.indexOf('    let appleMusicSequence='),premium.indexOf('    async function musicCommand('));
-  const messages=[],listeners=new Map(),timers=new Map();let sequence=0;
+  const messages=[],listeners=new Map(),persistent=new Map(),documentListeners=new Map(),timers=new Map();
+  let sequence=0,source='auto';
   const window={RW_NATIVE:{appleMusic:true},ReactNativeWebView:{postMessage:data=>messages.push(JSON.parse(data))},
-    addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
-  const h=runInNewContext(code+';({request:requestAppleMusic,message:appleMusicMessage})',{
-    window,document:{hidden:false},setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
+    addEventListener:(k,fn)=>(k==="rw-apple-music"?listeners:persistent).set(k,fn),
+    removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
+  const document={hidden:false,addEventListener:(k,fn)=>documentListeners.set(k,fn)};
+  const h=runInNewContext(code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed})',{
+    window,document,route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
+    setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
   const pending=h.request('search',{kind:'playlist',term:'Workout'});
   assert.equal(messages[0].type,'guidedReady');
@@ -244,6 +248,7 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   assert.equal(listeners.size,1);
   listeners.get('rw-apple-music')({detail:{id:msg.id,ok:true,state:'starting'}});
   assert.equal(h.message(await pending,'search'),'Apple Music playback requested.');
+  assert.equal(h.confirmed(),false);
   assert.equal(listeners.size,0);assert.equal(timers.size,0);
   const controller=new AbortController(),next=h.request('status',{},controller.signal);
   controller.abort();assert.equal((await next).reason,'cancelled');assert.equal(timers.size,0);
@@ -251,6 +256,31 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   assert.equal((await timeout).reason,'timeout');assert.equal(listeners.size,0);
   window.RW_NATIVE.appleMusic=false;assert.equal((await h.request('play')).ok,false);
   assert.deepEqual(messages.map(x=>x.type),['guidedReady','appleMusic','guidedReady','appleMusic','guidedReady','appleMusic']);
+  window.RW_NATIVE.appleMusic=true;
+  assert.deepEqual([...persistent.keys()],["hashchange","storage"]);
+  assert.deepEqual([...documentListeners.keys()],["visibilitychange"]);
+  const response=()=>listeners.get("rw-apple-music")({detail:{id:messages.at(-1).id,ok:true,state:"playing"}});
+  let check=h.request("status");
+  response();await check;
+  assert.equal(h.confirmed(),true);
+  source="files";
+  persistent.get("storage")({key:"music-source-fixture"});
+  assert.equal(h.confirmed(),false);
+  source="auto";
+  assert.equal(h.confirmed(),false);
+  check=h.request("status");
+  document.hidden=true;documentListeners.get("visibilitychange")();
+  document.hidden=false;documentListeners.get("visibilitychange")();
+  response();await check;
+  assert.equal(h.confirmed(),false);
+  check=h.request("status");
+  response();await check;
+  assert.equal(h.confirmed(),true);
+  check=h.request("pause");
+  assert.equal(h.confirmed(),false);
+  response();await check;
+  assert.equal(h.confirmed(),false);
+  assert.equal(listeners.size,0);assert.equal(timers.size,0);
 });
 
 test('startup marks audio ownership until intro is dismissed',async()=>{

@@ -1984,20 +1984,39 @@ window.RWPremium = (() => {
       if(input?.id!=="workoutMusicSourceSetting"||route()!=="settings"||!event.isTrusted)return;
       const value=input.value;
       if(!musicSourceChoices.some(([key])=>key===value))return;
-      try{localStorage.setItem(musicSourceKey,value);}
+      try{localStorage.setItem(musicSourceKey,value);invalidateAppleMusicMix();}
       catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
     });
-    let appleMusicSequence=0, appleMusicSelected=false;
+    let appleMusicSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0;
+    function invalidateAppleMusicMix(){appleMusicMixEpoch++;appleMusicMixProof=null;}
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
+    function appleWorkoutPlaybackConfirmed(){
+      const proof=appleMusicMixProof, age=proof&&Date.now()-proof.at;
+      return !!proof&&age>=0&&age<60000&&route()==="train"&&!document.hidden&&
+        proof.source===defaultMusicSource()&&proof.source!=="files"&&
+        appleMusicAvailable()&&proof.bridge===window.ReactNativeWebView;
+    }
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateAppleMusicMix();});
+    window.addEventListener("hashchange",invalidateAppleMusicMix);
+    window.addEventListener("storage",event=>{if(event.key===musicSourceKey)invalidateAppleMusicMix();});
     function requestAppleMusic(action,options={},signal){
       if(!appleMusicAvailable()||document.hidden||signal?.aborted)return Promise.resolve({ok:false,reason:"unavailable"});
       return new Promise(resolve=>{
-        const id="music-"+Date.now()+"-"+(++appleMusicSequence);
+        const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
+        const source=defaultMusicSource(),epoch=appleMusicMixEpoch;
+        if(action!=="authorize")appleMusicMixProof=null;
         let timer,settled=false;
         function finish(result){
           if(settled)return;settled=true;
           clearTimeout(timer);window.removeEventListener("rw-apple-music",receive);
-          signal?.removeEventListener("abort",cancel);resolve(result);
+          signal?.removeEventListener("abort",cancel);
+          // A request acknowledgement is not playback. Accept only a
+          // current observed playing state, never a stale or paused receipt.
+          if(seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&result?.ok===true&&result.state==="playing"&&
+             !["authorize","pause","stop"].includes(action)&&source!=="files"&&source===defaultMusicSource()&&
+             bridge===window.ReactNativeWebView&&!signal?.aborted&&!document.hidden)
+            appleMusicMixProof={bridge,source,at:Date.now()};
+          resolve(result);
         }
         function receive(event){if(event.detail?.id===id)finish(event.detail);}
         function cancel(){finish({ok:false,reason:"cancelled"});}
@@ -2005,7 +2024,6 @@ window.RWPremium = (() => {
         signal?.addEventListener("abort",cancel,{once:true});
         timer=setTimeout(()=>finish({ok:false,reason:"timeout"}),action==="authorize"?12000:5000);
         try{
-          const bridge=window.ReactNativeWebView;
           // iOS can reset its bridge-ready flag across a WebView reload.
           // Reannounce before a deliberate music action; don't retry playback.
           bridge.postMessage(JSON.stringify({type:"guidedReady"}));
@@ -2216,12 +2234,14 @@ window.RWPremium = (() => {
           return;
         }
         appleMusicSelected=false;
+        invalidateAppleMusicMix();
         musicQueue=files;
         selectWorkoutTrack(0);
       };
       $("#rwMusicPlay", dialog).onclick = async () => {
         if (!musicSource) return;
         appleMusicSelected=false;
+        invalidateAppleMusicMix();
         musicNotice = "";
         const starting=!!pendingMusicStart&&ownsMusicStart(pendingMusicStart)&&musicWantsPlayback;
         if(starting||!musicPlayer.paused&&!musicPlayer.ended){pauseWorkoutFile();return;}
@@ -2360,7 +2380,7 @@ window.RWPremium = (() => {
       return sameTrack()?sameTrack:null;
     };
     return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
-      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,refreshPhotoJournal};
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,refreshPhotoJournal};
   }
   return {install};
 })();
