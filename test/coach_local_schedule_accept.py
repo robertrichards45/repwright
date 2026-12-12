@@ -848,6 +848,10 @@ async def main():
         await offline(True)
         await ask("Do I have a workout scheduled today?", "There isn’t an uncompleted workout scheduled for today")
         await ask("When is my next scheduled workout?", "Monday plan on Tuesday, Dec 8")
+        await ask("Walk me through tomorrow's workout", "Monday plan")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("To begin")
+        await ask("Walk me through my next scheduled workout", "Monday plan")
         original=await snapshot()
         async def pick_next():
             field=page.get_by_role("textbox",name="Message")
@@ -1052,6 +1056,9 @@ async def main():
         await page.evaluate("()=>RWDB.del('sessions','same-program-day')")
         await page.reload()
 
+        await ask("Hey Coach, what do I have planned today?", "Scheduled today: Monday edit for week one.")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Main work estimate")
+
         async def open_readiness():
             await send_start()
             checkin=page.get_by_role("dialog",name="Quick check-in",exact=True)
@@ -1118,7 +1125,7 @@ async def main():
         await speak.click()
         await page.evaluate("""()=>{
           const listen=__startNative.findLast(m=>m.type==='guidedListen');
-          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Begin my scheduled workout'}}));
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Hey Coach, let’s start my workout.'}}));
         }""")
         await expect(page).to_have_url(BASE+"/#train")
         await expect(guidance).to_contain_text(re.compile("warm.up",re.I))
