@@ -1607,3 +1607,14 @@ test("moves one exercise with its prescription to another weekday in every week 
   const one = C.planExerciseMove(p, {exId:"leg-press-standard-stance", to:4, scope:"week", currentWeek:1, week:2}, LIB);
   assert.deepEqual(one.next.blocks.filter(b => b.days.some(d => d.dow === 4 && d.items.some(i => i.exId === "leg-press-standard-stance"))).map(b => b.weeks), [[2]]);
 });
+
+test("spoken cardio splits accept explicit minutes on or using a named machine",()=>{
+  const phrase="Split my 15-minute bike block into 8 minutes on the bike and 7 minutes using the rower this workout only";
+  const actual=C.parseCardioSplit(phrase);
+  assert.equal(actual.splitScope,"once");
+  assert.equal(actual.sourceSeconds,900);
+  assert.equal(actual.split.error,"");
+  assert.deepEqual(actual.split.segments,[{exId:"spin-bike-steady",seconds:480},{exId:"rowing-machine-steady",seconds:420}]);
+  assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 on the rower this workout only").split.error,/supported|all the times/);
+  assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 minutes using an unknown machine this workout only").split.error,/supported/);
+});
