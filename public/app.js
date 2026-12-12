@@ -14956,26 +14956,32 @@ const groundedCurrentSwapWords=/^(?:(?:this|that)(?: (?:exercise|one|movement))?
 function groundedSwapRequest(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:hey(?: coach)?|okay coach|ok coach) /,"").replace(/[.!?]+$/,"");
   if(!text||text.length>240||/\b(?:all (?:future|my)|entire|whole program|moving forward|going forward|from now on|tomorrow|next week|future workouts?)\b/.test(text))return null;
-  const local=text.replace(/ please$/,"").replace(/ (?:just )?(?:today|in this workout|for this workout)(?: only)?$/,"");
+  const suffix=/^(.+?) without (?:using )?(.+?)(?: please)?$/.exec(text);
+  const qualifier=/^(.+?) (?:but|and) (.+)$/.exec(text);
+  const exclusions=suffix?groundedSwapGearNames(suffix[2]):qualifier?groundedSwapEquipmentFollowup(qualifier[2]):null;
+  const lead=exclusions===null?text:(suffix||qualifier)[1];
+  const request=(name,unavailable=false,backLimit=false)=>({
+    ...name,unavailable,backLimit,...(exclusions===null?{}:{excluded:exclusions})
+  });
+  const local=lead.replace(/ please$/,"").replace(/ (?:just )?(?:today|in this workout|for this workout)(?: only)?$/,"");
   if(/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (?:the |my )?(?:next|upcoming) (?:exercise|movement)(?: (?:for|with|to) something else)?(?: please)?$/.test(local))
-    return {next:true,unavailable:false,backLimit:false};
+    return request({next:true});
   const current=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (.+)$/.exec(local);
   if(current&&groundedCurrentSwapWords.test(current[1].replace(/^(?:the|my) /,"")))
-    return {name:"this exercise",unavailable:false,backLimit:false};
-  if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(text))
-    return {name:"",unavailable:false,backLimit:false};
-  const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(text);
+    return request({name:"this exercise"});
+  if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(lead))
+    return request({name:""});
+  const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(lead);
   const m=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (.+?) (?:for something else|with something else|to something else|for another exercise|with another exercise)$/.exec(local)||
     /^(?:(?:can|could|would) you )?(?:give me|show me|suggest|what are) (?:(?:some|the|my) )?(?:options|alternatives|substitutes) (?:for|to) (.+)$/.exec(local)||
     /^what (?:else )?(?:can|could|should) i (?:do|use) instead of (.+)$/.exec(local)||
-    (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(text))||
-    (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(text));
+    (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(lead))||
+    (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(lead));
   if(!m)return null;
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
   if(/^(?:next|upcoming) (?:exercise|movement)$/.test(name))
-    return {next:true,unavailable,backLimit:false};
-  return {name,
-    unavailable,backLimit:/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text)};
+    return request({next:true},unavailable);
+  return request({name},unavailable,/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text));
 }
 function groundedSwapMatch(workout,source){
   const normalize=raw=>RWCoachActions.normalize(raw).replace(/[^a-z0-9 ]/g," ").replace(/\bcurls\b/g,"curl").trim().split(/\s+/)
@@ -15185,20 +15191,27 @@ function groundedOfferedChoice(choices,description){
 }
 // A temporary exclusion applies only to the exact open swap review.
 function groundedSwapEquipmentFollowup(text){
-  const target=/^(?:i (?:don't|do not) have (.+)|(?:the )?(.+?) (?:is|are) (?:taken|occupied|busy|unavailable|not available|broken|not working))$/.exec(
-    text.replace(/^(?:hey coach|okay coach|ok coach) /,"").replace(/ (?:right now|today)$/,""));
-  if(!target)return null;
-  const name=(target[1]||target[2]).replace(/^(?:any|a|an|the) /,"");
+  // A different workout or venue is not a correction to this proposal.
+  if(/\b(?:tomorrow|next week|next time|later today|(?:at|in) (?:my|the|another|a different) (?:other |different )?gym|(?:at|in) (?:my |the )?home(?: gym)?)\b/.test(text))return null;
+  const target=/^(?:i (?:don't|do not) have (.+)|(?:i )?(?:can't|cannot|won't|will not) use (.+)|(?:the )?(.+?) (?:is|are) (?:taken|occupied|busy|unavailable|not available|broken|not working))$/.exec(
+    text.replace(/^(?:hey coach|okay coach|ok coach) /,"")
+      .replace(/ (?:what else|any other options|(?:can you )?give me another option)$/,"").replace(/ (?:right now|today|please)$/,""));
+  return target?groundedSwapGearNames(target[1]||target[2]||target[3]):null;
+}
+function groundedSwapGearNames(raw){
   const aliases={
     dumbbells:"db",dumbbell:"db",barbell:"bb",barbells:"bb",
-    bench:"bn","adjustable bench":"bn","cable machine":"cb","cable tower":"cb",
+    bench:"bn","adjustable bench":"bn",cables:"cb","cable machine":"cb","cable tower":"cb",
     "functional trainer":"cb","squat rack":"rk","power rack":"rk",
     "smith machine":"sm",
     "spin bike":"bk","stationary bike":"bk","air bike":"ab",elliptical:"el",
     "rowing machine":"rw",rower:"rw","row machine":"rw",treadmill:"tm"
   };
-  return Object.hasOwn(aliases,name)?aliases[name]:null;
+  const names=raw.split(/ (?:and|or) /).map(name=>name.replace(/^(?:any|a|an|the) /,""));
+  if(names.length>2||names.some(name=>!Object.hasOwn(aliases,name)))return [];
+  return [...new Set(names.map(name=>aliases[name]))];
 }
+
 function makeGroundedSwapConversation(visible){
   let thread=null, receipt=null, turn=0;
   return async (words, current=()=>true)=>{
@@ -15211,7 +15224,8 @@ function makeGroundedSwapConversation(visible){
       unlistedOption=/^(?:option (?:number )?|number )(?:[0-9]{1,2}|zero|four|five|six|seven|eight|nine|ten)$/.test(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:unlistedOption?-1:null,
       description=!requested&&!yes&&!no&&!another&&thread?.choices&&index===null?groundedOfferedDescription(text,thread.choices):null,
-      gear=thread?.choices?groundedSwapEquipmentFollowup(text):null,
+      equipmentReply=thread?.choices&&!requested?.excluded?groundedSwapEquipmentFollowup(text):null,
+      gear=equipmentReply&&!equipmentReply.length&&requested?.name&&ACTIVE&&groundedSwapMatch(ACTIVE,requested.name)?null:equipmentReply,
       why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
     if(gear)requested=null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
@@ -15256,7 +15270,7 @@ function makeGroundedSwapConversation(visible){
       if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
       if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedCurrentSwapWords.test(text)&&!groundedSwapMatch(ACTIVE,text))
         return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
-      requested={name:text,unavailable:false,backLimit:false};
+      requested={name:text,unavailable:false,backLimit:false,excluded:clarification.excluded};
     }
     if(!requested&&!thread)return null;
     if(!requested&&!yes&&!no&&!another&&index===null&&!description&&!why&&!gear){thread=null;return null;}
@@ -15267,8 +15281,9 @@ function makeGroundedSwapConversation(visible){
       if(!workout||workout.outdoorRun||workout.phaseTimer)return decline("Open a workout without an active cardio or phase timer before asking to swap a movement.");
       if(RWGuided.isUnscopedPresentPain?.(words)||/\b(?:my back hurts|it hurts right now|pain right now)\b/.test(text))
         return decline("Don’t continue a movement that hurts. I can’t pick a replacement for current pain.");
+      if(requested.excluded?.length===0)return decline("I couldn’t identify that equipment. Name it before reviewing a replacement.");
       if(!requested.name&&!requested.next){
-        thread={clarify:true,workout,expected:guidedWorkoutKey(workout),expires:Date.now()+45000};
+        thread={clarify:true,workout,expected:guidedWorkoutKey(workout),excluded:requested.excluded,expires:Date.now()+45000};
         return decline("Which exercise do you want to swap? Say the short name or say this exercise.");
       }
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
@@ -15315,7 +15330,11 @@ function makeGroundedSwapConversation(visible){
       record.choices=[];
       record.ids=[];
       record.reviewed.clear();
-      record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),gear])]};
+      if(!gear.length){
+        thread=null;
+        return decline("I couldn’t identify that equipment. Ask for a fresh swap and name what you can’t use.");
+      }
+      record.request={...record.request,excluded:[...new Set([...(record.request.excluded||[]),...gear])]};
       const [saved,settings,program]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state"),
         record.programId?RWDB.get("programs",record.programId):null]).catch(()=>[]);
       if(thread!==record||!alive())return null;

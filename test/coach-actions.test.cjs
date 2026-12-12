@@ -1794,6 +1794,14 @@ test("a reviewed local exercise choice can be explained without committing or re
   assert.equal(await review("I don't have dumbbells at my other gym"),null);
   assert.equal(await review("yes"),null);
   assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("I can't use dumbbells or the cable machine, what else?")).text,/No verified option remains/);
+  assert.match((await review("yes")).text,/No verified option remains/);
+  assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("I can't use the unknown resistance station")).text,/couldn’t identify that equipment/);
+  assert.equal(await review("yes"),null);
+  assert.equal(writes,1);
   await review("current");
   resolvedCurrent=null;
   assert.match((await review("yes")).text,/Ask for new options/);
