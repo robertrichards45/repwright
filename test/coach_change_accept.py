@@ -765,6 +765,13 @@ async def grounded_swap(browser, mode="typed"):
       const n=Date.now(),s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
       s.profile={...s.profile,limitNotes:'Lower back limitation',noBodyweight:true,equipment:['db','bn','mc']};
+      const plannedGear=['planned-gear-only','profile-gear-only'].includes(mode);
+      if(plannedGear){
+        s.profile.equipment=mode==='planned-gear-only'?['bn']:['db','bn'];
+        s.activeProgramId='grounded-equipment-plan';s.startDate='2026-12-07';
+        await RWDB.put('programs',s.activeProgramId,{id:s.activeProgramId,name:'Fixture plan',weeksTotal:1,
+          preferences:{gear:mode==='planned-gear-only'?['db','bn']:['cb']},blocks:[]});
+      }
       const hinge=mode==='back';
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
@@ -809,10 +816,10 @@ async def grounded_swap(browser, mode="typed"):
         return;
       }
       await RWDB.put('kv','active',{id:'grounded-swap',name:'Workout',start:n-120000,swaps:[],
-        equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']},
+        ...(plannedGear?{programId:s.activeProgramId}:{equipmentToday:{version:1,available:mode==='multi'?['db','bn','mc']:['db','bn']}}),
         exercises:[{uid:'main',exId:id,name,kind:'strength',target:{sets:2,reps:'10',rest:60},
           sets:[{id:'done',t:'n',done:true,at:n-30000,r:'10',w:'30',u:'lb'},{id:'open',t:'n',done:false,r:'',w:'',u:'lb'}]},
-          {uid:'other',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
+          {uid:'other',exId:plannedGear?'barbell-bench-press':'dumbbell-curl',name:plannedGear?'Bench press':'Dumbbell curl',kind:'strength',sets:[{id:'other-set',t:'n',done:false}]}]});
     }""",mode)
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
@@ -1055,7 +1062,7 @@ async def grounded_swap(browser, mode="typed"):
     else:
         reply=await say("Give me alternatives for Romanian deadlift" if mode=="back" else
                         "I don't want to do leg curls on a cable machine because it's not available")
-    if mode=="back":
+    if mode in ("back","planned-gear-only"):
         await expect(reply).to_contain_text("couldn’t verify a same-movement option")
         assert "dumbbell" not in (await reply.inner_text()).lower()
         assert await read()==before
@@ -1082,6 +1089,8 @@ async def grounded_swap(browser, mode="typed"):
             assert dst["uid"] != src["uid"]
             assert dst["sets"][0]["id"]=="open" and dst["name"] not in ("Standing cable leg curl (ankle strap)","Romanian deadlift (barbell)")
             assert sibling==before[0]["exercises"][1] and after[1:]==before[1:]
+            if mode=="profile-gear-only":
+                assert "dumbbell" in dst["name"].lower()
     assert not traffic and not errors,(traffic,errors)
     await ctx.close()
 
@@ -2524,7 +2533,7 @@ async def main():
             await exact_delegated_substitute(browser,mode)
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
-        for mode in ("typed","multi","clarify","back","stale","voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+        for mode in ("typed","multi","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
             await grounded_swap(browser,mode)
         for mode in ("guided-cardio-later-steady","guided-cardio-later-stale","guided-cardio-later-unsupported","guided-cardio-later-next"):
             await grounded_swap(browser,mode)
