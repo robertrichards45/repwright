@@ -1118,7 +1118,7 @@ async def main():
         await speak.click()
         await page.evaluate("""()=>{
           const listen=__startNative.findLast(m=>m.type==='guidedListen');
-          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Begin my scheduled workout'}}));
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:listen.id,text:'Hey Coach, let’s start my workout.'}}));
         }""")
         await expect(page).to_have_url(BASE+"/#train")
         await expect(guidance).to_contain_text(re.compile("warm.up",re.I))

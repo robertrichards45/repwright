@@ -27,17 +27,20 @@
   // A launch is deliberately narrower than a Coach question or workout edit.
   // Accept only the complete imperative with today's or the scheduled workout;
   // do not use the normalizer that could remove an internal clause boundary.
-  function workoutStartCommandWords(text) {
+  function workoutStartCommandWords(text,{keepInvitation=false}={}) {
     if(typeof text!=="string"||text.length>120||/[\u0000-\u001f\u007f-\u009f?]/.test(text))return null;
     const words=text.normalize("NFKC").toLowerCase().replace(/[‘’]/g,"'").trim().replace(/\s+/g," ");
     if(words.includes("?"))return null;
-    return words.replace(/[.!]$/,"")
+    const command=words.replace(/[.!]$/,"")
       .replace(/^(?:(?:hey|ok|okay),? )?coach[:,]? /,"")
-      .replace(/^please /,"").replace(/^let's /,"")
+      .replace(/^please /,"")
       .replace(/(?:,? please)$/,"");
+    return keepInvitation?command:command.replace(/^let's /,"");
   }
   function parseStartTodayWorkout(text) {
-    const command=workoutStartCommandWords(text)?.replace(/ now$/,"");
+    const words=workoutStartCommandWords(text,{keepInvitation:true})?.replace(/ now$/,"");
+    if(/^let's (?:start|begin) my (?:guided )?workout$/.test(words))return {guided:true};
+    const command=words?.replace(/^let's /,"");
     return /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command)
       ? {guided:true} : null;
   }
