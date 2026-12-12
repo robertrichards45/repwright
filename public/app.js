@@ -15731,6 +15731,8 @@ async function coachChangeTurn(q, stage = "all") {
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
   const order=C.parseExerciseOrder(q);
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
+  const scopedRx=C.parseScopedPrescription(q);
+  if(scopedRx&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(scopedRx.scope))){await coachScopedPrescription(q,scopedRx);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
@@ -15954,6 +15956,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
+  if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
     if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
@@ -16269,6 +16272,44 @@ async function coachExerciseOrder(q,request){
   const title=request.where==="first"?`Do ${ex.n} first`:request.where==="last"?`Do ${ex.n} last`:`Do ${ex.n} ${request.where} ${other.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date","current"].includes(target.scope),
     reason:"Only the order changes. Sets, reps, weights and your completed workouts stay as they are.",
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+}
+// "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb
+// tomorrow": one exercise's sets, reps, weight or rest for one day or week, with review and undo.
+async function coachScopedPrescription(q,request){
+  const p=prog(),lib=coachKnownExercises();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
+  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
+  if(request.invalid)return coachPost(q,"I can set 1 to 10 sets, reps like 8 or 8-10, and up to 10 minutes of rest. Nothing changed.");
+  const named=typeof request.dow==="number"?DOWL[request.dow]:null;
+  if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
+  if(!request.scope&&named)return coachAsk(q,`Should I change ${ex.n} for next ${named}’s workout only, or every ${named} in this program?`,
+    {kind:"scopedPrescription",request:{...request,next:true}},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
+  if(!request.scope)return coachPost(q,"Which day or week should change? Nothing changed.");
+  if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change it in Train, or name a future workout to change. Nothing changed.");
+  const target=coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
+  let dow=target.dow,label=target.label;
+  if(["week","phase","program"].includes(request.scope)){
+    dow=named?request.dow:null;
+    if(named)label=request.scope==="program"?`Every ${named} in this program`:request.scope==="phase"?`Every ${named} for the rest of this phase`:`${named} in week ${target.week}`;
+  }
+  const c=request.changes,parts=[];
+  if(c.sets!=null)parts.push(c.reps!=null?`${c.sets}×${c.reps}`:`${c.sets} ${c.sets===1?"set":"sets"}`);
+  else if(c.reps!=null)parts.push(`${c.reps} reps`);
+  if(c.load)parts.push(c.load);
+  if(c.rest!=null)parts.push(c.rest>=60&&c.rest%60===0?`${c.rest/60} min rest`:`${c.rest}s rest`);
+  const plan=RWCoachActions.planPrescription(p,{exId:ex.id,changes:c,scope:target.scope,currentWeek:curWeek(),week:target.week,dow},lib);
+  if(plan.invalid&&dow!=null&&!["program","phase"].includes(request.scope)){
+    const day=blockFor(p,target.week)?.days.find(d=>d.dow===dow);
+    const when=request.scope==="current"?"today":request.scope==="tomorrow"?"tomorrow":request.scope==="date"?`next ${DOWL[dow]}`:`${DOWL[dow]} in week ${target.week}`;
+    if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
+    if(!day.items.some(i=>i.exId===ex.id))return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
+  }
+  const title=`Change ${ex.n} to ${parts.join(", ")}`;
+  return offerProgramPlan(q,plan,{title,label,major:["program","phase"].includes(request.scope),
+    reason:"Only that exercise changes, in only those workouts. Completed workouts stay as they are."+(c.reps!=null||c.load?" Any per-set targets for it follow the new numbers.":""),
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
 }
 const rankedDelegationWords=q=>/^(?:whatever you think(?: is best)?|you (?:choose|pick)|pick the best substitute)[.!]?$/i.test(q.trim());

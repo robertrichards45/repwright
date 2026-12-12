@@ -1,0 +1,117 @@
+"""Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
+lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
+those workouts, asks which weeks for a bare weekday, saves only through the review card, and can be undone. Synthetic
+plan, no AI consent, all non-loopback traffic blocked."""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
+SEED = """async () => {
+  const dow = new Date().getDay(), next = (dow + 1) % 7;
+  await RWDB.put('programs','pa',{id:'pa', name:'List plan', weeksTotal:4, blocks:[{name:'Build', weeks:[1,2,3,4], days:[
+    {dow, name:'Upper A', items:[{exId:'barbell-bench-press', ex:'Barbell bench press', kind:'main', sets:3, reps:'8', load:'185 lb', rest:120},
+      {exId:'dumbbell-lateral-raise', ex:'Dumbbell lateral raise', kind:'acc', sets:3, reps:'12', load:'', rest:60}]},
+    {dow:next, name:'Lower A', items:[{exId:'back-squat', ex:'Back squat', kind:'main', sets:3, reps:'5', load:'225 lb', rest:180},
+      {exId:'dumbbell-walking-lunge', ex:'Dumbbell walking lunge', kind:'acc', sets:3, reps:'10', load:'', rest:90},
+      {exId:'dumbbell-lateral-raise', ex:'Dumbbell lateral raise', kind:'acc', sets:3, reps:'12', load:'', rest:60}]}]}]});
+  const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
+  const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
+  Object.assign(st, {imported:true, activeProgramId:'pa', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
+  Object.assign(st.settings, {units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
+  await RWDB.put('kv','state', st); }"""
+BLOCKS = "async () => JSON.stringify((await RWDB.get('programs','pa')).blocks)"
+# [weeks, dow, [exIds]] for every planned day
+DAYS = """async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.map(d => [b.weeks, d.dow, d.items.map(i => i.exId)]))"""
+ITEMS = """async (id) => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === id).map(i => [b.weeks, d.dow, i.sets, i.reps, i.rest])))"""
+ITEM = """async (id) => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items)).find(i => i.exId === id) || null"""
+DOWL = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]
+
+class Fail(Exception): pass
+def check(cond, label):
+    if not cond: raise Fail(label)
+    print("  ok", label)
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block")
+        blocked = []
+        async def loopback(r):
+            if not r.request.url.startswith(BASE + "/"):
+                blocked.append(r.request.url); return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True, "ai":False, "passcode":False})
+            return await r.continue_()
+        await ctx.route("**/*", loopback)
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE + "/#today")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.evaluate(SEED); await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        original = await page.evaluate(BLOCKS)
+        today = await page.evaluate("new Date().getDay()")
+        nxt = (today + 1) % 7
+        await page.goto(BASE + "/#coach")
+        field = page.locator("#coachIn")
+        answers = page.locator("#chat .msg.a")
+        async def say(text):
+            i = await answers.count()
+            await field.fill(text); await field.press("Enter")
+            await expect(answers.nth(i)).to_be_visible()
+            return answers.nth(i)
+        async def restored():
+            await page.wait_for_function("async (o) => JSON.stringify((await RWDB.get('programs','pa')).blocks) === o", arg=original)
+
+        # Tomorrow only: sets and reps
+        card = await say("Make lateral raises 4x10 on tomorrow's workout")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "nothing saves before Save")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-lateral-raise")
+        changed = [x for x in rows if x[2] == 4]
+        check(len(changed) == 1 and changed[0][1] == nxt and changed[0][3] == "10" and len(changed[0][0]) == 1, f"only tomorrow's lateral raises changed {rows}")
+        check(all(x[2] == 3 and x[3] == "12" for x in rows if x not in changed), "every other lateral raise kept 3×12")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored tomorrow's numbers")
+
+        # This week only: rest
+        card = await say("Change the rest on lateral raises to 90 seconds this week")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-lateral-raise")
+        check(all((x[4] == 90) == (x[0] == [1]) for x in rows) and any(x[4] == 90 for x in rows), f"rest changed in week 1 only {rows}")
+        r = await say("take that back")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "“take that back” restored the rest")
+
+        # A bare weekday asks, then changes every one of that weekday
+        r = await say(f"Make lunges 3x8 on {DOWL[nxt]}")
+        await expect(r).to_contain_text(f"every {DOWL[nxt]}")
+        await r.locator('[data-act="coachChoice"]', has_text=f"Every {DOWL[nxt]}").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-walking-lunge")
+        check(any(4 in x[0] and x[3] == "8" for x in rows), f"later weeks have 3×8 lunges {rows}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the lunges")
+
+        # Out-of-range numbers change nothing
+        r = await say("Make barbell bench press 12 sets this week")
+        await expect(r).to_contain_text("1 to 10 sets")
+        check(await page.evaluate(BLOCKS) == original, "12 sets changes nothing")
+        check(not errors, f"no page errors {errors}")
+        check(not blocked, f"no network outside the app {blocked}")
+        await ctx.close(); await browser.close()
+    print("coach_scoped_prescription_accept: PASS")
+
+try:
+    asyncio.run(main())
+except Fail as e:
+    print("FAIL", e); sys.exit(1)
