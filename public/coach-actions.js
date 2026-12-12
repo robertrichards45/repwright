@@ -1953,10 +1953,14 @@
       return {metric:"identity"};
     if(/^(?:what plates (?:do i need|should i use)|which plates (?:go on|should i put on) each side) for (?:my|the) next (?:lifting )?set(?: in this workout)?$/.test(raw))
       return {metric:"plates"};
+    if(/^(?:what(?:'s| is) (?:the |my )?(?:entered |planned |prescribed )?(?:weight|load)(?: (?:set|saved|entered|planned|prescribed))? for|what (?:weight|load) (?:did i (?:enter|plan)|is (?:set|saved|entered|planned|prescribed)) for) (?:my |the )?next (?:lifting )?set(?: in this workout)?$/.test(raw))
+      return {metric:"load"};
     const metrics=String.raw`(reps and rest(?: time)?|rest(?: time)? and reps|reps|rep(?:etition)? target|rest(?: time| duration)?)`;
     const next=String.raw`(?:(?:my|the) )?next (?:working |lifting )?set`;
     const short=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?${metrics} (for|on|after) ${next}(?: in this workout)?$`);
     const shortReps=new RegExp(String.raw`^how many reps (?:for|on) ${next}(?: in this workout)?$`);
+    const naturalRest=new RegExp(String.raw`^how long (?:is my rest|do i rest|will i rest) after ${next}(?: in this workout)?$`);
+    if(naturalRest.test(raw))return {metric:"rest"};
     if(shortReps.test(raw))return {metric:"reps"};
     const prefix=new RegExp(String.raw`^what(?:'s| is| are) (?:(?:the|my) )?(?:prescribed|planned) ${metrics} (for|on|after) ${next}(?: in this workout)?$`);
     const after=new RegExp(String.raw`^what ${metrics} (?:is|are) (?:prescribed|planned) (for|on|after) ${next}(?: in this workout)?$`);

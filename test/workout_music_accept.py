@@ -70,6 +70,140 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False):
+    """With Coach off, rest/cardio never steals an observed playing iPhone file."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            outside.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.musicGuardPackets=[];window.musicGuardVoice=[];window.musicGuardPlayers=[];
+      window.AudioContext=window.webkitAudioContext=undefined;
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:s=>{
+        const p=JSON.parse(s);musicGuardPackets.push(p);
+        if(p.type==='appleMusic'&&p.action==='status')queueMicrotask(()=>window.dispatchEvent(
+          new CustomEvent('rw-apple-music',{detail:{id:p.id,ok:true,state:'playing',title:'Test track'}})));
+      }};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){musicGuardVoice.push(u.text);if(musicGuardTrack&&!musicGuardTrack.paused)musicGuardTrack.pause();queueMicrotask(()=>u.onend?.());}
+      }});
+      window.musicGuardTrack=null;
+      const RealAudio=window.Audio;
+      window.Audio=function(...args){
+        const a=new RealAudio(...args);musicGuardPlayers.push(a);
+        const play=a.play.bind(a);
+        a.play=()=>{
+          // Simulate exclusive iPhone playback when a second media player grabs focus.
+          if(musicGuardTrack&&musicGuardTrack!==a&&!musicGuardTrack.paused)musicGuardTrack.pause();
+          return play();
+        };
+        return a;
+      };""")
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,n=Date.now();
+      s.voiceEngine='device';s.volumeBasisVersion=1;
+      Object.assign(s.settings,{coachWakeEnabled:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+        deviceVoiceFallback:true,coachMicMuted:false,guideEffort:false,intervalCountdown:true,sound:true,vibrate:true,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const bike={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+        target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'round-a',t:'n',done:false},{id:'round-b',t:'n',done:false}]};
+      const lift={uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:2,reps:'8',rest:90},sets:[{id:'set-a',t:'n',done:true,at:n-1000,w:'135',u:'lb',r:'8'},{id:'set-b',t:'n',done:false}]};
+      await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:true,start:n-15000,restEnd:n+90000,restFor:lift.name,
+        restSource:{exercise:'press',set:'set-a',at:n-1000},swaps:[],exercises:[lift,bike]});
+    }""")
+    await page.reload()
+    await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    await page.clock.install()
+    await page.evaluate("source=>localStorage.setItem('br-workout-music-source-v1',source)","apple" if apple else "auto")
+    if not apple:
+        # Keep explicit file tests out of the Apple Music bridge.
+        await page.evaluate("()=>{window.RW_NATIVE.appleMusic=false}")
+    initial=await page.evaluate("()=>RWDB.get('kv','active')")
+    if apple:
+        await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")-11000)
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    if apple:
+        await panel.get_by_role("button",name="Now playing",exact=True).click()
+        await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Test track")
+    else:
+        await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+        await panel.get_by_role("button",name="Play",exact=True).click()
+        await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
+        await page.evaluate("()=>{musicGuardTrack=musicGuardPlayers.find(a=>a.src.startsWith('blob:'));musicGuardTrack.currentTime=5;}")
+        if paused: await panel.get_by_role("button",name="Pause",exact=True).click()
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    num=await page.evaluate("()=>musicGuardPlayers.length")
+    initial=await page.evaluate("()=>RWDB.get('kv','active')")
+    resume=page.get_by_role("button",name="Resume workout music",exact=True)
+    await expect(resume).to_be_hidden()
+    if unexpected:
+        await page.evaluate("()=>{musicGuardTrack.pause();window.musicGuardPauseAt=musicGuardTrack.currentTime;}")
+        await expect(resume).to_be_visible()
+        await page.clock.run_for(2000)
+        assert await page.evaluate("()=>musicGuardTrack.paused"),"the app must never automatically resume"
+        assert await page.evaluate("()=>musicGuardTrack.currentTime")==await page.evaluate("()=>musicGuardPauseAt")
+        await resume.click()
+        await expect(resume).to_be_hidden()
+        await page.wait_for_function("()=>!musicGuardTrack.paused")
+        assert await page.evaluate("n=>musicGuardPlayers.length===n&&Math.abs(musicGuardTrack.currentTime-musicGuardPauseAt)<1",num)
+        # An interruption from a previous workout must not be offered for a
+        # different workout, even with the old clear-to-resume track loaded.
+        await page.evaluate("()=>musicGuardTrack.pause()")
+        await expect(resume).to_be_visible()
+        await page.get_by_role("button",name="Finish",exact=True).first.click()
+        await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await expect(resume).to_be_hidden()
+        assert await page.evaluate("()=>musicGuardTrack.paused")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS non-Coach music interruption offers deliberate same-file recovery only")
+        return
+    await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
+    await page.clock.run_for(1600)
+    await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    if apple:
+        await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+        assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
+    elif paused:
+        assert await page.evaluate("n=>musicGuardPlayers.length>n&&musicGuardTrack.paused",num)
+    else:
+        playback=await page.evaluate("()=>({players:musicGuardPlayers.length,paused:musicGuardTrack.paused})")
+        assert playback=={"players":num,"paused":False},playback
+        await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+    # Start actual cardio from the UI, then cross a working interval
+    # countdown boundary without enabling Guided Coach.
+    await page.locator('[data-act="startIntervals"]').first.click()
+    await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.interval")
+    w=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.clock.fast_forward(w["interval"]["end"]-await page.evaluate("()=>Date.now()")-2200)
+    await page.clock.run_for(3400)
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active')).interval?.phase==='recovery'")
+    assert await page.evaluate("()=>musicGuardVoice.length===0&&musicGuardPackets.every(m=>m.type!=='guidedListen'&&m.type!=='coachWakePoll')")
+    assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')")
+    if apple:
+        assert await page.evaluate("""n=>musicGuardPlayers.length===n&&
+            musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')""",num)
+    elif not paused:
+        assert await page.evaluate("n=>musicGuardPlayers.length===n&&!musicGuardTrack.paused",num)
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS Coach off timer music protection",{"paused":paused,"apple":apple})
+
+
 async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -1785,6 +1919,10 @@ async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
+        await coach_off_timer_preserves_workout_music(browser)
+        await coach_off_timer_preserves_workout_music(browser,paused=True)
+        await coach_off_timer_preserves_workout_music(browser,apple=True)
+        await coach_off_timer_preserves_workout_music(browser,unexpected=True)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
         for native in (True,False):

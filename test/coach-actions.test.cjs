@@ -1257,6 +1257,11 @@ test("read the existing next-set prescription rather than a timer, result or adv
     ["What is the prescribed rep target for the next working set?","reps"],
     ["What plates do I need for my next set?","plates"],
     ["Hey Coach, which plates go on each side for the next lifting set?","plates"],
+    ["How long do I rest after my next set?", "rest"],
+    ["How long is my rest after the next lifting set?", "rest"],
+    ["What weight is set for my next set?", "load"],
+    ["What's the planned weight for the next lifting set?", "load"],
+    ["What weight did I enter for my next set?", "load"],
   ])assert.deepEqual(C.parseNextSetTargets(text),{metric},text);
   for(const text of [
     "What's next?", "How much rest is left?", "What exercise comes after this one?",
@@ -1268,6 +1273,10 @@ test("read the existing next-set prescription rather than a timer, result or adv
     "What plates do I need for my next set and change the weight?",
     "Which plates go on each side for 225 pounds?",
     "What plates do I need for my last set?",
+    "How long do I rest after my next set and start a timer",
+    "How long do I rest after my next set tomorrow",
+    "What weight should I lift for my next set?",
+    "What's the planned weight for my next set and change it",
   ])assert.equal(C.parseNextSetTargets(text),null,text);
 });
 
@@ -1792,6 +1801,14 @@ test("a reviewed local exercise choice can be explained without committing or re
   assert.equal(writes,1);
   assert.match((await review("offer")).text,/Say yes/);
   assert.equal(await review("I don't have dumbbells at my other gym"),null);
+  assert.equal(await review("yes"),null);
+  assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("I can't use dumbbells or the cable machine, what else?")).text,/No verified option remains/);
+  assert.match((await review("yes")).text,/No verified option remains/);
+  assert.equal(writes,1);
+  assert.match((await review("offer")).text,/Say yes/);
+  assert.match((await review("I can't use the unknown resistance station")).text,/couldn’t identify that equipment/);
   assert.equal(await review("yes"),null);
   assert.equal(writes,1);
   await review("current");

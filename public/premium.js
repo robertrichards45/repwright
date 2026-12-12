@@ -1461,7 +1461,8 @@ window.RWPremium = (() => {
           if(!isCurrent())return;
           if (!response.ok) throw new Error(product.error || "Lookup failed.");
           if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
-          const nutrients=product.nutrition || {};
+          const nutrients={...(product.nutrition || {})};
+          const corrected=new Map();
           const listed=key=>Number.isFinite(nutrients[key]) && nutrients[key]>=0;
           const servingText=typeof product.serving==="string"?product.serving:"";
           const base=barcodeServingGrams(servingText);
@@ -1474,7 +1475,7 @@ window.RWPremium = (() => {
             <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
             ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
             <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
-            <p class="small mute">Compare these values with the package. Changing the amount recalculates them from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
+            <p class="small mute">Compare these values with the package. Changing the amount scales your label corrections or the original values from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
             <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
           </section>`;
           const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
@@ -1483,11 +1484,24 @@ window.RWPremium = (() => {
           const setValues=()=>{
             const amount=Number(grams.value),ready=finite(amount,1,5000);
             log.disabled=!ready||logging;
-            for(const k of nutritionFields)$("#rwBarcode_"+k,panel).value=!ready||!listed(k)?"":round(nutrients[k]*amount/100);
+            for(const k of nutritionFields){
+              const edit=corrected.get(k);
+              const value=edit ? (edit.value===null?null:edit.value*amount/edit.amount) : listed(k)?nutrients[k]*amount/100:null;
+              $("#rwBarcode_"+k,panel).value=!ready||value===null||!Number.isFinite(value)?"":edit&&amount===edit.amount?edit.value:round(value);
+            }
             for(const preset of presets)preset.setAttribute("aria-pressed",String(ready&&amount===base*Number(preset.dataset.barcodePortion)));
           };
           setValues();
           grams.addEventListener("input",setValues);
+          for(const k of nutritionFields){
+            const field=$("#rwBarcode_"+k,panel);
+            field.addEventListener("input",()=>{
+              const amount=Number(grams.value);
+              if(logging||!finite(amount,1,5000)||field.validity.badInput)return;
+              if(field.value==="")corrected.set(k,{amount,value:null});
+              else if(finite(Number(field.value),0,k==="cal"?20000:2500))corrected.set(k,{amount,value:Number(field.value)});
+            });
+          }
           for(const preset of presets)preset.onclick=()=>{
             if(logging||!isCurrent())return;
             grams.value=String(base*Number(preset.dataset.barcodePortion));
@@ -1918,7 +1932,16 @@ window.RWPremium = (() => {
            (pendingMusicStart?.player===player&&pendingMusicStart.stillValid?.()===false))player.pause();
         if(player===musicPlayer)updateMusicControls();
       });
-      player.addEventListener("pause",()=>{if(player===musicPlayer)updateMusicControls();});
+      player.addEventListener("pause",()=>{
+        if(player!==musicPlayer)return;
+        // OS/media interruptions can pause an already playing local file
+        // without a Coach lease. Offer a tap on the same track and playhead,
+        // never replay automatically or second-guess the user's Pause.
+        if(musicWantsPlayback&&musicPlaybackWorkout&&player.paused&&!player.ended&&
+           !(pendingMusicStart&&ownsMusicStart(pendingMusicStart))&&offerPausedMusic(musicPlaybackWorkout))
+          musicNotice="Workout music paused. Tap Resume to continue the same track.";
+        updateMusicControls();
+      });
       player.addEventListener("ended",()=>{
         if(player!==musicPlayer||!player.ended)return;
         if(musicWantsPlayback&&musicIndex+1<musicQueue.length){
@@ -2407,6 +2430,10 @@ window.RWPremium = (() => {
         if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
+    // Read playback only. A loaded or deliberately paused file doesn't
+    // suppress a timer, and checking never calls the native music player.
+    const workoutMusicObservedPlaying=()=>route()==="train"&&!document.hidden&&
+      (Boolean(musicPlayer&&musicSource&&!musicPlayer.paused&&!musicPlayer.ended)||appleWorkoutPlaybackConfirmed());
     const optionalCoachCueCanPlay=()=>!musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&
       (!musicPlayer||musicPlayer.paused||musicPlayer.ended);
     const captureLocalWorkoutMusicCue=()=>{
@@ -2416,7 +2443,7 @@ window.RWPremium = (() => {
       return sameTrack()?sameTrack:null;
     };
     return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
-      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,refreshPhotoJournal};
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,refreshPhotoJournal};
   }
   return {install};
 })();

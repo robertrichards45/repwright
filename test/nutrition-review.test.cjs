@@ -348,3 +348,20 @@ test("barcode nutrition preserves real zero without treating malformed values as
   assert.deepEqual(project(0,"  0  ",0," 2.50 ")?.nutrition,{cal:0,protein:0,carbs:0,fat:2.5});
   assert.deepEqual(project(" 0 ",".5","1",1.125)?.nutrition,{cal:0,protein:0.5,carbs:1,fat:1.125});
 });
+
+test("barcode package serving normalization avoids double scaling for 94.2 g ramen", () => {
+  const {productDetails} = require("../barcode");
+  const nutriments = {"energy-kcal_100g":430/94.2*100, "energy-kcal_serving":430,
+    proteins_100g:10, proteins_serving:10, carbohydrates_100g:54, carbohydrates_serving:54,
+    fat_100g:19, fat_serving:19};
+  const project = (serving_size, n=nutriments) => productDetails("070662096314", {status:1,product:{serving_size,nutriments:n}});
+  const result = project("1 package (94.2 g)");
+  for (const factor of [0.5,1,2]) {
+    for (const [key, expected] of Object.entries({cal:430,protein:10,carbs:54,fat:19})) {
+      assert.ok(Math.abs(result.nutrition[key]*94.2*factor/100-expected*factor)<1e-9, key);
+    }
+  }
+  assert.equal(project("unknown").nutrition.protein,10);
+  assert.equal(project("1 package (94.2 g)", {...nutriments,proteins_serving:0}).nutrition.protein,0);
+  assert.equal(project("1 package (94.2 g)", {...nutriments,proteins_serving:null}).nutrition.protein,10);
+});
