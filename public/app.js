@@ -13111,8 +13111,48 @@ function restReadbackQuestion(question) {
     .replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:(?:can|could|would) you )?(?:please )?/,"");
   return /^(?:rest timer status|how much rest is left|how much time is left (?:on|in) (?:my|the) rest timer|how long (?:is left|do i have) on (?:my|the) rest timer|what's left on (?:my|the) rest timer)$/.test(normalized);
 }
+function coachLocalTransitionPreview(question){
+  const q=RWCoachActions.normalize(question).replace(/^(?:(?:hey|ok|okay) )?coach[:,]? /,"");
+  const goal=/^(?:preview|show me) (?:a |my )?(strength|powerlifting|hypertrophy|endurance|fat loss|general) (?:goal change|transition) from (?:my )?(?:saved )?(?:workout )?history$/.exec(q)?.[1];
+  if(!goal)return null;
+  const api=window.RWLongitudinal, program=prog();
+  if(!api)return "Reload BeyondRep to preview a goal change.";
+  if(!program||S.pause)return "Choose an active training plan before previewing a goal change.";
+  const next=nextPlanned(program,{excluded:ACTIVE});
+  if(!next)return "There’s no upcoming workout to use for the preview.";
+  const profile=trainingProfile(program), unit=S.settings.units, now=Date.now();
+  if(profile.limits?.length||profile.limitNotes?.trim())
+    return "Review your saved movement limitations before using a new training target. Nothing changed.";
+  const seen=new Set(), movements=[];
+  for(const row of next.day.items){
+    if(row.kind==="warmup"||row.kind==="rest")continue;
+    const exercise=EXI.get(row.exId||row.ex)||byName(row.ex);
+    if(!exercise||seen.has(exercise.id))continue;
+    seen.add(exercise.id);
+    const loadBasis=row.kind==="cardio"?"":loadBasisFor(exercise)||"";
+    const evidence=SESS.filter(session=>session.start<=now&&session.start>=now-21*864e5)
+      .flatMap(session=>Array.isArray(session.exercises)?session.exercises:[]).filter(item=>item?.exId===exercise.id);
+    const recentlyPainful=evidence.some(item=>exerciseReportedPain({...item,sets:Array.isArray(item.sets)?item.sets:[]}));
+    movements.push({exerciseId:exercise.id,kind:row.kind==="cardio"?"cardio":"strength",loadBasis,
+      increment:unit==="kg"?2.5:5,restricted:recentlyPainful||!allowed(exercise,profile)});
+    if(movements.length===6)break;
+  }
+  const preview=api.transitionPlan(SESS,{goal:goal.replace(" ","-"),exercises:movements,unit,now});
+  if(!preview?.items.length)return "There aren’t eligible planned exercises to preview.";
+  const lines=preview.items.map(item=>{
+    const name=EXI.get(item.exerciseId).n;
+    if(item.status==="restricted")return `${name}: skipped in this preview because current equipment or recent workout evidence warrants review.`;
+    if(item.status!=="estimated")return `${name}: no comparable saved evidence. Start with a calibration session.`;
+    const evidence=`${item.evidenceIds.length} saved ${item.evidenceIds.length===1?"entry":"entries"} from ${item.from} through ${item.to}`;
+    if(item.kind==="cardio")return `${name}: about ${item.minutes} minutes at a comfortable effort, based on ${evidence}.`;
+    return `${name}: estimated ${item.load} ${item.unit}${item.loadBasis==="each"?" per hand":""} for ${item.sets} sets of ${item.reps}, based on ${evidence}. ${item.notes.length?item.notes.join("; ")+". ":""}Confirm available weights and calibrate on the first set.`;
+  });
+  return [`Goal-change preview for ${next.day.name}, up to six planned exercises. Your goal and plan are unchanged.`,...lines].join(" ");
+}
 function coachLocalReference(question) {
   if(question.length>100)return null;
+  const transition=coachLocalTransitionPreview(question);
+  if(transition)return transition;
   const q=question.trim().toLowerCase().replaceAll("’","'").replace(/\s+/g," ").replace(/[?!.]$/,"");
   const definition=/^(?:(?:what is|what's|define|explain) (?:a |an )?(.+)|what does (.+) (?:mean|stand for))$/.exec(q);
   if(definition){

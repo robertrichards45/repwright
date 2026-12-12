@@ -53,3 +53,31 @@ test("saved cardio becomes per-workout minutes and excludes warm-ups, unfinished
  assert.equal(C.cardio(rows,{modality:"bike",now}).minutes,29);
  assert.equal(C.cardio(rows,{modality:"rower",now}),null);
 });
+test("goal change builds a preview from saved history without inventing loads",()=>{
+ const sessions=[saved("h1",3,[{exId:"bench",kind:"strength",sets:sets([[165,8],[165,8],[165,8],[165,8]])},{exId:"bike",kind:"cardio",sets:[{min:40,done:true}]}])],before=structuredClone(sessions);
+ const p=C.transitionPlan(sessions,{goal:"powerlifting",unit:"lb",now,exercises:[{exerciseId:"bench",increment:5},{exerciseId:"squat",increment:5},{exerciseId:"deadlift",increment:5,restricted:true},{exerciseId:"bike",kind:"cardio"}]});
+ assert.equal(p.isPreview,true);assert.equal(p.requiresConfirmation,true);
+ const [bench,squat,dl,bike]=p.items;
+ assert.equal(bench.status,"estimated");assert.equal(bench.sets,5);assert.equal(bench.reps,3);assert.ok(bench.load>=140&&bench.load<185,String(bench.load));
+ assert.equal(bench.from,new Date(now-3*day).toISOString().slice(0,10));assert.ok(bench.notes.includes("no RIR logged"));
+ assert.equal(squat.status,"calibrate");assert.equal(squat.load,null);
+ assert.equal(dl.status,"restricted");assert.equal(bike.status,"estimated");assert.equal(bike.minutes,34);
+ assert.deepEqual(sessions,before);
+ assert.equal(C.transitionPlan(sessions,{goal:"nope",unit:"lb",now,exercises:[]}),null);
+});
+test("near-failure RIR and a recent painful set make the first week lighter",()=>{
+ const plain=C.transitionPlan([saved("a",2,[{exId:"bench",kind:"strength",sets:sets([[165,8],[165,8],[165,8]])}])],{goal:"strength",unit:"lb",now,exercises:[{exerciseId:"bench",increment:5}]}).items[0];
+ const hard=C.transitionPlan([saved("a",2,[{exId:"bench",kind:"strength",sets:sets([[165,8,"n",{rir:0}],[165,8,"n",{rir:1}],[165,8,"n",{rir:1}],[170,6,"n",{feedback:{effort:"pain"}}]])}])],{goal:"strength",unit:"lb",now,exercises:[{exerciseId:"bench",increment:5}]}).items[0];
+ assert.equal(hard.load,plain.load-10);assert.equal(hard.notes.length,2);
+});
+test("first session feedback changes only the next load",()=>{
+ const item={exerciseId:"bench",kind:"strength",status:"estimated",load:150,sets:3,reps:5},copy={...item};
+ const s=(r,extra={})=>({w:"150",r:String(r),u:"lb",done:true,...extra});
+ assert.deepEqual(C.firstSessionUpdate(item,[s(5,{rir:3}),s(5,{rir:3}),s(5,{rir:4})],{increment:5}),{nextLoad:155,reason:"all target reps with reps to spare"});
+ assert.equal(C.firstSessionUpdate(item,[s(5),s(5),s(3)],{increment:5}).nextLoad,145);
+ assert.equal(C.firstSessionUpdate(item,[s(5),s(5)],{increment:5}).nextLoad,145);
+ assert.equal(C.firstSessionUpdate(item,[s(5),s(5),s(5,{feedback:{effort:"pain"}})],{increment:5}).nextLoad,150);
+ assert.equal(C.firstSessionUpdate(item,[s(5,{rir:4}),s(5,{rir:4}),s(5,{rir:4})],{increment:5,maximum:150}).reason,"equipment limit");
+ assert.equal(C.firstSessionUpdate(item,[s(5,{rir:2}),s(5,{rir:2}),s(5,{rir:2})],{increment:5}).nextLoad,150);
+ assert.deepEqual(item,copy);assert.equal(C.firstSessionUpdate({...item,status:"calibrate"},[],{increment:5}),null);
+});
