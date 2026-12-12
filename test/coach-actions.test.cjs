@@ -1650,3 +1650,27 @@ test("reorders one exercise in every planned day of the scope that has it", () =
   assert.equal(C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"first", scope:"program", currentWeek:1}, LIB).reason, "already");
   assert.equal(C.planExerciseOrder(p, {exId:"back-squat", where:"before", otherId:"barbell-bench-press", scope:"program", currentWeek:1}, LIB).reason, "missing");
 });
+
+// -------- one exercise's sets, reps, weight or rest for one day or week (universal editing) --------
+test("reads one-day and one-week prescription changes and leaves open-ended ones to the future-lift editor", () => {
+  const r = C.parseScopedPrescription;
+  assert.deepEqual(r("make rows 3x8 this week"), {exercise:"rows", changes:{sets:3, reps:"8"}, dow:null, scope:"week"});
+  assert.deepEqual(r("change curls to 4 sets of 12 on Thursday"), {exercise:"curls", changes:{sets:4, reps:"12"}, dow:4, scope:null});
+  assert.deepEqual(r("set bench to 185 lb tomorrow"), {exercise:"bench", changes:{load:"185 lb"}, dow:"tomorrow", scope:"tomorrow"});
+  assert.deepEqual(r("change the rest on squats to 3 minutes next week"), {exercise:"squats", changes:{rest:180}, dow:null, scope:"week", nextWeek:true});
+  assert.deepEqual(r("make my lateral raises 3 x 12-15 at RPE 8 this week").changes, {sets:3, reps:"12-15", load:"RPE 8"});
+  assert.equal(r("make curls 15 reps on every Friday").scope, "program");
+  assert.equal(r("set squat weight to 225 pounds on tomorrow's workout").changes.load, "225 lb");
+  assert.equal(r("change bench to 12 sets this week").invalid, true);
+  for (const q of ["make bench 0 reps tomorrow", "make bench 3x0 this week", "make bench 3x0-8 this week", "make bench 3x10-8 this week"])
+    assert.equal(r(q).invalid, true, q);
+  for (const q of ["make rows 3x8", "change bench to 4 sets from now on", "make the second set of bench 10 reps tomorrow", "should I make rows 3x8 this week", "make curls easier this week"])
+    assert.equal(r(q), null, q);
+});
+
+test("a one-day prescription change touches only that weekday in that week", () => {
+  const p = program();
+  const r = C.planPrescription(p, {exId:"back-squat", changes:{sets:5, reps:"2"}, scope:"week", currentWeek:1, week:2, dow:4}, LIB);
+  const items = r.next.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === "back-squat").map(i => [b.weeks.join(","), d.dow, i.sets, i.reps])));
+  assert.deepEqual(items.filter(x => x[3] === "2"), [["2", 4, 5, "2"]]);
+});
