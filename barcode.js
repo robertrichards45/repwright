@@ -6,14 +6,25 @@ function productDetails(code, payload) {
   const n = p?.nutriments;
   if (!p || !n || payload.status === 0) return null;
   const nutrition = {};
-  for (const [key, field] of Object.entries({cal:"energy-kcal_100g", protein:"proteins_100g", carbs:"carbohydrates_100g", fat:"fat_100g"})) {
-    const raw = n[field];
-    // Keep a missing/invalid label value absent, rather than coercing it to
-    // a measured zero (e.g. Number(" "), Number(false) or Number([])).
+  const label = String(p.serving_size || "").trim();
+  const leading = label.match(/^(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:g|grams?)(?:\s*\(([^()]*)\))?$/i);
+  const measure = label.match(/^([^()]+?)\s*\(\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:g|grams?)\s*\)$/i);
+  const extra = leading?.[2] ?? measure?.[1] ?? "";
+  const grams = /\b\d[\d.,]*\s*(?:g|grams?|mg|kg)\b|[×*]|\b\d\s*x\s*\d/i.test(extra) ? NaN : Number((leading?.[1] ?? measure?.[2])?.replace(",", "."));
+  const validServing = Number.isFinite(grams) && grams >= 1 && grams <= 5000;
+  const read = raw => {
     const text = typeof raw === "string" ? raw.trim() : "";
     const value = typeof raw === "number" ? raw
       : /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) ? Number(text) : NaN;
-    if (Number.isFinite(value) && value >= 0) nutrition[key] = value;
+    return Number.isFinite(value) && value >= 0 ? value : undefined;
+  };
+  // Keep the API contract per 100 g. Prefer explicit serving values when
+  // the package has an unambiguous gram weight; normalize exactly once.
+  for (const [key, field] of Object.entries({cal:"energy-kcal", protein:"proteins", carbs:"carbohydrates", fat:"fat"})) {
+    const serving = validServing ? read(n[field+"_serving"]) : undefined;
+    const normalized = serving === undefined ? undefined : serving / grams * 100;
+    const value = Number.isFinite(normalized) ? normalized : read(n[field+"_100g"]);
+    if (value !== undefined) nutrition[key] = value;
   }
   if (nutrition.cal == null) return null;
   return {
