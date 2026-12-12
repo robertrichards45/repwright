@@ -15576,10 +15576,17 @@ async function handleSingleSetRefusal(q,stage){
 const coachUndoWords=q=>{
   const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:(?:please|ok|okay|actually|wait|hey coach|coach)[,!]?\s+)+/,"").replace(/(?:,?\s*please|,?\s*thanks)?[.!]*$/,"");
   return /^(?:undo|reverse|revert|take back|roll back)(?: (?:that|it|this|that change|the (?:last )?change|your (?:last )?change|the last thing you (?:did|changed|saved)|what you (?:just )?(?:did|changed|saved)))?$/.test(t)||
+    /^(?:take|roll) (?:that|it|this|that change) back$/.test(t)||
     /^(?:put|change|set) (?:it|that|everything) back(?: the way it was| how it was)?$/.test(t);
 };
 async function coachUndoTurn(q){
-  const recent=CHAT.slice(-4), message=[...recent].reverse().find(m=>m.change&&["saved","pending"].includes(m.change.status));
+  // The latest exchange: walk back past Coach's own messages and plain yes/no answers, and stop at any other request.
+  let message=null;
+  for(let i=CHAT.length-1;i>=0&&i>=CHAT.length-8;i--){
+    const m=CHAT[i];
+    if(m.change&&["saved","pending"].includes(m.change.status)){message=m;break;}
+    if(m.role==="user"&&!coachApprovalDirection(RWCoachActions.normalize(m.content||""),RWGuided.parse(m.content||"")))break;
+  }
   if(message?.change.status==="pending")
     return coachPost(q,`“${message.change.title}” isn’t saved yet, so there’s nothing to undo. Say no or tap Cancel to drop it.`);
   if(!message?.change.undo)
@@ -15589,8 +15596,9 @@ async function coachUndoTurn(q){
   await undoCoachChange(message.change.id);
 }
 async function coachChangeTurn(q, stage = "all") {
+  // Before any pending review reads it as an answer, so "undo that" never cancels a review it can't undo.
+  if(coachUndoWords(q)){await coachUndoTurn(q);return true;}
   if(await handleSingleSetRefusal(q,stage))return true;
-  if(stage!=="answers"&&coachUndoWords(q)){await coachUndoTurn(q);return true;}
   const settingRequest=parseCoachSettingRequest(q);
   if(settingRequest)return coachSettingTurn(q,settingRequest);
   const settingsPending=stage!=="requests"?pendingCoachChange():null;

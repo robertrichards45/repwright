@@ -77,6 +77,27 @@ async def main():
         r = await say("undo")
         await expect(r).to_contain_text("I don’t have a recent Coach change to undo")
         check(await page.evaluate(BLOCKS) == original, "a second undo changes nothing")
+
+        # "Take that back" works the same way
+        card = await say("Make the third set of barbell bench press 195 lb today")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        r = await say("take that back")
+        await expect(r).to_contain_text("Undone.")
+        await page.wait_for_function("async (o) => JSON.stringify((await RWDB.get('programs','pu')).blocks) === o", arg=original)
+        check(True, "“take that back” restored the earlier plan")
+
+        # Another request in between ends the exchange: an older saved change is never reversed
+        card = await say("Make the third set of barbell bench press 195 lb today")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        saved = await page.evaluate(BLOCKS)
+        card = await say("Make the second set of barbell bench press 10 reps today")
+        await card.locator('[data-act="coachChangeCancel"]').click()
+        await expect(answers.last).to_contain_text("didn’t change anything")
+        r = await say("undo that")
+        await expect(r).to_contain_text("I don’t have a recent Coach change to undo")
+        check(await page.evaluate(BLOCKS) == saved, "undo after another request left the earlier saved change alone")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()
