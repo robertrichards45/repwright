@@ -596,6 +596,204 @@
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
+  // -------- individual planned sets --------
+  // A planned exercise can carry one target per set, so set 2 can differ from set 1:
+  // setTargets = {version:1, base:{exId, reps, load}, rows:[{t:"w"|"n", r, w, u}]}.
+  // An empty r or w follows the exercise's own target. "base" records the exercise target the rows were written
+  // against: any later change to the exercise, its reps or its load by another editor makes the rows stale, so a
+  // uniform change ("bench to 10 reps from now on") is never silently overridden by older per-set rows.
+  const MAX_PLANNED_SETS = 10;
+  const setBase = item => ({exId:String(item?.exId ?? ""), reps:String(item?.reps ?? ""), load:String(item?.load ?? "")});
+  function plainLoad(load) {
+    const m = /^\s*(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)\s*$/i.exec(String(load ?? ""));
+    return m && Number(m[1]) <= 2000 ? {w:String(Number(m[1])), u:m[2].toLowerCase()} : null;
+  }
+  function normalizeSetRows(raw, units = "lb") {
+    if (!Array.isArray(raw) || !raw.length || raw.length > MAX_PLANNED_SETS) return null;
+    const out = [];
+    for (const row of raw) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+      const t = row.t == null ? "n" : row.t;
+      if (t !== "w" && t !== "n") return null;
+      const r = String(row.r ?? "").trim(), w = String(row.w ?? "").trim();
+      if (r && !(/^\d{1,3}$/.test(r) && Number(r) >= 1 && Number(r) <= 100)) return null;
+      if (w && !(/^\d{1,4}(?:\.\d{1,2})?$/.test(w) && Number(w) <= 2000)) return null;
+      const u = row.u == null || row.u === "" ? units : row.u;
+      if (u !== "lb" && u !== "kg") return null;
+      out.push({t, r:r ? String(Number(r)) : "", w:w ? String(Number(w)) : "", u});
+    }
+    return out.some(row => row.t === "n") ? out : null;
+  }
+  // The rows that apply to this planned exercise now, or null. A different set count from another editor keeps
+  // the rows it can (trimmed from the end, or extended by repeating the last working set).
+  function activeSetTargets(item, units = "lb") {
+    const st = item?.setTargets;
+    if (!st || st.version !== 1 || !st.base || typeof st.base !== "object" || item.kind === "cardio") return null;
+    const base = setBase(item);
+    if (st.base.exId !== base.exId || String(st.base.reps ?? "") !== base.reps || String(st.base.load ?? "") !== base.load) return null;
+    const rows = normalizeSetRows(st.rows, units);
+    if (!rows) return null;
+    const n = Number(item.sets);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PLANNED_SETS || n === rows.length) return rows;
+    if (n < rows.length) {
+      const kept = rows.slice(0, n);
+      if (!kept.some(row => row.t === "n")) kept[kept.length - 1] = {...rows.filter(row => row.t === "n").at(-1)};
+      return kept;
+    }
+    const last = rows.filter(row => row.t === "n").at(-1);
+    return [...rows, ...Array.from({length:n - rows.length}, () => ({...last}))];
+  }
+  // Rows for an exercise that has none yet: the uniform target, one row per set.
+  function materializeSetTargets(item, units = "lb") {
+    const active = activeSetTargets(item, units);
+    if (active) return active;
+    const n = Number(item?.sets);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PLANNED_SETS) return null;
+    const reps = /^\s*(\d{1,3})\s*$/.exec(String(item.reps ?? ""))?.[1];
+    const load = plainLoad(item.load);
+    return Array.from({length:n}, () => ({t:"n", r:reps && Number(reps) >= 1 && Number(reps) <= 100 ? String(Number(reps)) : "", w:load?.w || "", u:load?.u || units}));
+  }
+  // The rows a workout starts with: empty weights follow the exercise's planned load, as the editor promises.
+  function startingSetRows(item, units = "lb") {
+    const rows = activeSetTargets(item, units);
+    if (!rows) return null;
+    const load = plainLoad(item.load);
+    return rows.map(row => row.w || !load ? {...row} : {...row, w:load.w, u:load.u});
+  }
+  // Write rows onto a planned exercise (or remove them when they add nothing over the uniform target).
+  function storeSetTargets(item, rows, units = "lb") {
+    const clean = normalizeSetRows(rows, units);
+    if (!clean) return false;
+    item.sets = clean.length;
+    const uniform = materializeSetTargets({...item, setTargets:undefined}, units);
+    if (uniform && JSON.stringify(uniform) === JSON.stringify(clean)) delete item.setTargets;
+    else item.setTargets = {version:1, base:setBase(item), rows:clean};
+    return true;
+  }
+  function setRowText(row, item) {
+    const load = row.w ? `${row.w} ${row.u}` : "";
+    const reps = row.r || (item ? String(item.reps ?? "").trim() : "");
+    return [load, reps ? `${load ? "× " : ""}${reps}${/^\d+(?:\s*[-–]\s*\d+)?$/.test(reps) ? " reps" : ""}` : ""].filter(Boolean).join(" ") || "as planned";
+  }
+  function setLabels(rows) {
+    let warm = 0, work = 0;
+    return rows.map(row => row.t === "w" ? `Warm-up ${++warm}` : `Set ${++work}`);
+  }
+  function setTargetsSummary(item, units = "lb") {
+    const rows = activeSetTargets(item, units);
+    if (!rows) return "";
+    const labels = setLabels(rows);
+    return rows.map((row, i) => `${labels[i]}: ${setRowText(row, item)}`).join(" · ");
+  }
+  // Change one planned set ("edit"), add one ("add"), or remove one ("remove") within a scope.
+  // set is the working-set number (1-based) or -1 for the last working set; warm-ups are counted separately
+  // with warmup:true. Completed workouts are never touched: only the saved plan changes.
+  function planSetTarget(program, {exId, action = "edit", set = null, warmup = false, changes = {}, scope = "program", currentWeek, week = currentWeek, dow = null, units = "lb"}, library) {
+    if (!["edit", "add", "remove"].includes(action)) return {invalid:"I can change, add or remove one set."};
+    const ex = library.find(x => x.id === exId);
+    if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
+    if (ex.p === "cardio") return {invalid:`${ex.n} is cardio. Change its time, distance or rounds instead of single sets.`};
+    const want = {};
+    if (changes.reps != null) { const r = Number(changes.reps); if (!(Number.isInteger(r) && r >= 1 && r <= 100)) return {invalid:"Reps for one set must be 1–100."}; want.r = String(r); }
+    if (changes.weight != null) { const w = Number(changes.weight); if (!(Number.isFinite(w) && w >= 0 && w <= 2000)) return {invalid:"That weight is not realistic."}; want.w = w ? String(Number(w.toFixed(2))) : ""; }
+    if (changes.unit != null) { if (changes.unit !== "lb" && changes.unit !== "kg") return {invalid:"Use pounds or kilograms."}; want.u = changes.unit; }
+    if (changes.type != null) { if (changes.type !== "w" && changes.type !== "n") return {invalid:"A set is a warm-up or a working set."}; want.t = changes.type; }
+    if (action === "edit" && !["r", "w", "t"].some(k => k in want)) return {invalid:"Tell me the reps or weight for that set."};
+    const ordinal = Number(set);
+    if (action !== "add" && !(Number.isInteger(ordinal) && (ordinal === -1 || ordinal >= 1 && ordinal <= MAX_PLANNED_SETS))) return {invalid:"Which set? For example, the second set."};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0, seen = 0, short = 0, full = 0, lastWorking = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      for (const item of day.items) {
+        if (item.exId !== exId || item.kind === "cardio" || item.kind === "warmup") continue;
+        seen++;
+        const current = materializeSetTargets(item, units);
+        if (!current) { short++; continue; }
+        const next = current.map(row => ({...row}));
+        const positions = next.map((row, i) => ({row, i})).filter(({row}) => (row.t === "w") === !!warmup).map(({i}) => i);
+        let index = -1;
+        if (action !== "add") {
+          index = ordinal === -1 ? positions.at(-1) ?? -1 : positions[ordinal - 1] ?? -1;
+          if (index < 0) { short++; continue; }
+        }
+        const labelsBefore = setLabels(current);
+        let before, after;
+        if (action === "edit") {
+          before = `${labelsBefore[index]}: ${setRowText(current[index], item)}`;
+          Object.assign(next[index], want);
+          if (!next.some(row => row.t === "n")) { lastWorking++; continue; }
+          after = `${setLabels(next)[index]}: ${setRowText(next[index], item)}`;
+        } else if (action === "remove") {
+          if (next.length === 1 || (current[index].t === "n" && current.filter(row => row.t === "n").length === 1)) { lastWorking++; continue; }
+          before = `${labelsBefore[index]}: ${setRowText(current[index], item)}`;
+          next.splice(index, 1);
+          after = "removed";
+        } else {
+          if (next.length >= MAX_PLANNED_SETS) { full++; continue; }
+          const warm = (want.t ?? (warmup ? "w" : "n")) === "w";
+          const template = warm ? {t:"w", r:"", w:"", u:current[0]?.u || units} : {...current.filter(row => row.t === "n").at(-1)};
+          const added = {...template, ...want, t:warm ? "w" : "n"};
+          const at = warm ? next.filter(row => row.t === "w").length : next.length;
+          next.splice(at, 0, added);
+          before = `${current.length} ${current.length === 1 ? "set" : "sets"}`;
+          after = `add ${setLabels(next)[at].toLowerCase()}: ${setRowText(added, item)}`;
+        }
+        storeSetTargets(item, next, units);
+        count++;
+        if (rows.length < 6) rows.push({label:`${itemName(item, library)} · ${day.name}, week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`, before, after});
+      }
+    }
+    if (!count) {
+      if (!seen) return {invalid:`${ex.n} isn’t in that part of your plan.`};
+      if (lastWorking) return {invalid:`${ex.n} needs at least one working set. Nothing changed.`};
+      if (full) return {invalid:`${ex.n} already has ${MAX_PLANNED_SETS} planned sets. Nothing changed.`};
+      return {invalid:`${ex.n} doesn’t have that ${warmup ? "warm-up" : "working"} set in that part of your plan. Nothing changed.`};
+    }
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
+  // "Make the second set of bench 10 reps tomorrow", "set 3 of squats to 225 for 5", "add a warm-up set to rows",
+  // "remove the last set of curls from now on". Returns null for anything else. Scope is null when unsaid.
+  function parseSetTargetChange(text) {
+    if (typeof text !== "string" || text.length > 240 || /[\r\n]/.test(text)) return null;
+    const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "");
+    if (ADVICE.test(t) || /\b(?:and then|also| or )\b/.test(t)) return null;
+    const scope = scopeOf(t);
+    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|from now on|going forward|permanently|for good|every (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
+    const ord = String.raw`(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|last|final)`;
+    const ordNum = w => ORD[w] ?? ({seventh:7, eighth:8, ninth:9, tenth:10, "7th":7, "8th":8, "9th":9, "10th":10})[w];
+    const words = Object.keys(NUM).join("|");
+    const value = String.raw`(?:(?:to|at|up to|down to) )?(\d{1,4}(?:\.\d{1,2})?|${words})(?: ?(lb|kg|reps?))?(?: (?:for|x) (\d{1,3}|${words})(?: reps?)?)?`;
+    const kind = String.raw`(?:(warm[- ]?up|working|work) )?`;
+    const name = String.raw`(?:my |the )?([a-z][a-z0-9 '()-]{1,60}?)`;
+    let m, exercise, n, warm = false, rawValue;
+    if ((m = new RegExp(String.raw`^(?:change|make|set|put|raise|lower|bump|drop|increase|decrease) (?:only )?(?:my |the )?${ord} ${kind}set (?:of|on|for) ${name} ${value}${tail}`).exec(t))) {
+      n = ordNum(m[1]); warm = /warm/.test(m[2] || ""); exercise = m[3]; rawValue = m.slice(4, 7);
+    } else if ((m = new RegExp(String.raw`^(?:change|make|set|put|raise|lower|bump|drop|increase|decrease) (?:only )?(?:my |the )?${name}(?:'s)? ${ord} ${kind}set ${value}${tail}`).exec(t))) {
+      exercise = m[1]; n = ordNum(m[2]); warm = /warm/.test(m[3] || ""); rawValue = m.slice(4, 7);
+    } else if ((m = new RegExp(String.raw`^(?:change|make|put|raise|lower|bump|drop|increase|decrease) (?:only )?(?:my |the )?${kind}set (\d{1,2}|[a-z]+) (?:of|on|for) ${name} ${value}${tail}`).exec(t))) {
+      warm = /warm/.test(m[1] || ""); n = num(m[2]); exercise = m[3]; rawValue = m.slice(4, 7);
+    } else if ((m = new RegExp(String.raw`^(?:add|include) (?:a|an|one|another|1|one more|an extra|a new) ${kind}set (?:to|for|on) ${name}${tail}`).exec(t))) {
+      const words = t.slice(m[0].length);
+      if (words) return null;
+      return {action:"add", warmup:/warm/.test(m[1] || ""), exercise:m[2].trim(), changes:{}, scope};
+    } else if ((m = new RegExp(String.raw`^(?:remove|drop|delete|cut|take off|take out) (?:the |my |one )?${ord} ${kind}set (?:of|from|on|for) ${name}${tail}`).exec(t))) {
+      return {action:"remove", set:ordNum(m[1]), warmup:/warm/.test(m[2] || ""), exercise:m[3].trim(), scope};
+    } else return null;
+    if (!Number.isInteger(n) || (n !== -1 && (n < 1 || n > MAX_PLANNED_SETS))) return null;
+    const [amount, unit, reps] = rawValue;
+    const quantity = num(amount);
+    if (!Number.isFinite(quantity)) return null;
+    const changes = {};
+    if (/^reps?$/.test(unit || "")) changes.reps = quantity;
+    else if (unit === "lb" || unit === "kg") { changes.weight = quantity; changes.unit = unit; }
+    else if (reps != null) changes.weight = quantity;
+    else return {action:"edit", set:n, warmup:warm, exercise:exercise.trim(), ambiguous:quantity, scope};
+    if (reps != null) { const r = num(reps); if (!Number.isInteger(r)) return null; changes.reps = r; }
+    return {action:"edit", set:n, warmup:warm, exercise:exercise.trim(), changes, scope};
+  }
+
   // Feedback can recommend one comparable, untouched planned workout, never a
   // program-wide prescription. "No target" is not evidence of a planned load.
   const repRange = value => /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(String(value ?? ""));
@@ -653,7 +851,7 @@
 
   // A cloud Coach proposal: a short list of allowed operations, each validated against the saved plan and library.
   // The model never writes anything; unknown, unsafe or unmatched operations are rejected and listed.
-  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes"]);
+  const OPS = new Set(["replace", "prescribe", "remove", "add", "days", "minutes", "set"]);
   const SCOPES = new Set(["program", "phase", "week", "tomorrow"]);
   function extractProposal(text) {
     const m = /```beyondrep-change\s*([\s\S]*?)```/.exec(String(text || ""));
@@ -665,7 +863,7 @@
       return {text:clean, proposal:raw};
     } catch { return {text:clean, proposal:null, error:"unreadable"}; }
   }
-  function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null}, library) {
+  function applyOperations(program, proposal, {currentWeek, week = currentWeek, dow = null, units = "lb"}, library) {
     const ops = Array.isArray(proposal?.operations) ? proposal.operations.slice(0, 24) : [];
     const scope = SCOPES.has(proposal?.scope) ? proposal.scope : "program";
     const targetWeek = Number.isInteger(proposal?.week) && proposal.week >= 1 && proposal.week <= (program.weeksTotal || 52) ? proposal.week : week;
@@ -681,6 +879,11 @@
       } else if (op.op === "prescribe") {
         const ex = find(op.exercise);
         r = ex ? planPrescription(next, {exId:ex.id, changes:{sets:op.sets, reps:op.reps, load:op.load, rest:op.rest, note:op.note}, scope, currentWeek, week:targetWeek, dow}, library) : {invalid:`couldn’t match ${op.exercise}`};
+      } else if (op.op === "set") {
+        const ex = find(op.exercise);
+        const changes = {};
+        for (const [from, to] of [["reps", "reps"], ["weight", "weight"], ["unit", "unit"], ["type", "type"]]) if (op[from] != null) changes[to] = op[from];
+        r = ex ? planSetTarget(next, {exId:ex.id, action:op.action || "edit", set:op.set, warmup:op.warmup === true, changes, scope, currentWeek, week:targetWeek, dow, units}, library) : {invalid:`couldn’t match ${op.exercise}`};
       } else if (op.op === "remove" || op.op === "add") {
         const ex = find(op.exercise);
         if (!ex) { rejected.push(`couldn’t match ${String(op.exercise).slice(0, 40)}`); continue; }
@@ -1615,7 +1818,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

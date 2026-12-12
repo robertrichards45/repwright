@@ -1399,3 +1399,108 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.parseBodyMeasurementReport(phrase),null,phrase);
   assert.equal(C.parseBodyMeasurementReport("x".repeat(161)),null);
 });
+
+// -------- individual planned sets (universal editing) --------
+{
+  const lib = [{id:"barbell-bench-press", n:"Barbell Bench Press", p:"push"}, {id:"back-squat", n:"Back Squat", p:"squat"}, {id:"treadmill-run", n:"Treadmill Run", p:"cardio"}];
+  const base = () => ({id:"p", weeksTotal:4, blocks:[{name:"Build", weeks:[1,2,3,4], days:[
+    {dow:1, name:"Upper", items:[{exId:"barbell-bench-press", ex:"Barbell Bench Press", kind:"main", sets:3, reps:"8", load:"185 lb", rest:120},
+      {exId:"treadmill-run", ex:"Treadmill Run", kind:"cardio", sets:1, reps:"20 min", rest:0}]},
+    {dow:3, name:"Lower", items:[{exId:"back-squat", ex:"Back Squat", kind:"main", sets:4, reps:"5-6", load:"RPE 8", rest:180}]}]}]});
+  const bench = (p, block = 0) => p.blocks[block].days[0].items[0];
+
+  test("one planned set changes in one week only; other sets and weeks keep their exact templates", () => {
+    const p = base(), snapshot = JSON.stringify(p);
+    const r = C.planSetTarget(p, {exId:"barbell-bench-press", set:2, changes:{reps:10}, scope:"week", currentWeek:1, week:2}, lib);
+    assert.equal(JSON.stringify(p), snapshot, "pure: the input plan is untouched");
+    assert.equal(r.count, 1);
+    assert.deepEqual(r.next.blocks.map(b => b.weeks), [[1], [2], [3, 4]]);
+    assert.equal(bench(r.next, 0).setTargets, undefined);
+    assert.equal(bench(r.next, 2).setTargets, undefined);
+    assert.deepEqual(C.activeSetTargets(bench(r.next, 1)).map(x => x.r), ["8", "10", "8"]);
+    assert.equal(bench(r.next, 1).sets, 3);
+    assert.deepEqual(r.rows[0], {label:"Barbell Bench Press · Upper, week 2", before:"Set 2: 185 lb × 8 reps", after:"Set 2: 185 lb × 10 reps"});
+    assert.equal(C.setTargetsSummary(bench(r.next, 1)), "Set 1: 185 lb × 8 reps · Set 2: 185 lb × 10 reps · Set 3: 185 lb × 8 reps");
+  });
+
+  test("warm-up sets are added before working sets and counted separately", () => {
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", action:"add", warmup:true, changes:{weight:95, reps:8, unit:"lb"}, scope:"program", currentWeek:1}, lib);
+    const rows = C.activeSetTargets(bench(r.next));
+    assert.deepEqual(rows.map(x => x.t), ["w", "n", "n", "n"]);
+    assert.equal(bench(r.next).sets, 4);
+    const edited = C.planSetTarget(r.next, {exId:"barbell-bench-press", set:-1, changes:{weight:205}, scope:"program", currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(edited.next)).map(x => x.w), ["95", "185", "185", "205"]);
+    const warm = C.planSetTarget(r.next, {exId:"barbell-bench-press", set:1, warmup:true, changes:{reps:5}, scope:"program", currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(warm.next)).map(x => x.r), ["5", "8", "8", "8"]);
+  });
+
+  test("removing a set keeps at least one working set and never touches cardio", () => {
+    const one = base(); bench(one).sets = 1;
+    assert.match(C.planSetTarget(one, {exId:"barbell-bench-press", action:"remove", set:1, scope:"program", currentWeek:1}, lib).invalid, /at least one working set/);
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", action:"remove", set:-1, scope:"program", currentWeek:1}, lib);
+    assert.equal(bench(r.next).sets, 2);
+    assert.match(C.planSetTarget(base(), {exId:"treadmill-run", set:1, changes:{reps:5}, scope:"program", currentWeek:1}, lib).invalid, /cardio/);
+    assert.match(C.planSetTarget(base(), {exId:"barbell-bench-press", set:7, changes:{reps:5}, scope:"program", currentWeek:1}, lib).invalid, /doesn’t have that working set/);
+    assert.match(C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{reps:500}, scope:"program", currentWeek:1}, lib).invalid, /1–100/);
+    assert.equal(C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{type:"w"}, scope:"program", currentWeek:1}, lib).count, 1);
+    assert.match(C.planSetTarget(one, {exId:"barbell-bench-press", set:1, changes:{type:"w"}, scope:"program", currentWeek:1}, lib).invalid, /at least one working set/);
+  });
+
+  test("a later uniform change by any editor wins over older per-set rows; a set-count change keeps the rows it can", () => {
+    const r = C.planSetTarget(base(), {exId:"barbell-bench-press", set:2, changes:{reps:10}, scope:"program", currentWeek:1}, lib);
+    const item = bench(r.next);
+    assert.equal(C.activeSetTargets({...item, reps:"6"}), null, "uniform reps change makes rows stale");
+    assert.equal(C.activeSetTargets({...item, load:"205 lb"}), null, "uniform load change makes rows stale");
+    assert.equal(C.activeSetTargets({...item, exId:"back-squat"}), null, "a replaced exercise never inherits loads");
+    assert.deepEqual(C.activeSetTargets({...item, sets:2}).map(x => x.r), ["8", "10"]);
+    assert.deepEqual(C.activeSetTargets({...item, sets:5}).map(x => x.r), ["8", "10", "8", "8", "8"]);
+    // planPrescription changes reps program-wide: rows stop applying, the new uniform target applies everywhere
+    const uniform = C.planPrescription(r.next, {exId:"barbell-bench-press", changes:{reps:"6"}, scope:"program", currentWeek:1}, lib);
+    assert.equal(C.activeSetTargets(bench(uniform.next)), null);
+  });
+
+  test("storeSetTargets validates rows and drops rows identical to the uniform target", () => {
+    const item = {...bench(base())};
+    assert.equal(C.storeSetTargets(item, [{t:"n", r:"8", w:"185", u:"lb"}, {t:"n", r:"8", w:"185", u:"lb"}, {t:"n", r:"8", w:"185", u:"lb"}]), true);
+    assert.equal(item.setTargets, undefined);
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"8", w:"95"}]), false, "needs a working set");
+    assert.equal(C.storeSetTargets(item, [{t:"n", r:"abc"}]), false);
+    assert.equal(C.storeSetTargets(item, [{t:"n", w:"3000"}]), false);
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"5", w:"135", u:"lb"}, {t:"n", r:"", w:"", u:"lb"}]), true);
+    assert.equal(item.sets, 2);
+    assert.deepEqual(item.setTargets.base, {exId:"barbell-bench-press", reps:"8", load:"185 lb"});
+    // A range or effort target is kept for rows left blank, and materializes as blank rows
+    const squat = base().blocks[0].days[1].items[0];
+    assert.deepEqual(C.materializeSetTargets(squat, "kg").map(x => [x.r, x.w, x.u]), [["", "", "kg"], ["", "", "kg"], ["", "", "kg"], ["", "", "kg"]]);
+  });
+
+  test("cloud Coach proposals can change one planned set through the same validated engine", () => {
+    const r = C.applyOperations(base(), {scope:"program", title:"Heavier top set", operations:[{op:"set", exercise:"bench press", set:3, weight:195, unit:"lb"}, {op:"set", exercise:"treadmill", set:1, reps:5}]}, {currentWeek:1}, lib);
+    assert.deepEqual(C.activeSetTargets(bench(r.next)).map(x => x.w), ["185", "185", "195"]);
+    assert.equal(r.rejected.length, 1);
+  });
+
+  test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
+    assert.deepEqual(C.parseSetTargetChange("Make the second set of bench 10 reps tomorrow"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"tomorrow"});
+    assert.deepEqual(C.parseSetTargetChange("change set 3 of squats to 225 for 5 from now on"), {action:"edit", set:3, warmup:false, exercise:"squats", changes:{weight:225, reps:5}, scope:"program"});
+    assert.deepEqual(C.parseSetTargetChange("Coach, can you make my first set of bench 135 lb for 10 next week"), {action:"edit", set:1, warmup:false, exercise:"bench", changes:{weight:135, unit:"lb", reps:10}, scope:"week"});
+    assert.deepEqual(C.parseSetTargetChange("make the final warm-up set of squat 60 kg"), {action:"edit", set:-1, warmup:true, exercise:"squat", changes:{weight:60, unit:"kg"}, scope:null});
+    assert.deepEqual(C.parseSetTargetChange("add a warm-up set to bench press"), {action:"add", warmup:true, exercise:"bench press", changes:{}, scope:null});
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of curls from now on"), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"});
+    assert.equal(C.parseSetTargetChange("change the third set of bench to 185").ambiguous, 185);
+    assert.equal(C.parseSetTargetChange("should I change the second set of bench to 10 reps"), null);
+    assert.equal(C.parseSetTargetChange("change the second set of bench to 185 and then remove squats"), null);
+    assert.equal(C.parseSetTargetChange("change my remaining bench sets to 185"), null);
+  });
+
+  test("starting rows fill empty set weights from the exercise's planned load", () => {
+    const item = {exId:"barbell-bench-press", kind:"main", sets:3, reps:"8", load:"185 lb"};
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"5", w:"", u:"lb"}, {t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"6", w:"205", u:"lb"}], "lb"), true);
+    assert.deepEqual(C.startingSetRows(item, "lb").map(r => [r.t, r.r, r.w, r.u]), [["w", "5", "185", "lb"], ["n", "8", "185", "lb"], ["n", "6", "205", "lb"]]);
+    assert.equal(item.setTargets.rows[1].w, "", "the stored plan keeps the inherited weight empty");
+    const free = {exId:"barbell-bench-press", kind:"main", sets:2, reps:"8", load:"RPE 8"};
+    C.storeSetTargets(free, [{t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"5", w:"", u:"lb"}], "lb");
+    assert.deepEqual(C.startingSetRows(free, "lb").map(r => r.w), ["", ""], "a descriptive load can't fill a weight box");
+    assert.equal(C.startingSetRows({exId:"x", sets:3, reps:"8"}, "lb"), null);
+  });
+}
