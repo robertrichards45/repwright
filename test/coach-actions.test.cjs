@@ -1492,4 +1492,15 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.parseSetTargetChange("change the second set of bench to 185 and then remove squats"), null);
     assert.equal(C.parseSetTargetChange("change my remaining bench sets to 185"), null);
   });
+
+  test("starting rows fill empty set weights from the exercise's planned load", () => {
+    const item = {exId:"barbell-bench-press", kind:"main", sets:3, reps:"8", load:"185 lb"};
+    assert.equal(C.storeSetTargets(item, [{t:"w", r:"5", w:"", u:"lb"}, {t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"6", w:"205", u:"lb"}], "lb"), true);
+    assert.deepEqual(C.startingSetRows(item, "lb").map(r => [r.t, r.r, r.w, r.u]), [["w", "5", "185", "lb"], ["n", "8", "185", "lb"], ["n", "6", "205", "lb"]]);
+    assert.equal(item.setTargets.rows[1].w, "", "the stored plan keeps the inherited weight empty");
+    const free = {exId:"barbell-bench-press", kind:"main", sets:2, reps:"8", load:"RPE 8"};
+    C.storeSetTargets(free, [{t:"n", r:"8", w:"", u:"lb"}, {t:"n", r:"5", w:"", u:"lb"}], "lb");
+    assert.deepEqual(C.startingSetRows(free, "lb").map(r => r.w), ["", ""], "a descriptive load can't fill a weight box");
+    assert.equal(C.startingSetRows({exId:"x", sets:3, reps:"8"}, "lb"), null);
+  });
 }

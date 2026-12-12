@@ -1523,9 +1523,19 @@ function plannedSetDraft(item){
   }
   return editBuf.setDrafts.get(item);
 }
+// Individual planned sets apply to ordinary strength lifts. Per-side, assisted and timed lifts keep their own set
+// shapes in the workout, so their sets aren't planned one at a time.
+function plannedSetsSupported(item){
+  if(!item||item.kind==="cardio"||item.kind==="warmup")return false;
+  const x=exOf(item.exId||item.ex);
+  if(!x||kindOf(x)!=="strength")return false;
+  const m=setModesFor(x);
+  return !m.timed&&!m.assisted&&!m.sides;
+}
 function plannedSetEditor(it,i){
   const C=window.RWCoachActions;
   if(!C?.materializeSetTargets||it.kind==="cardio"||it.kind==="warmup"||kindOf(exOf(it.exId||it.ex))==="cardio")return "";
+  if(!plannedSetsSupported(it))return `<p class="small mute">Per-side, assisted and timed lifts use the same target for every set.</p>`;
   const custom=plannedSetRows(it), rows=custom||C.materializeSetTargets(it,S.settings.units);
   if(!rows)return `<p class="small mute">Enter a whole number of sets (1–10) to plan sets one at a time.</p>`;
   let warm=0,work=0;
@@ -1795,7 +1805,7 @@ function makeExercise(item) {
   if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
   // Individually planned sets (warm-ups, a heavier third set...) start as the workout's own rows, so Train, Guided
   // and Coach all read the same targets. Timed, assisted and per-side lifts keep their own set shapes.
-  const plannedRows=k==="strength"&&!out.timed&&!out.assisted&&!out.sides&&window.RWCoachActions?.activeSetTargets?.(item,S.settings.units);
+  const plannedRows=k==="strength"&&!out.timed&&!out.assisted&&!out.sides&&window.RWCoachActions?.startingSetRows?.(item,S.settings.units);
   if(plannedRows&&!out.sets.some(z=>builtInTimedHold(out,z))){
     out.sets=plannedRows.map(row=>({id:uid(),t:row.t,w:row.w,u:row.w?row.u:S.settings.units,r:row.r,rpe:"",min:"",dist:"",done:false}));
     out.plannedSetTargets=true;
@@ -16007,6 +16017,7 @@ async function coachSetTarget(q,request){
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
   const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
+  if(!plannedSetsSupported({exId:ex.id,ex:ex.n}))return coachPost(q,`${ex.n} uses the same target for every set because it’s a per-side, assisted or timed lift. I can change its sets, reps or weight for all sets instead. Nothing changed.`);
   let changes={...(request.changes||{})};
   const unitWord=S.settings.units==="kg"?"kilograms":"pounds";
   if(request.ambiguous!=null){
