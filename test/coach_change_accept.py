@@ -927,7 +927,15 @@ async def grounded_swap(browser, mode="typed"):
             assert await read()==paused and not traffic and not errors
             await ctx.close()
             return
-        await speak("Hey, swap the next exercise" if mode in ("guided-rest-next","guided-rest-next-stale") else "Hey, swap out the bench press for something else")
+        if mode=="guided-rest-next":
+            await speak("Can you give me options for my next exercise going forward?")
+            await expect(status).to_contain_text("Training questions need an AI connection")
+            assert await read()==before
+        request = {
+            "guided-rest-next":"Can you give me options for my next exercise in this workout?",
+            "guided":"What can I do instead of the bench press for this workout?",
+        }.get(mode,"Hey, swap the next exercise" if mode=="guided-rest-next-stale" else "Hey, swap out the bench press for something else")
+        await speak(request)
         await expect(status).to_contain_text("Option 1:")
         listed=await status.inner_text()
         if mode in ("guided-music","guided-cardio","guided-cardio-stale"):

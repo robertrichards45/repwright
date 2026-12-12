@@ -1618,3 +1618,35 @@ test("spoken cardio splits accept explicit minutes on or using a named machine",
   assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 on the rower this workout only").split.error,/supported|all the times/);
   assert.match(C.parseCardioSplit("Split the 15-minute bike block into 8 minutes on the bike and 7 minutes using an unknown machine this workout only").split.error,/supported/);
 });
+
+// -------- exercise order within a workout (universal editing) --------
+test("reads requests to change where one exercise sits in its workout", () => {
+  assert.deepEqual(C.parseExerciseOrder("do face pulls first on Thursday"), {exercise:"face pulls", where:"first", dow:4, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("put curls after rows"), {exercise:"curls", where:"after", other:"rows", dow:null, scope:null});
+  assert.deepEqual(C.parseExerciseOrder("move planks to the end"), {exercise:"planks", where:"last", dow:null, scope:null});
+  assert.equal(C.parseExerciseOrder("start with face pulls").where, "first");
+  assert.equal(C.parseExerciseOrder("put lateral raises before bench every week").scope, "program");
+  assert.equal(C.parseExerciseOrder("do curls last this week").scope, "week");
+  assert.equal(C.parseExerciseOrder("put curls first on every Monday").scope, "program");
+  assert.deepEqual(C.parseExerciseOrder("do curls first on next Saturday"), {exercise:"curls", where:"first", dow:6, scope:"date", next:true});
+  assert.deepEqual(C.parseExerciseOrder("do curls first on today's workout"), {exercise:"curls", where:"first", dow:"today", scope:"current"});
+  assert.equal(C.parseExerciseListChange("put curls first on every Monday"), null, "an order request is not an addition");
+  assert.equal(C.parseExerciseOrder("do my curls first").where, "first");
+  for (const q of ["do I do curls first", "do curls first?", "do my curls first?", "move curls to friday", "put a note on bench", "do bench", "put curls after curls"])
+    assert.equal(C.parseExerciseOrder(q), null, q);
+});
+
+test("reorders one exercise in every planned day of the scope that has it", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planExerciseOrder(p, {exId:"dumbbell-lateral-raise", where:"first", scope:"program", currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const tue = w => r.next.blocks.find(b => b.weeks.includes(w)).days.find(d => d.dow === 2).items.map(i => i.exId);
+  assert.deepEqual(tue(1), ["barbell-bench-press", "barbell-bent-over-row", "dumbbell-lateral-raise"], "week 1 already happened");
+  assert.deepEqual(tue(3), ["dumbbell-lateral-raise", "barbell-bench-press", "barbell-bent-over-row"]);
+  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["1. Barbell bench press, 2. Barbell bent-over row, 3. Dumbbell lateral raise",
+    "1. Dumbbell lateral raise, 2. Barbell bench press, 3. Barbell bent-over row"]);
+  const after = C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"after", otherId:"barbell-bent-over-row", dow:2, scope:"week", currentWeek:1, week:2}, LIB);
+  assert.deepEqual(after.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 2).items.map(i => i.exId), ["barbell-bent-over-row", "barbell-bench-press", "dumbbell-lateral-raise"]);
+  assert.equal(C.planExerciseOrder(p, {exId:"barbell-bench-press", where:"first", scope:"program", currentWeek:1}, LIB).reason, "already");
+  assert.equal(C.planExerciseOrder(p, {exId:"back-squat", where:"before", otherId:"barbell-bench-press", scope:"program", currentWeek:1}, LIB).reason, "missing");
+});
