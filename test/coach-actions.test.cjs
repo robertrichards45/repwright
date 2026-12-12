@@ -1674,3 +1674,37 @@ test("a one-day prescription change touches only that weekday in that week", () 
   const items = r.next.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === "back-squat").map(i => [b.weeks.join(","), d.dow, i.sets, i.reps])));
   assert.deepEqual(items.filter(x => x[3] === "2"), [["2", 4, 5, "2"]]);
 });
+
+// -------- whole-day moves and swaps (universal editing) --------
+test("reads requests to move or swap whole planned days", () => {
+  assert.deepEqual(C.parseDayMove("move my Tuesday workout to Wednesday"), {from:2, to:3, swap:false, scope:null});
+  assert.deepEqual(C.parseDayMove("swap my Monday and Thursday workouts"), {from:1, to:4, swap:true, scope:null});
+  assert.equal(C.parseDayMove("move Tuesday to Wednesday every week").scope, "program");
+  assert.equal(C.parseDayMove("switch Tuesday and Thursday from now on").scope, "program");
+  assert.equal(C.parseDayMove("move Tuesdays to Wednesdays").scope, "program");
+  assert.equal(C.parseDayMove("swap Monday with Thursday this week").scope, "week");
+  assert.deepEqual(C.parseDayMove("move my workout from Friday to Saturday"), {from:5, to:6, swap:false, scope:null});
+  assert.equal(C.parseDayMove("move my Tuesday workout to Wednesday next week").nextWeek, true);
+  assert.equal(C.parseDayMove("move this Tuesday to Wednesday").upcoming, true);
+  for (const q of ["move curls to Friday", "should I move Tuesday to Wednesday", "move Tuesday to Tuesday", "move today to Friday", "move Tuesday to Wednesday?"])
+    assert.equal(C.parseDayMove(q), null, q);
+  assert.equal(C.parseExerciseMove("move my Tuesday workout to Wednesday"), null, "a whole day is not an exercise");
+});
+
+test("moves or swaps whole planned days in every week of the scope", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayMove(p, {from:5, to:6, scope:"program", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const days = w => r.next.blocks.find(b => b.weeks.includes(w)).days.map(d => `${d.dow}:${d.name}`);
+  assert.deepEqual(days(1), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "5:Upper B"], "week 1 already happened");
+  assert.deepEqual(days(3), ["1:Lower A", "2:Upper A", "3:Conditioning", "4:Lower B", "6:Upper B"]);
+  assert.equal(r.next.blocks.find(b => b.weeks.includes(3)).days.at(-1).items[0].exId, "standing-overhead-press-barbell", "the exercises go with the day");
+  assert.equal(C.planDayMove(p, {from:2, to:3, scope:"program", currentWeek:1}).reason, "occupied");
+  const swap = C.planDayMove(p, {from:2, to:4, swap:true, scope:"week", currentWeek:1, week:2});
+  const wk2 = swap.next.blocks.find(b => b.weeks.includes(2)).days;
+  assert.deepEqual(wk2.map(d => `${d.dow}:${d.name}`), ["1:Lower A", "2:Lower B", "3:Conditioning", "4:Upper A", "5:Upper B"]);
+  assert.deepEqual(swap.next.blocks.find(b => b.weeks.includes(3)).days.map(d => d.dow), [1, 2, 3, 4, 5]);
+  assert.equal(swap.rows.length, 2);
+  assert.equal(C.planDayMove(p, {from:0, to:6, scope:"program", currentWeek:1}).reason, "missing");
+  assert.equal(C.planDayMove(p, {from:2, to:6, scope:"program", currentWeek:9}).reason, "noweeks");
+});

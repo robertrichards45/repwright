@@ -15754,6 +15754,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
+  const dayMove=C.parseDayMove(q);
+  if(dayMove){await coachDayMove(q,dayMove);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -15987,6 +15989,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
+  if (asked.kind === "dayMove") return coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
@@ -16308,6 +16311,57 @@ async function coachExerciseOrder(q,request){
 }
 // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb
 // tomorrow": one exercise's sets, reps, weight or rest for one day or week, with review and undo.
+// "Move my Tuesday workout to Wednesday", "swap Monday and Thursday": one whole planned day to
+// another weekday, through the same review card, read-back and undo. A week that already has
+// either day done, running, moved for the day, or a target day that has passed is left alone.
+async function coachDayMove(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const {from,to,swap}=request,now=trainingDate(),total=p.weeksTotal||99;
+  if(!request.scope)return coachAsk(q,`Should I ${swap?`swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`move your ${DOWL[from]} workout to ${DOWL[to]}`} this week only, or every week in this program?`,
+    {kind:"dayMove",request},[["week","This week"],["program","Every week"]]);
+  let scope=["week","phase","program"].includes(request.scope)?request.scope:"week",week=curWeek();
+  if(request.nextWeek)week=Math.min(week+1,total);
+  else if(request.upcoming)week=coachWeekFor(addDays(now,(from-now.getDay()+7)%7));
+  // The date of a weekday in a program week, near today.
+  // Unclamped, so the days before a program starts don't count as its first week.
+  const dateOf=(wk,dow)=>{for(let i=-7;i<=14;i++){const d=addDays(now,i);if(d.getDay()===dow&&programWeekAt(d,S.startDate)===wk)return d;}return null;};
+  const today=ymd(now);
+  const blocked=wk=>{
+    const days=[from,to];
+    if(SESS.some(s=>days.some(d=>matchesPlanDay(s,p,wk,d))))return "done";
+    if(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===wk&&days.includes(ACTIVE.dow))return "running";
+    // A one-time move is keyed by date and keeps the original day, so check both.
+    const dates=days.map(d=>dateOf(wk,d)).filter(Boolean).map(ymd);
+    if(Object.entries(S.dayOverrides||{}).some(([key,o])=>dates.includes(key)||o&&o.wk===wk&&days.includes(o.dow)))return "moved";
+    const moving=[to,...(swap?[from]:[])].map(d=>dateOf(wk,d)).filter(Boolean);
+    if(moving.some(d=>ymd(d)<today))return "past";
+    return null;
+  };
+  const why={done:"one of those workouts is already done this week",running:"one of those workouts is running now",
+    moved:"one of those days already has a one-time move this week",past:"that would put a workout on a day that has already passed this week"};
+  let currentWeek=curWeek(),skipped=null;
+  if(scope==="week"){
+    const reason=blocked(week);
+    if(reason)return coachPost(q,`I left your plan as it is because ${why[reason]}. You can say “every week” to change the weeks after this one. Nothing changed.`);
+  }else{
+    skipped=blocked(currentWeek);
+    if(skipped)currentWeek++;
+    // One-time moves reach up to a week ahead, so next week can hold one too.
+    if(curWeek()<total&&blocked(curWeek()+1)==="moved")
+      return coachPost(q,"One of those days next week already has a one-time move from Today. Ask me again after that workout. Nothing changed.");
+    if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
+  }
+  const plan=RWCoachActions.planDayMove(p,{from,to,swap,scope,currentWeek,week});
+  const label=scope==="week"?`Week ${week} only`:scope==="phase"?(skipped?"Rest of this phase after this week":"Rest of this phase"):(skipped?"Every week after this one":"All future weeks in this program");
+  const title=swap?`Swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`Move your ${DOWL[from]} workout to ${DOWL[to]}`;
+  const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
+  return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
+    reason:`Every exercise, set and weight goes with the workout.${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change.`,
+    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`,
+    revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
+    revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
 async function coachScopedPrescription(q,request){
   const p=prog(),lib=coachKnownExercises();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
