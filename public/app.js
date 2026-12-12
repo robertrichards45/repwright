@@ -3956,14 +3956,21 @@ async function speakCompletedIntervalNext(workout,exercise,row,receipt,boundary,
   const owns=()=>visit?.()===true&&cardioCompletion===receipt&&receipt?.row===row&&receipt.intervals&&
     ["started","media"].includes(receipt.outcome)&&visibleTrainWorkout(workout)&&ownsCardioCompletion(receipt,workout)&&
     guidedWorkoutKey(workout)===expected&&!peerWorkoutChimeMuted&&S.settings.sound===true;
+  // An installed device-voice cue can mix with the same playing local
+  // file. Never take control of the music player or change a selected voice.
+  const fileOwned=window.RW_NATIVE?.platform==="ios"&&S.voiceEngine==="device"?
+    premiumBridge?.captureLocalWorkoutMusicCue?.():null;
+  const audioReady=()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia&&
+    (fileOwned?S.voiceEngine==="device"&&fileOwned():optionalWorkoutCueAudioReady());
   const [outcome]=await Promise.all([signal,new Promise(done=>setTimeout(done,1200))]);
-  if(!["started","media"].includes(outcome)||!owns()||Date.now()-boundary>4000||!optionalWorkoutCueAudioReady())return;
+  if(!["started","media"].includes(outcome)||!owns()||Date.now()-boundary>4000||!audioReady())return;
   const [saved,prefs]=await Promise.all([RWDB.get("kv","active"),RWDB.get("kv","state")]).catch(()=>[]);
   const policy=prefs?.settings;
   if(!owns()||Date.now()-boundary>4000||guidedWorkoutKey(saved)!==expected||policy?.sound!==true||
      policy.guideSpoken!==true||policy.deviceRoutineReadback!==true||policy.deviceVoiceFallback===false||
      policy.coachMicMuted||policy.guideQuiet)return;
-  void guide.intervalDone?.(exercise,row,owns,true);
+  if(fileOwned&&prefs?.voiceEngine!=="device")return;
+  void guide.intervalDone?.(exercise,row,owns,true,audioReady);
 }
 function startIntervals(exercise) {
   const workout = ACTIVE;

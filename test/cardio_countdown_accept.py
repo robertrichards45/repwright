@@ -1899,8 +1899,10 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     await page.evaluate("""async mode=>{
       const now=Date.now(),s=window.__rw.state.S;
       Object.assign(s.settings,{sound:mode!=='sound-off',guideAutoStart:false,guideCardio:false,guideEffort:false,guideSpoken:true,
-        guideHeartRate:false,guideConfirmationMic:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:true,
+        guideHeartRate:false,guideConfirmationMic:false,deviceRoutineReadback:!['optout','music-optout'].includes(mode),deviceVoiceFallback:true,
         intervalCountdown:false,aiConsent:false,coachMicMuted:false,guidedWarmupOffer:false});
+      if(['music-device','music-optout','music-interrupted'].includes(mode))s.voiceEngine='device';
+      if(mode==='music')s.voiceEngine='coral';
       await RWDB.put('kv','state',s);
       const bike={uid:'bike',exId:'spin-bike-intervals',name:'Private interval drill',kind:'cardio',
        target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',done:false}]};
@@ -1916,7 +1918,7 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").uncheck()
     await page.locator("#guideStart").click()
-    if mode=="music":
+    if mode.startswith("music"):
         import io, wave
         wav=io.BytesIO()
         with wave.open(wav,"wb") as track:
@@ -1962,6 +1964,8 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
     record=done["exercises"][0]["sets"][0]
     assert record["done"] is True and record["at"]==deadline and record["min"]=="1.50"
     assert not await page.evaluate("()=>__said"),"do not overlap the timer cue"
+    if mode=="music-interrupted":
+        await page.evaluate("()=>terminalTrack.pause()")
     if mode=="peer-active":
         await page.evaluate("()=>window.holdTerminalCue=true")
         # IndexedDB may finish at a different virtual tick from the chime.
@@ -1992,13 +1996,15 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
       said:__said,tones:cardioTones,bridge:terminalBridge.filter(x=>x.type==='guidedListen'||x.type==='guidedCue'),
       active:await RWDB.get('kv','active'),history:await RWDB.all('sessions')
     })""")
-    expected=["Your next exercise is ready."] if mode in ("normal","peer-active") else []
+    expected=["Your next exercise is ready."] if mode in ("normal","peer-active","music-device") else []
     assert evidence["said"]==expected,(mode,evidence)
     if mode in ("normal","optout","peer","peer-active","stale"):
         assert evidence["tones"]==[880],(mode,evidence)
     if mode=="sound-off":
         assert not evidence["tones"]
-    if mode=="music":
+    if mode=="music-interrupted":
+        assert await page.evaluate("()=>terminalTrack.paused&&terminalTrack.src===terminalTrackState.url&&terminalTrackState.events.join(',')==='pause'")
+    elif mode.startswith("music"):
         assert await page.evaluate("()=>!terminalTrack.paused&&terminalTrack.src===terminalTrackState.url&&terminalTrack.currentTime>=7&&!terminalTrackState.events.length")
     assert not evidence["bridge"] and not evidence["history"] and evidence["active"]==done
     assert not blocked and not errors,(blocked,errors)
@@ -2009,7 +2015,7 @@ async def spoken_terminal_interval_next(browser, mode="normal"):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        for mode in ("normal","optout","sound-off","music","peer","peer-active","route","stale"):
+        for mode in ("normal","optout","sound-off","music","music-device","music-optout","music-interrupted","peer","peer-active","route","stale"):
             await spoken_terminal_interval_next(browser,mode)
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())

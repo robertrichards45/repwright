@@ -1096,7 +1096,7 @@ window.RWGuidedSession = (() => {
         valid:() => snapshot()===expected&&(!chain||chain.valid())&&(!steadyHandoff||steadyHandoff()),
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
-    function intervalDone(exercise,set,steadyHandoff,intervalVoiceOnly=false){
+    function intervalDone(exercise,set,steadyHandoff,intervalVoiceOnly=false,intervalAudioReady=null){
       const scope=session, workout=state().ACTIVE, at=set?.at;
       const message=()=>{
         if(!enabled()||session!==scope||state().ACTIVE!==workout||scope.quiet||document.hidden||
@@ -1110,7 +1110,8 @@ window.RWGuidedSession = (() => {
       if(!enabled()||scope.quiet||document.hidden||!exercise||!set||!Number.isFinite(at))return;
       if(intervalVoiceOnly){
         if(scope.askEffort&&!(exercise.feedback?.effort||exercise.feedback?.note))return;
-        return speakSteadyHandoff({steadyHandoff:()=>steadyHandoff?.()===true&&(!request||request.signal.aborted),cardioHandoff:message});
+        return speakSteadyHandoff({steadyHandoff:()=>steadyHandoff?.()===true&&(!request||request.signal.aborted),
+          cardioHandoff:message,intervalAudioReady});
       }
       // Keep an opted-in feedback question first. Its written save/skip
       // receipt can include the next step without starting any other timer.
@@ -1132,7 +1133,7 @@ window.RWGuidedSession = (() => {
           !scope.listening&&!scope.conversation&&!scope.localTurn&&!scope.applying&&!currentPrompt()&&
           !document.hidden&&scope.spoken&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&
           !micMuted()&&!document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]')&&
-          (!audio||audio.paused)&&steadyHandoffAudioReady?.()===true&&
+          (!audio||audio.paused)&&(target.intervalAudioReady??steadyHandoffAudioReady)?.()===true&&
           live?.e===next?.e&&live?.e?.sets[live.si]===row&&livePhase?.message===phase?.message;
       };
       if(steadyHandoffAudio||!synth||synth.speaking||synth.pending||!current())return;
