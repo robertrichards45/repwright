@@ -51,3 +51,18 @@ Existing requirements and scenario records are in [Requirements status](REQUIREM
 - Next unavailable native checks are an installed-iPhone session with external music and Bluetooth, lock/background timer restoration, Apple Health and Watch import, and TestFlight signing and data migration. Keep the [device checklist](testflight-device-acceptance.md) as the evidence gate. No new paid provider requests were made.
 
 The owner’s private Master Checklists (V2.1 Rev 4, Checklist 2, and Checklist 3 Rev 4) are referenced in Requirements status. Use the public requirement IDs for reconciliation. Do not copy the private requirement text into GitHub.
+
+## Latest handoff · 2026-12-11
+
+- [#546](https://github.com/robertrichards45/repwright/pull/546) merged at 514d474. Both browser and regression CI passed. Malformed duplicate backups stop before any writes. Existing mid-workout restore also passed in local Chromium.
+- [#544](https://github.com/robertrichards45/repwright/pull/544) and [#545](https://github.com/robertrichards45/repwright/pull/545) merged. The current-user Windows task delivered Sideloadly IPA 1.5.1 build 9 from 57808e9 and the delivered checksum matched b0985b93027e3eba51796f050a590d634e186d56986f19f78fef2755bdeba5e8. [Build evidence](https://github.com/robertrichards45/repwright/actions/runs/48747208645). The device install, a real restart/disconnection cycle and TestFlight remain unverified.
+- [#359](https://github.com/robertrichards45/repwright/issues/359) closed after replaying all reported cases. Mocked or offline browser checks also passed for reviewed Nutrition and barcode, interval chimes and pause/reload, confirmed set feedback, distance preferences and accessibility. Native sound, camera and Apple Watch behavior still need device evidence. Root and mobile runtime npm audits reported no advisories at this checkpoint.
+- Main and Railway are at d1b9d76 at this checkpoint. [#588](https://github.com/robertrichards45/repwright/pull/588) and [#589](https://github.com/robertrichards45/repwright/pull/589) are merged. Review [#583](https://github.com/robertrichards45/repwright/pull/583), [#585](https://github.com/robertrichards45/repwright/pull/585) and [#587](https://github.com/robertrichards45/repwright/pull/587) on their exact heads before duplicating imports, longitudinal analysis or schedule test work.
+
+### Next assignments, in order
+
+1. Coordinate with Dot and verify a complete hands-free workout from wake and start through warm-up, sets, feedback, rests, cardio, cooldown, save and analysis. Include interruption, workout changes, music and available heart rate. Repair the first reproducible gap outside reserved files.
+2. Verify Coach read and edit coverage, persistence before spoken confirmation, natural compound requests and current/future scope. Reconcile existing open PRs first.
+3. Verify microphone release, music restoration and automatic transitions in mocked scenarios, then use the native device queue for real audio, Bluetooth, locking and background behavior.
+4. Advance longitudinal history and progression verification, then HealthKit/Watch and TestFlight readiness. Confirm signed TestFlight installation before retiring routine Sideloadly delivery.
+5. Keep [#541](https://github.com/robertrichards45/repwright/issues/541) in the high-priority security and spend queue under [#60](https://github.com/robertrichards45/repwright/pull/60) coordination. Resume the remaining application audit without paid calls or live financial mutations.
