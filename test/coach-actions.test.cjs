@@ -1571,6 +1571,43 @@ test("a typed body measurement parses only one named reading with its own unit",
   });
 }
 
+// -------- moving one exercise to another day (universal editing) --------
+test("reads requests to move one exercise to another day", () => {
+  assert.deepEqual(C.parseExerciseMove("move curls to Friday"), {exercise:"curls", from:null, to:5, scope:null});
+  assert.deepEqual(C.parseExerciseMove("move face pulls from Monday to Thursday every week"), {exercise:"face pulls", from:1, to:4, scope:"program"});
+  assert.deepEqual(C.parseExerciseMove("move my lateral raises to tomorrow"), {exercise:"lateral raises", from:null, to:"tomorrow", scope:null});
+  assert.equal(C.parseExerciseMove("move curls to friday this week").scope, "week");
+  assert.equal(C.parseExerciseMove("move curls to friday next week").nextWeek, true);
+  for (const q of ["move today's workout to friday", "move tomorrow to friday", "move curls to my plan", "move bench to 225", "should I move curls to friday", "move curls and dips to friday"])
+    assert.equal(C.parseExerciseMove(q), null, q);
+});
+
+test("moves one exercise with its prescription to another weekday in every week of the scope", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planExerciseMove(p, {exId:"dumbbell-lateral-raise", to:5, scope:"program", currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  assert.equal(r.count, 1);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.ok(wk(1).days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"), "week 1 already happened");
+  assert.ok(!wk(3).days.find(d => d.dow === 2).items.some(i => i.exId === "dumbbell-lateral-raise"));
+  const moved = wk(3).days.find(d => d.dow === 5).items.at(-1);
+  assert.deepEqual([moved.exId, moved.sets, moved.reps, moved.rest], ["dumbbell-lateral-raise", 4, "12", 60]);
+  assert.deepEqual([r.rows[0].before, r.rows[0].after], ["Tuesday (Upper A)", "Friday (Upper B)"]);
+  assert.equal(C.planExerciseMove(p, {exId:"back-squat", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous");
+  assert.equal(C.planExerciseMove(p, {exId:"back-squat", from:1, to:5, scope:"program", currentWeek:1}, LIB).reason, "main");
+  const mixed = program();
+  mixed.blocks[1].days.push({dow:2, name:"Upper A", items:[{exId:"barbell-bench-press", ex:"Barbell bench press", kind:"main", sets:4, reps:"6", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:4, name:"Lower B", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:4, reps:"3", rest:180},
+    {exId:"dumbbell-lateral-raise", ex:"Dumbbell lateral raise", kind:"acc", sets:3, reps:"12", rest:60}]},
+    {dow:5, name:"Upper B", items:[{exId:"standing-overhead-press-barbell", ex:"Overhead press", kind:"main", sets:4, reps:"5", rest:180}]});
+  assert.equal(C.planExerciseMove(mixed, {exId:"dumbbell-lateral-raise", to:5, scope:"program", currentWeek:1}, LIB).reason, "ambiguous", "one unclear phase stops the whole move");
+  assert.equal(C.planExerciseMove(p, {exId:"dumbbell-lateral-raise", to:0, scope:"program", currentWeek:1}, LIB).reason, "noday");
+  assert.equal(C.planExerciseMove(p, {exId:"barbell-bent-over-row", to:2, scope:"program", currentWeek:1}, LIB).reason, "present");
+  const one = C.planExerciseMove(p, {exId:"leg-press-standard-stance", to:4, scope:"week", currentWeek:1, week:2}, LIB);
+  assert.deepEqual(one.next.blocks.filter(b => b.days.some(d => d.dow === 4 && d.items.some(i => i.exId === "leg-press-standard-stance"))).map(b => b.weeks), [[2]]);
+});
+
 test("spoken cardio splits accept explicit minutes on or using a named machine",()=>{
   const phrase="Split my 15-minute bike block into 8 minutes on the bike and 7 minutes using the rower this workout only";
   const actual=C.parseCardioSplit(phrase);

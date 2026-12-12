@@ -815,14 +815,72 @@
     if (m[1] || scope === "only") return /next/.test(m[1] || "") ? {dow, scope:"date", next:true} : {dow, scope:"date"};
     return {dow, scope:null};
   }
+  function listName(raw) {
+    const n = String(raw || "").replace(/^(?:some |a |an |the |my |in )+/, "").replace(/ (?:exercise|movement)s?$/, "").trim();
+    return n.length >= 3 && n.length <= 50 && /^[a-z][a-z '()-]*$/.test(n) && !LIST_NOT_NAME.test(n) ? n : null;
+  }
+  const listWords = text => typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text) ? null :
+    normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
+  // "Move curls to Friday", "move face pulls from Monday to Thursday every week". dow values are
+  // weekday numbers or "today"/"tomorrow"; scope is null when unsaid.
+  function parseExerciseMove(text) {
+    const t = listWords(text);
+    if (!t || ADVICE.test(t) || /\b(?:and then|also|instead of|rather| or | and |if|maybe|swap|replace)\b/.test(t)) return null;
+    let tail = null, m;
+    const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(t);
+    const body = s ? t.slice(0, s.index) : t;
+    if (s) tail = s[1];
+    if (!(m = /^(?:move|shift) (.+?)(?: from (.+?))? to (.+)$/.exec(body))) return null;
+    const exercise = listName(m[1]), from = m[2] ? listDayRef(m[2]) : null, to = listDayRef(m[3]);
+    if (!exercise || (m[2] && (!from || from.plan)) || !to || to.plan || to.dow == null) return null;
+    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") :
+      [to.scope, from?.scope].includes("program") ? "program" : null;
+    return {exercise, from:from ? from.dow : null, to:to.dow, scope, ...(tail === "next week" ? {nextWeek:true} : {})};
+  }
+  // Moves one exercise, with its sets, reps, weights and notes, from the day that has it to another
+  // weekday in every week of the scope. Completed workouts are never touched.
+  function planExerciseMove(program, {exId, from = null, to, scope = "program", currentWeek, week = currentWeek}, library) {
+    const ex = library.find(x => x.id === exId);
+    if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
+    if (!Number.isInteger(to) || to < 0 || to > 6 || from === to) return {invalid:"Which day should it move to?"};
+    const day = d => DAYS[d].replace(/^./, c => c.toUpperCase());
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0, noTarget = 0, ambiguous = 0, present = 0, mainOnly = 0, full = 0, seen = 0;
+    for (const block of blocks.filter(x => x._target)) {
+      const target = block.days.find(d => d.dow === to);
+      if (!target) { noTarget++; continue; }
+      if (target.items.some(x => x.exId === exId)) { present++; continue; }
+      const sources = block.days.filter(d => d !== target && (from == null || d.dow === from) && d.items.some(x => x.exId === exId));
+      if (!sources.length) continue;
+      seen++;
+      if (sources.length > 1) { ambiguous++; continue; }
+      const source = sources[0], i = source.items.findIndex(x => x.exId === exId), item = source.items[i];
+      if (source.items.length === 1 || (item.kind === "main" && source.items.filter(x => x.kind === "main").length === 1)) { mainOnly++; continue; }
+      if (target.items.length >= 14) { full++; continue; }
+      source.items.splice(i, 1);
+      const cool = target.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
+      target.items.splice(cool >= 0 && item.kind !== "cardio" ? cool : target.items.length, 0, item);
+      count++;
+      if (rows.length < 6) rows.push({label:`${ex.n} · week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`,
+        before:`${day(source.dow)} (${source.name})`, after:`${day(target.dow)} (${target.name})`});
+    }
+    // An exercise on two days in any targeted week needs the source day, even if other weeks are clear.
+    if (!count || ambiguous) {
+      if (ambiguous) return {invalid:`${ex.n} is on more than one day. Say which day to move it from, for example “move ${ex.n.toLowerCase()} from ${day(blocks.find(x => x._target)?.days.find(d => d.items.some(i => i.exId === exId))?.dow ?? 1)} to ${day(to)}.” Nothing changed.`, reason:"ambiguous"};
+      if (present) return {invalid:`${ex.n} is already on ${day(to)}. Nothing changed.`, reason:"present"};
+      if (mainOnly) return {invalid:`${ex.n} is the main lift of its day, so I kept it there. You can move the whole workout in Plan instead. Nothing changed.`, reason:"main"};
+      if (full) return {invalid:`${day(to)}’s workout already has 14 exercises. Nothing changed.`, reason:"full"};
+      if (noTarget && !seen) return {invalid:`There’s no ${day(to)} workout in that part of your plan. Nothing changed.`, reason:"noday"};
+      return {invalid:`${ex.n} isn’t ${from != null ? "on " + day(from) : "in that part of your plan"}. Nothing changed.`, reason:"missing"};
+    }
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
   function parseExerciseListChange(text) {
     if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
     if (ADVICE.test(t) || /\b(?:and then|also|instead|rather|replace|swap| or | and )\b/.test(t) || /\bif\b|\bmaybe\b/.test(t)) return null;
-    const cleanName = raw => {
-      const n = String(raw || "").replace(/^(?:some |a |an |the |my |in )+/, "").replace(/ (?:exercise|movement)s?$/, "").trim();
-      return n.length >= 3 && n.length <= 50 && /^[a-z][a-z '()-]*$/.test(n) && !LIST_NOT_NAME.test(n) ? n : null;
-    };
+    const cleanName = listName;
     let m;
     if ((m = /^(?:add|include|throw in|put in|put) (.+?) (?:to|into|in|on|for) (.+)$/.exec(t))) {
       let body = m[1], sets = null, reps = null, x;
@@ -1925,7 +1983,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
