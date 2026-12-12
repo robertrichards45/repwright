@@ -43,8 +43,8 @@ test('cancelling or losing completion ends exactly once rather than leaving the 
     assert.equal(f.timers.size,0);
   }
 });
-const mediaSource=app.slice(app.indexOf('let timerMedia='),app.indexOf('let timerAudioVisit='));
-function mediaFixture(){
+const mediaSource=app.slice(app.indexOf('function protectWorkoutMusicFromTimerMedia('),app.indexOf('let timerAudioVisit='));
+function mediaFixture({ios=false,playing=false}={}){
   const players=[];
   const document=Object.assign(new EventTarget(),{hidden:false});
   const Audio=class extends EventTarget {
@@ -53,7 +53,8 @@ function mediaFixture(){
     pause(){this.paused=true;}
   };
   const play=runInNewContext(mediaSource+'\nplayTimerMedia', {
-    document,window:{Audio},S:{settings:{sound:true}},localTimerWave:()=>null,
+    document,window:{Audio,...(ios?{RW_NATIVE:{platform:"ios"}}:{})},
+    premiumBridge:{workoutMusicObservedPlaying:()=>playing},S:{settings:{sound:true}},localTimerWave:()=>null,
     URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){},
   });
   return {play,players};
@@ -79,7 +80,18 @@ test('a timer-check chime never replaces an actual workout alarm, but an alarm c
   assert.equal(await realRun,true);
 });
 
-const alarmSource=app.slice(app.indexOf("let timerMedia="),app.indexOf("function restBelongsToSet("));
+test('verified foreground iPhone music prevents an exclusive fallback without creating or pausing a player',async()=>{
+  const protectedIOS=mediaFixture({ios:true,playing:true});
+  assert.equal(await protectedIOS.play(880),"musicProtected");
+  assert.equal(protectedIOS.players.length,0);
+  const notPlaying=mediaFixture({ios:true,playing:false});
+  const alarm=notPlaying.play(880);
+  assert.equal(notPlaying.players.length,1);
+  notPlaying.players[0].started();
+  assert.equal(await alarm,true);
+});
+
+const alarmSource=app.slice(app.indexOf("function protectWorkoutMusicFromTimerMedia("),app.indexOf("function restBelongsToSet("));
 const peerPolicySource=app.slice(app.indexOf("let peerWorkoutChimeMuted="),app.indexOf("let cardioChime = null;"));
 function restAlarmFixture(mode){
   const tracks={oscillators:0,players:[],notifications:0};
