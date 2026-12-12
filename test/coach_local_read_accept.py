@@ -44,9 +44,29 @@ async def short_cardio_readback(browser,mode="steady"):
         sets:[{id:'steady-finished',t:'n',done:true,at:mode==='tie'?t-10000:t-5000,min:'8',
           hr:mode==='missing'?'':142,dist:mode==='missing'?'':'3.4 mi',feedback:{note:'Private cardio note'}}]};
       const w={id:'short-cardio-receipt',name:'Workout',start:t-260000,exercises:mode==='round'?[spin]:[spin,steady]};
-      if(mode==='active')w.interval={clockId:'short-cardio-readback',exercise:spin.uid,exId:spin.exId,
-        sets:['interval-first','uncompleted'],index:1,phase:'work',work:90,recovery:60,end:t+80000};
-      await RWDB.put('kv','active',w);
+      const recovery=mode.startsWith('recover-');
+      if(mode==='active'||recovery)w.interval={clockId:'short-cardio-readback',exercise:spin.uid,exId:spin.exId,
+        sets:['interval-first','uncompleted'],index:1,phase:recovery?'recovery':'work',work:90,recovery:60,end:t+(recovery?50000:80000)};
+      if(recovery){
+        spin.sets[1].hr=mode==='recover-saved'?'166':'';
+        if(mode.includes('draft')){
+          sessionStorage.setItem('beyondrep.interval-heart-rate-retry.v1',JSON.stringify([{
+            bpm:165,captured:t,started:w.start,row:1,round:1,deadline:w.interval.end,work:90,recovery:60,
+            effort:'',workoutId:w.id,exerciseId:spin.uid,exId:spin.exId,setId:spin.sets[1].id,
+            clockId:mode==='recover-draft'?w.interval.clockId:'different-cardio-clock'
+          }]));
+        }
+      }
+      if(mode.startsWith('history')){
+        const cardio=(id,end,bpm,dist)=>({...w,id,source:'repwright',start:end-600000,end,
+          exercises:[{...steady,sets:[{id:id+'-row',t:'n',done:true,at:end-3000,min:'8',hr:bpm,dist}]}]});
+        const end=t-500000;
+        await RWDB.put('sessions','older',cardio('older',end-500000,'120','2 mi'));
+        await RWDB.put('sessions','latest',cardio('latest',end,'161','4.2 mi'));
+        await RWDB.put('sessions','future',cardio('future',t+50000,'222','8.8 mi'));
+        if(mode==='history-tie')await RWDB.put('sessions','other',cardio('other',end,'172','7.7 mi'));
+      }
+      if(mode!=='history-no-active')await RWDB.put('kv','active',w);
     }""",mode)
     await page.reload()
     field=page.locator("#coachIn")
@@ -68,23 +88,54 @@ async def short_cardio_readback(browser,mode="steady"):
         content=await reply.inner_text()
         assert not any(v in content for v in ("210 BPM","9.99 km","Private cardio note","199 BPM")),content
         return content
-    if mode in ("steady","round"):
+    if mode.startswith("history"):
+        question="Did you save my heart rate in my last workout?"
+        if mode=="history-tie":
+            answer=await ask(question,"couldn’t verify which workout finished last","History")
+            assert not any(v in answer for v in ("161 BPM","172 BPM","142 BPM"))
+        else:
+            answer=await ask(question,"Last completed workout","Elliptical — steady","161 BPM")
+            assert not any(v in answer for v in ("142 BPM","120 BPM","222 BPM"))
+            distance=await ask("What distance did I log in my last workout?","Last completed workout","4.2 mi","running total")
+            assert "161 BPM" not in distance and "3.4 mi" not in distance
+            await ask("Did you log my miles and heart rate in my last workout?","Last completed workout","4.2 mi","161 BPM")
+        if mode=="history-no-active":
+            await ask("Did you save my heart rate?","There isn’t an active workout")
+    elif mode in ("steady","round"):
         label="Elliptical — steady" if mode=="steady" else "Spin bike — intervals, round 1"
         pulse="142 BPM" if mode=="steady" else "154 BPM"
         await ask("Did you save my heart rate?",label,pulse)
         distance=await ask("Did you log my miles?",label,"3.4 mi" if mode=="steady" else "0.49 km")
         assert ("running total, not distance for this cardio block" if mode=="steady" else "Distance for this round") in distance
         assert pulse not in distance
+        combined=await ask("Did you save my heart rate and my miles?",label,pulse,"3.4 mi" if mode=="steady" else "0.49 km")
+        assert ("running total, not distance for this cardio block" if mode=="steady" else "Distance for this round") in combined
+    elif mode.startswith("recover-"):
+        query="Did you save my heart rate?"
+        if mode=="recover-saved":
+            answer=await ask(query,"Spin bike — intervals, round 2","166 BPM","round is still open")
+            assert "154 BPM" not in answer and "9.99" not in answer
+        elif mode=="recover-draft":
+            key="beyondrep.interval-heart-rate-retry.v1"
+            prior=await page.evaluate("key=>sessionStorage.getItem(key)",key)
+            answer=await ask(query,"unsaved heart-rate reading","No heart rate has been saved for this round")
+            assert not any(v in answer for v in ("165 BPM","154 BPM","166 BPM"))
+            assert await page.evaluate("key=>sessionStorage.getItem(key)",key)==prior and prior is not None
+        else:
+            await ask(query,"timer is active","last completed round")
     elif mode=="active":
         await ask("Did you save my heart rate?","timer is active","last completed round")
         await ask("Did you log my miles?","timer is active","last completed round")
+        await ask("Did you save my heart rate and miles?","timer is active","last completed round")
     elif mode in ("tie","stale"):
         await ask("Did you save my heart rate?","couldn’t verify the latest saved cardio reading")
+        await ask("Did you save my heart rate and miles?","couldn’t verify the latest saved cardio reading")
     else:
         await ask("Was my heart rate saved?","No heart rate is saved for the latest cardio entry")
         await ask("Did you log my miles?","No distance with a verified unit")
+        await ask("Did you save my heart rate and miles?","No heart rate is saved","No distance with a verified unit")
     assert await read()==before
-    if mode=="steady":
+    if mode in ("steady","history"):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
@@ -93,13 +144,16 @@ async def short_cardio_readback(browser,mode="steady"):
           cardioReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'));
         }""")
         await page.wait_for_function("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length===1")
-        await page.evaluate("""()=>{
+        number="161" if mode=="history" else "142"
+        words="Did you save my heart rate in my last workout?" if mode=="history" else "Did you save my heart rate and miles?"
+        await page.evaluate("""text=>{
           const {id}=cardioReadBridge.findLast(x=>x.type==='guidedListen');
-          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save my heart rate?'}}));
-        }""")
-        await expect(page.locator("#guidedStatus")).to_contain_text("142 BPM")
-        await page.wait_for_function("()=>cardioReadSpeech.some(x=>x.includes('Heart rate is saved'))")
-        assert await page.evaluate("()=>!cardioReadSpeech.some(x=>x.includes('142'))")
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",words)
+        await expect(page.locator("#guidedStatus")).to_contain_text(number+" BPM")
+        marker="Heart rate is saved" if mode=="history" else "Heart rate and distance are saved"
+        await page.wait_for_function("marker=>cardioReadSpeech.some(x=>x.includes(marker))",arg=marker)
+        assert await page.evaluate("n=>!cardioReadSpeech.some(x=>x.includes(n)||x.includes('3.4'))",number)
         assert await page.evaluate("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length")==1
         assert await read()==before
     assert not outside and not errors,(outside,errors)
@@ -222,7 +276,8 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
             await next_set_plate_readback(browser,mode)
-        for mode in ("steady","round","active","tie","stale","missing"):
+        for mode in ("steady","round","active","tie","stale","missing","history","history-no-active","history-tie",
+                     "recover-saved","recover-draft","recover-stale-draft"):
             await short_cardio_readback(browser,mode)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []

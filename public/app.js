@@ -13223,10 +13223,14 @@ function localCardioReceiptRequest(words){
   if(/^(?:what did i (?:log|record|save) (?:for|on)|did (?:you|coach) (?:log|record|save)) (?:my |the )?last (?:cardio round|interval round|interval)(?: in this workout)?$/.test(q))return "latest_round";
   if(/^(?:what (?:was|is) (?:my |the )?(?:average )?heart rate|did (?:you|coach) (?:log|record|save) (?:my |the )?(?:average )?heart rate) (?:for|on|in) (?:my |the )?last (?:cardio round|interval round|round|interval)(?: in this workout)?$/.test(q))return "latest_round_hr";
   if(/^(?:what distance did i (?:log|record|save)|did (?:you|coach) (?:log|record|save) (?:my |the )?distance) (?:for|on|in) (?:my |the )?last (?:cardio round|interval round|round|interval)(?: in this workout)?$/.test(q))return "latest_round_distance";
-  if(/^(?:did (?:you|coach) (?:log|record|save) (?:my |the )?(?:heart rate|bpm)|(?:is|was) (?:my |the )?(?:heart rate|bpm) (?:logged|recorded|saved))(?: in this workout)?$/.test(q))
-    return "latest_cardio_hr";
-  if(/^(?:did (?:you|coach) (?:log|record|save) (?:my |the )?(?:miles|mileage|distance|cardio distance)|(?:is|was) (?:my |the )?(?:distance|cardio distance) (?:logged|recorded|saved))(?: in this workout)?$/.test(q))
-    return "latest_cardio_distance";
+  const history=/(?: (?:in|from) (?:my |the )?last (?:completed )?workout)$/.test(q);
+  const metric=q.replace(/ (?:in this workout|(?:in|from) (?:my |the )?last (?:completed )?workout)$/,"");
+  if(/^did (?:i|you|coach) (?:log|record|save) (?:my |the )?(?:(?:heart rate|bpm) and (?:my |the )?(?:miles|mileage|distance|cardio distance)|(?:miles|mileage|distance|cardio distance) and (?:my |the )?(?:heart rate|bpm))$/.test(metric))
+    return history?"history_cardio_both":"latest_cardio_both";
+  if(/^(?:did (?:you|coach) (?:log|record|save) (?:my |the )?(?:heart rate|bpm)|(?:is|was) (?:my |the )?(?:heart rate|bpm) (?:logged|recorded|saved)|what (?:heart rate|bpm) did i (?:log|record|save))$/.test(metric))
+    return history?"history_cardio_hr":"latest_cardio_hr";
+  if(/^(?:did (?:you|coach) (?:log|record|save) (?:my |the )?(?:miles|mileage|distance|cardio distance)|(?:is|was) (?:my |the )?(?:distance|cardio distance) (?:logged|recorded|saved)|what (?:distance|mileage) did i (?:log|record|save))$/.test(metric))
+    return history?"history_cardio_distance":"latest_cardio_distance";
   return null;
 }
 
@@ -13431,7 +13435,7 @@ const guidedLastSetStatusMode=words=>{
 };
 async function readGuidedLastSetStatus(mode){
   if(mode==="exercise_feedback")return readGuidedExerciseFeedbackStatus();
-  if(["latest_round","latest_round_hr","latest_round_distance","latest_cardio_hr","latest_cardio_distance"].includes(mode))return readGuidedCardioReceipt(mode);
+  if(["latest_round","latest_round_hr","latest_round_distance"].includes(mode)||localCardioMetricMode(mode))return readGuidedCardioReceipt(mode);
   if(mode==="effort_scope")return "Ask only how your last saved working set felt. No workout changes were made.";
   const effortOnly=mode==="effort";
   const active=ACTIVE,expected=guidedWorkoutKey(active), saved=await RWDB.get("kv","active").catch(()=>null);
@@ -13567,40 +13571,76 @@ function exactNamedRoundDistance(exercise,row,scope="round"){
     return `Machine reading saved for this ${scope}: ${measured} (running total, not distance for this ${scope}).`;
   return `Recorded distance reading: ${measured}; measurement mode wasn’t saved.`;
 }
+const localCardioMetricMode=mode=>["latest_cardio_hr","latest_cardio_distance","latest_cardio_both","history_cardio_hr","history_cardio_distance","history_cardio_both"].includes(mode);
 function readGuidedCardioReceipt(mode){
-  return mode==="latest_cardio_hr"||mode==="latest_cardio_distance"
-    ?readCommittedLatestCardioMetric(mode):readCommittedLatestRoundStatus(mode);
+  return localCardioMetricMode(mode)?readCommittedLatestCardioMetric(mode):readCommittedLatestRoundStatus(mode);
+}
+function verifiedCardioReceiptBpm(row){
+  const value=row?.hr;
+  const bpm=typeof value==="number"||typeof value==="string"&&/^\d{1,3}$/.test(value)?Number(value):NaN;
+  return Number.isSafeInteger(bpm)&&bpm>=1&&bpm<=300?bpm:null;
 }
 async function readCommittedLatestCardioMetric(mode){
   const active=ACTIVE, expected=guidedWorkoutKey(active), now=Date.now();
+  const history=mode==="history_cardio_hr"||mode==="history_cardio_distance"||mode==="history_cardio_both";
+  const place=history?"History":"Train";
   const plain=text=>({text,speech:text});
-  if(!active)return plain("There isn’t an active workout. Open History to check saved cardio readings.");
-  const saved=await RWDB.get("kv","active").catch(()=>null);
-  const uncertain="I couldn’t verify the latest saved cardio reading. Check the exact entry in Train.";
-  if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||
-     !Number.isFinite(saved?.start)||!Array.isArray(saved.exercises)||
+  const uncertain=`I couldn’t verify the latest saved cardio reading. Check the exact entry in ${place}.`;
+  let saved;
+  if(history){
+    const records=await RWDB.all("sessions").catch(()=>null);
+    if(!Array.isArray(records))return uncertain;
+    const last=latestCompletedWorkout(records.map(([,row])=>row),now,{allowRecordedDate:true});
+    if(last.tied||last.uncertainDate||last.latest?.dateOnly===true||
+       last.latest&&!Number.isFinite(last.latest.end))
+      return plain("I couldn’t verify which workout finished last. Select the exact workout in History.");
+    if(!last.latest)return plain("I couldn’t find a completed workout with a verified finish time. Check History.");
+    saved=last.latest;
+  }else{
+    if(!active)return plain("There isn’t an active workout. Ask about your last workout or open History to check saved cardio readings.");
+    saved=await RWDB.get("kv","active").catch(()=>null);
+    if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected)return uncertain;
+  }
+  if(!Number.isFinite(saved?.start)||!Array.isArray(saved.exercises)||
      saved.exercises.some(e=>typeof e?.uid!=="string"||!e.uid||!Array.isArray(e.sets)||
        e.sets.some(z=>!z||typeof z!=="object"))||
      new Set(saved.exercises.map(e=>e.uid)).size!==saved.exercises.length)return uncertain;
-  // An unqualified question during a live effort must not report that an
-  // older reading (or an uncompleted current row) was just saved.
-  if(saved.interval||saved.outdoorRun||saved.phaseTimer)
+  // Identify only the exact current recovery, and distinguish a
+  // recorded value from a retry draft before looking at completed rows.
+  if(!history&&mode==="latest_cardio_hr"&&saved.interval?.phase==="recovery"){
+    const disk=exactIntervalRound(saved), inView=exactIntervalRound(active);
+    if(disk&&inView&&disk.set.id===inView.set.id&&disk.exercise.uid===inView.exercise.uid&&
+       disk.set.t==="n"&&disk.set.done===false&&!disk.set.excludeFromWorkout&&
+       saved.exercises.flatMap(e=>e.sets).filter(row=>row.id===disk.set.id).length===1&&
+       (disk.timer.end>Date.now()||pausedIntervalMs(disk.timer)>0)){
+      const library=EXI.get(disk.exercise.exId), bpm=verifiedCardioReceiptBpm(disk.set);
+      if(library&&!library.custom&&CARDIO_MACHINE_GEAR.has(library.e)){
+        if(bpm!==null)return {text:`${disk.exercise.name}, round ${disk.timer.index+1}. Saved heart rate: ${bpm} BPM. The round is still open.`,
+          speech:"Heart rate is saved for the current cardio round. The round is still open."};
+        if(guide.hasCurrentIntervalHeartDraft?.(active,inView.timer,inView.exercise,inView.set)===true)
+          return plain("There’s an unsaved heart-rate reading for this round. No heart rate has been saved for this round yet. Review it in Train.");
+      }
+    }
+  }
+  // Other unqualified live questions cannot report an older or
+  // uncompleted reading as if it had just been saved.
+  if(!history&&(saved.interval||saved.outdoorRun||saved.phaseTimer))
     return plain("A cardio or workout phase timer is active. Check the current reading in Train, or ask for your last completed round.");
   const rows=[];
   for(const e of saved.exercises){
     if(e.kind!=="cardio")continue;
     for(const [i,z] of e.sets.entries()){
       if(z.done!==true||z.excludeFromWorkout)continue;
-      if(!Number.isFinite(z.at)||z.at<saved.start||z.at>now)return uncertain;
+      if(!Number.isFinite(z.at)||z.at<saved.start||z.at>(history?saved.end:now))return uncertain;
       rows.push({e,z,i});
     }
   }
-  if(!rows.length)return plain("There’s no completed cardio entry in this workout yet.");
+  if(!rows.length)return plain(history?"There’s no completed cardio entry in your last workout.":"There’s no completed cardio entry in this workout yet.");
   const stamp=Math.max(...rows.map(({z})=>z.at)), latest=rows.filter(({z})=>z.at===stamp);
   if(latest.length!==1)return uncertain;
   const {e,z,i}=latest[0], library=EXI.get(e.exId);
   if(!library||library.custom||!CARDIO_MACHINE_GEAR.has(library.e)||z.run)
-    return plain("Check Train for the latest cardio entry. This check can only verify a saved cardio machine reading.");
+    return plain(`Check ${place} for the latest cardio entry. This check can only verify a saved cardio machine reading.`);
   const label=typeof e.name==="string"?e.name.replace(/\s+/g," ").trim().slice(0,75):"";
   if(!label||z.t!=="n"||typeof z.id!=="string"||!z.id||saved.exercises.flatMap(e=>e.sets).filter(row=>row.id===z.id).length!==1)
     return uncertain;
@@ -13610,17 +13650,24 @@ async function readCommittedLatestCardioMetric(mode){
   if(isRound&&(!/^[1-9]\d?$/.test(number)||!bound(clock?.work,1)||!bound(clock?.recovery,0))||
      !isRound&&(!/^\d{1,4}(?:\.\d{1,6})?$/.test(String(z.min??""))||+z.min<=0||+z.min>1440))
     return uncertain;
-  const lead=isRound?`${label}, round ${number}.`:`${label}.`;
-  if(mode==="latest_cardio_distance"){
-    const distance=exactNamedRoundDistance(e,z,isRound?"round":"cardio block");
-    return {text:`${lead} ${distance}`,speech:distance.startsWith("No distance")?distance:
-      "A distance reading is saved for the latest cardio entry. Check Train for the reading."};
-  }
-  const bpm=typeof z.hr==="number"||typeof z.hr==="string"&&/^\d{1,3}$/.test(z.hr)?Number(z.hr):NaN;
-  const hasHeart=Number.isSafeInteger(bpm)&&bpm>=1&&bpm<=300;
-  const noHeart="No heart rate is saved for the latest cardio entry.";
-  return {text:`${lead} ${hasHeart?`Saved heart rate: ${bpm} BPM.`:noHeart}`,
-    speech:hasHeart?"Heart rate is saved for the latest cardio entry. Check Train for the reading.":noHeart};
+  const lead=(history?"Last completed workout: ":"")+(isRound?`${label}, round ${number}.`:`${label}.`);
+  const location=history?"the latest cardio entry in your last workout":"the latest cardio entry";
+  const bpm=verifiedCardioReceiptBpm(z);
+  const hasHeart=bpm!==null;
+  const noHeart=`No heart rate is saved for ${location}.`;
+  const heart=hasHeart?`Saved heart rate: ${bpm} BPM.`:noHeart;
+  const heartSpeech=hasHeart?`Heart rate is saved for ${location}. Check ${place} for the reading.`:noHeart;
+  if(mode==="latest_cardio_hr"||mode==="history_cardio_hr")return {text:`${lead} ${heart}`,speech:heartSpeech};
+  const distance=exactNamedRoundDistance(e,z,isRound?"round":"cardio block");
+  const hasDistance=!distance.startsWith("No distance");
+  const distanceSpeech=hasDistance?`A distance reading is saved for ${location}. Check ${place} for the reading.`:distance;
+  if(mode==="latest_cardio_distance"||mode==="history_cardio_distance")
+    return {text:`${lead} ${distance}`,speech:distanceSpeech};
+  // A conjunctive receipt is still one exact row. Never join a BPM
+  // from a different effort with a saved distance from this one.
+  const speech=hasHeart&&hasDistance?`Heart rate and distance are saved for ${location}. Check ${place} for the readings.`:
+    `${heartSpeech} ${distanceSpeech}`;
+  return {text:`${lead} ${heart} ${distance}`,speech};
 }
 async function readCommittedLatestRoundStatus(mode){
   const active=ACTIVE,expected=guidedWorkoutKey(active), now=Date.now();
