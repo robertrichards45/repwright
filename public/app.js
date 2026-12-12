@@ -14643,6 +14643,23 @@ async function commitRunningIntervalSwap(workout,exercise,P,lease){
     return {ok:false,message:"I couldn’t verify the exact swap. Check Train before trying again."};
   }finally{equipmentTodayWrite=false;}
 }
+// A descriptive reply only selects a previously offered option for review.
+function groundedOfferedDescription(text){
+  const phrase=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's (?:do|go with)) (?:the )?([a-z][a-z0-9 -]{1,65})|the ([a-z][a-z0-9 -]{1,60}) one)$/.exec(text);
+  if(!phrase)return null;
+  return (phrase[1]||phrase[2]).replace(/ one$/,"");
+}
+function groundedOfferedChoice(choices,description){
+  const tokens=raw=>RWCoachActions.normalize(raw).replace(/\b(?:rower|row machine)\b/g,"rowing machine")
+    .match(/[a-z0-9]+/g)||[];
+  const required=tokens(description);
+  if(!required.length)return null;
+  const matches=choices.filter(choice=>{
+    const words=tokens(choice.n);
+    return required.every(word=>words.includes(word));
+  });
+  return matches.length===1?matches[0]:null;
+}
 function makeGroundedSwapConversation(visible){
   let thread=null, turn=0;
   return async (words, current=()=>true)=>{
@@ -14652,7 +14669,8 @@ function makeGroundedSwapConversation(visible){
       no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
       another=/^(?:(?:(?:can|could|would) you )?(?:give|show|suggest|offer) (?:me )?)?(?:another option|a different option|the next option|next option|another alternative|a different alternative|what else)(?: please)?$/.test(text),
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
-      index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null;
+      index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:null,
+      description=!requested&&thread?.choices&&index===null?groundedOfferedDescription(text):null;
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
     const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,intervalScoped:!!ACTIVE?.interval,quiet:S.settings.deviceRoutineReadback!==true});
     const decline=text=>response(text+" Nothing changed.");
@@ -14679,7 +14697,7 @@ function makeGroundedSwapConversation(visible){
       requested={name:text,unavailable:false,backLimit:false};
     }
     if(!requested&&!thread)return null;
-    if(!requested&&!yes&&!no&&!another&&index===null){thread=null;return null;}
+    if(!requested&&!yes&&!no&&!another&&index===null&&!description){thread=null;return null;}
     if(!alive()){thread=null;return decline("That Coach review changed.");}
     if(requested){
       thread=null;
@@ -14714,7 +14732,7 @@ function makeGroundedSwapConversation(visible){
       thread={workout,exercise,expected,duringInterval,request:requested,choices,ids:choices.map(x=>x.id),reviewed:new Set(),
         expires:Date.now()+45000,profile,programId,preferences};
       if(choices.length===1)return review(thread,choices[0]);
-      const options=choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number to review it.";
+      const options=choices.map((x,i)=>`Option ${i+1}: ${x.n}.`).join(" ")+" Say the option number or describe your choice to review it.";
       return response(options+" Nothing has changed.",options);
     }
     const record=thread;
@@ -14733,6 +14751,14 @@ function makeGroundedSwapConversation(visible){
       if(choice)return review(record,choice);
       const refusal="I don’t have another verified option. Say an earlier option number to review it again.";
       return response(refusal+" Nothing changed.",refusal);
+    }
+    if(description){
+      record.chosen=null;
+      const choice=groundedOfferedChoice(record.choices,description);
+      if(!choice)return decline("I couldn’t verify one offered option from that description. Say the option number.");
+      if(!groundedSwapCandidates(record.workout,record.exercise,record.request).some(x=>x.id===choice.id))
+        return decline("That option no longer fits the workout rules. Ask for new options.");
+      return review(record,choice);
     }
     if(index!==null){
       const choice=record.choices[index];

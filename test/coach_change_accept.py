@@ -868,7 +868,18 @@ async def grounded_swap(browser, mode="typed"):
             options=await status.inner_text()
             assert "Spin bike" in options and "Rowing machine" in options and "intervals" not in options
             assert await read()==before
-            await speak("the first one")
+            if mode=="guided-cardio-later-next":
+                for not_unique in ("the treadmill one","the steady one"):
+                    await speak(not_unique)
+                    await expect(status).to_contain_text("couldn’t verify one offered option")
+                    assert await read()==before
+                await speak("yes")
+                await expect(status).to_contain_text("More than one option is open")
+                assert await read()==before
+                await speak("let's go with the rower")
+                await expect(status).to_contain_text("Rowing machine — steady")
+            else:
+                await speak("the first one")
             await expect(status).to_contain_text("15 minutes")
             assert await read()==before
             if mode=="guided-cardio-later-stale":
@@ -886,6 +897,8 @@ async def grounded_swap(browser, mode="typed"):
                 a=after[0]["exercises"][1]
                 original=before[0]["exercises"][1]
                 assert a["exId"] in ("spin-bike-steady","rowing-machine-steady") and a["uid"]==original["uid"]
+                if mode=="guided-cardio-later-next":
+                    assert a["exId"]=="rowing-machine-steady"
                 assert len(a["sets"])==1 and a["sets"][0]["id"]=="one-cardio-block" and not a["sets"][0]["done"]
                 assert a["target"]==original["target"] and after[1:]==before[1:]
                 assert after[0]["interval"]==before[0]["interval"] and after[0]["exercises"][0]==before[0]["exercises"][0]
