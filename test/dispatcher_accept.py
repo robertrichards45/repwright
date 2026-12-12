@@ -122,11 +122,13 @@ async def main():
         sug = await d({"type": "suggest_exercise_substitution"})
         assert sug["ok"], sug
         k = await page.evaluate(KEYS)
-        await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": "barbell-curl"}, "invalid")
+        await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": "barbell-curl", "reviewId": sug["reviewId"]}, "changed")
         await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": "other", "replacement": sug["replacement"]}, "changed")
         apply_swap = {"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"],
                       "replacement": sug["replacement"], "reviewId": sug["reviewId"]}
         assert "context" not in sug and "profile" not in sug
+        no_review = {key: value for key, value in apply_swap.items() if key != "reviewId"}
+        await unchanged_after(no_review, "changed")
         original_profile = await page.evaluate("""async()=>{
           const original=await RWDB.get('kv','state');
           const other=structuredClone(original);other.profile.equipment=[];
@@ -135,7 +137,10 @@ async def main():
         }""")
         await unchanged_after(apply_swap, "changed")
         await page.evaluate("original=>RWDB.put('kv','state',original)",original_profile)
-        assert (await d(apply_swap))["ok"]
+        await unchanged_after(apply_swap, "changed")
+        fresh = await d({"type": "suggest_exercise_substitution"})
+        assert fresh["ok"] and fresh["reviewId"] != sug["reviewId"], fresh
+        assert (await d({**apply_swap, "reviewId": fresh["reviewId"]}))["ok"]
         await unchanged_after({"type": "apply_exercise_substitution", "target": k["workout"], "exercise": sug["exerciseId"], "replacement": sug["replacement"]}, "changed")
         checked += ["suggest_exercise_substitution", "apply_exercise_substitution"]
 
