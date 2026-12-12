@@ -71,7 +71,9 @@ async def main():
 
         # Start workout uses the edit
         await page.locator('button.today-start[data-act="startDay"]').click()
-        await page.wait_for_function("async () => !!(await RWDB.get('kv','active'))")
+        # Train is published only after the IndexedDB start transaction succeeds.
+        # Wait for that synchronous UI signal before independently reading the save.
+        await expect(page).to_have_url(BASE + "/#train")
         active = await page.evaluate("async () => (await RWDB.get('kv','active')).exercises.map(e => ({id:e.exId, sets:e.sets.map(z => [z.t, z.r, z.w])}))")
         check(active[0]["id"] == "barbell-back-squat" and active[0]["sets"] == [["n","3","225"], ["n","3","225"], ["n","3","245"]], "the started workout uses today's edit")
         check(len(active[1]["sets"]) == 3, "the untouched lift keeps its sets")

@@ -16397,17 +16397,22 @@ async function prepareGuidedCooldownRoutine(request,workout,visible){
   const shortcut={owns,visible,expiry,workout};
   return Number.isInteger(request.weekday)?coachFuturePhaseTarget(null,request,shortcut):coachActivePhaseRoutine(null,request,shortcut);
 }
-async function prepareGuidedCardioSplit(request,workout,visible){
-  const supported=new Map([["elliptical","elliptical-steady"],["bike","spin-bike-steady"],["rowing","rowing-machine-steady"]]);
-  const denied={error:"Name one exact unstarted steady bike, elliptical or rowing block and at least two available machines. Nothing changed."};
-  const sourceId=supported.get(request.machine), segments=request.split?.segments, seconds=request.sourceSeconds;
-  if(request.scope!=="current"||request.splitScope!=="once"||request.split?.error||!sourceId||request.index!=null||
-     !Number.isInteger(seconds)||seconds<120||seconds>3600||
+const guidedSteadySplitSource=new Map([["elliptical","elliptical-steady"],["bike","spin-bike-steady"],["rowing","rowing-machine-steady"]]);
+function guidedSteadySplitRecipe(request){
+  const sourceId=guidedSteadySplitSource.get(request.machine), segments=request.split?.segments, seconds=request.sourceSeconds;
+  if(request.split?.error||!sourceId||request.index!=null||!Number.isInteger(seconds)||seconds<120||seconds>3600||
      !Array.isArray(segments)||segments.length<2||segments.length>3||
      !segments.every(x=>curatedSteadySwapMachine(EXI.get(x.exId)))||
-     new Set(segments.map(x=>x.exId)).size!==segments.length)return denied;
+     new Set(segments.map(x=>x.exId)).size!==segments.length)return null;
   const recipe=RWCoachActions.allocateCardioSplit(seconds,segments);
-  if(!recipe||recipe.reduce((total,x)=>total+x.seconds,0)!==seconds)
+  return {sourceId,segments,seconds,exact:!!recipe&&recipe.reduce((total,x)=>total+x.seconds,0)===seconds};
+}
+async function prepareGuidedCardioSplit(request,workout,visible){
+  const denied={error:"Name one exact unstarted steady bike, elliptical or rowing block and at least two available machines. Nothing changed."};
+  const checked=guidedSteadySplitRecipe(request);
+  if(request.scope!=="current"||request.splitScope!=="once"||!checked)return denied;
+  const {sourceId,segments,seconds,exact}=checked;
+  if(!exact)
     return {error:"The parts must add up to the original time. Nothing changed."};
   const day=trainingDay();
   const owns=()=>visibleTrainWorkout(workout)&&workingSetSkipClockClear(workout)&&workout.readiness?.level!=="urgent"&&
@@ -16445,24 +16450,26 @@ async function prepareGuidedCardioSplit(request,workout,visible){
   return {detail,expiry,apply:lease=>coachActiveWrite(plan,{lease:()=>lease()&&current()})};
 }
 async function prepareGuidedFutureCardioSplit(request,workout,visible){
-  const denied={error:"Name one future weekday and its exact unstarted 20-minute elliptical block. Nothing changed."};
-  if(request.scope!=="program"||request.splitScope!=="future"||request.split?.error||
-     request.sourceSeconds!==1200||request.machine!=="elliptical"||request.index!=null||
-     request.split?.segments?.map(x=>x.exId).join(",")!=="elliptical-steady,spin-bike-steady,rowing-machine-steady"||
-     !visible()||!visibleTrainWorkout(workout))return denied;
-  const expectedWorkout=guidedWorkoutKey(workout), expiry=Date.now()+30000;
-  const review=coachRecurringCardioTiming(null,{...request,sourceExerciseId:"elliptical-steady"},true);
+  const denied={error:"Name one future weekday and its exact unstarted steady bike, elliptical or rowing block. Nothing changed."};
+  const checked=guidedSteadySplitRecipe(request);
+  if(request.scope!=="program"||request.splitScope!=="future"||!checked||!visible()||!visibleTrainWorkout(workout))return denied;
+  if(!checked.exact)return {error:"The parts must add up to the original time. Nothing changed."};
+  const expectedWorkout=guidedWorkoutKey(workout), expiry=Date.now()+30000, profile=rankedProfileStamp(S);
+  const review=coachRecurringCardioTiming(null,{...request,sourceExerciseId:checked.sourceId},true);
   if(review.error)return review;
   const {program,expected,blocks,title,guard,occurrences,weekday,recipe}=review;
   const current=()=>Date.now()<expiry&&visibleTrainWorkout(workout)&&guidedWorkoutKey(workout)===expectedWorkout&&
-    prog()===program&&JSON.stringify(program)===expected;
-  const [durable,currentPlan]=await Promise.all([RWDB.get("kv","active"),RWDB.get("programs",program.id)]).catch(()=>[]);
-  if(!visible()||!current()||guidedWorkoutKey(durable)!==expectedWorkout||JSON.stringify(currentPlan)!==expected)return denied;
-  const detail=`Future ${weekday}s only: split the 20-minute elliptical into ${recipe} in ${occurrences.length} ${occurrences.length===1?"workout":"workouts"}. This workout and other days stay unchanged.`;
+    prog()===program&&JSON.stringify(program)===expected&&rankedProfileStamp(S)===profile;
+  const [durable,currentPlan,settings]=await Promise.all([RWDB.get("kv","active"),RWDB.get("programs",program.id),
+    RWDB.get("kv","state")]).catch(()=>[]);
+  if(!visible()||!current()||guidedWorkoutKey(durable)!==expectedWorkout||JSON.stringify(currentPlan)!==expected||
+     rankedProfileStamp(settings)!==profile)return denied;
+  const detail=`Future ${weekday}s only: split the ${checked.seconds/60}-minute ${request.machine} into ${recipe} in ${occurrences.length} ${occurrences.length===1?"workout":"workouts"}. This workout and other days stay unchanged.`;
   return {detail,expiry,apply:async lease=>{
     if(!lease()||!current())return denied;
     return coachProgramWrite(program.id,expected,blocks,`Coach: ${title}`,{...guard,lease:()=>lease()&&current(),
-      matchesOccurrence:(p,s,history,active)=>guidedWorkoutKey(active)===expectedWorkout&&guard.matchesOccurrence(p,s,history,active)});
+      matchesOccurrence:(p,s,history,active)=>guidedWorkoutKey(active)===expectedWorkout&&rankedProfileStamp(s)===profile&&
+        guard.matchesOccurrence(p,s,history,active)});
   }};
 }
 function coachBulkCardioRequest(words){
@@ -16852,7 +16859,7 @@ function recentFutureCardioNoWrite(words){
   return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
 }
 function recurringCardioGuard(scope,now=new Date()){
-  const {start,dow,occurrences,requiredCardioIds}=scope||{}, starts=parseYmd(start);
+  const {start,dow,occurrences,requiredCardioIds,confirmedInventory}=scope||{}, starts=parseYmd(start);
   if(S.startDate!==start||!Number.isFinite(+starts)||ymd(starts)!==start||!Number.isInteger(dow)||dow<0||dow>6||
      !Array.isArray(occurrences)||!occurrences.length||occurrences.some(row=>!Number.isSafeInteger(row?.week)||row.week<1||
        !Number.isSafeInteger(row.index)||row.index<0||
@@ -16863,6 +16870,7 @@ function recurringCardioGuard(scope,now=new Date()){
     const overrides=settings.dayOverrides||{};
     if(requiredCardioIds){
       const profile=trainingProfile(program,settings.profile??{});
+      if(confirmedInventory)profile.equipment=confirmedEquipment(settings.profile?.equipment??[]);
       if(!requiredCardioIds.every(id=>{
         const candidate=EXI.get(id);
         return candidate&&hasEquip(candidate.e,profile.equipment||[])&&allowed(candidate,profile);
@@ -16906,6 +16914,7 @@ function coachRecurringCardioTiming(q,request,reviewOnly=false){
   for(const block of future)for(const week of block.weeks)weekCount.set(week,1+(weekCount.get(week)||0));
   const changed=new Set(),occurrences=[],undoOccurrences=[],recipes=new Set(),rows=[];
   const profile=split?trainingProfile(program):null;
+  if(reviewOnly&&profile)profile.equipment=confirmedEquipment(S.profile?.equipment??[]);
   let targetId=null,name=null;
   for(const block of future){
     const days=block.days.filter(day=>day.dow===dow);
@@ -16925,7 +16934,10 @@ function coachRecurringCardioTiming(q,request,reviewOnly=false){
     const [{row,index}]=candidates;
     if(!row.exId||targetId&&targetId!==row.exId)
       return refuse("The identified cardio block changes exercise across future weeks. Name one exact machine. Nothing changed.");
-    if(reviewOnly&&row.ex!==EXI.get(row.exId)?.n)return refuse("I couldn’t verify the exact saved elliptical label. Nothing changed.");
+    if(reviewOnly&&(!curatedSteadySwapMachine(EXI.get(row.exId))||row.ex!==EXI.get(row.exId)?.n||
+       row.note||row.setTargets?.length||Number(row.sets)!==1||Number(row.rest||0)!==0||
+       !/^(?:[0-9]{1,2}:[0-5][0-9]|[0-9]+(?:\.[0-9]+)?\s*(?:minutes?|mins?|m|seconds?|secs?|s))$/i.test(row.reps)))
+      return refuse("I couldn’t verify a plain steady block on that weekday. Nothing changed.");
     targetId=row.exId;
     name ||= row.ex||EXI.get(row.exId)?.n||"cardio";
     if(split){
@@ -16966,7 +16978,8 @@ function coachRecurringCardioTiming(q,request,reviewOnly=false){
   if(recipes.size>1)
     return refuse("That block has different lengths across future weeks. Give exact times or edit one day in Plan. Nothing changed.");
   const recurringCardioScope={start,dow,occurrences:split?undoOccurrences:occurrences};
-  const guard=recurringCardioGuard({start,dow,occurrences,...(split?{requiredCardioIds:undoOccurrences[0].parts.map(item=>item.exId)}:{})},now);
+  const guard=recurringCardioGuard({start,dow,occurrences,...(split?{requiredCardioIds:undoOccurrences[0].parts.map(item=>item.exId),
+    confirmedInventory:reviewOnly}:{})},now);
   if(!guard?.matchesOccurrence(program,S,SESS,ACTIVE))
     return refuse("A matching workout is already started, logged, moved, or marked as rest. Nothing changed.");
   const blocks=groups.flatMap(({block,split})=>split.some(part=>changed.has(part))
