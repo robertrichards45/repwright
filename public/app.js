@@ -14629,13 +14629,28 @@ function groundedUpcomingSwapMatch(workout){
     if(!exactRunningIntervalStop(workout,timer))return null;
     anchor=timer.exercise;
   }else{
-    if(workout!==ACTIVE||!hasExactLiftingRest(workout,restEnd)||pausedLiftingRestMs(workout)||restEnd-Date.now()<=12000)return null;
-    const owner=workout.restSource, lifts=workout.exercises.filter(e=>e?.uid===owner?.exercise), lift=lifts[0];
-    const saved=lift?.sets?.filter(z=>z?.id===owner?.set);
-    if(lifts.length!==1||lift.kind!=="strength"||lift.skipped||lift.group||lift.assisted||lift.timed||lift.sides||
-       saved?.length!==1||saved[0].t!=="n"||saved[0].side||saved[0].done!==true||
-       !Number.isFinite(owner?.at)||saved[0].at!==owner.at||!restBelongsToSet(workout,lift,saved[0]))return null;
-    anchor=lift.uid;
+    if(workout!==ACTIVE||workout.outdoorRun||workout.phaseTimer||pausedLiftingRestMs(workout))return null;
+    if(restEnd===0&&(workout.restEnd==null||workout.restEnd===0)&&!workout.restSource&&
+       (workout.restPausedMs==null||workout.restPausedMs===0)){
+      // Between timers, only a standard lift with a recorded working set
+      // and another exact open working set can anchor “next.”
+      const open=guidedNextOpenSet(), lift=open?.e, row=lift?.sets?.[open?.si];
+      if(lift?.kind!=="strength"||!lift.uid||lift.skipped||lift.group||lift.assisted||lift.timed||lift.sides||
+         workout.exercises.filter(e=>e?.uid===lift.uid).length!==1||
+         !row||row.t!=="n"||row.done!==false||row.side||row.at!=null||row.excludeFromWorkout||
+         typeof row.id!=="string"||!row.id||lift.sets.filter(z=>z?.id===row.id).length!==1||
+         !lift.sets.some(z=>z?.t==="n"&&z.done===true&&!z.side&&!z.excludeFromWorkout&&
+           Number.isFinite(z.at)&&z.at>=workout.start&&z.at<=Date.now()))return null;
+      anchor=lift.uid;
+    }else{
+      if(!hasExactLiftingRest(workout,restEnd)||restEnd-Date.now()<=12000)return null;
+      const owner=workout.restSource, lifts=workout.exercises.filter(e=>e?.uid===owner?.exercise), lift=lifts[0];
+      const saved=lift?.sets?.filter(z=>z?.id===owner?.set);
+      if(lifts.length!==1||lift.kind!=="strength"||lift.skipped||lift.group||lift.assisted||lift.timed||lift.sides||
+         saved?.length!==1||saved[0].t!=="n"||saved[0].side||saved[0].done!==true||
+         !Number.isFinite(owner?.at)||saved[0].at!==owner.at||!restBelongsToSet(workout,lift,saved[0]))return null;
+      anchor=lift.uid;
+    }
   }
   const index=workout.exercises.findIndex(e=>e.uid===anchor);
   if(index<0)return null;
@@ -14809,7 +14824,7 @@ function makeGroundedSwapConversation(visible){
       const exercise=requested.next?groundedUpcomingSwapMatch(workout):groundedSwapMatch(workout,requested.name);
       if(requested.next&&!exercise)return decline(workout.interval
         ?"I couldn't verify the next exercise after the running cardio block."
-        :"I couldn't verify an unstarted lifting exercise after the current rest. Name the exercise you want to swap.");
+        :"I couldn't verify an unstarted lifting exercise after your current lift. Name the exercise you want to swap.");
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;
