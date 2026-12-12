@@ -1026,12 +1026,14 @@
     const t = listWords(text);
     if (!t || ADVICE.test(t) || /\b(?:and then|also|instead|rather| or |if|maybe|swap|replace|every (?:set|exercise|lift))\b/.test(t) || String(text).includes("?")) return null;
     let tail = null, day = null, body = t, m;
+    const occurrence = / (?:the )?next time(?: only)?$/.exec(body);
+    if (occurrence) body = body.slice(0,occurrence.index);
     const s = / (this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body)
       || / ((?:today|tomorrow))$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day || day.plan) return null; body = body.slice(0, d.index); }
-    if (!tail && !day) return null;
+    if (occurrence && (tail || day) || !occurrence && !tail && !day) return null;
     const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
     const range = String.raw`(\d{1,3}(?: ?[-–] ?\d{1,3})?|${words})`;
     const load = String.raw`(\d{1,4}(?:\.\d{1,2})? ?(?:lb|kg)|rpe ?\d(?:\.5)?|\d{1,3} ?%)`;
@@ -1060,7 +1062,7 @@
       || (changes.reps != null && !(/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps)
         && changes.reps.split("-").every(r => Number(r) >= 1 && Number(r) <= 100)
         && Number(changes.reps.split("-")[0]) <= Number(changes.reps.split("-").at(-1))));
-    const scope = tail ? "week" : day.scope;
+    const scope = occurrence ? "occurrence" : tail ? "week" : day.scope;
     return {exercise, changes, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
   }
   function parseExerciseListChange(text) {

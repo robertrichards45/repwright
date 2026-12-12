@@ -17151,7 +17151,23 @@ async function coachScopedPrescription(q,request){
     {kind:"scopedPrescription",request:{...request,next:true}},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
   if(!request.scope)return coachPost(q,"Which day or week should change? Nothing changed.");
   if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change it in Train, or name a future workout to change. Nothing changed.");
-  const target=coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
+  let occurrence=null, date=null, scheduleGuard=null;
+  if(request.scope==="occurrence"){
+    const now=new Date(), today=trainingDate(now);
+    for(let offset=0;offset<14;offset++){
+      const candidate=addDays(today,offset);
+      const scheduled=coachCardioDay(p,candidate,S,SESS,ACTIVE);
+      const matching=scheduled?.day.items.filter(item=>item.exId===ex.id)||[];
+      if(!matching.length)continue;
+      if(matching.length!==1)return coachPost(q,"That workout lists the exercise more than once. Choose the exact exercise in Plans. Nothing changed.");
+      occurrence=scheduled;
+      date=candidate;
+      break;
+    }
+    if(!occurrence)return coachPost(q,"I couldn’t find an unstarted workout with that exercise in the next two weeks. Nothing changed.");
+    scheduleGuard=coachCardioScheduleGuard(now,date,occurrence);
+  }
+  const target=occurrence?{scope:"week",week:occurrence.week,dow:occurrence.dow,label:`${occurrence.day.name} · ${fmtDate(date)} only`}:coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
   let dow=target.dow,label=target.label;
   if(["week","phase","program"].includes(request.scope)){
     dow=named?request.dow:null;
@@ -17170,7 +17186,7 @@ async function coachScopedPrescription(q,request){
     if(!day.items.some(i=>i.exId===ex.id))return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
   const title=`Change ${ex.n} to ${parts.join(", ")}`;
-  return offerProgramPlan(q,plan,{title,label,major:["program","phase"].includes(request.scope),
+  return offerProgramPlan(q,plan,{title,label,scheduleGuard,scheduledPlan:!!scheduleGuard,major:["program","phase"].includes(request.scope),
     reason:"Only that exercise changes, in only those workouts. Completed workouts stay as they are."+(c.reps!=null||c.load?" Any per-set targets for it follow the new numbers.":""),
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
 }
