@@ -5,9 +5,651 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def next_set_prescription_readback(browser,mode="individual"):
+    """The saved prefill beats the exercise default, and is never a logged set."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.targetBridge=[];window.targetSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>targetBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){targetSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    if mode=="near-rest":
+        await page.clock.install()
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      const e={uid:'lift',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',plannedSetTargets:true,
+        target:{sets:2,reps:'10',rest:95},sets:[{id:'old',t:'n',done:true,at:t-4000,r:'8',w:'135',u:'lb'},
+          {id:'planned',t:'n',done:false,r:mode==='fallback'?'':mode==='bad'?'one plus':mode==='zero'?'0':'6',w:'145',u:'lb'}]};
+      const w={id:'planned-prescription',name:'Workout',start:t-300000,swaps:[],exercises:[e]};
+      if(mode==='near-rest'){w.restEnd=t+8000;w.restFor=e.name;w.restSource={exercise:e.uid,set:'old',at:t-4000};}
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    state=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
+    before=await state()
+    question="What are the reps and rest for my next set?"
+    await field.fill(question);await field.press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    if mode in ("bad","zero"):
+        await expect(reply).to_contain_text("couldn’t verify the entered rep target")
+        await expect(reply).not_to_contain_text("Prescribed reps: 10")
+    else:
+        await expect(reply).to_contain_text("Prescribed reps: 10" if mode=="fallback" else "Entered reps for this set: 6")
+    await expect(reply).to_contain_text("Prescribed rest after this set: 95 seconds")
+    assert await state()==before
+    if mode in ("voice","near-rest","bad"):
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{targetSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>targetBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""text=>{
+          const {id}=targetBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",question)
+        await expect(page.locator("#guidedStatus")).to_contain_text("Prescribed rest after this set: 95 seconds")
+        if mode=="voice":
+            await page.wait_for_function("()=>targetSpeech.some(x=>x.includes('6 reps')&&x.includes('95 seconds'))",timeout=3500)
+        else:
+            assert not await page.evaluate("()=>targetSpeech.some(x=>x.includes('6 reps')||x.includes('95 seconds'))")
+        assert await page.evaluate("()=>targetBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await state()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS exact next-set prescription",mode)
+
+
+async def current_lift_sets_readback(browser,mode="rest"):
+    """A scoped count must follow the current lift, not sum the workout or advance it."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.liftReadBridge=[];window.liftReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>liftReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){liftReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+        guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
+      await RWDB.put('kv','state',s);
+      const lift={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:3,reps:'8',rest:90},sets:[{id:'warm',t:'w',done:false},
+          {id:'logged',t:'n',done:true,at:t-4000,w:'135',r:'8',u:'lb'},
+          {id:'open-a',t:'n',done:mode==='finished',...(mode==='finished'?{at:t-3000,w:'135',r:'8',u:'lb'}:{})},
+          {id:'open-b',t:'n',done:mode==='finished',...(mode==='finished'?{at:t-2000,w:'135',r:'8',u:'lb'}:{})}]};
+      const next={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:4,reps:'8',rest:60},
+        sets:Array.from({length:4},(_,i)=>({id:'curl-'+i,t:'n',done:false}))};
+      const w={id:'current-lift-count',name:'Workout',start:t-300000,swaps:[],exercises:[lift,next]};
+      if(mode!=='unstarted'){w.restEnd=t+85000;w.restFor=lift.name;
+        w.restSource={exercise:lift.uid,set:mode==='bad-owner'?'not-a-row':mode==='finished'?'open-b':'logged',
+          at:mode==='finished'?t-2000:t-4000};}
+      if(mode==='ambiguous')lift.sets[3].id='open-a';
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await expect(page.locator("#coachIn")).to_be_visible()
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');w.exercises[0].sets.pop();await RWDB.put('kv','active',w)}""")
+    snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    before=await snapshot()
+    review=page.locator('#chat [data-act="coachChangeConfirm"]')
+    if mode=="rest":
+        await field.fill("Pause my rest timer")
+        await field.press("Enter")
+        await expect(review).to_have_count(1)
+        assert await snapshot()==before
+    await page.locator("#coachIn").fill("How many sets do I have left on this exercise?")
+    await page.locator("#coachIn").press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    if mode in ("rest","unstarted","voice"):
+        await expect(reply).to_contain_text("2 working sets left for Barbell bench press",timeout=3500)
+    elif mode=="finished":
+        await expect(reply).to_contain_text("No working sets left for Barbell bench press",timeout=3500)
+    else:
+        await expect(reply).to_contain_text("couldn’t verify the working sets for this exercise",timeout=3500)
+    await expect(reply).not_to_contain_text("Dumbbell curl")
+    if mode=="rest":
+        await expect(review).to_have_count(0)
+        await field.fill("yes")
+        await field.press("Enter")
+        await expect(reply).to_contain_text("That was just a readback")
+    assert await snapshot()==before
+    if mode=="voice":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{liftReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>liftReadBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""()=>{
+          const {id}=liftReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'How many sets are left on this lift?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("2 working sets left for Barbell bench press")
+        await page.wait_for_function("()=>liftReadSpeech.some(x=>x.includes('2 working sets left for this exercise'))",timeout=3500)
+        assert await page.evaluate("()=>liftReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await snapshot()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS local current-lift set count",mode)
+
+
+async def phase_receipt_readback(browser,mode="expired"):
+    """Timer elapsed is not a workout log receipt."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method!="GET":
+            outside.append((request.method,request.url));return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.phaseReadBridge=[];window.phaseReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>phaseReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){phaseReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+        deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false,guideEffort:false,sound:false});
+      await RWDB.put('kv','state',s);
+      const done=mode==="skipped";
+      const w={id:'phase-receipt',name:'Workout',start:t-320000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:1,reps:'8',rest:60},sets:[{id:'work',t:'n',done,...(done?{at:t-5000,w:'135',r:'8',u:'lb'}:{})}]}]};
+      if(mode==="expired"||mode==="paused")w.phaseTimer={version:1,phase:'warmup',target:120,
+        elapsed:mode==='paused'?25:0,status:mode==='paused'?'paused':'running',startedAt:mode==='paused'?null:t-135000};
+      if(mode==="saved"||mode==="stale"||mode==="malformed")w.prePost={version:1,warmup:{status:'performed',
+        category:'general',at:t-50000,minutes:mode==='malformed'?85:4.5}};
+      if(mode==="skipped")w.prePost={version:1,cooldown:{status:'skipped',category:'general',at:t-3000}};
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.prePost.warmup.minutes=9;await RWDB.put('kv','active',w);
+        }""")
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    question="Was my cool-down logged?" if mode=="skipped" else "Did you save my warm-up?"
+    messages={"saved":"Warm-up: 4.5 minutes saved as reported completed","expired":"Warm-up timer reached zero, but no completed time has been saved",
+      "paused":"Warm-up timer is paused. No completed time has been saved","skipped":"Cool-down was saved as skipped. No minutes were logged.",
+      "stale":"couldn’t verify the saved phase record","malformed":"couldn’t verify the saved phase record",
+      "none":"No completed warm-up time is saved"}
+    await field.fill(question);await field.press("Enter")
+    reply=page.locator("#chat .msg.a").last
+    await expect(reply).to_contain_text(messages[mode],timeout=3500)
+    await expect(reply).not_to_contain_text("85 minutes")
+    await expect(reply).not_to_contain_text("9 minutes")
+    assert await read()==before
+    if mode=="saved":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{phaseReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.evaluate("""()=>{
+          const {id}=phaseReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save my warm-up?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text(messages[mode])
+        await page.wait_for_function("()=>phaseReadSpeech.some(x=>x.includes('Warm-up was saved'))")
+        assert await page.evaluate("()=>phaseReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await read()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS saved workout phase answer",mode)
+
+
+async def short_workout_clock(browser,mode="rest"):
+    """Ask the active countdown in ordinary words, without starting or editing it."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.clockReadBridge=[];window.clockReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>clockReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){clockReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+        deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false,guideEffort:false,sound:false,guideHeartRate:false});
+      await RWDB.put('kv','state',s);
+      const lift={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+        target:{sets:2,reps:'8',rest:65},sets:[{id:'done',t:'n',done:true,at:t-5000,r:'8',w:'135',u:'lb'},
+          {id:'open',t:'n',done:false}]};
+      const spin={uid:'spin',exId:mode==='steady'?'spin-bike-steady':'spin-bike-intervals',
+        name:mode==='steady'?'Spin bike — steady':'Spin bike — intervals',kind:'cardio',
+        target:mode==='steady'?{sets:1,reps:'5 min',rest:0}:{sets:2,reps:'90 s hard',rest:60},
+        sets:[{id:'spin-open',t:'n',done:false},...(mode==='steady'?[]:[{id:'spin-later',t:'n',done:false}])]};
+      const w={id:'short-workout-clock',name:'Workout',start:t-300000,swaps:[],exercises:[lift,spin]};
+      if(mode==='rest'||mode==='conflict'||mode==='stale'){
+        w.restEnd=t+60000;w.restFor=lift.name;w.restSource={exercise:lift.uid,set:'done',at:t-5000};
+      }
+      if(mode==='rest-paused'){
+        w.restEnd=0;w.restPausedMs=22000;w.restFor=lift.name;
+      }
+      if(mode==='interval'||mode==='cardio-paused'||mode==='conflict'){
+        w.interval={clockId:'clock-fixture',phase:'recovery',work:90,recovery:60,end:mode==='cardio-paused'?0:t+57000,
+          sets:['spin-open','spin-later'],index:0,exercise:spin.uid,exId:spin.exId,...(mode==='cardio-paused'?{pausedMs:18750}:{})};
+      }
+      if(mode==='steady')w.interval={clockId:'steady-fixture',steady:true,phase:'work',work:300,recovery:0,end:t+175000,
+        sets:['spin-open'],index:0,exercise:spin.uid,exId:spin.exId};
+      if(mode==='phase')w.phaseTimer={version:1,phase:'warmup',target:300,elapsed:40,status:'paused',startedAt:null};
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    await expect(field).to_be_visible()
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.restEnd+=20000;await RWDB.put('kv','active',w);
+        }""")
+    read=lambda: page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await read()
+    texts={"rest":"Lifting rest","rest-paused":"Lifting rest is paused with 22 seconds",
+      "interval":"Cardio recovery, round 1","cardio-paused":"Cardio recovery, round 1, is paused with 19 seconds",
+      "steady":"Steady cardio","phase":"Warm-up timer is paused with 4 minutes and 20 seconds",
+      "conflict":"couldn’t verify one current workout countdown","stale":"couldn’t verify one current workout countdown",
+      "idle":"No workout countdown is running"}
+    review=page.locator('#chat [data-act="coachChangeConfirm"]')
+    if mode in ("rest","interval"):
+        await field.fill("Pause my rest timer" if mode=="rest" else "Pause my cardio interval")
+        await field.press("Enter")
+        await expect(review).to_have_count(1)
+        assert await read()==before
+    await field.fill("How much time is left?")
+    await field.press("Enter")
+    await expect(page.locator("#chat .msg.a").last).to_contain_text(texts[mode],timeout=3500)
+    if mode in ("rest","interval"):
+        await expect(review).to_have_count(0)
+        await field.fill("yes")
+        await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("No rest timer change is waiting for confirmation")
+    assert await read()==before
+    if mode=="rest":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{clockReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.evaluate("""()=>{
+          const {id}=clockReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'How much time is left?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Lifting rest")
+        await page.wait_for_function("()=>clockReadSpeech.some(s=>s.includes('Lifting rest'))")
+        assert await page.evaluate("()=>clockReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        from datetime import datetime, timezone
+        await page.clock.install()
+        await page.clock.set_system_time(datetime.fromtimestamp((before[0]["restEnd"]-4500)/1000,timezone.utc))
+        await page.evaluate("()=>{clockReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.evaluate("""()=>{
+          const {id}=clockReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'How much time is left?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("seconds remaining")
+        assert await page.evaluate("()=>clockReadBridge.filter(x=>x.type==='guidedListen').length")==2
+        assert await page.evaluate("()=>clockReadSpeech.length===0")
+        assert await read()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS short countdown readback",mode)
+
+
+async def short_cardio_readback(browser,mode="steady"):
+    """An everyday saved-reading question checks one durable cardio record only."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.cardioReadBridge=[];window.cardioReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>cardioReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){cardioReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,guideHeartRate:false,guideEffort:false,
+        deviceRoutineReadback:true,deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const spin={uid:'spin',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+        target:{sets:2,reps:'90 s hard',rest:60},distanceMode:'round',distanceUnit:'km',
+        sets:[{id:'interval-first',t:'n',at:t-10000,done:true,hr:'154',dist:'0.49',interval:{work:90,recovery:60}},
+          {id:'uncompleted',t:'n',done:false,hr:'210',dist:'9.99'}]};
+      const steady={uid:'steady',exId:'elliptical-steady',name:'Elliptical — steady',kind:'cardio',
+        target:{sets:1,reps:'8 min',rest:0},distanceMode:'cumulative',distanceUnit:'mi',
+        sets:[{id:'steady-finished',t:'n',done:true,at:mode==='tie'?t-10000:t-5000,min:'8',
+          hr:mode==='missing'?'':142,dist:mode==='missing'?'':'3.4 mi',feedback:{note:'Private cardio note'}}]};
+      const w={id:'short-cardio-receipt',name:'Workout',start:t-260000,exercises:mode==='round'?[spin]:[spin,steady]};
+      const recovery=mode.startsWith('recover-');
+      if(mode==='active'||recovery)w.interval={clockId:'short-cardio-readback',exercise:spin.uid,exId:spin.exId,
+        sets:['interval-first','uncompleted'],index:1,phase:recovery?'recovery':'work',work:90,recovery:60,end:t+(recovery?50000:80000)};
+      if(recovery){
+        spin.sets[1].hr=mode==='recover-saved'?'166':'';
+        if(mode.includes('draft')){
+          sessionStorage.setItem('beyondrep.interval-heart-rate-retry.v1',JSON.stringify([{
+            bpm:165,captured:t,started:w.start,row:1,round:1,deadline:w.interval.end,work:90,recovery:60,
+            effort:'',workoutId:w.id,exerciseId:spin.uid,exId:spin.exId,setId:spin.sets[1].id,
+            clockId:mode==='recover-draft'?w.interval.clockId:'different-cardio-clock'
+          }]));
+        }
+      }
+      if(mode.startsWith('history')){
+        const cardio=(id,end,bpm,dist)=>({...w,id,source:'repwright',start:end-600000,end,
+          exercises:[{...steady,sets:[{id:id+'-row',t:'n',done:true,at:end-3000,min:'8',hr:bpm,dist}]}]});
+        const end=t-500000;
+        await RWDB.put('sessions','older',cardio('older',end-500000,'120','2 mi'));
+        await RWDB.put('sessions','latest',cardio('latest',end,'161','4.2 mi'));
+        await RWDB.put('sessions','future',cardio('future',t+50000,'222','8.8 mi'));
+        if(mode==='history-tie')await RWDB.put('sessions','other',cardio('other',end,'172','7.7 mi'));
+      }
+      if(mode!=='history-no-active')await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.exercises[1].sets[0].hr='199';
+          await RWDB.put('kv','active',w);
+        }""")
+    before=await read()
+    async def ask(text,*expected):
+        messages=page.locator("#chat .msg.a")
+        n=await messages.count()
+        await field.fill(text);await field.press("Enter")
+        reply=messages.nth(n)
+        for part in expected:
+            await expect(reply).to_contain_text(part,timeout=3500)
+        content=await reply.inner_text()
+        assert not any(v in content for v in ("210 BPM","9.99 km","Private cardio note","199 BPM")),content
+        return content
+    if mode.startswith("history"):
+        question="Did you save my heart rate in my last workout?"
+        if mode=="history-tie":
+            answer=await ask(question,"couldn’t verify which workout finished last","History")
+            assert not any(v in answer for v in ("161 BPM","172 BPM","142 BPM"))
+        else:
+            answer=await ask(question,"Last completed workout","Elliptical — steady","161 BPM")
+            assert not any(v in answer for v in ("142 BPM","120 BPM","222 BPM"))
+            distance=await ask("What distance did I log in my last workout?","Last completed workout","4.2 mi","running total")
+            assert "161 BPM" not in distance and "3.4 mi" not in distance
+            await ask("Did you log my miles and heart rate in my last workout?","Last completed workout","4.2 mi","161 BPM")
+        if mode=="history-no-active":
+            await ask("Did you save my heart rate?","There isn’t an active workout")
+    elif mode in ("steady","round"):
+        label="Elliptical — steady" if mode=="steady" else "Spin bike — intervals, round 1"
+        pulse="142 BPM" if mode=="steady" else "154 BPM"
+        await ask("Did you save my heart rate?",label,pulse)
+        distance=await ask("Did you log my miles?",label,"3.4 mi" if mode=="steady" else "0.49 km")
+        assert ("running total, not distance for this cardio block" if mode=="steady" else "Distance for this round") in distance
+        assert pulse not in distance
+        combined=await ask("Did you save my heart rate and my miles?",label,pulse,"3.4 mi" if mode=="steady" else "0.49 km")
+        assert ("running total, not distance for this cardio block" if mode=="steady" else "Distance for this round") in combined
+    elif mode.startswith("recover-"):
+        query="Did you save my heart rate?"
+        if mode=="recover-saved":
+            answer=await ask(query,"Spin bike — intervals, round 2","166 BPM","round is still open")
+            assert "154 BPM" not in answer and "9.99" not in answer
+        elif mode=="recover-draft":
+            key="beyondrep.interval-heart-rate-retry.v1"
+            prior=await page.evaluate("key=>sessionStorage.getItem(key)",key)
+            answer=await ask(query,"unsaved heart-rate reading","No heart rate has been saved for this round")
+            assert not any(v in answer for v in ("165 BPM","154 BPM","166 BPM"))
+            assert await page.evaluate("key=>sessionStorage.getItem(key)",key)==prior and prior is not None
+        else:
+            await ask(query,"timer is active","last completed round")
+    elif mode=="active":
+        await ask("Did you save my heart rate?","timer is active","last completed round")
+        await ask("Did you log my miles?","timer is active","last completed round")
+        await ask("Did you save my heart rate and miles?","timer is active","last completed round")
+    elif mode in ("tie","stale"):
+        await ask("Did you save my heart rate?","couldn’t verify the latest saved cardio reading")
+        await ask("Did you save my heart rate and miles?","couldn’t verify the latest saved cardio reading")
+    else:
+        await ask("Was my heart rate saved?","No heart rate is saved for the latest cardio entry")
+        await ask("Did you log my miles?","No distance with a verified unit")
+        await ask("Did you save my heart rate and miles?","No heart rate is saved","No distance with a verified unit")
+    assert await read()==before
+    if mode in ("steady","history"):
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("""()=>{
+          cardioReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'));
+        }""")
+        await page.wait_for_function("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length===1")
+        number="161" if mode=="history" else "142"
+        words="Did you save my heart rate in my last workout?" if mode=="history" else "Did you save my heart rate and miles?"
+        await page.evaluate("""text=>{
+          const {id}=cardioReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",words)
+        await expect(page.locator("#guidedStatus")).to_contain_text(number+" BPM")
+        marker="Heart rate is saved" if mode=="history" else "Heart rate and distance are saved"
+        await page.wait_for_function("marker=>cardioReadSpeech.some(x=>x.includes(marker))",arg=marker)
+        assert await page.evaluate("n=>!cardioReadSpeech.some(x=>x.includes(n)||x.includes('3.4'))",number)
+        assert await page.evaluate("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await read()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS short cardio readback",mode)
+
+
+async def next_set_plate_readback(browser, mode="ready"):
+    """A spoken read-only question never guesses an unplanned load or writes a set."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    unexpected=[]
+    async def local_only(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method!="GET":
+            unexpected.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.plateReadSpeech=[];window.plateReadBridge=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>plateReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      window.plateReadCanceled=0;
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Local fixture',lang:'en-US',localService:true}],
+        cancel(){if(window.pendingPlateRead){window.pendingPlateRead=null;plateReadCanceled++;}},
+        speak(u){plateReadSpeech.push(u.text);
+          if(window.holdPlateRead&&u.text.includes('plates at')){window.pendingPlateRead=u;return;}
+          queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page()
+    if mode in ("near-rest","cutoff"):
+        await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async mode=>{
+      const s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{bar:45,plates:[45,25,10,5,2.5],units:'lb',guideSpoken:true,
+        guideAutoStart:false,guideEffort:false,guidedWarmupOffer:false,deviceVoiceFallback:true,
+        deviceRoutineReadback:true,coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const e=mode==='other'?{exId:'dumbbell-curl',name:'Dumbbell curl'}:
+        {exId:'barbell-bench-press',name:'Barbell bench press'};
+      const w=mode==='empty'?'':mode==='odd'?'224':mode==='bare'?'45':mode==='metric'?'100':'225';
+      const at=Date.now()-(mode==='cutoff'?15000:55000), inRest=mode==='near-rest'||mode==='cutoff';
+      await RWDB.put('kv','active',{id:'plate-read-fixture',name:'Plate fixture',start:Date.now()-90000,swaps:[],
+        ...(mode==='unavailable'?{equipmentToday:{version:1,available:['db']}}:{}),
+        ...(inRest?{restEnd:at+60000,restFor:'Barbell bench press',restSource:{exercise:'lift',set:'previous',at}}:{}),
+        exercises:[{uid:'lift',...e,kind:'strength',target:{sets:inRest?2:1,reps:8,rest:60},
+          ...(mode==='cap'?{workoutLoadLimit:{weight:200,unit:'lb'}}:{}),
+          sets:[...(inRest?[{id:'previous',t:'n',r:'8',w:'185',u:'lb',done:true,at}]:[]),
+            {id:'row',t:'n',r:'8',w,u:mode==='metric'?'kg':'lb',done:false}]}]});
+    }""",mode)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    if mode=="cutoff":
+        await page.evaluate("()=>window.holdPlateRead=true")
+    await page.evaluate("""()=>{
+      window.plateReadSpeech=[];
+      dispatchEvent(new Event('rw-guided-wake'));
+    }""")
+    await page.wait_for_function("()=>plateReadBridge.filter(x=>x.type==='guidedListen').length===1")
+    if mode=="stale-setup":
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          RWDB.get=(store,key)=>{
+            if(store!=='kv'||key!=='state')return read(store,key);
+            RWDB.get=read;
+            return read(store,key).then(value=>new Promise(resolve=>window.releasePlateSettings=()=>resolve(value)));
+          };
+        }""")
+    await page.evaluate("""()=>{
+      const request=plateReadBridge.findLast(x=>x.type==='guidedListen');
+      dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:request.id,text:'What plates do I need for my next set?'}}));
+    }""")
+    if mode=="stale-setup":
+        await page.wait_for_function("()=>typeof releasePlateSettings==='function'")
+        await page.evaluate("()=>{window.__rw.state.S.settings.bar=35;releasePlateSettings()}")
+    status=page.locator("#guidedStatus")
+    messages={"ready":"2 × 45 lb on each side","empty":"No entered weight","odd":"can’t make that exact weight",
+      "other":"not a supported barbell set","unavailable":"barbell isn’t confirmed","cap":"Check today’s equipment limit",
+      "metric":"uses your saved pound plates","bare":"No plates needed.","stale-setup":"couldn’t verify the saved bar and plate sizes",
+      "near-rest":"2 × 45 lb on each side","cutoff":"2 × 45 lb on each side"}
+    await expect(status).to_contain_text(messages[mode],timeout=3500)
+    if mode=="ready":
+        await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('2 plates at 45 pounds on each side'))")
+    elif mode=="bare":
+        await page.wait_for_function("()=>plateReadSpeech.some(x=>x.includes('empty bar'))")
+    elif mode=="cutoff":
+        await page.wait_for_function("()=>!!window.pendingPlateRead")
+        left=await page.evaluate("()=>window.__rw.restEnd()-Date.now()")
+        assert left>10000
+        await page.clock.fast_forward(left-2000)
+        await page.clock.run_for(150)
+        assert await page.evaluate("()=>plateReadCanceled===1&&!window.pendingPlateRead")
+    else:
+        if mode=="near-rest":
+            await page.clock.run_for(300)
+        assert not await page.evaluate("()=>plateReadSpeech.some(x=>x.includes('plates at'))")
+    assert await page.evaluate("()=>plateReadBridge.filter(x=>x.type==='guidedListen').length")==1
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    if mode=="ready":
+        await page.goto(BASE+"/#coach")
+        await page.locator("#coachIn").fill("Which plates go on each side for the next lifting set?")
+        await page.get_by_role("button",name="Send",exact=True).click()
+        await expect(page.get_by_text("2 × 45 lb on each side",exact=False)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not unexpected,unexpected
+    await ctx.close()
+    print("PASS local plate readback",mode)
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
+            await next_set_plate_readback(browser,mode)
+        for mode in ("individual","fallback","bad","zero","voice","near-rest"):
+            await next_set_prescription_readback(browser,mode)
+        for mode in ("rest","unstarted","finished","bad-owner","ambiguous","stale","voice"):
+            await current_lift_sets_readback(browser,mode)
+        for mode in ("expired","paused","saved","skipped","stale","malformed","none"):
+            await phase_receipt_readback(browser,mode)
+        for mode in ("rest","rest-paused","interval","cardio-paused","steady","phase","conflict","stale","idle"):
+            await short_workout_clock(browser,mode)
+        for mode in ("steady","round","active","tie","stale","missing","history","history-no-active","history-tie",
+                     "recover-saved","recover-draft","recover-stale-draft"):
+            await short_cardio_readback(browser,mode)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []
         voice_calls = []
@@ -282,6 +924,7 @@ async def main():
         await ctx.set_offline(False)
         await page.evaluate("""async()=>{
           const active=await RWDB.get('kv','active'), t=Date.now();
+          active.start=t-200000;
           const row=(id,at,hr,work,recovery,dist,done=true)=>({id,t:'n',at,hr,dist,done,interval:{work,recovery}});
           active.exercises.push({uid:'unique-spin-interval',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
             target:{sets:5,reps:'30 s hard',rest:60},distanceMode:'cumulative',distanceUnit:'mi',sets:[
@@ -313,6 +956,40 @@ async def main():
         assert '180 sec' not in unverified and '0.10 mi' not in unverified
         await ask_numbered('What did I log for round 6 of Spin bike?','That numbered round isn’t in this workout')
         await ask_numbered('What did I log for round 2 of Spin bike plus?','couldn’t find that exact interval exercise')
+        newest=await ask_numbered('What did I log for my last cardio round?',
+            'Spin bike — intervals, round 3','90 sec recorded','183 BPM','0.91 mi','running total, not distance for this round')
+        assert not any(s in newest for s in ('200 BPM','0.99 mi','154 BPM','Private interval reflection withheld'))
+        last_hr=await ask_numbered('Did you save my heart rate for my last round?', 'Spin bike — intervals, round 3','183 BPM')
+        assert '90 sec' not in last_hr and '0.91 mi' not in last_hr
+        last_dist=await ask_numbered('What distance did I log for my last cardio round?', 'Spin bike — intervals, round 3','0.91 mi','running total')
+        assert '183 BPM' not in last_dist and '90 sec' not in last_dist
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).uncheck()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Did you save my heart rate for my last round?")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("Recorded average heart rate: 183 BPM")
+        await page.get_by_role("button",name="End guidance",exact=True).click()
+        await page.goto(BASE+"/#coach")
+        assert await recorded_work()==exact and not paid and not voice_calls
+        await ctx.set_offline(False)
+        await page.evaluate("""async()=>{
+          const w=await RWDB.get('kv','active'), rows=w.exercises.find(e=>e.uid==='unique-spin-interval').sets;
+          rows[1].at=rows[2].at;
+          await RWDB.put('kv','active',w);
+        }""")
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
+        ambiguous_round=await ask_numbered('What did I log for my last cardio round?', 'couldn’t verify the last completed cardio round')
+        assert '183 BPM' not in ambiguous_round and '154 BPM' not in ambiguous_round
+        await ctx.set_offline(False)
+        await page.evaluate("workout=>RWDB.put('kv','active',workout)",exact[0])
+        await page.reload()
+        await expect(field).to_be_visible()
+        await ctx.set_offline(True)
         assert await recorded_work()==exact and not paid
         assert 'Private interval reflection withheld' not in await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         for mode,unit,stored,expected in (
