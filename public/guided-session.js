@@ -1228,7 +1228,10 @@ window.RWGuidedSession = (() => {
     }
     async function retrySetFeedback(exercise,set) {
       if (!canRetrySetFeedback(exercise,set)) return false;
-      if (currentPrompt() && prompted.set === set && prompted.retryText) {
+      // An exact final-set retry must keep ownership of the separate
+      // overall handoff. Opening a generic prompt loses that relationship.
+      if (currentPrompt() && prompted.set === set &&
+          (prompted.retryText || prompted.finalSetFollowUp && prompted.exercise === exercise)) {
         listen(true);
         return true;
       }
