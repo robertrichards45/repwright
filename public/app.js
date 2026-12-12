@@ -1410,8 +1410,9 @@ VIEWS.plan = () => {
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
         ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         <div class="list plan-exercises">${d.items.map(it => {
-          const detail = [it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
-          return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}</span><span class="num plan-prescription">${esc(it.sets)} × ${esc(it.reps)}</span></div>`;
+          const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
+          return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}</div>
       </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
       <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a></div>
@@ -1496,15 +1497,65 @@ VIEWS.edit = () => {
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
   ${window.RWWorkoutPhases?["warmup","cooldown"].map(phase=>`<details class="card stack" data-plan-phase-routine="${phase}" ${editBuf.phaseRoutineValues?.[phase]?"open":""}><summary>Optional ${phase==="warmup"?"warm-up":"cool-down"} activity sequence</summary><p class="small mute">Choose 2 or 3 different easy activities, up to 15 minutes total. This replaces the suggested opening on the selected day without changing the phase timer or logging activity.</p>${RWWorkoutPhases.routineFields(editBuf.phaseRoutineValues?.[phase]||RWWorkoutPhases.phaseRoutine(D,phase)||[],id=>plannedPhaseActivityFits(id,p))}</details>`).join(""):""}
-  ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
-    <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(it.sets)}"></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
+  ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Duplicate ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
+    <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
+    ${plannedSetEditor(it,i)}
     ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
       ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`).join("")}
   <div class="row"><button class="btn" data-act="edAdd">${ic("plus",18)} Add exercise</button><button class="btn" data-premium="saveBlock">Save a workout block</button><button class="btn" data-premium="insertBlock">Insert a workout block</button><button class="btn" data-premium="editBalance">Preview balance</button></div>
   <div class="row sticky-actions"><button class="btn pri" data-act="edSave">Save changes</button><a class="btn ghost" href="#plan" data-act="edCancel">Cancel</a></div>
   <div class="row"><button class="btn" data-act="edDup">Duplicate this day</button></div></div>`;
 };
+// Individual planned sets in the day editor. Edits go to a per-item draft and are validated by the shared
+// Coach engine (RWCoachActions.storeSetTargets) when the day is saved, so manual and Coach edits share one format.
+function plannedSetRows(item){
+  const C=window.RWCoachActions;
+  return editBuf?.setDrafts?.get(item)||C?.activeSetTargets?.(item,S.settings.units)||null;
+}
+function plannedSetDraft(item){
+  const C=window.RWCoachActions;
+  (editBuf.setDrafts||=new Map());
+  if(!editBuf.setDrafts.has(item)){
+    const rows=C?.materializeSetTargets?.(item,S.settings.units);
+    if(!rows)return null;
+    editBuf.setDrafts.set(item,rows.map(row=>({...row})));
+  }
+  return editBuf.setDrafts.get(item);
+}
+// Individual planned sets apply to ordinary strength lifts. Per-side, assisted and timed lifts keep their own set
+// shapes in the workout, so their sets aren't planned one at a time.
+function plannedSetsSupported(item){
+  if(!item||item.kind==="cardio"||item.kind==="warmup")return false;
+  const x=exOf(item.exId||item.ex);
+  if(!x||kindOf(x)!=="strength")return false;
+  const m=setModesFor(x);
+  return !m.timed&&!m.assisted&&!m.sides;
+}
+function plannedSetEditor(it,i){
+  const C=window.RWCoachActions;
+  if(!C?.materializeSetTargets||it.kind==="cardio"||it.kind==="warmup"||kindOf(exOf(it.exId||it.ex))==="cardio")return "";
+  if(!plannedSetsSupported(it))return `<p class="small mute">Per-side, assisted and timed lifts use the same target for every set.</p>`;
+  const custom=plannedSetRows(it), rows=custom||C.materializeSetTargets(it,S.settings.units);
+  if(!rows)return `<p class="small mute">Enter a whole number of sets (1–10) to plan sets one at a time.</p>`;
+  let warm=0,work=0;
+  const labels=rows.map(row=>row.t==="w"?`Warm-up ${++warm}`:`Set ${++work}`);
+  const loadHint=/^\s*\d/.test(String(it.load||""))?it.load:"Optional";
+  return `<details class="plan-sets" data-plan-sets="${i}" ${custom?"open":""}><summary>Individual sets${custom?` · ${rows.length} planned`:""}</summary>
+    <p class="small mute">Change one set without changing the others. Empty boxes follow the exercise target above.</p>
+    ${rows.map((row,si)=>`<div class="row" style="gap:6px;align-items:flex-end;flex-wrap:nowrap" data-plan-set-row="${si}">
+      <label class="f" style="flex:1.2">${labels[si]}<select data-eds="${i}" data-si="${si}" data-k="t" aria-label="${esc(it.ex)} ${labels[si]} type"><option value="n" ${row.t==="n"?"selected":""}>Working</option><option value="w" ${row.t==="w"?"selected":""}>Warm-up</option></select></label>
+      <label class="f" style="flex:1">Reps<input type="text" inputmode="numeric" data-eds="${i}" data-si="${si}" data-k="r" value="${esc(row.r)}" placeholder="${esc(it.reps||"")}" aria-label="${esc(it.ex)} ${labels[si]} reps"></label>
+      <label class="f" style="flex:1">Weight (${esc(row.u)})<input type="text" inputmode="decimal" data-eds="${i}" data-si="${si}" data-k="w" value="${esc(row.w)}" placeholder="${esc(loadHint)}" aria-label="${esc(it.ex)} ${labels[si]} weight in ${row.u==="kg"?"kilograms":"pounds"}"></label>
+      <button class="btn sm ghost" data-act="edSetDel" data-i="${i}" data-si="${si}" aria-label="Remove ${esc(it.ex)} ${labels[si]}">✕</button></div>`).join("")}
+    <div class="row wrap"><button class="btn sm" data-act="edSetAdd" data-i="${i}">Add set</button><button class="btn sm" data-act="edSetAdd" data-i="${i}" data-warm="1">Add warm-up</button>${custom?`<button class="btn sm ghost" data-act="edSetReset" data-i="${i}">Same target for every set</button>`:""}</div></details>`;
+}
+function plannedSetInput(t){
+  const item=editBuf.day.items[+t.dataset.eds], rows=item&&plannedSetDraft(item), row=rows?.[+t.dataset.si];
+  if(!row||!["t","r","w"].includes(t.dataset.k))return false;
+  row[t.dataset.k]=t.dataset.k==="t"?(t.value==="w"?"w":"n"):t.value.trim();
+  return true;
+}
 async function persistDayEdit(copy=false) {
   const p=prog(),edit=editBuf;
   if(planEditSaving||!edit)return;
@@ -1562,6 +1613,14 @@ async function persistDayEdit(copy=false) {
       }else if(draft.phaseStepOrder&&!RWWorkoutPhases.scheduledSequence(draft))delete draft.phaseStepOrder;
     }catch(error){return toast(error.message);}
   }
+  const setEngine=window.RWCoachActions;
+  for(const [index,item] of edit.day.items.entries()){
+    const target=draft.items[index], rows=edit.setDrafts?.get(item);
+    if(rows){
+      if(!setEngine?.storeSetTargets?.(target,rows,S.settings.units))
+        return toast(`Check ${item.ex}’s individual sets: reps 1–100, weight up to 2000, and at least one working set.`);
+    }else if(target.setTargets&&!setEngine?.activeSetTargets?.(target,S.settings.units))delete target.setTargets;
+  }
   if(copy){
     const free=[0,1,2,3,4,5,6].find(day=>!block.days.some(x=>x.dow===day));
     if(free==null)return toast("Every day already has a session.");
@@ -1584,7 +1643,14 @@ async function persistDayEdit(copy=false) {
   try{
     if(!await RWDB.compareAndPutProgram(p.id,edit.expectedProgram,next))
       return toast("Your plan changed in another tab. Reload before saving this edit.");
-    PROGS[p.id]=next;
+    const stored=await RWDB.get("programs",p.id).catch(()=>null);
+    if(JSON.stringify(stored)!==JSON.stringify(next)){
+      if(stored)PROGS[p.id]=stored;
+      if(editBuf===edit)editBuf=null;
+      render();
+      return toast("I couldn’t confirm the plan saved. Check Plan before trying again.");
+    }
+    PROGS[p.id]=stored;
     if(editBuf===edit)editBuf=null;
     toast(copy?`Copied to ${DOWL[draft.dow]}${onlyWeek ? " in week "+wk+" only" : ""}`:onlyWeek?`Saved for week ${wk} only. Undo in Edit history.`:"Saved — undo any time in Edit history");
     if(route()==="edit" && prog()?.id===p.id){planWeek=wk;go("plan");}else render();
@@ -1737,6 +1803,13 @@ function makeExercise(item) {
   }
   for(const set of out.sets)if(builtInTimedHold(out,set))set.sec="";
   if (k === "strength") { const m = setModesFor(x); if (m.timed) out.timed = true; if (m.assisted) out.assisted = true; if (m.sides) { out.sides = true; applySides(out, true); } }
+  // Individually planned sets (warm-ups, a heavier third set...) start as the workout's own rows, so Train, Guided
+  // and Coach all read the same targets. Timed, assisted and per-side lifts keep their own set shapes.
+  const plannedRows=k==="strength"&&!out.timed&&!out.assisted&&!out.sides&&window.RWCoachActions?.startingSetRows?.(item,S.settings.units);
+  if(plannedRows&&!out.sets.some(z=>builtInTimedHold(out,z))){
+    out.sets=plannedRows.map(row=>({id:uid(),t:row.t,w:row.w,u:row.w?row.u:S.settings.units,r:row.r,rpe:"",min:"",dist:"",done:false}));
+    out.plannedSetTargets=true;
+  }
   if(k==="strength"&&!out.group&&!out.timed&&!out.assisted&&!out.sides&&!out.sets.some(z=>builtInTimedHold(out,z))){
     const liftPhases=window.RWWorkoutPhases?.scheduledExercisePhaseRoutines?.(item);
     if(liftPhases)out.exercisePhaseRoutines=liftPhases;
@@ -1833,7 +1906,7 @@ function buildScheduledWorkout(p, d, wk, dow) {
   for (const exercise of draft.exercises) {
     const hint = recentTargets?.[exercise.exId];
     const range = String(exercise.target?.reps || "").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s*$/);
-    if (exercise.kind !== "strength" || !hint || !range || Date.now() - hint.at > 21 * 86400000 ||
+    if (exercise.kind !== "strength" || exercise.plannedSetTargets || !hint || !range || Date.now() - hint.at > 21 * 86400000 ||
         !Number.isInteger(hint.reps) || hint.reps < Number(range[1]) || hint.reps > Number(range[2])) continue;
     for (const set of exercise.sets) set.r = String(hint.reps);
     (draft.adjustLog ||= []).push({title:`${exercise.name}: ${hint.reps} reps from recent coach feedback`});
@@ -8187,7 +8260,8 @@ function planItemText(item) {
   const target = [item.sets, item.reps].map(value => String(value ?? "")
     .replace(/(?:\s+(?:at|with)\s+|\s*@\s*)?\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:lbs?|pounds?|kg|kilograms?)\b/gi, "")
     .trim()).filter(Boolean).join(" × ");
-  return [target, item.rest > 0 ? `Rest ${runClock(Number(item.rest))}` : "", item.group ? `Superset ${item.group}` : ""]
+  const perSet = window.RWCoachActions?.setTargetsSummary?.(item, S.settings.units);
+  return [perSet || target, item.rest > 0 ? `Rest ${runClock(Number(item.rest))}` : "", item.group ? `Superset ${item.group}` : ""]
     .filter(Boolean).join(" · ");
 }
 function plannedDays(block) {
@@ -11275,8 +11349,9 @@ function coachProjectedFeedback(feedback){
 }
 function coachProjectedExercise(item){
   const target=coachProjectedTarget(item);
+  const perSet=window.RWCoachActions?.setTargetsSummary?.(item,S.settings.units);
   return item.ex+(target?.sets!=null&&target?.reps!=null?` ${target.sets} × ${target.reps}`:
-    target?.reps!=null?` ${target.reps}`:"");
+    target?.reps!=null?` ${target.reps}`:"")+(perSet?` (${perSet})`:"");
 }
 function coachWorkoutContext(p) {
   const workout = ACTIVE && {
@@ -15536,6 +15611,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
+  const setTarget=C.parseSetTargetChange(q);
+  if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
@@ -15755,6 +15832,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "cardioSectionScope") return coachCardioSection(q,{...asked.request,splitScope:scope},{key:asked.key,i:asked.i});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
+  if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
     if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
@@ -15929,6 +16007,43 @@ async function coachReplace(q, request, scope) {
   return offerProgramPlan(q, plan, {title:`Replace ${from.n} with ${to.n}`, label:target.label, major:target.scope !== "week",
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
     confirm:`I’ll replace ${from.n} with ${to.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"} (${target.label.toLowerCase()}). Sets and reps stay; the old weight isn’t copied. Save it?`});
+}
+// One planned set: "make the second set of bench 10 reps tomorrow", "add a warm-up set to squats".
+// Uses the same reviewed, compare-and-put, read-back plan write as every other Coach plan change.
+const setOrdinalWords=["","first","second","third","fourth","fifth","sixth","seventh","eighth","ninth","tenth"];
+async function coachSetTarget(q,request){
+  const p=prog(),lib=coachKnownExercises();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
+  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
+  if(!plannedSetsSupported({exId:ex.id,ex:ex.n}))return coachPost(q,`${ex.n} uses the same target for every set because it’s a per-side, assisted or timed lift. I can change its sets, reps or weight for all sets instead. Nothing changed.`);
+  let changes={...(request.changes||{})};
+  const unitWord=S.settings.units==="kg"?"kilograms":"pounds";
+  if(request.ambiguous!=null){
+    if(request.ambiguous>30)changes={weight:request.ambiguous,unit:S.settings.units};
+    else return coachPost(q,`Do you mean ${request.ambiguous} reps or ${request.ambiguous} ${unitWord}? Say it with “reps” or the unit. Nothing changed.`);
+  }
+  if(changes.weight!=null&&!changes.unit)changes.unit=S.settings.units;
+  const next={...request,changes,ambiguous:undefined};
+  if(!request.scope)return coachAsk(q,"Should that set change for today’s planned workout only, tomorrow, this week, or all future workouts in this program?",
+    {kind:"setTarget",request:next},[["current","Today only"],["tomorrow","Tomorrow"],["week","This week"],["program","All future workouts"]]);
+  if(request.scope==="history")return coachPost(q,"To fix a workout you already logged, tell me the day and the numbers, for example: “Yesterday my second bench set was 225 for 8.” Nothing changed.");
+  if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change that set in Train, or name a future workout to change. Nothing changed.");
+  const target=coachPlanTarget(request.scope,q);
+  const plan=RWCoachActions.planSetTarget(p,{exId:ex.id,action:request.action,set:request.set,warmup:request.warmup===true,changes,
+    scope:target.scope,currentWeek:curWeek(),week:target.week,dow:target.dow,units:S.settings.units},lib);
+  if(plan.invalid&&target.dow!=null){
+    const day=blockFor(p,target.week)?.days.find(d=>d.dow===target.dow);
+    if(!day||!day.items.some(i=>i.exId===ex.id))return coachPost(q,day?`${target.label.replace(/ only.*$/,"")}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`:`There’s no workout planned for ${target.label.replace(/ only.*$/,"").toLowerCase()}. Nothing changed.`);
+  }
+  const kind=request.warmup?"warm-up set":"set";
+  const which=request.set===-1?"last":setOrdinalWords[request.set]||`#${request.set}`;
+  const title=request.action==="add"?`Add a ${request.warmup?"warm-up":"working"} set to ${ex.n}`:
+    request.action==="remove"?`Remove the ${which} ${kind} of ${ex.n}`:`Change the ${which} ${kind} of ${ex.n}`;
+  return offerProgramPlan(q,plan,{title,label:target.label,major:target.scope!=="week",
+    reason:"Only that set changes. The other sets and your completed workouts stay as they are. Starting the workout uses these exact sets.",
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${target.label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
 }
 const rankedDelegationWords=q=>/^(?:whatever you think(?: is best)?|you (?:choose|pick)|pick the best substitute)[.!]?$/i.test(q.trim());
 const rankedSubstituteNoWrite=(q,message)=>coachPost(q,message+" Nothing changed.",{rankedSubstituteNoWrite:true});
@@ -18711,8 +18826,20 @@ document.addEventListener("click", async e => {
     case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — activate it under Saved plans"); render(); break; }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
+    case "edDupEx": { const D=editBuf.day, i=+b.dataset.i, it=D.items[i]; if(!it)break; if(D.items.length>=20){toast("This workout already has 20 exercises.");break;}
+      const copy=JSON.parse(JSON.stringify(it)); copy.uid=uid(); const draftRows=editBuf.setDrafts?.get(it);
+      D.items.splice(i+1,0,copy); if(draftRows)editBuf.setDrafts.set(copy,draftRows.map(row=>({...row}))); render(); toast(`Copied ${it.ex}`); break; }
+    case "edSetAdd": { const it=editBuf.day.items[+b.dataset.i], rows=it&&plannedSetDraft(it); if(!rows)break;
+      if(rows.length>=10){toast("Ten sets is the most one exercise can plan.");break;}
+      if(b.dataset.warm){rows.splice(rows.filter(row=>row.t==="w").length,0,{t:"w",r:"",w:"",u:rows[0]?.u||S.settings.units});}
+      else rows.push({...rows.filter(row=>row.t==="n").at(-1)});
+      render(); break; }
+    case "edSetDel": { const it=editBuf.day.items[+b.dataset.i], rows=it&&plannedSetDraft(it), si=+b.dataset.si; if(!rows?.[si])break;
+      if(rows.length===1||(rows[si].t==="n"&&rows.filter(row=>row.t==="n").length===1)){toast("Keep at least one working set.");break;}
+      rows.splice(si,1); render(); break; }
+    case "edSetReset": { const it=editBuf.day.items[+b.dataset.i]; if(!it)break; editBuf.setDrafts?.delete(it); delete it.setTargets; render(); break; }
     case "edLiftPhase": editPlannedLiftPhase(Number(b.dataset.i),b.dataset.phase);break;
-    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { if((it.exId||it.ex)!==id)delete it.exercisePhaseRoutines;it.ex = exOf(id).n; it.exId = id; render(); }); break; }
+    case "edSwap": { const i = +b.dataset.i; const it = editBuf.day.items[i]; pickExercise("Swap exercise", {pattern:exOf(it.exId || it.ex).p || null, profile:trainingProfile(prog())}, id => { if((it.exId||it.ex)!==id){delete it.exercisePhaseRoutines;editBuf.setDrafts?.delete(it);}it.ex = exOf(id).n; it.exId = id; render(); }); break; }
     case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { editBuf.day.items.push({ex:exOf(id).n, exId:id, sets:3, reps:"10", load:"Could do 2 more reps", rest:90, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
@@ -19266,6 +19393,7 @@ document.addEventListener("input", e => {
     saveActive();return;
   }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; return; }
+  if (t.dataset.eds != null && editBuf) { plannedSetInput(t); return; }
 });
 document.addEventListener("submit", async event => {
   const form=event.target;
@@ -19406,6 +19534,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.plate) { const p = +t.dataset.plate; S.settings.plates = t.checked ? [...new Set([...S.settings.plates, p])].sort((a, b) => b - a) : S.settings.plates.filter(x => x !== p); await saveState(); }
   if (t.id==="edScope"&&editBuf) { editBuf.scope=t.value==="week"?"week":"phase"; return; }
   if (t.dataset.ed != null && editBuf) { editBuf.day.items[+t.dataset.ed][t.dataset.k] = t.value; }
+  if (t.dataset.eds != null && editBuf && plannedSetInput(t) && t.dataset.k === "t") render();
 });
 function resumeWorkoutTimers() {
   if(!document.hidden)workoutTimerForegroundAt=Date.now();
