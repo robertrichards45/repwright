@@ -131,7 +131,9 @@ async def main():
         async def ask(words, answer):
             await field.fill(words)
             await page.get_by_role("button",name="Send",exact=True).click()
-            reply=page.locator("#chat .msg.a").last
+            question=page.locator("#chat .msg.u").last
+            await expect(question).to_have_text(words)
+            reply=question.locator("xpath=following-sibling::*[1][contains(concat(' ',normalize-space(@class),' '),' a ')]")
             await expect(reply).to_contain_text(answer)
             await expect(reply).to_contain_text("On-device answer")
         await page.get_by_text("Coach shortcuts that work offline",exact=True).click()
@@ -141,6 +143,8 @@ async def main():
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
         await ask("Did you save my last exercise feedback?", "No exercise feedback is saved for Barbell bench press")
+        await ask("Did you save how that set felt?", "No feedback is saved for Barbell bench press, set 2")
+        await ask("Did you save how that exercise felt?", "No exercise feedback is saved for Barbell bench press")
         rir_question="How many reps in reserve did I log for my last set?"
         await ask(rir_question,"No reps-in-reserve rating")
         await expect(reply).to_contain_text("Barbell bench press, set 2")
@@ -180,6 +184,7 @@ async def main():
           if(window.__rw.state.ACTIVE.exercises[0].sets[1].feedback)throw Error('fixture no longer has a stale view');
         }""")
         await ask("Did Coach save my last set feedback?", "About right; written note saved")
+        await ask("Did you save how that set felt?", "About right; written note saved")
         chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         assert "Saved elsewhere, not copied into chat" not in chat
         await field.fill("What did I say about my last set?")
@@ -249,7 +254,7 @@ async def main():
             await page.locator("#guideStart").click()
         await voice.click()
         await page.evaluate("""()=>{const {id}=__feedbackNative.findLast(m=>m.type==='guidedListen');
-          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save my last exercise feedback?'}}));}""")
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save how that exercise felt?'}}));}""")
         await expect(page.locator("#guidedStatus")).to_contain_text("Exercise feedback was saved for Barbell bench press")
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==exact_with_overall
         await page.evaluate("""async()=>{
