@@ -33,3 +33,8 @@ Log routine user-reported problems for QA. Critical or directly in-scope regress
 ## QA handoff · 2026-12-11
 
 See the [QA release register](QA_RELEASE_REGISTER.md#latest-handoff--2026-12-11) for completed repairs, Windows delivery evidence, unresolved risks, and the prioritized next assignments. The next QA pass starts with end-to-end hands-free Coach acceptance and checks current ownership before editing Guided, voice or music. The public record should keep native-device findings separate from mocked and browser results.
+
+## Guided cardio and feedback handoff · 2026-12-12
+
+- Dot owns the current Guided cardio batch in [#599](https://github.com/robertrichards45/repwright/pull/599): next-exercise voice swaps while a cardio timer runs, starting-reading draft preservation during Train refresh, and a local spoken acknowledgment after a recovered exercise rating is saved. Files: `public/app.js`, `public/guided-session.js`, and their cardio, Coach-change and feedback browser fixtures.
+- The acceptance scope is exact workout, timer, and save ownership in offline and browser fixtures. Preserve the peer-owned Today editing, planned sets and spoken undo paths. Physical iPhone, headphones, external music, and locked-screen behavior still require device evidence.

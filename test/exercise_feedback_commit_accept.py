@@ -268,7 +268,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
     status=page.locator("#guidedStatus")
     read=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     assisted_case=[("assisted-final","This exercise felt good",True)]
-    recovery_case=[(f"exercise-draft-shortcut{suffix}","This exercise felt hard",True) for suffix in ("","-stale")]
+    recovery_case=[(f"exercise-draft-shortcut{suffix}","This exercise felt hard",True) for suffix in ("","-stale","-optout")]
     exact_final_case=[("final-pair","This exercise felt good",True)]
     for mode, phrase, should_save in recovery_case if recovery_only else assisted_case if assisted_only else exact_final_case if exact_final_only else assisted_case+recovery_case+[
         ("set","I left my keys in the locker",False),
@@ -296,6 +296,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
           Object.assign(state.settings,{guideAutoStart:false,guideQuiet:false,guideHeartRate:false,
             guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:mode.startsWith("exercise-draft-shortcut"),
             guideConfirmationMic:mode.startsWith("exercise-draft-shortcut"),coachMicMuted:false,aiConsent:false});
+          if(mode.startsWith("exercise-draft-shortcut"))state.voiceEngine="device";
           await RWDB.put('kv','state',state);
           const row=(id)=>({id,t:'n',w:'125',r:'8',u:'lb'});
           const lift=(uid,exId,name,sets)=>({uid,exId,name,kind:'strength',
@@ -522,9 +523,34 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
                     await command("Save this exercise feedback")
                     await expect(status).to_contain_text("Nothing was saved")
                     assert await read()==reopened and not reopened["exercises"][0].get("feedback")
+                    assert "Feedback saved." not in await page.evaluate("()=>effortSpoken")
                     continue
+                await page.evaluate("()=>{effortSpoken.length=0}")
+                if mode.endswith("-optout"):
+                    await page.evaluate("""()=>{
+                      window.recoveryPolicyRead=false;
+                      const realGet=RWDB.get.bind(RWDB),realWrite=RWDB.compareAndPutActive.bind(RWDB);
+                      RWDB.compareAndPutActive=async(...args)=>{
+                        const saved=await realWrite(...args);
+                        if(saved){
+                          const state=await realGet('kv','state');
+                          await RWDB.put('kv','state',{...state,settings:{...state.settings,deviceRoutineReadback:false}});
+                          RWDB.get=async(store,key,...rest)=>{
+                            const result=await realGet(store,key,...rest);
+                            if(store==='kv'&&key==='state')window.recoveryPolicyRead=true;
+                            return result;
+                          };
+                        }
+                        return saved;
+                      };
+                    }""")
                 await command("Save this exercise feedback")
                 await expect(status).to_contain_text("Exercise feedback saved")
+                if mode.endswith("-optout"):
+                    await page.wait_for_function("()=>window.recoveryPolicyRead",timeout=2500)
+                    assert "Feedback saved." not in await page.evaluate("()=>effortSpoken")
+                else:
+                    await page.wait_for_function("()=>effortSpoken.filter(text=>text==='Feedback saved.').length===1",timeout=2500)
                 await expect(banner).not_to_be_visible()
                 target["feedback"]={"note":phrase,"effort":"hard","stoppedEarly":False}
                 assert await read()==before and await page.evaluate("()=>RWDB.all('sessions')")==history
