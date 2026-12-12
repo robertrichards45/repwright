@@ -14863,30 +14863,43 @@ async function commitRunningIntervalSwap(workout,exercise,P,lease){
       return {ok:false,message:"I couldn’t verify the exact swap. Check Train before trying again."};
     }
     if(route()==="train")render();
-    return {ok:true};
+    return {ok:true,appliedWorkout:written};
   }catch{
     return {ok:false,message:"I couldn’t verify the exact swap. Check Train before trying again."};
   }finally{equipmentTodayWrite=false;}
 }
-// A descriptive reply only selects a previously offered option for review.
-function groundedOfferedDescription(text){
-  const phrase=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's (?:do|go with)) (?:the )?([a-z][a-z0-9 -]{1,65})|the ([a-z][a-z0-9 -]{1,60}) one)$/.exec(text);
-  if(!phrase)return null;
-  return (phrase[1]||phrase[2]).replace(/ one$/,"");
+// These replies can only select from the shown options, never approve a
+// different exercise or act as a confirmation of an older review.
+function groundedOfferedDescription(text,choices){
+  const explicit=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's (?:do|go with)) (?:the )?([a-z][a-z0-9 -]{1,65})|the ([a-z][a-z0-9 -]{1,60}) one)$/.exec(text);
+  if(explicit)return (explicit[1]||explicit[2]).replace(/ one$/,"");
+  const approval=/^(?:(?:yeah|yes|okay|ok|sure) )?the ([a-z][a-z0-9 '-]{1,59}) (?:sounds? good|works?(?: for me)?|looks? good)$/.exec(text);
+  if(approval)return approval[1].replace(/ one$/,"");
+  // A bare name or shortened name is actionable only if its specific
+  // words already occur in the options. Leave unrelated turns alone.
+  const name=text.replace(/^the /,"");
+  const needed=groundedOfferedTokens(name);
+  return /^[a-z][a-z0-9 '-]{1,64}$/.test(name)&&new Set(needed).size>=2&&
+    matchingGroundedOfferedChoices(choices,needed).length ? name : null;
 }
-function groundedOfferedChoice(choices,description){
-  const tokens=raw=>RWCoachActions.normalize(raw).replace(/\b(?:rower|row machine)\b/g,"rowing machine")
+function groundedOfferedTokens(raw){
+  return RWCoachActions.normalize(raw).replace(/\b(?:rowers?|row machine)\b/g,"rowing machine")
+    .replace(/\b(?:stationary bike)\b/g,"spin bike").replace(/\b(dumbbell|curl|press|raise)s\b/g,"$1")
     .match(/[a-z0-9]+/g)||[];
-  const required=tokens(description);
-  if(!required.length)return null;
-  const matches=choices.filter(choice=>{
-    const words=tokens(choice.n);
+}
+function matchingGroundedOfferedChoices(choices,required){
+  if(!required.length)return [];
+  return choices.filter(choice=>{
+    const words=groundedOfferedTokens(choice.n);
     return required.every(word=>words.includes(word));
   });
+}
+function groundedOfferedChoice(choices,description){
+  const matches=matchingGroundedOfferedChoices(choices,groundedOfferedTokens(description));
   return matches.length===1?matches[0]:null;
 }
 function makeGroundedSwapConversation(visible){
-  let thread=null, turn=0;
+  let thread=null, receipt=null, turn=0;
   return async (words, current=()=>true)=>{
     let requested=groundedSwapRequest(words);
     const text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
@@ -14896,11 +14909,27 @@ function makeGroundedSwapConversation(visible){
       option=/^(?:(?:i(?:'ll| will) take|choose|pick|go with|let's do) )?(?:the |option (?:number )?|number )?(first|second|third|one|two|three|1|2|3)(?: one)?$/.exec(text),
       unlistedOption=/^(?:option (?:number )?|number )(?:[0-9]{1,2}|zero|four|five|six|seven|eight|nine|ten)$/.test(text),
       index=option?({first:0,one:0,1:0,second:1,two:1,2:1,third:2,three:2,3:2})[option[1]]:unlistedOption?-1:null,
-      description=!requested&&thread?.choices&&index===null?groundedOfferedDescription(text):null,
+      description=!requested&&!yes&&!no&&!another&&thread?.choices&&index===null?groundedOfferedDescription(text,thread.choices):null,
       why=!requested&&!!thread?.choices&&/^(?:why (?:that|this)(?: one| exercise| option)?|why (?:did you|would you) (?:pick|choose|suggest) (?:that|this)(?: one| exercise| option)?)(?: please)?$/.test(text);
     const v=++turn, alive=()=>v===turn&&visible()&&current()&&!document.hidden;
     const response=(text,mixingCue)=>({text,mixingCue,privateRead:true,intervalScoped:!!ACTIVE?.interval,quiet:S.settings.deviceRoutineReadback!==true});
     const decline=text=>response(text+" Nothing changed.");
+    if(/^(?:what did you (?:swap|replace)(?: just now)?|what exercise did you swap|did (?:the|that|my) swap save|did you save (?:the|that|my) swap|did you swap (?:it|that))$/.test(text)){
+      // A receipt lookup is not assent to a newer unfinished review.
+      thread=null;
+      const previous=receipt, workout=ACTIVE;
+      if(!alive())return null;
+      if(!previous)return decline("There’s no verified swap from this Coach conversation. Check the current exercises in Train.");
+      const current=()=>ACTIVE===workout&&guidedWorkoutKey(workout)===previous.exact&&
+        workout?.id===previous.workout&&Date.now()>=previous.at&&Date.now()-previous.at<120000;
+      const saved=current()?await RWDB.get("kv","active").catch(()=>null):null;
+      if(!alive())return null;
+      if(!current()||guidedWorkoutKey(saved)!==previous.exact){
+        receipt=null;
+        return decline("I can no longer verify the last swap. Check the current exercises in Train.");
+      }
+      return response("Last verified swap: "+previous.message,previous.message);
+    }
     function review(record,chosen) {
       record.chosen=chosen.id;
       record.reviewed.add(chosen.id);
@@ -15028,6 +15057,9 @@ function makeGroundedSwapConversation(visible){
     const result=await prepareRankedSubstitute({...record,trustedGear:()=>groundedSwapGear(record.workout,record.exercise,record.request.unavailable)},allowed,[],record.chosen,allowed);
     if(result.error)return decline(result.error);
     const saved=await result.apply(allowed);
+    if(saved.ok&&typeof saved.appliedWorkout==="string"&&ACTIVE?.id===record.workout.id&&
+       visible()&&!document.hidden&&v===turn&&guidedWorkoutKey(ACTIVE)===saved.appliedWorkout)
+      receipt={exact:saved.appliedWorkout,workout:record.workout.id,at:Date.now(),message:saved.message};
     return {...response(saved.ok?saved.message:(saved.message||"I couldn’t verify the swap. Check Train."),
       saved.ok?"Swap saved for this workout only.":undefined),undo:saved.ok?saved.undo:null};
   };
@@ -16714,7 +16746,7 @@ async function prepareRankedSubstitute(offer,visible,excluded=[],requiredId=null
     if(!lease())return {ok:false,reason:"review-invalid",message:"The workout, equipment or current review changed. Ask again."};
     const result=await (offer.duringInterval?commitRunningIntervalSwap(workout,exercise,P,lease):coachActiveWrite(P,{lease}));
     if(!result.ok)return result;
-    return {...result,message:cardioSeconds?
+    return {...result,appliedWorkout:result.appliedWorkout??result.undo?.after,message:cardioSeconds?
       `Swapped the upcoming continuous ${steadySwapLength(cardioSeconds,true)} block to ${to.n} for this workout.`:
       `Swapped only the remaining ${open===1?"set":"sets"} to ${to.n} for this workout.`};
   };
