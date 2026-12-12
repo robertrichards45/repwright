@@ -110,6 +110,8 @@ async def main():
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.evaluate("""async () => {
           const t=Date.now(), active=await RWDB.get('kv','active');
+          active.start=t-12000;
+          active.exercises[0].feedback={stoppedEarly:true}; // an automatic flag is not a saved rating
           const [a,b] = active.exercises[0].sets;
           Object.assign(a,{done:true,at:t-3000,feedback:{effort:'easy',note:'Private old active note'}});
           Object.assign(b,{done:true,at:t-2000,r:"8",w:"135",u:"lb",rpe:"7"});
@@ -138,6 +140,7 @@ async def main():
         await expect(reply).to_contain_text("No feedback is saved for Barbell bench press, set 2")
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
+        await ask("Did you save my last exercise feedback?", "No exercise feedback is saved for Barbell bench press")
         rir_question="How many reps in reserve did I log for my last set?"
         await ask(rir_question,"No reps-in-reserve rating")
         await expect(reply).to_contain_text("Barbell bench press, set 2")
@@ -228,6 +231,36 @@ async def main():
         await expect(note.locator("#coachSetNoteBody")).to_contain_text("doesn’t reliably show which set was last")
         await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Private old active note")
         await expect(note.locator("#coachSetNoteBody")).not_to_contain_text("Saved elsewhere")
+        await note.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active');
+          active.exercises[0].feedback={effort:'right',note:'Private overall exercise note'};
+          await RWDB.put('kv','active',active);
+        }""")
+        await page.reload()
+        exact_with_overall=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
+        await ask("Was my exercise feedback saved?", "Exercise feedback was saved for Barbell bench press")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("Private overall exercise note")
+        await page.goto(BASE+"/#train")
+        voice=page.get_by_role("button",name="Voice check-in",exact=True)
+        if not await voice.is_visible():
+            await page.get_by_role("button",name="Guided Coach",exact=True).click()
+            await page.locator("#guideSpoken").uncheck()
+            await page.locator("#guideStart").click()
+        await voice.click()
+        await page.evaluate("""()=>{const {id}=__feedbackNative.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save my last exercise feedback?'}}));}""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Exercise feedback was saved for Barbell bench press")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==exact_with_overall
+        await page.evaluate("""async()=>{
+          const active=await RWDB.get('kv','active'), stamp=active.exercises[0].sets[1].at;
+          active.exercises.push({uid:'tied-lift',exId:'barbell-back-squat',name:'Barbell back squat',kind:'strength',
+            sets:[{id:'tie-set',t:'n',done:true,at:stamp,r:'5'}]});
+          await RWDB.put('kv','active',active);
+        }""")
+        await page.reload()
+        await page.goto(BASE+"/#coach")
+        await ask("Was my exercise feedback saved?", "couldn’t verify the last completed exercise")
         assert not requests and not errors, (requests,errors)
         await unfinished_manual_row_revokes_its_live_feedback(browser)
         await browser.close()
