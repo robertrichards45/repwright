@@ -77,6 +77,7 @@ async def main():
         # A draft and the paused timer must survive independently of the backup file.
         await b.wait_for_function("() => !!navigator.serviceWorker.controller")
         await b.context.set_offline(True)
+        await b.get_by_role("button", name="Add set", exact=True).click()
         draft = b.locator('input[data-ei="0"][data-si="1"][data-in="r"]')
         await draft.fill("7")
         await b.wait_for_function("""async () =>
@@ -128,6 +129,19 @@ async def main():
             "buffer":json.dumps(damaged).encode(),
         })
         await expect(c.get_by_text("Backup checksum did not match. No records changed.", exact=False)).to_be_visible()
+        await expect(c.locator("#restoreConfirm")).to_have_count(0)
+        assert await c.evaluate(state_snapshot) == before
+        # Legacy files also need unambiguous identifiers before any merge.
+        ambiguous = {**damaged, "sessions": [
+            {"id":"duplicate-backup-session", "start":1, "exercises":[]},
+            {"id":"duplicate-backup-session", "start":2, "exercises":[]}
+        ]}
+        ambiguous.pop("integrity",None)
+        await c.locator("#restore").set_input_files({
+            "name":"duplicate-backup.json","mimeType":"application/json",
+            "buffer":json.dumps(ambiguous).encode()
+        })
+        await expect(c.get_by_text("Backup contains duplicate workout records. No records changed.", exact=True)).to_be_visible()
         await expect(c.locator("#restoreConfirm")).to_have_count(0)
         assert await c.evaluate(state_snapshot) == before
         preview = await restore(c, path)
