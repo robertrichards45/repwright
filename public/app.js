@@ -6575,14 +6575,19 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   guidedWrite = true;
   try {
     const exactTalkLease=options.exactTalkFeedbackLease;
-    const scopedAnswer=typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
-    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true):undefined;
+    const interruptedBpm=type==="heartRate"&&typeof target.interruptedRecoveryBpmLease==="function";
+    const scopedAnswer=interruptedBpm||typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
+    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true)&&
+      (!interruptedBpm||target.interruptedRecoveryBpmLease()===true):undefined;
     // Older cached Guided code sends this exact Shortcut lease without a
     // policy marker. The lease itself identifies the private voice write.
     const shortcutPolicy=typeof exactTalkLease==="function";
-    if(shortcutPolicy&&RWDB.guardsRestFeedbackShortcutPolicy!==true)
+    if(shortcutPolicy&&RWDB.guardsRestFeedbackShortcutPolicy!==true||
+       interruptedBpm&&RWDB.guardsInterruptedRecoveryBpmPolicy!==true)
       return {ok:false,reason:"changed"};
-    if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease,...(shortcutPolicy?{requireRestFeedbackShortcutPolicy:true}:{})}:undefined)) {
+    if (!await RWDB.compareAndPutActive(expected,draft,lease?{lease,
+      ...(shortcutPolicy?{requireRestFeedbackShortcutPolicy:true}:{}),
+      ...(interruptedBpm?{requireInterruptedRecoveryBpmPolicy:true}:{})}:undefined)) {
       if(scopedAnswer)return {ok:false,reason:"changed"};
       if(setRirPair)return {ok:false,reason:"changed"};
       // A concurrent workout-wide edit (for example, a workout note) need
@@ -6611,6 +6616,14 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
     }
     if((setRirPair||options.verifyReviewedSet===true)&&!await verifyReviewedFeedback(updatedSet)){
       queueOtherWindowRefresh();return {ok:false,reason:"unverified"};
+    }
+    if(interruptedBpm){
+      const stored=await RWDB.get("kv","active").catch(()=>null), savedExercise=stored?.exercises?.[index];
+      if(stored?.id!==workout.id||stored.start!==workout.start||savedExercise?.uid!==exercise.uid||
+         !sameJson(savedExercise.sets?.[setIndex],updatedSet)){
+        queueOtherWindowRefresh();
+        return {ok:false,reason:"unverified"};
+      }
     }
     if(type==="effort"&&!set){
       const stored=await RWDB.get("kv","active").catch(()=>null);
@@ -20543,7 +20556,7 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
   remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   warmupHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
