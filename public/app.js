@@ -20448,8 +20448,10 @@ function openCoachAfterWake(){
             // Keep a fresh wake on its exact missed workout check-in
             // rather than opening a general conversation or provider lease.
             if(guide.listenFromNativeWorkoutRecovery?.())return;
-            // During in-app music keep the existing music-safe wake path.
-            if(premiumBridge?.optionalCoachCueCanPlay?.()===false){
+            // Keep Guided on its mixing route during in-app music or
+            // recently observed Apple Music playback. Don't open Live Coach.
+            if(premiumBridge?.optionalCoachCueCanPlay?.()===false||
+               premiumBridge?.appleWorkoutPlaybackConfirmed?.()===true){
               guide.listenFromNativeWake?.();
               return;
             }
@@ -20608,6 +20610,7 @@ const guide = RWGuidedSession.install({
   remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",
+  workoutAppleMusicConfirmed:()=>premiumBridge?.appleWorkoutPlaybackConfirmed?.()===true,
   warmupHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
   restHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
   cueExerciseName:exercise=>{const x=EXI.get(exercise?.exId);return x&&!x.custom&&x.n===exercise.name?x.n:null;},
