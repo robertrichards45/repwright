@@ -3167,6 +3167,8 @@ async def spoken_exact_cardio_split(browser,mode):
     request="Split the 20-minute elliptical block into 5-minute elliptical, 10-minute bike and 5-minute row machine"
     if mode in ("bike-15","unavailable","wrong-total"):
         request=f"Split the 15-minute bike block into 8-minute bike and {6 if mode=='wrong-total' else 7}-minute row machine"
+    if mode=="bike-15":
+        request="Split the 15-minute bike block into 8 minutes on the bike and 7 minutes using the row machine"
     if mode in ("word-form","word-mismatch"):
         duration="twenty-minute" if mode=="word-form" else "thirty minute"
         request=f"Split the {duration} elliptical block into elliptical, bike and row machine"
@@ -3377,6 +3379,8 @@ async def spoken_future_cardio_split(browser,mode):
     spoken="Split Monday’s 20-minute elliptical block into 5-minute elliptical, 10-minute bike, and 5-minute row machine going forward"
     if bike:
         spoken=f"Split Monday’s 15-minute bike block into 8-minute bike and {6 if mode=='future-bike-wrong-total' else 7}-minute row machine going forward"
+    if mode=="future-bike-15":
+        spoken="Split Monday’s 15-minute bike block into 8 minutes on the bike and 7 minutes using the rower going forward"
     await reply(await wake(),spoken)
     if mode in ("optout","future-bike-wrong-total"):
         await expect(status).to_contain_text("Nothing changed")

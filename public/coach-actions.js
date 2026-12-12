@@ -114,7 +114,8 @@
     [/^(?:barbell )?rows?$/, "barbell-bent-over-row"], [/^bulgarian(?: split squats?)?$/, "rear-foot-elevated-split-squat-bulgarian"],
     [/^single[- ]leg leg press$/, "single-leg-leg-press"], [/^hack squats?$/, "hack-squat-machine"],
   ];
-  const stem = word => word.replace(/(?:es|s)$/, "");
+  // Plural to singular on both sides: "lunges" and "lunge", "presses" and "press", "crunches" and "crunch".
+  const stem = word => /(?:ss|us|is)$/.test(word) ? word : /(?:ches|shes|sses|xes|zes)$/.test(word) ? word.slice(0, -2) : word.replace(/s$/, "");
   const tokens = name => normalize(name).replace(/[^a-z0-9 ]/g, " ").split(" ").filter(w => w && !/^(?:the|my|a|an|of|on|with|machine)$/.test(w)).map(stem);
   // Prefer exercises the person already does (context), then the library.
   function matchExercise(name, library, context = []) {
@@ -792,6 +793,109 @@
     else return {action:"edit", set:n, warmup:warm, exercise:exercise.trim(), ambiguous:quantity, scope};
     if (reps != null) { const r = num(reps); if (!Number.isInteger(r)) return null; changes.reps = r; }
     return {action:"edit", set:n, warmup:warm, exercise:exercise.trim(), changes, scope};
+  }
+
+  // "Add face pulls to Thursday", "add 3 sets of 12 face pulls to tomorrow's workout",
+  // "remove lunges from my plan", "take curls out of today's workout". Returns null for
+  // anything else. scope is null when unsaid; dow is the named weekday, if any.
+  const LIST_NOT_NAME = /(?:^|\s)(?:\d|it|that|this|one|another|more|some more|something|anything|everything|exercises?|movements?|sets?|reps?|weight|load|lb|kg|rest|volume|time|minutes?|seconds?|day|days|week|weeks|warm-?ups? sets?|workouts?|sessions?|plan|program|today|tomorrow|tonight|weekend|(?:sun|mon|tues|wednes|thurs|fri|satur)days?)(?:\s|$)/;
+  function listDayRef(raw) {
+    let d = String(raw || "").trim(), scope = null;
+    const tail = /\s(only|from now on|going forward|permanently|for good|every week|each week)$/;
+    for (let m; (m = tail.exec(d)); d = d.slice(0, m.index)) scope = scope || (m[1] === "only" ? "only" : "program");
+    const plural = /\s(?:workouts|sessions)$/.test(d) && !/^(?:all )?(?:my |the |our )?(?:future |upcoming )?workouts$/.test(d);
+    d = d.replace(/^(?:all of |all )?(?:my |the |our )/, "").replace(/\s(?:workouts?|sessions?|training|lifts?|day)$/, "").trim();
+    if (/^(?:workouts?|plan|program|routine|schedule|training|split|(?:future |upcoming )?workouts?)$/.test(d)) return {dow:null, scope:scope === "only" ? null : "program", plan:true};
+    if (/^today(?:'s)?$/.test(d)) return {dow:"today", scope:"current"};
+    if (/^tomorrow(?:'s)?$/.test(d)) return {dow:"tomorrow", scope:"tomorrow"};
+    const m = /^(every |each |next |this |coming |upcoming )?(sun|mon|tues|wednes|thurs|fri|satur)day(s|'s)?$/.exec(d);
+    if (!m) return null;
+    const dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[2]);
+    if (/every|each/.test(m[1] || "") || m[3] === "s" || plural || scope === "program") return {dow, scope:"program"};
+    if (m[1] || scope === "only") return /next/.test(m[1] || "") ? {dow, scope:"date", next:true} : {dow, scope:"date"};
+    return {dow, scope:null};
+  }
+  function parseExerciseListChange(text) {
+    if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
+    const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
+    if (ADVICE.test(t) || /\b(?:and then|also|instead|rather|replace|swap| or | and )\b/.test(t) || /\bif\b|\bmaybe\b/.test(t)) return null;
+    const cleanName = raw => {
+      const n = String(raw || "").replace(/^(?:some |a |an |the |my |in )+/, "").replace(/ (?:exercise|movement)s?$/, "").trim();
+      return n.length >= 3 && n.length <= 50 && /^[a-z][a-z '()-]*$/.test(n) && !LIST_NOT_NAME.test(n) ? n : null;
+    };
+    let m;
+    if ((m = /^(?:add|include|throw in|put in|put) (.+?) (?:to|into|in|on|for) (.+)$/.exec(t))) {
+      let body = m[1], sets = null, reps = null, x;
+      const words = Object.keys(NUM).join("|"), n = String.raw`(\d{1,3}|${words})`;
+      if ((x = new RegExp(String.raw`^${n} sets? of (?:${n} (?:reps? )?(?:of )?)?(.+)$`).exec(body))) { sets = num(x[1]); reps = x[2] != null ? num(x[2]) : null; body = x[3]; }
+      else if ((x = new RegExp(String.raw`^(.+?) (?:for )?${n} ?(?:x|by|sets? of) ?${n}(?: reps?)?$`).exec(body))) { body = x[1]; sets = num(x[2]); reps = num(x[3]); }
+      else if ((x = new RegExp(String.raw`^(.+?) (?:for )?${n} sets?$`).exec(body))) { body = x[1]; sets = num(x[2]); }
+      const exercise = cleanName(body), day = listDayRef(m[2]);
+      if (!exercise || !day) return null;
+      if (sets != null && !(Number.isInteger(sets) && sets >= 1 && sets <= 10)) return {action:"add", exercise, invalidSets:true, ...day};
+      if (reps != null && !(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return {action:"add", exercise, invalidSets:true, ...day};
+      return {action:"add", exercise, sets, reps, ...day};
+    }
+    if ((m = /^(?:take|get) (.+?) (?:out|off)(?: of)?(?: (.+))?$/.exec(t))
+      || (m = /^(?:remove|delete|drop|cut|take out|get rid of|leave out|leave off) (.+?)(?: (?:from|out of|off of|off) (.+))?$/.exec(t))) {
+      let body = m[1], tail = m[2];
+      if (!tail) {
+        const s = / (from now on|going forward|permanently|for good|today|tomorrow|this week|next week)$/.exec(body);
+        if (s) { body = body.slice(0, s.index); tail = s[1] === "this week" || s[1] === "next week" ? null : s[1]; }
+      }
+      const exercise = cleanName(body);
+      if (!exercise) return null;
+      if (!tail) return {action:"remove", exercise, dow:null, scope:scopeOf(t)};
+      if (/^(?:from now on|going forward|permanently|for good)$/.test(tail)) return {action:"remove", exercise, dow:null, scope:"program", plan:true};
+      const day = listDayRef(tail);
+      return day ? {action:"remove", exercise, ...day} : null;
+    }
+    return null;
+  }
+  // Adds or removes one exercise in the planned days of the scope. dow limits it to one weekday;
+  // adding always needs a weekday. Completed workouts are never touched.
+  function planExerciseListChange(program, {action, exId, dow = null, scope = "program", currentWeek, week = currentWeek, sets = 3, reps = "10", rest = 90, load = ""}, library) {
+    if (action !== "add" && action !== "remove") return {invalid:"I can add or remove one exercise."};
+    const ex = library.find(x => x.id === exId);
+    if (!ex) return {invalid:"I couldn’t find that exercise in the library."};
+    if (action === "add" && dow == null) return {invalid:"Which day should I add it to?"};
+    const s = Number(sets), r = String(reps ?? "").trim();
+    if (action === "add" && (!(Number.isInteger(s) && s >= 1 && s <= 10) || !/^\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?: min)?$/.test(r))) return {invalid:"Sets must be 1–10 with a rep target."};
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0, days = 0, present = 0, mainOnly = 0, full = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) {
+      if (dow != null && day.dow !== dow) continue;
+      days++;
+      const label = `${day.name}, week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+      const i = day.items.findIndex(x => x.exId === exId);
+      if (action === "remove") {
+        if (i < 0) continue;
+        present++;
+        if (day.items[i].kind === "main" && day.items.filter(x => x.kind === "main").length === 1) { mainOnly++; continue; }
+        if (day.items.length === 1) { mainOnly++; continue; }
+        const removed = day.items.splice(i, 1)[0];
+        count++;
+        if (rows.length < 6) rows.push({label, before:`${ex.n} ${removed.sets}×${removed.reps}`, after:"removed"});
+      } else {
+        if (i >= 0) { present++; continue; }
+        if (day.items.length >= 14) { full++; continue; }
+        const cardio = ex.p === "cardio";
+        const item = {exId, ex:ex.n, kind:cardio ? "cardio" : "acc", sets:s, reps:r, rest:Number(rest) >= 0 && Number(rest) <= 600 ? Number(rest) : 90, load:typeof load === "string" ? load.slice(0, 60) : "", note:""};
+        const cool = day.items.findIndex(x => x.kind === "cardio" && /cool|finish/i.test(itemName(x, library)));
+        day.items.splice(cool >= 0 && !cardio ? cool : day.items.length, 0, item);
+        count++;
+        if (rows.length < 6) rows.push({label, before:"", after:`add ${ex.n} ${s}×${r}`});
+      }
+    }
+    if (!count) {
+      if (!days) return {invalid:dow != null ? `There’s no ${DAYS[dow].replace(/^./, c => c.toUpperCase())} workout in that part of your plan.` : "There are no planned workouts in that part of your plan.", reason:"noday"};
+      if (action === "add" && present) return {invalid:`${ex.n} is already in that workout. Nothing changed.`, reason:"present"};
+      if (action === "add" && full) return {invalid:"That workout already has 14 exercises. Remove one first. Nothing changed.", reason:"full"};
+      if (action === "remove" && mainOnly) return {invalid:`${ex.n} is the main lift of that workout, so I kept it. Replace it with another lift instead. Nothing changed.`, reason:"main"};
+      return {invalid:`${ex.n} isn’t in that part of your plan. Nothing changed.`, reason:"missing"};
+    }
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
 
   // Feedback can recommend one comparable, untouched planned workout, never a
@@ -1485,7 +1589,10 @@
       const hasTiming=new RegExp(cardioDuration,"i").test(clean);
       if(hasTiming&&(!timing||timing.invalid||timing.rest))return null;
       const name=clean.replace(new RegExp(cardioDuration,"gi")," ").replace(/\b(?:for|of)\b/g," ").trim().replace(/\s+/g," ");
-      const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(name))?.[1];
+      // A complete spoken duration may be followed by “on/using the bike”.
+      // Keep the machine matcher exact and never infer an omitted unit.
+      const measuredName=hasTiming?name.replace(/^(?:on|using)\s+/,""):name;
+      const exId=CARDIO_SPLIT_NAMES.find(([re])=>re.test(measuredName))?.[1];
       return exId?{exId,seconds:timing?.work??null}:!hasTiming?machineList(name):null;
     });
     const ordinal=/\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (?:cardio|elliptical|bike|treadmill|rower|rowing|stair)/.exec(source);
@@ -1818,7 +1925,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
