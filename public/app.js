@@ -13241,10 +13241,50 @@ function coachLocalSetFeedbackStatus(question){
   if(storedEffortStatusRequested(question))return readGuidedLastSetStatus(request.mode).then(answer=>answer?.text??answer);
   return request?readCommittedSetStatus(request.mode,request.history):null;
 }
+// Read the entered weight only; this is plate arithmetic, not a load recommendation.
+function nextSetPlateAnswer(saved,e,z,settings,{withSpeech,expected}){
+  const entry=EXI.get(e.exId), gear=entry?.e?.split("+")??[];
+  if(e.kind!=="strength"||entry?.custom||!gear.includes("bb")||gear.some(code=>!["bb","bn","rk"].includes(code))||
+     e.assisted||e.timed||e.sides||e.group||e.loadBasis==="each"||z.side||builtInTimedHold(e,z))
+    return "The next movement is not a supported barbell set. Use Weight calculator for that equipment.";
+  if(saved.equipmentToday?.version===1){
+    const available=confirmedEquipment(saved.equipmentToday.available);
+    if(!hasEquip("bb",available))return "A barbell isn’t confirmed for this workout. Check Equipment today before loading.";
+    if(!hasEquip(entry.e,available))return "The required barbell setup isn’t confirmed for this workout. Check Equipment today.";
+  }
+  if(z.w===""||z.w==null)return "No entered weight is saved for this set. Check its weight in Train.";
+  if(z.u!=="lb")return "This quick plate setup uses your saved pound plates. Check the set and Weight calculator for a metric load.";
+  const load=Number(z.w);
+  if(!/^(?:\d{1,4})(?:\.\d{1,2})?$/.test(String(z.w).trim())||!Number.isFinite(load)||load<=0||load>2000)
+    return "The entered weight isn’t a supported positive pound load. Check Train.";
+  if(e.workoutLoadLimit&&(!RWGuided.equipmentLoadLimit(e)||RWGuided.exceedsEquipmentLoadLimit(e,load,z.u)))
+    return "Check today’s equipment limit before loading. I won’t calculate plates for that weight.";
+  const key=config=>JSON.stringify([config?.bar,config?.plates]);
+  const setup=key(settings),bar=Number(settings?.bar),sizes=settings?.plates;
+  const valid=()=>key(S.settings)===setup&&guidedWorkoutKey(ACTIVE)===expected;
+  if(!valid()||!Number.isFinite(bar)||bar<=0||bar>200||!Array.isArray(sizes)||sizes.length===0||sizes.length>32||
+     sizes.some(v=>typeof v!=="number"||!Number.isFinite(v)||v<0.01||v>100||Math.abs(v*100-Math.round(v*100))>1e-7))
+    return "I couldn’t verify the saved bar and plate sizes. Check Weight calculator.";
+  if(load<bar)return "The entered weight is below the saved empty bar. Check the weight and bar in Train.";
+  const {out,left}=platesFor(load,bar,sizes);
+  if(Math.abs(left)>1e-7)return "The saved plate sizes can’t make that exact weight. Check Weight calculator.";
+  const counts=new Map();
+  for(const value of out)counts.set(value,(counts.get(value)||0)+1);
+  const groups=[...counts];
+  const text=groups.length
+    ? `For the entered ${load} lb with the saved ${bar} lb bar: ${groups.map(([v,n])=>`${n} × ${v} lb`).join(" + ")} on each side. Check that enough plates are available.`
+    : `The entered ${load} lb is the saved empty bar. No plates needed.`;
+  const speech=groups.length
+    ? `For the entered ${load} pounds with the saved ${bar} pound bar, use ${groups.map(([v,n])=>`${n} ${n===1?"plate":"plates"} at ${v} pounds`).join(", and ")} on each side. Check that enough plates are available.`
+    : `The entered ${load} pounds is the saved empty bar. No plates needed.`;
+  return withSpeech?{text,speech,valid}:text;
+}
 async function readNextSetTarget(metric,{withSpeech=false}={}) {
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   if(!active)return "There isn’t an active workout. Open Train to see a next-set target.";
-  const saved=await RWDB.get("kv","active").catch(()=>null), rows=saved?.exercises;
+  const [saved,settings]=await Promise.all([RWDB.get("kv","active").catch(()=>null),
+    metric==="plates"?RWDB.get("kv","state").catch(()=>null):null]);
+  const rows=saved?.exercises;
   const uncertain="I couldn’t verify the next planned set. Check the exact row in Train.";
   if(ACTIVE!==active||guidedWorkoutKey(active)!==expected||guidedWorkoutKey(saved)!==expected||!Array.isArray(rows)||
      rows.some(e=>!e||typeof e.uid!=="string"||!e.uid||!Array.isArray(e.sets)||e.sets.some(z=>!z||typeof z!=="object"))||
@@ -13253,13 +13293,13 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
   if(saved.phaseTimer)return "A warm-up or cool-down timer needs your attention first. The next set target is in Train.";
   if(saved.interval||saved.outdoorRun)return "Cardio is active. Finish it or check Train before looking up the next lifting set.";
   const paused=pausedLiftingRestMs(saved)>0, resting=paused||saved.restEnd>Date.now();
-  if(metric==="identity"&&resting&&!saved.restSource)return uncertain;
+  if((metric==="identity"||metric==="plates")&&resting&&!saved.restSource)return uncertain;
   if(resting&&saved.restSource){
     const owner=rows.find(e=>e.uid===saved.restSource.exercise);
     const origin=owner?.sets.filter(z=>z.id===saved.restSource.set)??[];
     if(owner?.skipped||origin.length!==1||origin[0].done!==true||!restBelongsToSet(saved,owner,origin[0]))return uncertain;
   }
-  const pending=z=>(metric==="identity"||z.t!=="w")&&z.done!==true&&!z.excludeFromWorkout;
+  const pending=z=>(metric==="identity"||metric==="plates"||z.t!=="w")&&z.done!==true&&!z.excludeFromWorkout;
   let ei=rows.findIndex(e=>!e.skipped&&e.sets.some(pending));
   if(ei<0)return "There are no unfinished working sets in this workout.";
   let e=rows[ei],si=e.sets.findIndex(pending),betweenPair=false;
@@ -13275,6 +13315,12 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
   }
   const z=e.sets[si];
   if(e.kind==="cardio")return "The next scheduled movement is cardio, not a lifting set. Check Train for its duration or rounds.";
+  if(metric==="plates"){
+    const pointer=guidedNextOpenSet();
+    if(!z||!["n","w"].includes(z.t)||z.done!==false||z.at!=null||typeof z.id!=="string"||!z.id||
+       rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1||pointer?.ei!==ei||pointer.si!==si)return uncertain;
+    return nextSetPlateAnswer(saved,e,z,settings?.settings,{withSpeech,expected});
+  }
   if(metric==="identity"){
     if(e.kind!=="strength"||!z||z.done!==false||z.at!=null||typeof z.id!=="string"||!z.id||
        rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;
@@ -20558,7 +20604,7 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
-  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
+  state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
   remainingWorkRequested:coachWorkoutRemainingRequested,readRemainingWork:coachWorkoutRemaining,remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",

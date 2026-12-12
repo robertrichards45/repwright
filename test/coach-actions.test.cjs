@@ -1252,6 +1252,8 @@ test("read the existing next-set prescription rather than a timer, result or adv
     ["How much rest is planned after my next lifting set in this workout?","rest"],
     ["How many reps are prescribed for my next set?","reps"],
     ["What is the prescribed rep target for the next working set?","reps"],
+    ["What plates do I need for my next set?","plates"],
+    ["Hey Coach, which plates go on each side for the next lifting set?","plates"],
   ])assert.deepEqual(C.parseNextSetTargets(text),{metric},text);
   for(const text of [
     "What's next?", "How much rest is left?", "What exercise comes after this one?",
@@ -1260,6 +1262,9 @@ test("read the existing next-set prescription rather than a timer, result or adv
     "What was the prescribed rest for my last set?", "What is the prescribed rest for my next set tomorrow?",
     "What is the prescribed rest for my next set, and start it?", "Set the planned rest for my next set to 90 seconds",
     "What are the prescribed reps and rest for my next set? Make it longer.",
+    "What plates do I need for my next set and change the weight?",
+    "Which plates go on each side for 225 pounds?",
+    "What plates do I need for my last set?",
   ])assert.equal(C.parseNextSetTargets(text),null,text);
 });
 
