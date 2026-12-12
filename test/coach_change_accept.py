@@ -765,6 +765,8 @@ async def grounded_swap(browser, mode="typed"):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
       const n=Date.now(),s=window.__rw.state.S;
+      // This is a current-schema fixture; startup migrations are separate tests.
+      s.volumeBasisVersion=1;
       Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
       s.profile={...s.profile,limitNotes:'Lower back limitation',noBodyweight:true,equipment:['db','bn','mc']};
       const plannedGear=['planned-gear-only','profile-gear-only'].includes(mode);
