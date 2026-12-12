@@ -757,7 +757,8 @@ async def grounded_swap(browser, mode="typed"):
     page.on("pageerror",lambda e:errors.append(str(e)))
     later_cardio=mode.startswith("guided-cardio-later")
     next_steady=mode.startswith("guided-rest-next-steady")
-    path="/#train" if next_steady or later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
+    current_swap=mode.startswith("guided-swap-current")
+    path="/#train" if current_swap or next_steady or later_cardio or mode in ("voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale") else "/#coach"
     if mode.startswith("guided-cardio"):
         await page.clock.install()
     await page.goto(BASE+path)
@@ -777,7 +778,7 @@ async def grounded_swap(browser, mode="typed"):
       const id=hinge?'romanian-deadlift-barbell':'standing-cable-leg-curl-ankle-strap';
       const name=hinge?'Romanian deadlift (barbell)':'Standing cable leg curl (ankle strap)';
       await RWDB.put('kv','state',s);
-      if(mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
+      if(mode.startsWith('guided-swap-current')||mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
         if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
           Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
@@ -808,6 +809,19 @@ async def grounded_swap(browser, mode="typed"):
             equipmentToday:{version:1,available:later?['bk','el','rw','ab']:['db','bn']},exercises:later?[bike,elliptical,bench]:[bike,bench]});
           return;
         }
+        if(mode.startsWith('guided-swap-current')){
+          const saved={id:'bench-saved',t:'n',done:true,at:n-5000,w:'135',r:'8',u:'lb'},
+            open={id:'bench-open',t:'n',done:false};
+          bench.sets=mode.endsWith('-finished')?[saved]:mode.endsWith('-open')?[open]:[saved,open];
+          bench.target.sets=bench.sets.length;
+          const next={uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:1,reps:'10',rest:60},
+            sets:[{id:'curl-open',t:'n',done:false}]};
+          const resting=!mode.endsWith('-open');
+          await RWDB.put('kv','active',{id:'guided-current-swap',name:'Workout',start:n-120000,swaps:[],
+            restEnd:resting?n+85000:0,restFor:resting?bench.name:'',restSource:resting?{exercise:bench.uid,set:saved.id,at:saved.at}:null,
+            equipmentToday:{version:1,available:['db','bn']},exercises:[bench,next]});
+          return;
+        }
         const untimed=mode.startsWith('guided-open-lift-');
         const steady=mode.startsWith('guided-rest-next-steady');
         const cardio={uid:'next-cardio',exId:steady?'elliptical-steady':'spin-bike-intervals',
@@ -829,7 +843,7 @@ async def grounded_swap(browser, mode="typed"):
     await page.reload()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('programs'),RWDB.all('sessions')])")
     before=await read()
-    if next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+    if current_swap or next_steady or later_cardio or mode in ("guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
@@ -866,6 +880,48 @@ async def grounded_swap(browser, mode="typed"):
               const {id}=swapMic.findLast(m=>m.type==='guidedListen');
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
             }""",words)
+        if current_swap:
+            if mode.endswith("-paused"):
+                await page.get_by_role("button",name="Pause rest timer").click()
+                await page.get_by_role("button",name="Resume rest timer").wait_for()
+                before=await read()
+            request="What can I do instead of this exercise?" if mode.endswith("-finished") else "Hey Coach, swap this exercise"
+            await speak(request)
+            if mode.endswith(("-finished","-paused")):
+                await expect(status).to_contain_text("can’t verify one current exercise with remaining sets",timeout=3500)
+                await expect(status).not_to_contain_text("Option 1")
+                assert await read()==before
+                await speak("yes")
+                assert await read()==before
+            else:
+                await expect(status).to_contain_text("Option 1",timeout=3500)
+                assert await read()==before
+                await speak("the first one")
+                await expect(status).to_contain_text("remaining sets of Barbell bench press")
+                assert await read()==before
+                if mode.endswith("-stale"):
+                    await page.get_by_role("button",name="Pause rest timer").click()
+                    await page.get_by_role("button",name="Resume rest timer").wait_for()
+                    paused=await read()
+                    await speak("yes")
+                    await expect(status).to_contain_text("Nothing changed")
+                    assert await read()==paused
+                else:
+                    await speak("yes")
+                    await expect(status).to_contain_text("Swapped only the remaining set")
+                    after=await read()
+                    source,sibling=before[0]["exercises"]
+                    original=not mode.endswith("-open")
+                    exercises=after[0]["exercises"]
+                    assert exercises[-1]==sibling and after[1:]==before[1:]
+                    replacement=exercises[1 if original else 0]
+                    assert replacement["exId"]!=source["exId"] and replacement["sets"][0]["id"]=="bench-open"
+                    if original:
+                        assert exercises[0]["sets"]==source["sets"][:1]
+                    assert all(after[0].get(k)==before[0].get(k) for k in ("restEnd","restFor","restSource"))
+            assert not traffic and not errors,(traffic,errors)
+            await ctx.close()
+            return
         if next_steady:
             await speak("Hey, swap the next exercise")
             await expect(status).to_contain_text("one continuous block of 8 minutes",timeout=3000)
@@ -2609,6 +2665,9 @@ async def main():
         for timer_words in (None, "Stop the rest timer", "Cancel the rest timer"):
             await exact_single_next_set_refusal(browser,timer_words)
         for mode in ("typed","multi","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
+            await grounded_swap(browser,mode)
+        for mode in ("guided-swap-current-finished","guided-swap-current-open","guided-swap-current-ready",
+                     "guided-swap-current-paused","guided-swap-current-stale"):
             await grounded_swap(browser,mode)
         for mode in ("guided-rest-next-steady","guided-rest-next-steady-stale"):
             await grounded_swap(browser,mode)

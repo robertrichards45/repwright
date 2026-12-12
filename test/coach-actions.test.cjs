@@ -1763,13 +1763,16 @@ test("a reviewed local exercise choice can be explained without committing or re
   assert.ok(start >= 0 && end > start);
   const exercise = {uid:"lift", name:"Bench press"}, workout = {id:"fixture", exercises:[exercise]};
   const state = {profile:"confirmed",settings:{deviceRoutineReadback:false}};
-  let writes = 0, savedProfile = "confirmed";
-  const make = vm.runInNewContext(source.slice(start,end)+"\nmakeGroundedSwapConversation", {
+  let writes = 0, savedProfile = "confirmed", resolvedCurrent = exercise;
+  const currentStart = source.indexOf("const groundedCurrentSwapWords=");
+  const currentEnd = source.indexOf("\n", currentStart);
+  assert.ok(currentStart >= 0 && currentEnd > currentStart);
+  const make = vm.runInNewContext(source.slice(currentStart,currentEnd)+"\n"+source.slice(start,end)+"\nmakeGroundedSwapConversation", {
     document:{hidden:false}, ACTIVE:workout, S:state, PROGS:{}, RWCoachActions:C,
     RWGuided:{isUnscopedPresentPain:()=>false},
     RWDB:{get:async(_store,key)=>key==="active"?structuredClone(workout):{profile:savedProfile}},
-    groundedSwapRequest:words=>words==="offer"?{name:"bench",next:false}:null,
-    groundedOfferedDescription:()=>null, groundedSwapMatch:()=>exercise,
+    groundedSwapRequest:words=>words==="offer"?{name:"bench",next:false}:words==="current"?{name:"this exercise",next:false}:null,
+    groundedOfferedDescription:()=>null, groundedSwapMatch:()=>exercise, groundedCurrentSwapMatch:()=>resolvedCurrent,
     guidedWorkoutKey:value=>JSON.stringify(value), rankedProgramId:()=>null,
     rankedProfileStamp:value=>value?.profile, groundedSwapCandidates:()=>[{id:"alt",n:"Dumbbell bench press"}],
     prepareRankedSubstitute:async()=>({apply:async allowed=>{assert.ok(allowed());writes++;return {ok:true,message:"Saved."}}})
@@ -1779,6 +1782,10 @@ test("a reviewed local exercise choice can be explained without committing or re
   assert.match((await review("Why that one?")).text,/same movement pattern.*confirmed equipment.*Nothing changed/);
   assert.equal(writes,0);
   assert.match((await review("yes")).text,/Saved/);
+  assert.equal(writes,1);
+  await review("current");
+  resolvedCurrent=null;
+  assert.match((await review("yes")).text,/Ask for new options/);
   assert.equal(writes,1);
   await review("offer");
   savedProfile="changed";

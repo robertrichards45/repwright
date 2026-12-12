@@ -14667,12 +14667,16 @@ function coachSubstitutes(exercise, limit = 3, busy = false) {
 }
 // Local exercise choices are suggestions constrained by saved rules, not
 // medical clearance. In particular, planned equipment is not inventory.
+const groundedCurrentSwapWords=/^(?:(?:this|that)(?: (?:exercise|one|movement))?|current (?:exercise|movement))$/;
 function groundedSwapRequest(words){
   const text=RWCoachActions.normalize(words).replace(/^(?:hey(?: coach)?|okay coach|ok coach) /,"").replace(/[.!?]+$/,"");
   if(!text||text.length>240||/\b(?:all (?:future|my)|entire|whole program|moving forward|going forward|from now on|tomorrow|next week|future workouts?)\b/.test(text))return null;
   const local=text.replace(/ please$/,"").replace(/ (?:just )?(?:today|in this workout|for this workout)(?: only)?$/,"");
   if(/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (?:the |my )?(?:next|upcoming) (?:exercise|movement)(?: (?:for|with|to) something else)?(?: please)?$/.test(local))
     return {next:true,unavailable:false,backLimit:false};
+  const current=/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?(?:change|swap(?: out)?|replace) (.+)$/.exec(local);
+  if(current&&groundedCurrentSwapWords.test(current[1].replace(/^(?:the|my) /,"")))
+    return {name:"this exercise",unavailable:false,backLimit:false};
   if(/^(?:(?:i wanna|i want to|i need to|i'd like to|can you|please) )?(?:change|swap(?: out)?|replace) (?:an exercise|a movement)$/.test(text))
     return {name:"",unavailable:false,backLimit:false};
   const unavailable=/\b(?:not available|isn't available|don't have|do not have|unavailable|not working|broken|occupied|is taken|is busy)\b/.test(text);
@@ -14691,12 +14695,41 @@ function groundedSwapRequest(words){
 function groundedSwapMatch(workout,source){
   const normalize=raw=>RWCoachActions.normalize(raw).replace(/[^a-z0-9 ]/g," ").replace(/\bcurls\b/g,"curl").trim().split(/\s+/)
     .filter(w=>!["the","my","on","a","an","with","machine","exercise"].includes(w));
-  if(/^(?:this|that)(?: (?:exercise|one|movement))?$/.test(source))return guidedNextOpenSet()?.e||null;
+  if(groundedCurrentSwapWords.test(source))return groundedCurrentSwapMatch(workout);
   const want=normalize(source);
   if(!want.length)return null;
   const rows=workout.exercises.filter(e=>!e.skipped&&Array.isArray(e.sets)&&e.sets.some(z=>!recordedSet(e,z))&&
     [e.name,EXI.get(e.exId)?.n].filter(Boolean).some(name=>{const got=normalize(name);return want.every(w=>got.includes(w));}));
   return rows.length===1?rows[0]:null;
+}
+// During rest the deictic “this” belongs to the logged set, not an
+// unrelated exercise the first-open search is ready to advance into.
+function groundedCurrentSwapMatch(workout){
+  if(!workout||ACTIVE!==workout||workout.interval||workout.outdoorRun||workout.phaseTimer||
+     pausedLiftingRestMs(workout)||(workout.restPausedMs!=null&&workout.restPausedMs!==0)||
+     phaseGuideController?.dialog?.isConnected)return null;
+  let exercise, open;
+  if(restEnd!==0||(workout.restEnd!=null&&workout.restEnd!==0)||workout.restSource){
+    if(!hasExactLiftingRest(workout,restEnd)||restEnd-Date.now()<=12000)return null;
+    const owner=workout.restSource;
+    const matches=workout.exercises.filter(e=>e.uid===owner?.exercise);
+    if(matches.length!==1)return null;
+    exercise=matches[0];
+    const saved=exercise.sets?.filter(z=>z?.id===owner?.set);
+    if(!owner?.set||saved?.length!==1||saved[0].t!=="n"||saved[0].done!==true||
+       saved[0].side||saved[0].excludeFromWorkout||!restBelongsToSet(workout,exercise,saved[0])||
+       lastLoggedSet(workout)?.set!==saved[0])return null;
+    open=exercise.sets.find(z=>z?.done===false);
+  }else{
+    const current=guidedNextOpenSet();
+    exercise=current?.e;
+    open=exercise?.sets?.[current.si];
+  }
+  if(!exercise?.uid||exercise.kind!=="strength"||exercise.skipped||exercise.group||exercise.assisted||
+     exercise.sides||exercise.timed||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1||
+     !open?.id||open.t!=="n"||open.done!==false||open.side||open.at!=null||
+     open.feedback||open.excludeFromWorkout||workout.exercises.flatMap(e=>e.sets).filter(z=>z?.id===open.id).length!==1)return null;
+  return exercise;
 }
 // Resolve “next” relative to the exact running block, not the first open
 // set in the workout. Do not jump past an unsupported unfinished exercise.
@@ -14887,7 +14920,8 @@ function makeGroundedSwapConversation(visible){
          guidedWorkoutKey(ACTIVE)!==clarification.expected)return decline("That exercise question expired. Ask again.");
       if(no)return decline("Okay.");
       if(yes||another||index!==null){thread=clarification;return decline("Name the exercise you want to swap first.");}
-      if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedSwapMatch(ACTIVE,text))return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
+      if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(text)||!groundedCurrentSwapWords.test(text)&&!groundedSwapMatch(ACTIVE,text))
+        return decline("I couldn’t identify one exercise by that name. Ask for a swap with its short name.");
       requested={name:text,unavailable:false,backLimit:false};
     }
     if(!requested&&!thread)return null;
@@ -14907,6 +14941,8 @@ function makeGroundedSwapConversation(visible){
       if(requested.next&&!exercise)return decline(workout.interval
         ?"I couldn't verify the next exercise after the running cardio block."
         :"I couldn't verify an unstarted lift or steady cardio block after your current lift. Name the exercise you want to swap.");
+      if(!exercise&&groundedCurrentSwapWords.test(requested.name))
+        return decline("I can’t verify one current exercise with remaining sets. Name the exercise you want to swap.");
       if(!exercise||!exercise.uid||workout.exercises.filter(e=>e.uid===exercise.uid).length!==1)
         return decline("Which one exercise in this workout do you want to swap? Use its short name or say this exercise.");
       const duringInterval=!!workout.interval;
@@ -14933,7 +14969,9 @@ function makeGroundedSwapConversation(visible){
     if(!record)return null;
     const fits=()=>alive()&&ACTIVE===record.workout&&guidedWorkoutKey(ACTIVE)===record.expected&&Date.now()<record.expires&&
       (!record.duringInterval||runningIntervalSwapTarget(record.workout,record.exercise))&&
-      (!record.request.next||groundedUpcomingSwapMatch(record.workout)===record.exercise)&&rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
+      (!record.request.next||groundedUpcomingSwapMatch(record.workout)===record.exercise)&&
+      (!groundedCurrentSwapWords.test(record.request.name)||groundedCurrentSwapMatch(record.workout)===record.exercise)&&
+      rankedProfileStamp(S)===record.profile&&rankedProgramId(ACTIVE)===record.programId&&
       JSON.stringify(record.programId?PROGS[record.programId]?.preferences??null:null)===record.preferences;
     if(!fits()||no){thread=null;return decline(no?"Okay.":"The workout, equipment, restrictions or review changed. Ask for new options.");}
     if(why){
