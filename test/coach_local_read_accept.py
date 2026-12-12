@@ -5,6 +5,108 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def short_cardio_readback(browser,mode="steady"):
+    """An everyday saved-reading question checks one durable cardio record only."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local_only(route):
+        q=route.request
+        if not q.url.startswith(BASE+"/") or q.method!="GET":
+            outside.append((q.method,q.url));return await route.abort()
+        if q.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local_only)
+    await ctx.add_init_script("""window.cardioReadBridge=[];window.cardioReadSpeech=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage:raw=>cardioReadBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed',lang:'en-US',localService:true}],cancel(){},
+        speak(u){cardioReadSpeech.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});""")
+    page=await ctx.new_page();errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#coach")
+    await expect(page.locator("#coachIn")).to_be_visible()
+    await page.evaluate("""async mode=>{
+      const t=Date.now(),s=window.__rw.state.S;
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,guideHeartRate:false,guideEffort:false,
+        deviceRoutineReadback:true,deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false});
+      await RWDB.put('kv','state',s);
+      const spin={uid:'spin',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
+        target:{sets:2,reps:'90 s hard',rest:60},distanceMode:'round',distanceUnit:'km',
+        sets:[{id:'interval-first',t:'n',at:t-10000,done:true,hr:'154',dist:'0.49',interval:{work:90,recovery:60}},
+          {id:'uncompleted',t:'n',done:false,hr:'210',dist:'9.99'}]};
+      const steady={uid:'steady',exId:'elliptical-steady',name:'Elliptical — steady',kind:'cardio',
+        target:{sets:1,reps:'8 min',rest:0},distanceMode:'cumulative',distanceUnit:'mi',
+        sets:[{id:'steady-finished',t:'n',done:true,at:mode==='tie'?t-10000:t-5000,min:'8',
+          hr:mode==='missing'?'':142,dist:mode==='missing'?'':'3.4 mi',feedback:{note:'Private cardio note'}}]};
+      const w={id:'short-cardio-receipt',name:'Workout',start:t-260000,exercises:mode==='round'?[spin]:[spin,steady]};
+      if(mode==='active')w.interval={clockId:'short-cardio-readback',exercise:spin.uid,exId:spin.exId,
+        sets:['interval-first','uncompleted'],index:1,phase:'work',work:90,recovery:60,end:t+80000};
+      await RWDB.put('kv','active',w);
+    }""",mode)
+    await page.reload()
+    field=page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    if mode=="stale":
+        await page.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.exercises[1].sets[0].hr='199';
+          await RWDB.put('kv','active',w);
+        }""")
+    before=await read()
+    async def ask(text,*expected):
+        messages=page.locator("#chat .msg.a")
+        n=await messages.count()
+        await field.fill(text);await field.press("Enter")
+        reply=messages.nth(n)
+        for part in expected:
+            await expect(reply).to_contain_text(part,timeout=3500)
+        content=await reply.inner_text()
+        assert not any(v in content for v in ("210 BPM","9.99 km","Private cardio note","199 BPM")),content
+        return content
+    if mode in ("steady","round"):
+        label="Elliptical — steady" if mode=="steady" else "Spin bike — intervals, round 1"
+        pulse="142 BPM" if mode=="steady" else "154 BPM"
+        await ask("Did you save my heart rate?",label,pulse)
+        distance=await ask("Did you log my miles?",label,"3.4 mi" if mode=="steady" else "0.49 km")
+        assert ("running total, not distance for this cardio block" if mode=="steady" else "Distance for this round") in distance
+        assert pulse not in distance
+    elif mode=="active":
+        await ask("Did you save my heart rate?","timer is active","last completed round")
+        await ask("Did you log my miles?","timer is active","last completed round")
+    elif mode in ("tie","stale"):
+        await ask("Did you save my heart rate?","couldn’t verify the latest saved cardio reading")
+    else:
+        await ask("Was my heart rate saved?","No heart rate is saved for the latest cardio entry")
+        await ask("Did you log my miles?","No distance with a verified unit")
+    assert await read()==before
+    if mode=="steady":
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("""()=>{
+          cardioReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'));
+        }""")
+        await page.wait_for_function("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""()=>{
+          const {id}=cardioReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you save my heart rate?'}}));
+        }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("142 BPM")
+        await page.wait_for_function("()=>cardioReadSpeech.some(x=>x.includes('Heart rate is saved'))")
+        assert await page.evaluate("()=>!cardioReadSpeech.some(x=>x.includes('142'))")
+        assert await page.evaluate("()=>cardioReadBridge.filter(x=>x.type==='guidedListen').length")==1
+        assert await read()==before
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS short cardio readback",mode)
+
+
 async def next_set_plate_readback(browser, mode="ready"):
     """A spoken read-only question never guesses an unplanned load or writes a set."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -120,6 +222,8 @@ async def main():
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         for mode in ("ready","empty","odd","other","unavailable","cap","metric","bare","stale-setup","near-rest","cutoff"):
             await next_set_plate_readback(browser,mode)
+        for mode in ("steady","round","active","tie","stale","missing"):
+            await short_cardio_readback(browser,mode)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
         paid = []
         voice_calls = []
