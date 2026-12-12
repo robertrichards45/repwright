@@ -28,3 +28,7 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 - [#537](https://github.com/robertrichards45/repwright/pull/537): automatic next-exercise cue after warm-up and installed bridge token compatibility. Live on the web deployment at `22916d8`. Physical-device audio and lock-screen behavior are not verified.
 
 Log routine user-reported problems for QA. Critical or directly in-scope regressions can be repaired in the current batch. A checklist item is not complete merely because code merged; note the proof and any remaining release or device gate.
+
+## QA handoff · 2026-12-11
+
+See the [QA release register](QA_RELEASE_REGISTER.md#latest-handoff--2026-12-11) for completed repairs, Windows delivery evidence, unresolved risks, and the prioritized next assignments. The next QA pass starts with end-to-end hands-free Coach acceptance and checks current ownership before editing Guided, voice or music. The public record should keep native-device findings separate from mocked and browser results.
