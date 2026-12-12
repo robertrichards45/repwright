@@ -3844,12 +3844,15 @@ function refreshWorkoutChimePolicyFromPeer(){
   peerWorkoutChimeDirty=true;
   if(peerWorkoutChimeProbe)return;
   peerWorkoutChimeProbe=(async()=>{
+    let confirmed;
     do {
       peerWorkoutChimeDirty=false;
+      confirmed=undefined;
       const revision=workoutChimePolicyRevision;
       const saved=await (typeof RWDB.readTimerChimeSetting==="function"?RWDB.readTimerChimeSetting():
         RWDB.get("kv","state").then(state=>state?.settings?.sound)).catch(()=>undefined);
       if(revision!==workoutChimePolicyRevision){peerWorkoutChimeDirty=S.settings.sound===true;continue;}
+      confirmed=saved;
       if(saved===false){
         peerWorkoutChimeMuted=true;
         cardioChime?.controller.abort();
@@ -3863,16 +3866,17 @@ function refreshWorkoutChimePolicyFromPeer(){
         }
       }
     }while(peerWorkoutChimeDirty&&!peerWorkoutChimeMuted);
+    return confirmed;
   })().finally(()=>{peerWorkoutChimeProbe=null;});
 }
-function workoutChimePeerPolicy(){
+function workoutChimePeerPolicy(waitMs=160){
   if(peerWorkoutChimeMuted)return "pausedPeer";
   if(!peerWorkoutChimeProbe)return true;
   const probe=peerWorkoutChimeProbe;
   let deadline;
   return Promise.race([
-    probe.then(()=>peerWorkoutChimeMuted?"pausedPeer":true),
-    new Promise(resolve=>{deadline=setTimeout(()=>resolve("unavailable"),160);})
+    probe.then(confirmed=>peerWorkoutChimeMuted?"pausedPeer":confirmed===true?true:"unavailable"),
+    new Promise(resolve=>{deadline=setTimeout(()=>resolve("unavailable"),waitMs);})
   ]).finally(()=>clearTimeout(deadline));
 }
 let cardioChime = null;
@@ -3890,7 +3894,10 @@ function cardioTimerSignal(workout,timer,frequency,completing=false) {
     !(workout.restEnd>Date.now())&&!hasIntervalPauseMarker(timer)&&intervalClockWrite!==timer&&
     (workout.interval===timer||completing&&!workout.interval);
   const receipt=cardioChime={controller,owns};
-  return timerSignal(frequency,controller.signal,false,owns,undefined,workoutChimePeerPolicy)
+  // Unlike short transition ticks, the one-shot terminal chime can
+  // wait briefly for a pending settings read without masking the next tick.
+  return timerSignal(frequency,controller.signal,false,owns,undefined,
+    ()=>workoutChimePeerPolicy(completing?420:160))
     .then(outcome=>peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome);
 }
 let cardioCompletion=null;

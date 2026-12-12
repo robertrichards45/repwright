@@ -522,6 +522,68 @@ async def wake_handoff_at_final_recovery(browser, *, peer_sound=None):
     print("PASS: natural final cardio interval chimes once after mocked native wake hand-back, with exact saved round")
 
 
+async def terminal_cardio_waits_for_saved_sound_policy(browser, outcome):
+    """A slow cross-window settings read neither loses a valid chime nor leaks a disabled one."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method!="GET":
+            outside.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        return await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script(SPEECH)
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    deadline=await page.evaluate("""async()=>{
+      const state=window.__rw.state.S,now=Date.now();
+      Object.assign(state.settings,{sound:true,guideAutoStart:false,intervalCountdown:false,
+        guideHeartRate:false,deviceRoutineReadback:false});
+      await RWDB.put('kv','state',state);
+      const exercise={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',
+        target:{sets:1,reps:'30 s hard',rest:60},sets:[{id:'round',t:'n',done:false}]};
+      const deadline=now+17000;
+      await RWDB.put('kv','active',{id:'terminal-policy-proof',name:'Final recovery',start:now-80000,swaps:[],exercises:[exercise],
+        interval:{work:30,recovery:60,exercise:exercise.uid,exId:exercise.exId,sets:['round'],
+          index:0,phase:'recovery',end:deadline}});
+      return deadline;
+    }""")
+    await page.reload()
+    await expect(page.get_by_text("Recover · Round 1 of 1",exact=True)).to_be_visible()
+    await page.evaluate("()=>armWorkoutAudio(true)")
+    now=await page.evaluate("()=>Date.now()")
+    await page.clock.pause_at(datetime.fromtimestamp((now+300)/1000,timezone.utc))
+    await page.clock.run_for(max(0,deadline-now-300-65))
+    await page.evaluate("""outcome=>{
+      const read=RWDB.readTimerChimeSetting;
+      RWDB.readTimerChimeSetting=()=>new Promise(resolve=>{window.releasePolicy=async()=>{
+        const saved=await read();
+        resolve(outcome==='off'?false:outcome==='unknown'?undefined:saved);
+      };});
+      refreshWorkoutChimePolicyFromPeer();
+    }""",outcome)
+    await page.clock.run_for(330 if outcome!="late" else 750)
+    await expect(page.locator("#intervalTimer")).to_have_count(0)
+    assert await page.evaluate("()=>cardioTones")==[]
+    await page.evaluate("()=>releasePolicy()")
+    expected={"on":"BeyondRep started the in-app chime.",
+        "off":"Timer chimes were turned off in another window. Reload when done training to use the current setting.",
+        "late":"BeyondRep couldn’t start the chime.",
+        "unknown":"BeyondRep couldn’t start the chime."}[outcome]
+    await expect(page.locator("#cardioCompletion")).to_contain_text(expected)
+    assert await page.evaluate("()=>cardioTones")==([880] if outcome=="on" else [])
+    assert await page.evaluate("async()=>{const a=await RWDB.get('kv','active');return !a.interval&&a.exercises[0].sets[0].done===true}")
+    await page.clock.run_for(1000)
+    assert await page.evaluate("()=>cardioTones")==([880] if outcome=="on" else [])
+    assert not outside,outside
+    await ctx.close()
+
+
 async def quiet_countdown_modes(browser, *, selected_ai=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     posts=[]
@@ -2212,6 +2274,8 @@ async def main():
         assert not errors, errors
         await return_from_sleep(browser)
         await pending_cardio_chime_ownership(browser)
+        for outcome in ("on","off","late","unknown"):
+            await terminal_cardio_waits_for_saved_sound_policy(browser,outcome)
         await wake_handoff_at_final_recovery(browser)
         for peer_sound in ("off","off-then-on","unrelated","local-reenable","local-stale"):
             await wake_handoff_at_final_recovery(browser,peer_sound=peer_sound)

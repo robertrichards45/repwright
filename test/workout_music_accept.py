@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -105,7 +105,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=chosenWithoutDevice?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
@@ -120,14 +120,14 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
       await RWDB.put('kv','active',{id:'guided-music',name:'Workout',start:n-10000,swaps:[],
         ...(interval?{interval}:{}),exercises:[...(interval?[bike]:[]),{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:retryNearRestEnd?19:workingRest?30:60},
-        sets:[{id:'bench-set',t:'n',done:cooldown,...(cooldown?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
+        sets:[{id:'bench-set',t:'n',done:cooldown||finishMusic,...(cooldown||finishMusic?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity])
+    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity)
-    if journey:
-        await page.locator("#guideConfirmationMic").check()
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music)
+    if journey or finish_music:
+        await page.locator("#guideConfirmationMic").set_checked(finish_music!="manual")
     await page.get_by_role("button",name="Start guided workout").click()
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -395,6 +395,46 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert not outside,outside
         await ctx.close()
         print("PASS installed bridge: exact feedback, recovery, and rest handoff")
+        return
+    if finish_music:
+        await page.evaluate("()=>{window.simulateIOSRecordingRoute=true;musicWarmupSpeech.length=0;}")
+        epoch,first=await wake(0,1)
+        async def result(id,text):
+            await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+        async def confirmation(n):
+            await page.wait_for_function("n=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length===n",arg=n)
+            packet=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+            assert packet.get("source")=="wake",packet
+            assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+            return packet["id"]
+        await result(first,"Finish my workout")
+        if finish_music=="manual":
+            await expect(page.locator("#guidedStatus")).to_contain_text("Finish the workout and save")
+            assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==1
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert not await page.evaluate("()=>RWDB.all('sessions')")
+            assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+            assert not outside,outside
+            await ctx.close()
+            return
+        cancel=await confirmation(2)
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert not await page.evaluate("()=>RWDB.all('sessions')")
+        await result(cancel,"cancel")
+        await expect(page.locator("#guidedStatus")).to_have_text("Workout finish canceled. Nothing was saved.")
+        epoch,retry=await wake(epoch,3)
+        await result(retry,"I'm done with my workout")
+        confirm=await confirmation(4)
+        await result(cancel,"confirm")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        await result(confirm,"confirm")
+        await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+        after=await page.evaluate("()=>RWDB.all('sessions')")
+        assert len(after)==1 and after[0][0]=="guided-music" and after[0][1]["setCount"]==1,after
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
+        assert not outside,outside
+        await ctx.close()
         return
     epoch,first=await wake(0,1)
     if early_guided_retry:
@@ -1385,6 +1425,8 @@ async def run():
         await guided_wake_while_music_plays(browser,interval_identity="rounds")
         await guided_wake_while_music_plays(browser,interval_identity="rounds-final")
         await guided_wake_while_music_plays(browser,interval_identity="rounds-near")
+        await guided_wake_while_music_plays(browser,finish_music=True)
+        await guided_wake_while_music_plays(browser,finish_music="manual")
         await guided_wake_while_music_plays(browser,interval_identity="selected")
         await guided_wake_while_music_plays(browser,interval_identity="private")
         await guided_wake_while_music_plays(browser,interval_identity=True)
