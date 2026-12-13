@@ -271,3 +271,19 @@ test('automatic programming intake and independent phase contract reject malform
     assert.throws(()=>audit(plan,cfg,catalog,phases),/independent schedule/);
   }
 });
+
+
+test('offline endurance programming prioritizes sustainable aerobic duration across experience levels', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    const foundational =');
+  const end=source.indexOf('    function phaseWeeks',start);
+  assert.ok(start>=0 && end>start);
+  const movement=vm.runInNewContext(source.slice(start,end)+'\n;movementFor');
+  const bike={id:'bike',n:'Stationary bike',p:'cardio'};
+  const base={goal:'conditioning',experience:'advanced',recovery:'good',minutes:60};
+  assert.equal(movement(bike,base).reps,'36 min');
+  assert.equal(movement(bike,{...base,experience:'new'}).reps,'20 min');
+  assert.equal(movement(bike,{...base,recovery:'limited'}).reps,'20 min');
+  assert.equal(movement(bike,{...base,goal:'strength'}).reps,'18 min');
+  assert.equal(movement(bike,{...base,minutes:120}).reps,'45 min');
+});
