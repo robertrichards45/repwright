@@ -60,6 +60,7 @@ jobs:
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \
+            test/program_builder_profile_matrix.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \
@@ -79,6 +80,7 @@ jobs:
             test/handsfree_panel_accept.py \
             test/history_set_feedback_accept.py \
             test/instructions_accept.py \
+            test/program_science_accept.py \
             test/journey_accept.py \
             test/library_accept.py \
             test/memory_injection_accept.py \
@@ -94,6 +96,7 @@ jobs:
             test/private_feedback_csv_accept.py \
             test/progression_validation_accept.py \
             test/records_accept.py \
+            test/program_lifecycle_accept.py \
             test/schedule_accept.py \
             test/session_adjust_accept.py \
             test/set_types_accept.py \

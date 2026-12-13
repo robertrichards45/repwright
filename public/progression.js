@@ -8,7 +8,7 @@
     const required = Number(target?.sets);
     if (!match || !Number.isInteger(required) || required < 2 || required > 10) return null;
     const ceiling = Number(match[2]);
-    if (ceiling < Number(match[1]) || ceiling > 30) return null;
+    if (Number(match[1]) < 1 || ceiling < Number(match[1]) || ceiling > 30) return null;
     const cutoff=Number(now);
     if (!Array.isArray(sessions) || !Number.isFinite(cutoff)) return null;
     // Imported history is not necessarily ordered. Future or completion-only rows are not measured evidence.
@@ -28,14 +28,16 @@
       if (exercise.skipped || exercise.kind !== "strength" || blockedByFeedback(exercise.feedback) ||
           !Array.isArray(exercise.sets) || exercise.sets.some(set => !set || blockedByFeedback(set.feedback))) return null;
       // Working sets include AMRAP; a left/right pair is one set, and both sides must meet the target.
-      const sets = exercise.sets.filter(z => z.done === true && (z.t === "n" || z.t === "a"));
+      const working = exercise.sets.filter(z => z.t === "n" || z.t === "a");
+      if (working.some(z=>z.done!==true)) return null;
+      const sets = working;
       if (sets.filter(z => z.side !== "R").length < required) return null;
       // Mixed side conventions cannot establish a complete left/right working set.
       if (sets.some(z => z.side) && (sets.some(z => z.side !== "L" && z.side !== "R") ||
           sets.filter(z => z.side === "L").length !== sets.filter(z => z.side === "R").length)) return null;
       const weight = Number(sets[0].w), unit = sets[0].u;
       if (!Number.isFinite(weight) || !(weight > 0) || !["kg","lb"].includes(unit) || sets.some(z =>
-        Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling ||
+        Number(z.w) !== weight || z.u !== unit || !Number.isInteger(Number(z.r)) || Number(z.r) < ceiling || Number(z.r)>100 ||
         !(Number(z.rpe) >= 1 && Number(z.rpe) <= 7))) return null;
       const gear=Array.isArray(session.equipmentToday?.available)?[...new Set(session.equipmentToday.available.filter(x=>typeof x==='string'))].sort():null;
       contexts.push(JSON.stringify([session.gymProfileId??null,gear]));
@@ -51,8 +53,8 @@
     return evidence;
   }
   function weeklyEvidence(sessions, exerciseId, target, programId, now = Date.now()) {
-    if (!programId) return null;
-    const recent = sessions.filter(session => session.start >= now - 28 * DAY && session.start <= now);
+    if (!programId || !Array.isArray(sessions) || !Number.isFinite(now)) return null;
+    const recent = sessions.filter(session => Number.isFinite(session?.start) && session.start >= now - 28 * DAY && session.start <= now);
     const evidence = suggest(recent, exerciseId, target, programId, now);
     return evidence && evidence[0].date >= now - 7 * DAY ? evidence : null;
   }
@@ -61,7 +63,7 @@
   function strengthTrend(sessions, exerciseId, now = Date.now()) {
     const output = status => ({status});
     const dates = new Set(), rows = [];
-    const found = sessions.filter(s => !s.completionOnly && Number.isFinite(s.start) && s.start <= now && s.start >= now - 84 * DAY)
+    const found = (Array.isArray(sessions)?sessions:[]).filter(s => s && !s.completionOnly && Number.isFinite(s.start) && s.start <= now && s.start >= now - 84 * DAY)
       .sort((a,b) => b.start - a.start);
     for (const s of found) {
       const matches = (s.exercises || []).filter(e => e.exId === exerciseId);
@@ -108,7 +110,7 @@
   // A stricter evidence check for reviewing a possible stall, not a prescribed timeline or a diagnosis.
   const dayNumber = at => { const d = new Date(at); return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY; };
   function strengthStallReview(sessions, exerciseId, now = Date.now()) {
-    const dated = sessions.filter(s => Number.isFinite(s?.start) && s.start <= now && s.start >= now - 84 * DAY)
+    const dated = (Array.isArray(sessions)?sessions:[]).filter(s => Number.isFinite(s?.start) && s.start <= now && s.start >= now - 84 * DAY)
       .sort((a,b) => b.start - a.start);
     const mentions = dated.filter(s => (s.exercises || []).some(e => e.exId===exerciseId));
     if(mentions.length<6)return {status:"insufficient"};

@@ -100,6 +100,19 @@ RW.DEFAULT_PROFILE = {
 
 (function () {
   const weightWords = /\b(?:lift(?:ing|s)?(?: free)? weights?|weight[ -]?lifting|weight training|free weights?|weights?|dumbbells?|barbells?|strength machines?)\b|\blifting(?=\s*(?:[,.!?;]|$))/;
+  // Explicit specialized programming needs have separate evidence and eligibility.
+  RW.automaticProgramScope = function (profile,requested) {
+    const age=Number(profile?.age);
+    if(Number.isFinite(age)&&age>0&&age<18)return "Automatic program design currently supports adults. A qualified youth fitness professional can guide a plan for this age.";
+    const labels={pregnancy:"pregnancy or postpartum training",rehab:"injury rehabilitation",medical:"medically supervised training"};
+    let scope=Object.hasOwn(labels,requested)?requested:null;
+    const notes=String(profile?.limitNotes||"").toLowerCase().replaceAll("’","'").replace(/\b(?:not|no longer)\s+(?:currently\s+)?pregnant\b/g,"");
+    if(!scope&&/\b(?:currently pregnant|i(?: am|'m) pregnant|pregnancy training|prenatal training|postpartum training)\b/.test(notes))scope="pregnancy";
+    if(!scope&&/\b(?:injury rehab(?:ilitation)?|rehabilitation (?:after|for) (?:a |my )?(?:recent |new )?(?:injury|surgery)|post[- ]surgery rehab)\b/.test(notes))scope="rehab";
+    if(!scope&&/\b(?:clinician[- ]directed training|medically supervised training)\b/.test(notes))scope="medical";
+    return scope?`Automatic design does not cover ${labels[scope]}. Review your program with the qualified professional guiding your care.`:"";
+  };
+
   RW.withActivityPreferences = function (cfg) {
     const note = (cfg.activityNotes || "").toLowerCase().replaceAll("’", "'");
     const negative = /\b(?:don'?t (?:like|want|do|enjoy)|doesn'?t (?:like|want|do|enjoy)|hate|dislike|avoid|never|no|without|skip)\b[^,.!?;]*(?=[,.!?;]|$)/g;

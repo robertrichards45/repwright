@@ -108,7 +108,7 @@
       reasons.push(`Because ${signals.join(" and ")}, Coach suggests an easier session today.`);
       for (const e of workout.exercises) {
         if (e.kind !== "strength" || e.skipped) continue;
-        if (e.sets.some(s => Number(s.w) > 0)) changes.push({type:"load", uid:e.uid, name:e.name, factor:.9});
+        if (!e.assisted && !e.timed && e.sets.some(s => !s.done && Number.isFinite(Number(s.w)) && Number(s.w)>0)) changes.push({type:"load", uid:e.uid, name:e.name, factor:.9});
         if (!isPriority(e) && openSets(e) > 2) changes.push({type:"sets", uid:e.uid, name:e.name, from:openSets(e), to:openSets(e) - 1});
         changes.push({type:"rest", uid:e.uid, name:e.name, from:restOf(e), to:restOf(e) + 30});
       }
@@ -140,9 +140,19 @@
       const e = byUid[c.uid];
       if (!e) continue;
       e.plannedValues ||= {sets:e.sets.length, rest:restOf(e), loads:e.sets.map(s => s.w)};
-      if (c.type === "load") for (const s of e.sets) { if (!s.done && Number(s.w) > 0) s.w = String(roundLoad(Number(s.w) * c.factor, s.u)); }
-      else if (c.type === "sets") { let extra = openSets(e) - c.to; for (let i = e.sets.length - 1; i >= 0 && extra > 0; i--) if (!e.sets[i].done) { e.sets.splice(i,1); extra--; } }
-      else if (c.type === "rest") e.target = {...e.target, rest:c.to};
+      if (c.type === "load" && Number.isFinite(c.factor) && c.factor>0 && c.factor<=1 && !e.assisted && !e.timed) {
+        for (const s of e.sets) {
+          const before=Number(s.w);
+          if (!s.done && Number.isFinite(before) && before>0 && ["lb","kg"].includes(s.u)) {
+            const reduced=roundLoad(before*c.factor,s.u);
+            // A rounded reduction must never increase a light or nonstandard load.
+            s.w=String(Math.min(before,reduced));
+          }
+        }
+      } else if (c.type === "sets" && Number.isInteger(c.to) && c.to>=1) {
+        let extra=openSets(e)-c.to;
+        for(let i=e.sets.length-1;i>=0&&extra>0;i--) if(!e.sets[i].done){e.sets.splice(i,1);extra--;}
+      } else if (c.type === "rest" && Number.isFinite(c.to) && c.to>=restOf(e)) e.target={...e.target,rest:c.to};
     }
     return {workout:next, undo:workout.exercises.map(e => clone(e))};
   }

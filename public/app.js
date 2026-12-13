@@ -387,25 +387,13 @@ const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); 
 /* ================= programs ================= */
 const prog = () => PROGS[S.activeProgramId] || null;
 async function activateProgram(id, startDate = null) {
-  const sameProgram = S.activeProgramId === id;
-  const programDates = {...S.programDates};
-  const programPauses = {...S.programPauses};
-  const programSchedules = {...S.programSchedules};
-  if (!sameProgram && S.activeProgramId) {
-    programDates[S.activeProgramId] = S.startDate;
-    programPauses[S.activeProgramId] = S.pause || null;
-    programSchedules[S.activeProgramId] = {dayOverrides:S.dayOverrides||{},missedDismissed:S.missedDismissed||{}};
-  }
-  const changes = {
-    activeProgramId:id, programDates, programPauses, programSchedules,
-    dayOverrides:sameProgram?S.dayOverrides||{}:programSchedules[id]?.dayOverrides||{},
-    missedDismissed:sameProgram?S.missedDismissed||{}:programSchedules[id]?.missedDismissed||{},
-    startDate:startDate || (sameProgram ? S.startDate : programDates[id]) || ymd(mondayOf(new Date())),
-    pause:sameProgram ? S.pause : programPauses[id] || null,
-  };
-  await RWDB.putStatePreservingBody({...S, ...changes});
-  Object.assign(S, changes);
-  if (!sameProgram) { planWeek = null; editBuf = null; }
+  const previous = S.activeProgramId;
+  const result = await RWDB.activateSavedPlan(id,startDate,ymd(mondayOf(new Date())),S);
+  if(result.status==="archived")throw Error("Restore this archived plan before activating it.");
+  if(result.status!=="activated")throw Error("Couldn’t find that saved plan.");
+  PROGS[id]=result.program;
+  Object.assign(S,result.changes);
+  if(previous!==id){planWeek=null;editBuf=null;}
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(), userProfile = S.profile) {
   const f = p?.preferences;
@@ -1416,14 +1404,24 @@ VIEWS.planimport.after=()=>{
   };
 };
 VIEWS.plan = () => {
-  const p = prog(), plans = Object.values(PROGS);
+  const p = prog(), library = Object.values(PROGS);
+  const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
+  const archived = library.filter(plan=>RWDB.isArchivedPlan(plan)&&plan.id!==p?.id)
+    .sort((a,b)=>b.archivedAt-a.archivedAt);
+  const libraryAction = (saved,action,label) => `<button class="btn sm${action==="switchPlan"?"":" ghost"}" data-act="${action}" data-id="${esc(saved.id)}" aria-label="${esc(label)} ${esc(saved.name)}">${label}</button>`;
+  const evidenceLink = saved => `<a class="small fp-link" href="#programscience/1/${encodeURIComponent(saved.id)}" aria-label="Scientific review for ${esc(saved.name)}">Scientific review</a>`;
   const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}</div>`;
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
-      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
-      <div class="row">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button><button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>`}</div>
-    </div>`).join("")}</div>` : '<p class="mute">You haven’t saved a plan yet.</p>'}
+      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span>${evidenceLink(saved)}</span>
+      <div class="row wrap">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : libraryAction(saved,"switchPlan","Activate")+libraryAction(saved,"sharePlan","Share")+
+        (ACTIVE?.programId===saved.id?"":libraryAction(saved,"archiveSavedPlan","Archive"))}</div>
+    </div>`).join("")}</div>` : '<p class="mute">No plans in your saved list.</p>'}
+    ${archived.length ? `<details id="archivedPlans" class="stack"><summary>Archived plans · ${archived.length}</summary>
+      <div class="list">${archived.map(saved=>`<div class="li saved-plan"><span class="grow"><b>${esc(saved.name)}</b>
+        <span class="small mute">${esc(saved.weeksTotal)} weeks · Archived ${esc(fmtDate(saved.archivedAt))}</span>${evidenceLink(saved)}</span>
+        <div class="row wrap">${libraryAction(saved,"restoreSavedPlan","Restore")}${libraryAction(saved,"dupProgram","Duplicate")}${libraryAction(saved,"sharePlan","Share")}</div></div>`).join("")}</div></details>` : ""}
     ${ACTIVE ? '<p class="small mute">Switching plans keeps your current workout open in Train.</p>' : ""}
   </section>`;
   if (!p) return `<div class="stack plan-view"><h1>Plans</h1>${planActions}${savedPlans}<a class="btn" href="#fitnesstests">Fitness test preparation</a></div>`;
@@ -1452,16 +1450,49 @@ VIEWS.plan = () => {
           return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}</div>
       </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
-      <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a></div>
+      <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
     </section>
     ${savedPlans}
     ${planActions}
     <div class="card stack plan-settings"><h2>Program settings</h2>
       <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
-      <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
+      <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a>
+        <button class="btn ghost" data-act="reviewArchiveActive" data-id="${esc(p.id)}">Archive active plan</button></div>
       <a class="fp-link" href="#fitnesstests">Fitness test preparation</a>
     </div>
   </div>`;
+};
+VIEWS.programscience = () => {
+  const [weekField,...idParts]=routeArg().split("/");
+  const savedId=idParts.join("/");
+  const program=savedId?(Object.hasOwn(PROGS,savedId)?PROGS[savedId]:null):prog();
+  if(!program)return `<div class="stack"><h1>Scientific program review</h1><p>Choose a saved plan to review its schedule and sources.</p><a class="btn" href="#plan">Saved plans</a></div>`;
+  const requested=Number(weekField);
+  const week=Number.isInteger(requested)&&requested>=1&&requested<=program.weeksTotal?requested:savedId?1:curWeek(program);
+  const classify=item=>{
+    if(!item||item.kind==="warmup"||item.kind==="mobility"||item.kind==="test")return "";
+    const exercise=exOf(item.exId||item.ex);
+    if(exercise.p==="cardio"||item.kind==="cardio")return "aerobic";
+    if(!exercise.custom&&exercise.p&&exercise.p!=="mobility")return "resistance";
+    return "";
+  };
+  const review=window.RWProgramEvidence.review(program,week,classify,{
+    age:S.profile?.age,specialized:!!RW.automaticProgramScope?.(S.profile)
+  });
+  const stat=(label,value)=>`<div class="fp-tile"><b>${value}</b><span>${label}</span></div>`;
+  return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Scientific program review</h1><a class="btn sm" href="#plan">Back to plan</a></div>
+    <p>${esc(program.name)} · Week ${week}</p></header>
+    <section class="card stack" aria-labelledby="programScienceSchedule"><h2 id="programScienceSchedule">Planned schedule</h2>
+    ${review.scheduled===null?'<p class="small mute">This saved week has no single schedule to summarize.</p>':
+      `<div class="fp-tiles">${stat("Sessions",review.scheduled)}${stat("Resistance sessions",review.resistance)}${stat("Aerobic sessions",review.aerobic)}</div>
+      <p class="small mute">One session can include resistance and aerobic work.</p>`}</section>
+    <section class="stack" aria-labelledby="programScienceSources"><h2 id="programScienceSources">Scientific foundation</h2>
+    <p class="small mute">These sources put the plan in context. Each entry describes the outcomes and populations studied.</p>
+    ${review.findings.map(({title,finding,source})=>`<article class="card stack">
+      <div class="row between"><h3>${esc(title)}</h3><span class="small mute">${esc(source.type)} · ${source.year}</span></div>
+      <p>${esc(finding)}</p><p class="small mute">${esc(source.population)}</p>
+      <a class="fp-link" href="${esc(source.url)}" rel="noreferrer">${esc(source.label)}</a></article>`).join("")}
+    <p class="small mute">Reference version ${esc(review.version)}</p></section></div>`;
 };
 VIEWS.plan.after = () => {
   const shortcut = $("#showSavedPlans");
@@ -10243,7 +10274,8 @@ async function restoreBackup(d, preferences) {
     programDates:{...d.state?.programDates, ...local.programDates},
     imported:local.imported || !!d.state?.imported,
   };
-  if (next.activeProgramId && !programs.has(next.activeProgramId) && !Object.hasOwn(PROGS,next.activeProgramId)) {
+  const selectedPlan = programs.get(next.activeProgramId)||(Object.hasOwn(PROGS,next.activeProgramId)?PROGS[next.activeProgramId]:null);
+  if (next.activeProgramId && (!selectedPlan || RWDB.isArchivedPlan(selectedPlan))) {
     next.activeProgramId = local.activeProgramId;
     next.startDate = local.startDate;
     next.pause = local.pause;
@@ -20857,13 +20889,57 @@ document.addEventListener("click", async e => {
       if (!plan || plan.id === S.activeProgramId) break;
       b.disabled = true;
       try { await activateProgram(plan.id); }
-      catch (error) { warnSave(error); b.disabled = false; break; }
+      catch (error) { toast(error.message||"Couldn’t activate the plan."); if(b.isConnected)b.disabled=false;break; }
       render();
-      toast(`${plan.name} is active.`);
+      toast(`${PROGS[plan.id].name} is active.`);
       break;
     }
     case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
-    case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — activate it under Saved plans"); render(); break; }
+    case "reviewArchiveActive": {
+      const saved=prog();
+      if(!saved||saved.id!==b.dataset.id)break;
+      if(ACTIVE?.programId===saved.id)return toast("Finish the current workout before archiving this plan.");
+      sheet(`<h3>Archive ${esc(saved.name)}?</h3><p>Find this program in Archived plans. You can restore or duplicate it later. Your workout history and saved schedule stay available.</p>
+        <div class="row"><button class="btn pri" data-act="archiveSavedPlan" data-clear-active="true" data-id="${esc(saved.id)}">Archive plan</button>
+        <button class="btn" data-act="close">Cancel</button></div>`);
+      break;
+    }
+    case "archiveSavedPlan":
+    case "restoreSavedPlan": {
+      b.disabled=true;
+      const archive=b.dataset.act==="archiveSavedPlan", clearActive=b.dataset.clearActive==="true";
+      const modal=b.closest("#sheet");
+      try{
+        const result=await RWDB.setSavedPlanArchived(b.dataset.id,archive,{clearActive});
+        if(result.status==="active")return toast("Switch to another plan before archiving this one.");
+        if(result.status==="running")return toast("Finish the current workout before archiving this plan.");
+        if(!result.program)return toast("Couldn’t find that saved plan.");
+        PROGS[result.program.id]=result.program;
+        if(result.changes){Object.assign(S,result.changes);planWeek=null;editBuf=null;}
+        if(modal?.isConnected)closeSheet();
+        if(route()==="plan"){
+          render();
+          $("#savedPlansHeading")?.focus();
+        }
+        toast(`${result.program.name} ${archive?"archived":"restored to Saved plans"}.`);
+      }catch{toast("Couldn’t update the plan. Try again.");}
+      finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
+    case "dupProgram": {
+      const id=b.dataset.id||prog()?.id;
+      if(!id)break;
+      b.disabled=true;
+      try{
+        const saved=await RWDB.duplicateSavedPlan(id,uid());
+        if(!saved)return toast("Couldn’t find that saved plan.");
+        PROGS[saved.id]=saved;
+        if(route()==="plan")render();
+        toast("Program duplicated. The copy is in Saved plans.");
+      }catch{toast("Couldn’t duplicate the plan. Try again.");}
+      finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
     case "edDupEx": { const D=editBuf.day, i=+b.dataset.i, it=D.items[i]; if(!it)break; if(D.items.length>=20){toast("This workout already has 20 exercises.");break;}
@@ -22105,7 +22181,7 @@ const guide = RWGuidedSession.install({
 const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
+  prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 
