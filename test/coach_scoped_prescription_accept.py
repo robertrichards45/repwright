@@ -67,7 +67,11 @@ async def main():
         # The next occurrence of this lift is distinct from every occurrence
         # and from the next workout when it does not contain the requested lift.
         history=await page.evaluate("()=>RWDB.all('sessions')")
-        card=await say("Change lateral raises to 15 pounds next time")
+        denied=await say("Change lateral raises to 15 pounds total next time")
+        await expect(denied).to_contain_text("records Dumbbell lateral raise per hand",ignore_case=True)
+        check(await page.evaluate(BLOCKS)==original,"mismatched load convention saves nothing")
+        card=await say("Change lateral raises to 15 pounds per hand next occurrence")
+        await expect(card).to_contain_text("15 lb per hand")
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
         check(await page.evaluate(BLOCKS)==original,"next-occurrence review does not save before approval")
         await card.locator('[data-act="coachChangeConfirm"]').click()

@@ -380,9 +380,19 @@ async def main():
         assert not await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedListen')")
         await button.click()
         await expect(region.locator("#deviceMicStatus")).to_contain_text("Say “Coach check” once")
-        assert await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedListen')")
-        await page.evaluate("""()=>{const m=window.bridge.findLast(x=>x.type==='guidedListen');
-            dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:m.id,text:'Coach check.'}}));}""")
+        old_check=await page.evaluate("()=>window.bridge.findLast(x=>x.type==='guidedListen').id")
+        await page.reload()
+        await expect(button).to_be_enabled()
+        assert not await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedListen')")
+        await button.click()
+        fresh_check=await page.evaluate("()=>window.bridge.findLast(x=>x.type==='guidedListen').id")
+        await page.evaluate("""id=>dispatchEvent(
+            new CustomEvent('rw-guided-result',{detail:{id,text:'Coach check.'}}))""",old_check)
+        await expect(region.locator("#deviceMicStatus")).to_contain_text("Say “Coach check” once",timeout=1500)
+        await expect(button).to_be_disabled()
+        assert old_check!=fresh_check and await page.evaluate("()=>window.bridge.filter(x=>x.type==='guidedListen').length")==1
+        await page.evaluate("""id=>dispatchEvent(
+            new CustomEvent('rw-guided-result',{detail:{id,text:'Coach check.'}}))""",fresh_check)
         await expect(region.locator("#deviceMicStatus")).to_contain_text("Microphone check passed")
         await expect(button).to_be_enabled()
         assert await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedStop')")

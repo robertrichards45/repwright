@@ -9392,6 +9392,7 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
+const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
@@ -9473,7 +9474,7 @@ function stopDeviceMicCheck(message=""){
 }
 function startDeviceMicCheck(){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck)return;
-  const id=deviceMicCheck="help-"+(++deviceMicCheckId);
+  const id=deviceMicCheck=`help:${deviceMicDocument}:${++deviceMicCheckId}`;
   deviceMicStatus="Listening. Say “Coach check” once.";
   const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
   if(output)output.textContent=deviceMicStatus;
@@ -17145,14 +17146,14 @@ async function coachScopedPrescription(q,request){
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
   const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
-  if(request.invalid)return coachPost(q,"I can set 1 to 10 sets, reps like 8 or 8-10, and up to 10 minutes of rest. Nothing changed.");
+  if(request.invalid)return coachPost(q,"I can set 1 to 10 sets, reps like 8 or 8-10, up to 10 minutes of rest, or a positive weight up to 2,000 lb or kg. Nothing changed.");
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
   if(request.scope==="date"&&!request.next&&named&&request.dow===trainingDate().getDay())request={...request,scope:"current"};
   if(!request.scope&&named)return coachAsk(q,`Should I change ${ex.n} for next ${named}’s workout only, or every ${named} in this program?`,
     {kind:"scopedPrescription",request:{...request,next:true}},[["date",`Next ${named} only`],["program",`Every ${named}`]]);
   if(!request.scope)return coachPost(q,"Which day or week should change? Nothing changed.");
   if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change it in Train, or name a future workout to change. Nothing changed.");
-  let occurrence=null, date=null, scheduleGuard=null;
+  let occurrence=null, date=null, scheduleGuard=null, loadBasis=null;
   if(request.scope==="occurrence"){
     const now=new Date(), today=trainingDate(now);
     for(let offset=0;offset<14;offset++){
@@ -17161,12 +17162,21 @@ async function coachScopedPrescription(q,request){
       const matching=scheduled?.day.items.filter(item=>item.exId===ex.id)||[];
       if(!matching.length)continue;
       if(matching.length!==1)return coachPost(q,"That workout lists the exercise more than once. Choose the exact exercise in Plans. Nothing changed.");
+      loadBasis=loadBasisFor(exOf(ex.id))||"total";
+      if(request.loadBasis&&request.loadBasis!==loadBasis)
+        return coachPost(q,`This workout records ${ex.n} ${loadBasis==="each"?"per hand":"as a total load"}. Give the weight using that convention. Nothing changed.`);
       occurrence=scheduled;
       date=candidate;
       break;
     }
     if(!occurrence)return coachPost(q,"I couldn’t find an unstarted workout with that exercise in the next two weeks. Nothing changed.");
     scheduleGuard=coachCardioScheduleGuard(now,date,occurrence);
+    if(request.changes.load){
+      const matches=scheduleGuard.matchesOccurrence;
+      scheduleGuard.matchesOccurrence=(program,settings,history,active)=>
+        (settings.loadBasis?.[ex.id]||defaultLoadBasis(exOf(ex.id))||"total")===loadBasis&&
+        matches(program,settings,history,active);
+    }
   }
   const target=occurrence?{scope:"week",week:occurrence.week,dow:occurrence.dow,label:`${occurrence.day.name} · ${fmtDate(date)} only`}:coachPlanTarget(request.scope,named&&request.scope==="date"?`next ${named}`:request.nextWeek?"next week":q);
   let dow=target.dow,label=target.label;
@@ -17177,7 +17187,7 @@ async function coachScopedPrescription(q,request){
   const c=request.changes,parts=[];
   if(c.sets!=null)parts.push(c.reps!=null?`${c.sets}×${c.reps}`:`${c.sets} ${c.sets===1?"set":"sets"}`);
   else if(c.reps!=null)parts.push(`${c.reps} reps`);
-  if(c.load)parts.push(c.load);
+  if(c.load)parts.push(c.load+(loadBasis==="each"&&/(?:lb|kg)$/.test(c.load)?" per hand":""));
   if(c.rest!=null)parts.push(c.rest>=60&&c.rest%60===0?`${c.rest/60} min rest`:`${c.rest}s rest`);
   const plan=RWCoachActions.planPrescription(p,{exId:ex.id,changes:c,scope:target.scope,currentWeek:curWeek(),week:target.week,dow},lib);
   if(plan.invalid&&dow!=null&&!["program","phase"].includes(request.scope)){
