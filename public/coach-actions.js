@@ -1068,11 +1068,34 @@
     }
     return {next:{...clone(program), blocks:finish(split)}, rows, count, weeks:[a, b], deloads};
   }
+  // "Replace Saturday with Monday's workout", "make Saturday the same as Monday", "do my Monday workout on Saturday
+  // instead". The workout on the second day is replaced by a copy of the first; a free day just gets the copy.
+  function parseDayReplace(t) {
+    let tail = null, m;
+    const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week only|next week)$/.exec(t);
+    let body = s ? t.slice(0, s.index) : t;
+    if (s) tail = s[1];
+    const WD = "(?:every |each |this |next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:s|'s)?";
+    const thing = "(?: (?:workouts?|sessions?|training|lifts?|day))";
+    const own = "(?:my |the |our )?";
+    let from, to;
+    if ((m = new RegExp(`^(?:replace|swap out|switch out) ${own}(${WD})${thing}? (?:with|for) ${own}(${WD})${thing}?$`).exec(body))) { to = m[1]; from = m[2]; }
+    else if ((m = new RegExp(`^make ${own}(${WD})${thing}? (?:the same as|match|like|identical to) ${own}(${WD})${thing}?$`).exec(body))) { to = m[1]; from = m[2]; }
+    else if ((m = new RegExp(`^do ${own}(${WD})${thing} on (${WD}) instead$`).exec(body))) { from = m[1]; to = m[2]; }
+    else return null;
+    const a = listDayRef(from), b = listDayRef(to);
+    if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
+    const every = [a.scope, b.scope].includes("program"), dated = b.scope === "date";
+    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    return {from:a.dow, to:b.dow, copy:true, replace:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(b.next ? {nextDay:true} : {})} : {})};
+  }
   // "Copy my Monday workout to Saturday", "repeat Monday's workout on Saturday every week".
   // The copy goes on a day with no workout; scope is null when unsaid.
   function parseDayCopy(text) {
     const t = listWords(text);
     if (!t || String(text).includes("?") || (ADVICE.test(t) && !/^(?:copy|duplicate|repeat|clone|do (?:my|the|our) )\b/.test(t))) return null;
+    const replaced = parseDayReplace(t);
+    if (replaced) return replaced;
     let tail = null, m;
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week only|next week)$/.exec(t);
     let body = s ? t.slice(0, s.index) : t;
@@ -1093,7 +1116,7 @@
   // Moves one whole planned day, with every exercise, to another weekday (or swaps two days) in each
   // week of the scope. Completed weeks are never touched; the caller leaves out a week already started.
   // With copy, the day stays and a copy of it goes on the other weekday, which must be free.
-  function planDayMove(program, {from, to, swap = false, copy = false, scope = "program", currentWeek, week = currentWeek}) {
+  function planDayMove(program, {from, to, swap = false, copy = false, replace = false, scope = "program", currentWeek, week = currentWeek}) {
     if (![from, to].every(d => Number.isInteger(d) && d >= 0 && d <= 6) || from === to) return {invalid:"Which day should that workout move to?"};
     const day = d => DAYS[d].replace(/^./, c => c.toUpperCase());
     const [a, b] = weekRange(program, scope, currentWeek, week);
@@ -1103,20 +1126,23 @@
     for (const block of blocks.filter(x => x._target)) {
       const src = block.days.find(d => d.dow === from), dst = block.days.find(d => d.dow === to);
       if (!src) { missing++; continue; }
-      if (dst && (!swap || copy)) { occupied = occupied || dst.name; continue; }
+      if (dst && (!swap || copy) && !(copy && replace)) { occupied = occupied || dst.name; continue; }
+      // Replacing: the copy takes the other day's place, so it is shown and then dropped.
+      const replaced = copy && replace && dst ? dst.name : null;
+      if (replaced) block.days.splice(block.days.indexOf(dst), 1);
       const order = block.days.map(d => d.dow), mondayFirst = order.every((d, i) => !i || (order[i - 1] + 6) % 7 <= (d + 6) % 7);
       const ascending = order.every((d, i) => !i || order[i - 1] <= d);
       if (copy) block.days.push({...clone(src), dow:to});
       else src.dow = to;
-      if (dst) dst.dow = from;
+      if (dst && !replaced) dst.dow = from;
       if (ascending) block.days.sort((x, y) => x.dow - y.dow);
       else if (mondayFirst) block.days.sort((x, y) => (x.dow + 6) % 7 - (y.dow + 6) % 7);
       count++;
       if (rows.length < 6) {
         const weeks = `week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
-        rows.push(copy ? {label:`${day(to)} · ${weeks}`, before:"Rest day", after:`${src.name} (same as ${day(from)})`}
+        rows.push(copy ? {label:`${day(to)} · ${weeks}`, before:replaced || "Rest day", after:`${src.name} (same as ${day(from)})`}
           : {label:`${src.name} · ${weeks}`, before:day(from), after:day(to)});
-        if (dst) rows.push({label:`${dst.name} · ${weeks}`, before:day(to), after:day(from)});
+        if (dst && !copy) rows.push({label:`${dst.name} · ${weeks}`, before:day(to), after:day(from)});
       }
     }
     if (!count) {

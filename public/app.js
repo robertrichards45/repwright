@@ -17167,8 +17167,8 @@ async function coachIntensity(q,request){
 async function coachDayMove(q,request){
   const p=prog();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
-  const {from,to,swap,copy}=request,now=trainingDate(),total=p.weeksTotal||99;
-  const what=copy?`copy your ${DOWL[from]} workout to ${DOWL[to]}`:swap?`swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`move your ${DOWL[from]} workout to ${DOWL[to]}`;
+  const {from,to,swap,copy,replace}=request,now=trainingDate(),total=p.weeksTotal||99;
+  const what=replace?`replace your ${DOWL[to]} workout with your ${DOWL[from]} workout`:copy?`copy your ${DOWL[from]} workout to ${DOWL[to]}`:swap?`swap your ${DOWL[from]} and ${DOWL[to]} workouts`:`move your ${DOWL[from]} workout to ${DOWL[to]}`;
   if(!request.scope)return coachAsk(q,`Should I ${what} this week only, or every week in this program?`,
     {kind:"dayMove",request},[["week","This week"],["program","Every week"]]);
   let scope=["week","phase","program"].includes(request.scope)?request.scope:"week",week=curWeek();
@@ -17206,12 +17206,12 @@ async function coachDayMove(q,request){
       return coachPost(q,`${copy?`${DOWL[to]} next week`:"One of those days next week"} already has a one-time move from Today. Ask me again after that workout. Nothing changed.`);
     if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
   }
-  const plan=RWCoachActions.planDayMove(p,{from,to,swap,copy,scope,currentWeek,week});
+  const plan=RWCoachActions.planDayMove(p,{from,to,swap,copy,replace,scope,currentWeek,week});
   const label=scope==="week"?`Week ${week} only`:scope==="phase"?(skipped?"Rest of this phase after this week":"Rest of this phase"):(skipped?"Every week after this one":"All future weeks in this program");
   const title=what[0].toUpperCase()+what.slice(1);
   const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
   return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
-    reason:`${copy?`Every exercise, set and weight is copied, and your ${DOWL[from]} workout stays as it is.`:"Every exercise, set and weight goes with the workout."}${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change.`,
+    reason:`${replace?`Your ${DOWL[to]} workout is replaced by a copy of ${DOWL[from]}’s, with every exercise, set and weight. Your ${DOWL[from]} workout stays as it is.`:copy?`Every exercise, set and weight is copied, and your ${DOWL[from]} workout stays as it is.`:"Every exercise, set and weight goes with the workout."}${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change.`,
     confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
