@@ -262,6 +262,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music)
     if journey or finish_music:
         await page.locator("#guideConfirmationMic").set_checked(finish_music!="manual")
+    if shortcut_mix=="receipt":
+        await page.locator("#guideEffort").set_checked(False)
     await page.get_by_role("button",name="Start guided workout").click()
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -454,7 +456,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
             await spoken(capture["id"],notice="I didn’t hear a clear command. Check in again or type it.")
             await expect(status).to_contain_text("I didn’t hear")
             await page.clock.run_for(2200)
-        elif shortcut_mix=="set":
+        elif shortcut_mix in ("set","receipt"):
             await spoken(capture["id"],"First set done: 8 reps at 135 pounds")
             await expect(status).to_contain_text("Listening for confirm or cancel")
             second=await page.evaluate("()=>wakeGuidedTrace.findLast(x=>x.type==='guidedListen')")
@@ -468,11 +470,28 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
             assert new["exercises"][0]["sets"][0]["w"]=="135" and new["exercises"][0]["sets"][0]["r"]=="8"
             assert new["exercises"][0]["sets"][1:]==before["exercises"][0]["sets"][1:]
             assert new["restSource"]["set"]=="bench-set"
+            if shortcut_mix=="receipt":
+                await expect(status).to_contain_text("Set saved.")
+                assert await page.evaluate("()=>musicWarmupSpeech.includes('Set logged.')")
+            else:
+                retained=page.locator("#guidedPromptedSetReceipt")
+                await expect(status).to_contain_text("Listening for your feedback")
+                await expect(retained).to_have_text("Set saved: Barbell bench press, set 1, 8 reps at 135 lb.")
+            await spoken(second["id"],"confirm")
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==new
             assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='restStart').length")==1
+            if shortcut_mix=="set":
+                effort_mic=await page.evaluate("()=>wakeGuidedTrace.findLast(x=>x.type==='guidedListen').id")
+                assert effort_mic!=second["id"]
+                await spoken(effort_mic,"skip")
+                await expect(retained).to_have_count(0)
+                current=await page.evaluate("()=>RWDB.get('kv','active')")
+                assert current["exercises"][0]["sets"][0]==new["exercises"][0]["sets"][0]
+                assert current["restSource"]==new["restSource"]
         else:
             await spoken(capture["id"],"What’s next?")
             await expect(status).to_contain_text("Barbell bench press")
-        if shortcut_mix!="set":
+        if shortcut_mix not in ("set","receipt"):
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
             assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==1
         assert await page.evaluate("paused=>playingTestMusic.paused===paused&&playingTestMusic.src===shortcutTrackSrc&&testMusicPauses===shortcutPauses",shortcut_mix=="paused")
@@ -1953,7 +1972,7 @@ async def run():
         await guided_wake_while_music_plays(browser,working_rest=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,journey=True)
-        for shortcut_mode in (True,"silence","set","paused"):
+        for shortcut_mode in (True,"silence","set","paused","receipt"):
             await guided_wake_while_music_plays(browser,journey=True,shortcut_mix=shortcut_mode)
         await guided_wake_while_music_plays(browser,journey=True,background_effort=True)
         await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True)

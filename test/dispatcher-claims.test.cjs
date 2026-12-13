@@ -36,16 +36,16 @@ test("a failed save is reported as a failure, never as logged", async () => {
   const storage = await confirmWith({ok:false,reason:"storage"});
   assert.equal(storage.writes,1);
   assert.match(storage.last,/couldn’t be saved/);
-  assert.doesNotMatch(storage.last,/^(Logged|Got it)/);
+  assert.doesNotMatch(storage.last,/^Set saved\./);
   const changed = await confirmWith({ok:false,reason:"changed"});
   assert.match(changed.last,/changed or its values are invalid/);
-  assert.doesNotMatch(changed.last,/^(Logged|Got it)/);
+  assert.doesNotMatch(changed.last,/^Set saved\./);
 });
 
 test("success is confirmed only after the dispatcher returns ok", async () => {
   const ok = await confirmWith({ok:true});
   assert.equal(ok.writes,1);
-  assert.match(ok.last,/^(Logged|Got it)/);
+  assert.match(ok.last,/^Set saved\./);
 });
 
 test("every confirmation message in the guided session sits behind a result.ok check", () => {
