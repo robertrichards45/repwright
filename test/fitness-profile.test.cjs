@@ -3,7 +3,7 @@ const {readFileSync} = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function app({aiCall} = {}) {
+function app({aiCall,mode=''} = {}) {
   const listeners = [], elements = new Map(), selected = new Map();
   let markup = '';
   const RW = {}, VIEWS = {};
@@ -17,11 +17,11 @@ function app({aiCall} = {}) {
   });
   for (const name of ['data.js','program.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
   const logger = readFileSync(require.resolve('../public/app.js'),'utf8').split('/* ================= boot ================= */')[0];
-  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, profileEntryUnits, fitnessProfileContext, targets, EX, exOf, allowed, estMinutes, state:() => S};\n}`, context);
+  vm.runInContext(`${logger}\nwindow.test = {profileFromForm, profileEntryUnits, fitnessProfileContext, targets, EX, exOf, allowed, trainingProfile, estMinutes, state:() => S};\n}`, context);
   vm.runInContext(readFileSync(require.resolve('../public/premium.js'),'utf8'), context);
-  const {EX,exOf,allowed,estMinutes,fitnessProfileContext} = window.test;
-  window.RWPremium.install({VIEWS, EX, exOf, allowed, estMinutes, fitnessProfileContext, aiCall, uid:()=>'draft', fmtDate:()=>'Dec 6',
-    render() { markup = VIEWS.build(); }, $$:selector => selected.get(selector) || [], state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => '',
+  const {EX,exOf,allowed,trainingProfile,estMinutes,fitnessProfileContext} = window.test;
+  window.RWPremium.install({VIEWS, EX, exOf, allowed, trainingProfile, estMinutes, fitnessProfileContext, aiCall, uid:()=>'draft', fmtDate:()=>'Dec 6',
+    render() { markup = VIEWS.build(); }, $$:selector => selected.get(selector) || [], state:() => ({S:window.test.state()}), route:() => 'build', routeArg:() => mode,
     esc:String, parseYmd:value=>new Date(value+'T00:00:00Z'), ymd:date=>date ? date.toISOString().slice(0,10) : '2026-12-06', aiReady:() => Boolean(aiCall), $:selector => {
       if (!elements.has(selector)) elements.set(selector, {});
       return elements.get(selector);
@@ -29,8 +29,8 @@ function app({aiCall} = {}) {
     sheet(html) { markup = html; return {addEventListener() {}}; },
     toast(message) { throw new Error(message); },
   });
-  async function action(type) {
-    await listeners.at(-1)({target:{closest:() => ({dataset:{premium:type}})}});
+  async function action(type, data={}) {
+    await listeners.at(-1)({target:{closest:() => ({dataset:{premium:type,...data}})}});
     return markup;
   }
   return {RW, ...window.test, VIEWS, action, mealPlanner:() => action('mealPlanner'), form(values, checks) {
@@ -113,6 +113,52 @@ test('advanced AI builder includes intake answers and shows distinct validated p
   assert.match(page,/pubmed.ncbi.nlm.nih.gov\/41843416/);
   harness.form({...values,rwBuildExperience:'new'},checks);
   await assert.rejects(harness.action('buildAI'),/outside the program limits/);
+});
+
+test('saved restrictions constrain manual and automatic builder candidates', async () => {
+  const restricted = 'barbell-bent-over-row';
+  let prompt;
+  const harness = app({aiCall:async body=>{
+    prompt=body.prompt;
+    return {json:{blocks:[{days:[{name:'Pull',items:[{id:restricted,sets:3,repsMin:6,repsMax:8,restSeconds:120,rir:3}]}]}]}};
+  }});
+  const restrictions={limitNotes:'Lower back restrictions',avoid:'barbell bench press'};
+  const form=enjoymentForm('',{rwBuildExperience:'intermediate',rwBuildDays:'1',rwBuildMinutes:'45',rwBuildWeeks:'4'});
+  const gear={'data-rw-weekday':['1'],'data-rw-gear':['bb','db','rk','bn']};
+  harness.state().profile={...harness.state().profile,...restrictions};
+  harness.VIEWS.build();
+  harness.form(form,gear);
+  await assert.rejects(harness.action('buildAI'),/outside the selected equipment or exclusions/);
+  assert.doesNotMatch(prompt,/barbell-bent-over-row|barbell-bench-press/);
+  assert.doesNotMatch(await harness.action('buildRules'),/Barbell bent-over row|Barbell bench press/);
+  const manual=app({mode:'manual'});
+  manual.state().profile={...manual.state().profile,...restrictions};
+  manual.VIEWS.build();
+  manual.form(form,gear);
+  await manual.action('manualDraft');
+  const editor=await manual.action('manualAdd',{day:'0'});
+  assert.match(editor,/Choose your exercises/);
+  assert.doesNotMatch(editor,/value="(?:barbell-bent-over-row|barbell-bench-press)"/);
+});
+
+test('the automatic builder stops disclosed specialist needs before issuing an AI request', async () => {
+  let calls=0;
+  const harness=app({aiCall:async()=>{calls++;}});
+  const original=harness.state().profile;
+  for(const [profile,scope,expected] of [
+    [{...original,age:16},'',/supports adults/],
+    [{...original,age:30,limitNotes:'I’m pregnant'},'',/pregnancy or postpartum/],
+    [{...original,age:30,limitNotes:'Rehabilitation after a recent injury'},'',/injury rehabilitation/],
+    [{...original,age:30},'medical',/medically supervised training/],
+  ]){
+    harness.state().profile=profile;
+    harness.VIEWS.build();
+    harness.form(enjoymentForm('',{rwBuildScope:scope}),enjoymentGear);
+    await assert.rejects(harness.action('buildAI'),expected);
+    await assert.rejects(harness.action('buildRules'),expected);
+  }
+  assert.equal(harness.RW.automaticProgramScope({age:36,limitNotes:'Not currently pregnant'},''),'');
+  assert.equal(calls,0);
 });
 
 test('offline regeneration varies exercise choices with the selected split and equipment', async () => {

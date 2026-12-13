@@ -60,6 +60,7 @@ jobs:
             test/browser_gps_commit_accept.py \
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \
+            test/program_builder_profile_matrix.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \

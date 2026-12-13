@@ -3,7 +3,7 @@ window.RWPremium = (() => {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
       sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
-      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, equipFor, fitnessProfileContext, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state
+      prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, activateProgram, weeklyCoachReview, completeSet, saveActive, cardioDistance, countdownChime, state
     } = api;
     const copy = value => JSON.parse(JSON.stringify(value));
     const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
@@ -499,7 +499,7 @@ window.RWPremium = (() => {
         weeks:"6", gear:[...(profile.equipment || [])], limits:[...(profile.limits || [])],
         noBodyweight:!!profile.noBodyweight, avoid:profile.avoid || "", prefer:profile.prefer || "", outcome:profile.outcome || "", weekdays:null,
         split:"auto", recovery:"unknown", trainingSex:profile.trainingSex || "", sexNotes:profile.sexNotes || "",
-        history:"", recentSets:"", eventDate:"", activities:[...(profile.activities || [])],
+        history:"", recentSets:"", eventDate:"", scope:"", activities:[...(profile.activities || [])],
         onlyActivities:!!profile.onlyActivities, noWeights:!!profile.noWeights, activityNotes:profile.activityNotes || ""
       };
     }
@@ -600,7 +600,8 @@ window.RWPremium = (() => {
       <section class="card stack builder-section"><h2 id="rwBuildRestrictions" tabindex="-1">Movement exclusions</h2><fieldset class="fs"><legend>Exclude from this plan</legend><div class="checks">${Object.entries(baseFilters).map(([k,v]) => `<label><input type="checkbox" data-rw-limit value="${k}" ${cfg.limits.includes(k) ? "checked" : ""}> ${v}</label>`).join("")}
           <label><input type="checkbox" id="rwNoBodyweight" ${cfg.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label></div>
           <label class="f">Avoid these exercise names (comma separated)<input id="rwBuildAvoid" type="text" maxlength="220" value="${esc(cfg.avoid)}"></label>
-          <p class="small mute">Exclusions filter the catalog. They don’t determine whether a movement is suitable for a particular injury.</p></fieldset>
+          ${manual?"":`<label class="f">Programming needs<select id="rwBuildScope">${option("","General adult fitness",cfg.scope)}${option("pregnancy","Pregnancy or postpartum training",cfg.scope)}${option("rehab","Injury rehabilitation",cfg.scope)}${option("medical","Medically supervised training",cfg.scope)}</select></label>`}
+          <p class="small mute">Your saved Fitness profile restrictions also apply. These filters help narrow the catalog. Review any injury-related movement choices with the professional guiding your care.</p></fieldset>
       </section>
       <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
@@ -643,7 +644,7 @@ window.RWPremium = (() => {
         split:$("#rwBuildSplit")?.value || "auto", recovery:$("#rwBuildRecovery")?.value || "unknown",
         trainingSex:$("#rwBuildSex")?.value || "", sexNotes:$("#rwBuildSexNotes")?.value.trim() || "",
         history:$("#rwBuildHistory")?.value.trim() || "", recentSets:$("#rwBuildRecentSets")?.value || "",
-        eventDate:$("#rwBuildEvent")?.value || "", activities:$$("[data-rw-activity]:checked").map(x=>x.value),
+        eventDate:$("#rwBuildEvent")?.value || "", scope:$("#rwBuildScope")?.value || "", activities:$$("[data-rw-activity]:checked").map(x=>x.value),
         onlyActivities:!!$("#rwOnlyActivities")?.checked, noWeights:!!$("#rwNoWeights")?.checked,
         activityNotes:$("#rwBuildActivities")?.value?.trim() || ""
       };
@@ -741,13 +742,11 @@ window.RWPremium = (() => {
     const {withActivityPreferences, exerciseModes} = RW;
     function preferredActivity(x,cfg) { return exerciseModes(x,cfg.gear).some(mode=>cfg.activities.includes(mode)); }
     function buildCandidates(cfg) {
-      const prof = {equipment:cfg.gear, limits:cfg.limits, noBodyweight:cfg.noBodyweight};
-      const avoid = cfg.avoid.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
+      const prof = trainingProfile({preferences:cfg},state().S.profile);
       const preferred = cfg.prefer.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
       const priority = x => 4 * Number(cfg.goal === "powerlifting" && !cfg.noWeights && isPowerlift(x)) +
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg));
-      return EX.filter(x => !x.custom && allowed(x, prof) && !avoid.some(term => x.n.toLowerCase().includes(term)) &&
-        RW.activityAllowed(x,cfg.gear,[cfg]))
+      return EX.filter(x => !x.custom && allowed(x,prof))
         .sort((a,b) => priority(b) - priority(a));
     }
     const resistanceGoal = cfg => ["strength","muscle","bodybuilding"].includes(cfg.goal);
@@ -2423,6 +2422,8 @@ window.RWPremium = (() => {
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
+          const scope=RW.automaticProgramScope(state().S.profile,$("#rwBuildScope")?.value);
+          if(scope)return toast(scope);
           button.disabled = true;
           try { await generatePlan(action === "buildAI"); }
           finally { button.disabled = false; }
