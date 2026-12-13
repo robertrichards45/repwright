@@ -2657,7 +2657,8 @@
   // "I just bought a pull-up bar", "I don't have a barbell anymore", "add kettlebells to my equipment": the saved
   // equipment list changes. Today's gym ("I only have dumbbells today") is a different, one-workout question.
   function parseEquipmentChange(text) {
-    const t = normalize(text);
+    // normalize() drops commas, so a list ("a barbell, dumbbells and a bench") keeps its separators as " and ".
+    const t = normalize(String(text || "").replace(/\s*,\s*(?:and\s+)?/g, " and "));
     if (ADVICE.test(t) || /\b(?:today|tonight|this (?:workout|session|morning)|right now|here|at the (?:gym|hotel)|instead|what|can i)\b/.test(t)) return null;
     const add = /^(?:i (?:just )?(?:got|bought|purchased|picked up|now have)|i have (?:a |an |some )?new|we (?:just )?(?:got|bought)) (.+?)(?: (?:at|for) (?:home|my (?:home|house|garage|basement|apartment)(?: gym)?))?$/.exec(t)
       || /^(?:please )?(?:add) (.+?) to (?:my |the )?(?:home |saved )?(?:equipment|gear)(?: list)?$/.exec(t);

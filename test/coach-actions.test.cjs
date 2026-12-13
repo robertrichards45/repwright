@@ -2155,6 +2155,9 @@ test("saved equipment changes when the person says they got or lost gear, never 
   assert.deepEqual(P("my treadmill broke"), {remove:["tm"]});
   assert.deepEqual(P("I sold my rowing machine"), {remove:["rw"]});
   assert.deepEqual(P("remove the treadmill from my equipment"), {remove:["tm"]});
+  assert.deepEqual(P("I bought a barbell, dumbbells and a bench"), {add:["bb", "db", "bn"]});
+  assert.deepEqual(P("I bought a barbell, dumbbells, and a bench"), {add:["bb", "db", "bn"]});
+  assert.deepEqual(P("remove the treadmill, the rowing machine from my equipment"), {remove:["tm", "rw"]});
   for (const q of ["I only have dumbbells today", "I got a new job", "what equipment do I need", "my bench",
     "I don't have a barbell", "I got 8 hours of sleep", "I got a barbell here", "can i use a pull-up bar"]) assert.equal(P(q), null, q);
   const labels = {bb:"Barbell", db:"Dumbbells", pb:"Pull-up bar", bw:"Bodyweight", tm:"Treadmill"};
