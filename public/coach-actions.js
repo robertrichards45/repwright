@@ -204,12 +204,22 @@
       const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
     }
     const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);
+    // "Yesterday's workout took 45 minutes", "my last session was an hour and 10 minutes, not 2 hours": the whole workout's length.
+    const lengthWords = String.raw`(an hour and a half|half an hour|an hour(?: and (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:hours?|hrs?)(?: and)?(?: (\d+) ?(?:minutes?|mins?))?|(\d+) ?(?:minutes?|mins?))`;
+    const length = new RegExp(String.raw`\b(?:workout|session|training|gym session)(?: time| length)?(?: ${WHEN})? (?:was|took|lasted|went|ran)(?: for)?(?: about| around| only| just)? ${lengthWords}`).exec(t)
+      || new RegExp(String.raw`\b(?:change|fix|correct|update|set|make) (?:my |the )?(?:${WHEN}'s )?(?:workout|session)(?: time| length)?(?: ${WHEN})? to ${lengthWords}`).exec(t);
+    if (length) {
+      const [, words, anHourPlus, hours, hourMinutes, minutes] = length;
+      const total = words === "an hour and a half" ? 90 : words === "half an hour" ? 30 : /^an hour/.test(words) ? 60 + (Number(anHourPlus) || 0)
+        : hours != null ? Math.round(Number(hours) * 60) + (Number(hourMinutes) || 0) : Number(minutes);
+      if (Number.isFinite(total)) { out.durationMin = total; delete out.was; delete out.exercise; }
+    }
     const dist = /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m)\b(?! ?(?:in|per))/.exec(t);
     if (dist && !/\breps?\b/.test(t)) { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
     const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
     const feel = /\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: :| that | - )(.+)$/.exec(t);
-    const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate);
+    const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate)||Number.isFinite(out.durationMin);
     if (feel) {
       out.feedback=feel[3].trim();
       // A named note in the request wins over words such as "on the
@@ -254,6 +264,25 @@
     const candidates = sessionForDay(sessions, request, now);
     if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
     const pool = request.last ? candidates.slice(0, 1) : candidates;
+    if (Number.isFinite(request.durationMin)) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to change the right one’s time.`);
+      const session = pool[0], minutes = request.durationMin;
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so its time stays as that app recorded it.");
+      if (!(Number.isInteger(minutes) && minutes >= 1 && minutes <= 600)) return stop("A workout’s time needs to be between 1 minute and 10 hours, in whole minutes.");
+      const show = m => m >= 60 ? `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+      const before = session.end > session.start ? Math.round((session.end - session.start) / 60000) : null;
+      if (before === minutes) return stop(`That workout already shows ${show(minutes)}.`);
+      const date = new Date(session.start);
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      const name = session.name || "workout";
+      return {proposal:{kind:"history", op:"history_duration", sessionId:session.id, sessionStart:session.start, minutes,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+        title:`Change ${when} ${name} time to ${show(minutes)}`,
+        rows:[{label:"Workout time", before:before == null ? "not recorded" : show(before), after:show(minutes)}],
+        reason:"Only the recorded time changes. Sets, volume, records and your plan stay the same.", major:false,
+        confirm:`I found ${when} ${name}. It shows ${before == null ? "no recorded time" : show(before)}. I’ll change it to ${show(minutes)}. Is that right?`}};
+    }
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
     const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
     if(request.exercise&&!want)return {invalid:"I couldn’t match the exercise you named. Open History and choose the exact exercise and set. No set was changed.",historyCorrectionNoWrite:true};
