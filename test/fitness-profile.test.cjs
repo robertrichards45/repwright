@@ -243,3 +243,31 @@ test('phase evidence separates steady cardio, interval work and primary strength
   assert.equal(later.steadyMinutes,0);
   assert.ok(later.points.some(p=>p.includes('No quantifiable')));
 });
+
+
+test('automatic programming intake and independent phase contract reject malformed drafts', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function auditGeneratedPlan(');
+  const end=source.indexOf('    async function generatePlan(',start);
+  assert.ok(start>=0 && end>start);
+  const {auditGeneratedPlan:audit,checkGeneratedIntake:intake}=vm.runInNewContext(source.slice(start,end)+'\n;({auditGeneratedPlan,checkGeneratedIntake})',{estMinutes:day=>day.duration});
+  const cfg={days:2,minutes:45,weeks:4,weekdays:[1,4]};
+  const phases=[[1,2,3,4]];
+  const catalog=[{id:'bench'},{id:'row'}];
+  const make=()=>[{weeks:[1,2,3,4],days:[1,4].map(dow=>({dow,duration:35,items:[{exId:'bench',sets:3,rest:90}]}))}];
+  assert.doesNotThrow(()=>intake(cfg,{age:42}));
+  assert.doesNotThrow(()=>intake(cfg,{age:''}));
+  assert.throws(()=>intake(cfg,{age:16}),/adults only/);
+  for(const change of [{weekdays:[1,1]},{weekdays:[1,7]},{minutes:41},{weeks:500},{days:0}])
+    assert.throws(()=>intake({...cfg,...change},{age:42}),/supported program/);
+  assert.doesNotThrow(()=>audit(make(),cfg,catalog,phases));
+  for(const mutate of [
+    p=>p[0].weeks.pop(),p=>p[0].days.pop(),p=>p[0].days[1].dow=1,
+    p=>p[0].days[0].items[0].exId='unavailable',p=>p[0].days[0].items[0].sets=0,
+    p=>p[0].days[0].items[0].rest=-1,p=>p[0].days[0].duration=NaN,
+    p=>p[0].days[0].duration=46,p=>p[0].days[0].items.push({...p[0].days[0].items[0]})
+  ]) {
+    const plan=make();mutate(plan);
+    assert.throws(()=>audit(plan,cfg,catalog,phases),/independent schedule/);
+  }
+});
