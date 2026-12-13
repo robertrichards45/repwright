@@ -1506,14 +1506,9 @@ VIEWS.programscience = () => {
   if(!program)return `<div class="stack"><h1>Scientific program review</h1><p>Choose a saved plan to review its schedule and sources.</p><a class="btn" href="#plan">Saved plans</a></div>`;
   const requested=Number(weekField);
   const week=Number.isInteger(requested)&&requested>=1&&requested<=program.weeksTotal?requested:savedId?1:curWeek(program);
-  const classify=item=>{
-    if(!item||item.kind==="warmup"||item.kind==="mobility"||item.kind==="test")return "";
-    const exercise=exOf(item.exId||item.ex);
-    if(exercise.p==="cardio"||item.kind==="cardio")return "aerobic";
-    if(!exercise.custom&&exercise.p&&exercise.p!=="mobility")return "resistance";
-    return "";
-  };
-  const review=window.RWProgramEvidence.review(program,week,classify,{
+  const science=window.RWProgramEvidence;
+  const classify=item=>science.classify(item,exOf(item?.exId||item?.ex));
+  const review=science.review(program,week,classify,{
     age:S.profile?.age,specialized:!!RW.automaticProgramScope?.(S.profile)
   });
   const stat=(label,value)=>`<div class="fp-tile"><b>${value}</b><span>${label}</span></div>`;
