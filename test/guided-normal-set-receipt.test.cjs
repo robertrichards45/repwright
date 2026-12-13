@@ -64,7 +64,7 @@ test("normal Guided set confirmation uses the selected cache without a new provi
   const result=await setReceipt({cached:true});
   assert.equal(result.writes,1);
   assert.equal(result.preloaded?.voice,"coral");
-  assert.match(result.status,/Logged/);
+  assert.match(result.status,/Set saved\./);
   assert.deepEqual(result.postConfirm,[]);
   assert.deepEqual(result.clips,["selected-normal-receipt"]);
   assert.deepEqual(result.phone,[]);
@@ -108,7 +108,7 @@ test("a conversation panel cannot synthesize the detailed receipt through its ge
   const result=await setReceipt({cached:true,panelOpen:true});
   assert.equal(result.writes,1);
   assert.equal(result.reply.quiet,true);
-  assert.match(result.reply.text,/Logged/);
+  assert.match(result.reply.text,/^Set saved\./);
   assert.deepEqual(result.postConfirm,[]);
   assert.deepEqual(result.clips,[]);
 });
