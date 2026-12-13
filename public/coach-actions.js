@@ -2597,6 +2597,8 @@
       if (LAST.test(p)) return {last:true};
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
+      // "two saved portions of oatmeal for lunch" logs new portions; it never edits the entry it came from.
+      if (/\b(?:saved|portions?|servings?)\b|\bfor (?:breakfast|lunch|dinner|a snack|snack)\b/.test(m[1])) return null;
       return {name:m[1], day:m[2] || "today"};
     };
     let m;

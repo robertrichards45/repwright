@@ -2179,7 +2179,8 @@ test("food diary edits: a portion of what was logged, removing it, or moving it 
   assert.equal(p("move the protein bar to yesterday").loose, true);
   assert.equal(p("remove bench").loose, true);
   for (const t of ["remove it", "move that to yesterday", "delete the last set I logged", "remove bench from yesterday's workout",
-    "should I eat half of that?", "I ate half of my workout"]) assert.equal(p(t), null, t);
+    "should I eat half of that?", "I ate half of my workout", "I ate two saved portions of Oatmeal for lunch today",
+    "I ate half a saved portion of oatmeal", "I had two servings of rice"]) assert.equal(p(t), null, t);
   const day = [{id:"a", name:"Oatmeal"}, {id:"b", name:"Protein bar"}, {id:"c", name:"Protein shake"}];
   assert.equal(C.findFoodEntry(day, {last:true}).entry.id, "c");
   assert.equal(C.findFoodEntry(day, {name:"oatmeal"}).entry.id, "a");

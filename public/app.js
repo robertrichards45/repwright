@@ -19324,7 +19324,9 @@ async function ask(q,{typedHere=false}={}) {
     }
     if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
-    const foodEdit=!pendingCoachChange()&&RWCoachActions.parseFoodLogEdit(q);
+    // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
+    const intakeFirst=readCoachIntake(q);
+    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       try {done=await coachFoodLogEdit(q,foodEdit);}
