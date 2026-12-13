@@ -167,3 +167,27 @@ test('Coach command parser hands time and equipment requests to the shared parse
   assert.equal(RWGuided.parse('how should I brace?').type, 'question');
   assert.deepEqual(RWGuided.parse('I did ten minutes'), {type:'cardio', minutes:10});
 });
+
+
+test('readiness reductions cannot increase light nonstandard loads or alter completed sets',()=>{
+  for(const unit of ['lb','kg']) for(const weight of [1,2,3,4,6,7,8,11,12,17,100]) {
+    const e=ex('Light resistance',{sets:3,done:1,w:String(weight)});
+    e.sets.forEach(s=>s.u=unit);
+    const w={exercises:[e]};
+    const {workout:next}=A.applyChanges(w,[{type:'load',uid:e.uid,factor:.9}]);
+    assert.equal(next.exercises[0].sets[0].w,String(weight));
+    for(const s of next.exercises[0].sets) assert.ok(Number(s.w)<=weight);
+    assert.ok(w.exercises[0].sets.every(s=>s.w===String(weight)));
+  }
+});
+test('readiness never reduces assistance or applies malformed load increases',()=>{
+  const e={...ex('Assisted pull-up'),assisted:true};
+  const w={exercises:[e]};
+  const proposal=A.proposeReadiness(w,{sleep:'poor',energy:'low'});
+  assert.ok(!proposal.changes.some(c=>c.type==='load'));
+  assert.equal(A.applyChanges(w,[{type:'load',uid:e.uid,factor:.9}]).workout.exercises[0].sets[0].w,'100');
+  const normal=ex('Press');
+  for(const factor of [1.2,-1,NaN,Infinity]) {
+    assert.equal(A.applyChanges({exercises:[normal]},[{type:'load',uid:normal.uid,factor}]).workout.exercises[0].sets[0].w,'100');
+  }
+});
