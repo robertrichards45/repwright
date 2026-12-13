@@ -51,6 +51,10 @@ async def saved_set_survives_partial_exercise_skip(browser):
     before=await saved()
     previous=await page.evaluate("(a) => window.__rw.dispatch(a)",{"type":"get_exercise_history","exercise":"Barbell bench press"})
     assert previous["ok"] and (previous["w"],previous["r"],previous["u"])==("135","8","lb"),previous
+    await page.reload()
+    summary=page.locator("[data-last-before-skip]")
+    await expect(summary).to_have_text("Last recorded before skipping: 8 reps at 135 lb.")
+    assert not (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["w"]
     assert await saved()==before
     await ctx.close()
 

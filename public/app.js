@@ -3582,6 +3582,22 @@ function reviewSetsWithinEquipmentLimit(workout,exercise,prefill=null){
 
   };
 }
+// A previous equipment skip can still contain useful logged work. Show
+// exactly one dated row as reference, without letting it prefill or copy.
+function previousPartialStrengthLabel(e) {
+  if(e.kind!=="strength"||e.assisted||e.timed||e.sides)return "";
+  const previous=previousExerciseActuals(e.exId,SESS,z=>z.t==="n"&&!z.side&&
+    guidedNumber(z.r,1,1000)&&Number.isInteger(+z.r),ACTIVE,true);
+  if(previous?.e.skipped!=="busy"||previous.e.kind!=="strength"||previous.e.assisted||
+     previous.e.timed||previous.e.sides)return "";
+  const newest=Math.max(...previous.sets.map(z=>z.at));
+  const rows=previous.sets.filter(z=>z.at===newest);
+  if(rows.length!==1)return "";
+  const z=rows[0],basis=recordedLoadBasis(previous.e);
+  const load=basis!=="unknown"&&guidedNumber(z.w,.01,2000)&&["lb","kg"].includes(z.u)?
+    ` at ${+z.w} ${z.u}${previousLoadLabel(previous.e)}`:"";
+  return `Last recorded before skipping: ${+z.r} ${+z.r===1?"rep":"reps"}${load}.`;
+}
 function exCard(e, ei) {
   const x = exOf(e.exId); const pv = prevSetsFor(e.exId); const labs = setLabelSeq(e); let n = 0;
   if (e.skipped) return `<div class="card exc skipped"><div class="row between"><div><b>${esc(e.name)}</b><div class="small mute">${e.skipped === "pain" ? "Stopped — pain reported" : "Skipped"}</div></div><button class="btn sm" data-act="unskip" data-ei="${ei}">Undo</button></div></div>`;
@@ -3594,6 +3610,7 @@ function exCard(e, ei) {
   const swapped = e.planned && e.planned !== e.exId;
   const tgtReps = e.target ? String(e.target.reps).match(/\d+/) : null;
   const adjustment = feedbackProposal(ACTIVE,e);
+  const previousPartial=previousPartialStrengthLabel(e);
   const limit=RWGuided.equipmentLoadLimit(e), overLimit=limit&&workoutHasOverLimitSet(e);
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
@@ -3603,6 +3620,7 @@ function exCard(e, ei) {
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
+    ${previousPartial ? `<p class="small mute" data-last-before-skip>${esc(previousPartial)}</p>` : ""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
     ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
     ${e.feedbackDecision?.previous && canChangeFeedbackTarget(ACTIVE,e) ? `<button class="btn sm ghost" data-act="undoFeedbackTarget" data-ei="${ei}">Undo target change</button>` : ""}
