@@ -2595,7 +2595,7 @@
     const target = phrase => {
       const p = phrase.trim();
       if (LAST.test(p)) return {last:true};
-      const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
+      const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
       // "two saved portions of oatmeal for lunch" logs new portions; it never edits the entry it came from.
       if (/\b(?:saved|portions?|servings?)\b|\bfor (?:breakfast|lunch|dinner|a snack|snack)\b/.test(m[1])) return null;
@@ -2623,6 +2623,19 @@
       if (tgt.day === m[2]) return null;
       const loose = !/\b(?:logged|ate|had|food|meal|snack|breakfast|lunch|dinner)\b/.test(t);
       return {action:"move", toDay:m[2], target:tgt, ...(loose ? {loose:true} : {})};
+    }
+    // "change that serving to eight ounces", "make the chicken 200 grams", "that was actually 6 oz": a new portion size.
+    const AMOUNT = "(\\d{1,4}(?:\\.\\d{1,2})?|[a-z]+) (oz|ounces?|g|grams?)";
+    const amountOf = (n, u) => { const v = /^\d/.test(n) ? Number(n) : NUM[n]; return Number.isFinite(v) && v > 0 ? {value:v, unit:/^o/.test(u) ? "oz" : "g"} : null; };
+    const SERVING = /^(?:that|it|this|that serving|this serving|the serving|my serving|that portion|the portion|that serving size|the serving size|my last entry)$/;
+    if ((m = new RegExp(`^(?:please )?(?:change|make|set|update|correct|fix) (.+?) (?:to |be )?${AMOUNT}(?: instead)?$`).exec(t)) ||
+        (m = new RegExp(`^(.+?) (?:was|is|were) (?:actually |really |only )?${AMOUNT}(?: not .+)?$`).exec(t))) {
+      const amount = amountOf(m[2], m[3]);
+      const said = m[1].replace(/^(?:the size of |the portion of |the serving of )/, "");
+      // Daily targets ("change my protein target to 180 grams") belong to the nutrition targets, not a diary entry.
+      if (/\b(?:target|goal|daily|intake|macros?|limit)\b/.test(said) || /^(?:my |the )?(?:protein|calories|carbs|fat|fiber|sugar)$/.test(said)) return null;
+      const tgt = SERVING.test(said) ? {last:true} : target(said.replace(/ (?:serving|portion)(?: size)?$/, ""));
+      return amount && tgt ? {action:"amount", amount, target:tgt} : null;
     }
     if ((m = /^i (?:actually )?(?:ate|had) (?:that|it|this) yesterday$/.exec(t)))
       return {action:"move", toDay:"yesterday", target:{last:true}};
@@ -2657,6 +2670,29 @@
       next.coachIntake = {...entry.coachIntake, quantity:Math.round(entry.coachIntake.quantity * factor * 1000) / 1000};
     next.portionFactor = Math.round((Number.isFinite(entry.portionFactor) ? entry.portionFactor : 1) * factor * 1000) / 1000;
     return next;
+  }
+
+  // The amount written in a diary entry's name, as estimates save it: "Chicken breast (6 oz)", "Rice 200 g".
+  const OZ_G = 28.3495;
+  function foodAmount(name) {
+    const all = [...String(name || "").matchAll(/(\d{1,4}(?:\.\d{1,2})?)\s?(oz|ounces?|g|grams?)\b/gi)];
+    if (all.length !== 1) return null;
+    const [text, n, u] = all[0];
+    return {value:Number(n), unit:/^o/i.test(u) ? "oz" : "g", text, index:all[0].index};
+  }
+  // The same entry at a new portion size: values scale by the ratio of the two amounts and the name shows the new amount.
+  function resizeFoodEntry(entry, amount) {
+    const had = foodAmount(entry?.name);
+    if (!had) return {unknown:true};
+    const grams = a => a.unit === "oz" ? a.value * OZ_G : a.value;
+    const factor = grams(amount) / grams(had);
+    if (!(factor > 0) || factor > 20) return null;
+    if (Math.abs(factor - 1) < 0.005) return {same:true, had};
+    const next = scaleFoodEntry(entry, factor);
+    if (!next) return null;
+    const label = `${Math.round(amount.value * 100) / 100} ${amount.unit}`;
+    next.name = entry.name.slice(0, had.index) + label + entry.name.slice(had.index + had.text.length);
+    return {next, had, factor};
   }
 
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
@@ -2935,6 +2971,8 @@
   api.parseFoodLogEdit = parseFoodLogEdit;
   api.findFoodEntry = findFoodEntry;
   api.scaleFoodEntry = scaleFoodEntry;
+  api.foodAmount = foodAmount;
+  api.resizeFoodEntry = resizeFoodEntry;
   api.parseEquipmentChange = parseEquipmentChange;
   api.planEquipmentChange = planEquipmentChange;
   api.parseProfileChange = parseProfileChange;

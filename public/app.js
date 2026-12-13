@@ -16116,6 +16116,26 @@ async function coachFoodLogEdit(q, request) {
     }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${words} of what you logged, ${cal(next)}. Save it?`);
     return true;
   }
+  if (request.action === "amount") {
+    const want = `${Math.round(request.amount.value * 100) / 100} ${request.amount.unit}`;
+    const sized = C.resizeFoodEntry(entry, request.amount);
+    if (sized?.unknown) { await coachPost(q, `${name} doesn’t say how much you logged, so I can’t change it to ${want}. You can say “I ate half of that”, or change the values in Nutrition. Nothing changed.`); return true; }
+    if (sized?.same) { await coachPost(q, `${name} is already logged as ${sized.had.text}. Nothing changed.`); return true; }
+    if (!sized?.next) { await coachPost(q, `I can’t change ${name} to ${want}. Change it in Nutrition instead. Nothing changed.`); return true; }
+    const next = sized.next;
+    const rows = [{label:"Portion", before:sized.had.text, after:want}, ...foodLogFields.filter(([k]) => foodValueRecorded(entry, k)).map(([k, label]) =>
+      ({label, before:`${Math.round(Number(entry[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}`, after:`${Math.round(Number(next[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}`}))];
+    await offerCoachChange(q, {title:`Change ${name} to ${want}`, rows, scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`,
+      reason:"Values scale with the new amount. Values that weren’t recorded stay unrecorded.", major:false}, async () => {
+      const result = await RWDB.replaceFoodEntry(day, entry.id, expected, next);
+      if (!result?.saved) { if (Array.isArray(result?.meals)) refresh(day, result.meals); return {ok:false, stale:true, message:"That diary entry changed. Ask me again."}; }
+      const stored = await RWDB.get("meals", day).catch(() => null), saved = Array.isArray(stored) ? stored.filter(e => e?.id === entry.id) : [];
+      if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t verify the change. Check Nutrition before trying again."};
+      refresh(day, stored);
+      return {ok:true, message:`Saved: ${next.name} is now ${cal(next)} in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
+    }, `I found ${name} in ${dayWord} diary (${cal(entry)}). At ${want} it would be ${cal(next)}. Save it?`);
+    return true;
+  }
   if (request.action === "remove") {
     await offerCoachChange(q, {title:`Remove ${name} from the diary`, rows:[{label:name, before:cal(entry), after:"removed"}],
       scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`, reason:"Only this entry is removed. Your other food stays.", major:false}, async () => {
@@ -19363,7 +19383,7 @@ async function ask(q,{typedHere=false}={}) {
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&RWCoachActions.parseFoodLogEdit(q);
+    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       try {done=await coachFoodLogEdit(q,foodEdit);}

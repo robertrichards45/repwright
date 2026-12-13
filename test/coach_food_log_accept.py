@@ -1,4 +1,4 @@
-"""Nutrition diary editing by Coach: "I only ate half of that" halves the last food logged today, "remove the snack I just
+"""Nutrition diary editing by Coach: "change the chicken breast to 8 ounces" resizes an entry with a recorded amount, "I only ate half of that" halves the last food logged today, "remove the snack I just
 logged" removes it, and "move that meal to yesterday" moves it to yesterday's diary. Each shows the change first, saves only
 on yes, "no" saves nothing and "undo that" puts the entry back. Synthetic records, no AI consent, all non-loopback traffic
 blocked."""
@@ -15,7 +15,8 @@ SEED = """async () => { %s
   await RWDB.put('kv','state', st);
   await RWDB.put('meals', key(now), [{id:'f1', name:'Oatmeal', src:'manual', cal:300, protein:10, carbs:54, fat:6},
     {id:'f2', name:'Protein bar', src:'manual', cal:210, protein:20, carbs:22, fat:7}]);
-  await RWDB.put('meals', key(y), []); }""" % DAYS
+  await RWDB.put('meals', key(y), [{id:'k1', name:'Chicken breast (6 oz)', src:'estimate', cal:270, protein:51, fat:6}]);
+}""" % DAYS
 DIARY = """async () => { %s
   const pick = list => (list || []).map(e => [e.id, e.cal]);
   return {today:pick(await RWDB.get('meals', key(now))), yesterday:pick(await RWDB.get('meals', key(y)))}; }""" % DAYS
@@ -52,7 +53,8 @@ async def main():
             await field.fill(text); await field.press("Enter")
             await expect(answers.nth(i)).to_be_visible()
             return answers.nth(i)
-        original = {"today":[["f1", 300], ["f2", 210]], "yesterday":[]}
+        Y = [["k1", 270]]
+        original = {"today":[["f1", 300], ["f2", 210]], "yesterday":Y}
 
         r = await say("I only ate half of that")
         await expect(r).to_contain_text("Protein bar")
@@ -60,7 +62,7 @@ async def main():
         check(await page.evaluate(DIARY) == original, "nothing saves before yes")
         r = await say("yes")
         await expect(r).to_contain_text("Saved: Protein bar is now 105 calories")
-        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 105]], "yesterday":[]}, "the protein bar is half the portion")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 105]], "yesterday":Y}, "the protein bar is half the portion")
         r = await say("undo that")
         await expect(r).to_contain_text("back to what you logged")
         check(await page.evaluate(DIARY) == original, "undo restored the full portion")
@@ -75,7 +77,7 @@ async def main():
         await expect(r).to_contain_text("remove it")
         r = await say("yes")
         await expect(r).to_contain_text("Removed Protein bar")
-        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":[]}, "the protein bar is gone from today")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":Y}, "the protein bar is gone from today")
         r = await say("undo that")
         await expect(r).to_contain_text("The diary entry is back")
         check(await page.evaluate(DIARY) == original, "undo put the protein bar back in its place")
@@ -84,10 +86,21 @@ async def main():
         await expect(r).to_contain_text("move it to yesterday’s diary")
         r = await say("yes")
         await expect(r).to_contain_text("Moved Protein bar to yesterday’s diary")
-        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":[["f2", 210]]}, "the protein bar moved to yesterday")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":Y + [["f2", 210]]}, "the protein bar moved to yesterday")
         r = await say("undo that")
         await expect(r).to_contain_text("original day")
-        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 210]], "yesterday":[]}, "undo moved it back to today")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 210]], "yesterday":Y}, "undo moved it back to today")
+
+        r = await say("change the chicken breast from yesterday to 8 ounces")
+        await expect(r).to_contain_text("At 8 oz it would be 360 calories")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Chicken breast (8 oz) is now 360 calories")
+        check((await page.evaluate(DIARY))["yesterday"] == [["k1", 360]], "yesterday's chicken is now 8 oz")
+        r = await say("undo that")
+        await expect(r).to_contain_text("back to what you logged")
+        r = await say("change the oatmeal to 8 ounces")
+        await expect(r).to_contain_text("doesn’t say how much you logged")
+        check(await page.evaluate(DIARY) == original, "a food with no recorded amount changes nothing")
 
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
