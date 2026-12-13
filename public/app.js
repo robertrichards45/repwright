@@ -811,6 +811,8 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
   }
+  // Diary writes in another window refresh the Nutrition journal here right away (workout data reloads below).
+  if(event?.store==="meals"&&typeof refreshFuelDay==="function")void refreshFuelDay();
   queueOtherWindowRefresh();
 });
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
@@ -10983,8 +10985,11 @@ function foodLogSummary(items) {
 let fuelRefreshRun=0;
 const fuelTypingPending=()=>[...document.querySelectorAll("#view input,#view textarea")].some(el=>
   el===document.activeElement||(el.type!=="checkbox"&&el.type!=="radio"&&el.type!=="file"&&el.value!==el.defaultValue));
+let fuelRefreshDeferred=false;
 async function refreshFuelDay(){
-  if(!appLoaded||route()!=="fuel"||!S.settings.nutritionOn||document.hidden||foodDraft||$("#sheet")||fuelTypingPending())return;
+  if(!appLoaded||route()!=="fuel"||!S.settings.nutritionOn||document.hidden)return;
+  if(foodDraft||$("#sheet")||fuelTypingPending()){fuelRefreshDeferred=true;return;}
+  fuelRefreshDeferred=false;
   const day=fuelDate, run=++fuelRefreshRun;
   let stored;
   try{stored=await RWDB.get("meals",day);}catch{return;}
@@ -10997,6 +11002,8 @@ async function refreshFuelDay(){
 window.addEventListener("hashchange",()=>{if(route()==="fuel")refreshFuelDay();});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshFuelDay();});
 window.addEventListener("focus",()=>{refreshFuelDay();});
+// A refresh held back while typing runs once the field loses focus (the typed-text guard still applies).
+document.addEventListener("focusout",()=>{if(fuelRefreshDeferred)setTimeout(refreshFuelDay,0);});
 function openManualFoodCorrection(day,index,id){
   const entries=FOOD[day], entry=entries?.[index];
   if(route()!=="fuel"||fuelDate!==day||!S.settings.nutritionOn||entry?.id!==id||
