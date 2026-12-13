@@ -643,6 +643,30 @@ window.RWDB = (() => {
       next.splice(at,0,entry);
       await req(store.put(next,day));return next;
     }),
+    // Coach diary edits: compare the exact entry before replacing or moving it, so a change made meanwhile is never overwritten.
+    replaceFoodEntry: (day, id, expected, next) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      if(!foodCorrectionDay(day)||!Array.isArray(current)||!next||next.id!==id)return {saved:false,meals:Array.isArray(current)?current:[]};
+      const at=current.flatMap((entry,i)=>entry?.id===id?[i]:[]);
+      if(at.length!==1||JSON.stringify(current[at[0]])!==expected)return {saved:false,meals:current};
+      const meals=current.slice();
+      meals[at[0]]=next;
+      await req(store.put(meals,day));
+      return {saved:true,meals};
+    }),
+    moveFoodEntry: (fromDay, toDay, id, expected) => tx("meals","readwrite",async store=>{
+      if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay)return {saved:false};
+      const from=await req(store.get(fromDay)), to=await req(store.get(toDay));
+      if(!Array.isArray(from)||to!==undefined&&!Array.isArray(to))return {saved:false};
+      const at=from.flatMap((entry,i)=>entry?.id===id?[i]:[]);
+      if(at.length!==1||JSON.stringify(from[at[0]])!==expected||(to||[]).some(entry=>entry?.id===id))return {saved:false};
+      const entry=from[at[0]], left=from.slice();
+      left.splice(at[0],1);
+      const right=[...(to||[]),entry];
+      await req(store.put(left,fromDay));
+      await req(store.put(right,toDay));
+      return {saved:true,from:left,to:right,entry};
+    }),
     correctCompletedSet: (id, expected, rebuild) => tx("sessions","readwrite",async store=>{
       const current=await req(store.getAll()), match=current.find(entry=>entry.id===id);
       if(!match||JSON.stringify(match)!==expected)return {saved:false};

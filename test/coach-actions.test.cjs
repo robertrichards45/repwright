@@ -2168,3 +2168,27 @@ test("saved equipment changes when the person says they got or lost gear, never 
   assert.match(C.planEquipmentChange(["pb"], {add:["pb"]}, labels).invalid, /already lists Pull-up bar/);
   assert.match(C.planEquipmentChange(["db"], {remove:["bb"]}, labels).invalid, /doesn’t list Barbell/);
 });
+
+test("food diary edits: a portion of what was logged, removing it, or moving it to another day", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I only ate half of that"), {action:"scale", factor:0.5, target:{last:true}});
+  assert.deepEqual(p("I ate two thirds of the oatmeal").target, {name:"oatmeal", day:"today"});
+  assert.deepEqual(p("Remove the snack I just logged"), {action:"remove", target:{last:true}});
+  assert.deepEqual(p("Move that meal to yesterday"), {action:"move", toDay:"yesterday", target:{last:true}});
+  assert.deepEqual(p("I ate that yesterday"), {action:"move", toDay:"yesterday", target:{last:true}});
+  assert.equal(p("move the protein bar to yesterday").loose, true);
+  assert.equal(p("remove bench").loose, true);
+  for (const t of ["remove it", "move that to yesterday", "delete the last set I logged", "remove bench from yesterday's workout",
+    "should I eat half of that?", "I ate half of my workout"]) assert.equal(p(t), null, t);
+  const day = [{id:"a", name:"Oatmeal"}, {id:"b", name:"Protein bar"}, {id:"c", name:"Protein shake"}];
+  assert.equal(C.findFoodEntry(day, {last:true}).entry.id, "c");
+  assert.equal(C.findFoodEntry(day, {name:"oatmeal"}).entry.id, "a");
+  assert.equal(C.findFoodEntry(day, {name:"protein"}).ambiguous, 2);
+  assert.ok(C.findFoodEntry(day, {name:"bench"}, e => e.name, true).missing);
+  assert.ok(C.findFoodEntry([], {last:true}).missing);
+  const bar = {id:"b", name:"Protein bar", src:"manual", cal:210, protein:20, carbs:"", fat:7, coachIntake:{version:1, quantity:2}};
+  const half = C.scaleFoodEntry(bar, 0.5);
+  assert.deepEqual([half.cal, half.protein, half.carbs, half.fat, half.coachIntake.quantity, half.portionFactor], [105, 10, "", 3.5, 1, 0.5]);
+  assert.equal(C.scaleFoodEntry({id:"x", name:"Water"}, 0.5), null);
+  assert.equal(C.scaleFoodEntry({id:"x", cal:15000}, 2), null);
+});
