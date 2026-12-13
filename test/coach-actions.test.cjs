@@ -172,6 +172,20 @@ test("history corrections can remove one logged set but never a lift's only set"
   assert.ok(C.planHistoryCorrection(SESSIONS, parse("remove set 5 of bench from yesterday"), LIB, NOW).question);
 });
 
+test("changes a past workout's recorded time only", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.equal(parse("yesterday's workout took 45 minutes").durationMin, 45);
+  assert.equal(parse("my last session was an hour and 10 minutes, not 2 hours").durationMin, 70);
+  assert.equal(parse("change yesterday's workout to an hour and a half").durationMin, 90);
+  assert.equal(parse("yesterday's bench was 215 not 205").durationMin, undefined);
+  const timed = JSON.parse(JSON.stringify(SESSIONS)); timed[0].end = timed[0].start + 3600e3;
+  const plan = C.planHistoryCorrection(timed, parse("yesterday's workout took 45 minutes"), LIB, NOW).proposal;
+  assert.deepEqual([plan.op, plan.minutes, plan.rows[0].before, plan.rows[0].after], ["history_duration", 45, "1 hr", "45 min"]);
+  assert.match(C.planHistoryCorrection(timed, parse("yesterday's workout took an hour"), LIB, NOW).invalid, /already shows 1 hr/);
+  timed[0].source = "apple-health";
+  assert.match(C.planHistoryCorrection(timed, parse("yesterday's workout took 45 minutes"), LIB, NOW).invalid, /another app/);
+});
+
 test("removes a whole logged strength exercise from a past workout, asking first", () => {
   const parse = C.parseHistoryCorrection;
   for (const q of ["remove bench from yesterday's workout", "delete yesterday's bench", "I didn't do bench yesterday"])
