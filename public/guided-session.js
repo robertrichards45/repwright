@@ -2712,6 +2712,17 @@ window.RWGuidedSession = (() => {
       },700);
       return true;
     }
+    // The existing iPhone shell reports fixed, user-facing causes for a
+    // failed wake command. Preserve those only for the current capture;
+    // routine silence and unknown notices keep the generic retry hint.
+    const nativeWakeFailureNotices = new Set([
+      "Allow microphone and speech recognition access, or type your check-in.",
+      "On-device dictation is unavailable. Type your check-in.",
+      "On-device dictation could not start. Type your check-in.",
+      "The microphone is busy. Try again when ready.",
+      "I couldn’t separate that command from the background. Try again or type it.",
+      "Voice check-in was interrupted. Try again or type it.",
+    ]);
     const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
@@ -2899,7 +2910,7 @@ window.RWGuidedSession = (() => {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
         if(!text&&keepFinalFeedbackAfterMiss(prompt,notice))return;
         status(preserveWakeMusic&&!text?
-          "That command ended. Say your wake phrase again or tap Voice check-in.":
+          (nativeWakeFailureNotices.has(notice) ? notice : "That command ended. Say your wake phrase again or tap Voice check-in."):
           notice || (!text ? "I didn’t hear anything. Mic off — check in again or type it."
           : "The next set changed. Check in again."));
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);

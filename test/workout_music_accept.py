@@ -204,7 +204,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     print("PASS Coach off timer music protection",{"paused":paused,"apple":apple})
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False, wake_failures=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -640,6 +640,41 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await ctx.close()
         return
     epoch,first=await wake(0,1)
+    if wake_failures:
+        status=page.locator("#guidedStatus")
+        async def fail(capture,notice):
+            await page.evaluate("""([id,notice])=>dispatchEvent(
+              new CustomEvent('rw-guided-result',{detail:{id,notice}}))""",[capture,notice])
+        async def count_captures():
+            return await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")
+        cases=(
+            ("Allow microphone and speech recognition access, or type your check-in.",
+             "Allow microphone and speech recognition access"),
+            ("On-device dictation is unavailable. Type your check-in.","On-device dictation is unavailable"),
+            ("On-device dictation could not start. Type your check-in.","On-device dictation could not start"),
+            ("The microphone is busy. Try again when ready.","The microphone is busy"),
+            ("I couldn’t separate that command from the background. Try again or type it.","from the background"),
+            ("Voice check-in was interrupted. Try again or type it.","Voice check-in was interrupted"),
+            ("Internal raw fixture detail","Say your wake phrase again"),
+        )
+        capture=first
+        for count,(notice,expected) in enumerate(cases,start=1):
+            if count>1:
+                previous=capture
+                epoch,capture=await wake(epoch,count)
+                await fail(previous,cases[0][0])
+                await expect(status).to_contain_text("Listening for one command")
+            await fail(capture,notice)
+            await expect(status).to_contain_text(expected)
+            await expect(status).not_to_contain_text("Internal raw fixture detail")
+            assert await count_captures()==count
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
+        await page.wait_for_timeout(850)
+        assert await count_captures()==len(cases)
+        assert not outside,outside
+        await ctx.close()
+        return
     if early_guided_retry:
         await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
           notice:'I didn’t hear a clear command. Check in again or type it.'
@@ -1955,6 +1990,7 @@ async def run():
         await guided_wake_while_music_plays(browser)
         await guided_wake_while_music_plays(browser,early_guided_retry=True)
         await guided_wake_while_music_plays(browser,early_guided_retry="exhausted")
+        await guided_wake_while_music_plays(browser,wake_failures=True)
         await guided_wake_while_music_plays(browser,early_guided_retry="hidden")
         await guided_wake_while_music_plays(browser,next_identity=True)
         await guided_wake_while_music_plays(browser,next_identity="selected")
