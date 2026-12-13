@@ -36,6 +36,27 @@ window.RWDB = (() => {
       settings.deviceRoutineReadback===true&&settings.deviceVoiceFallback!==false&&!settings.coachMicMuted&&!settings.guideQuiet;
   };
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const isArchivedPlan = plan => Number.isFinite(plan?.archivedAt) && plan.archivedAt > 0;
+  const planSelectionFields = ["activeProgramId","programDates","programPauses","programSchedules","dayOverrides","missedDismissed","startDate","pause"];
+
+  function planSelection(state,id,startDate,defaultStartDate){
+    const same = state.activeProgramId === id;
+    const programDates = {...state.programDates};
+    const programPauses = {...state.programPauses};
+    const programSchedules = {...state.programSchedules};
+    if (!same && state.activeProgramId) {
+      programDates[state.activeProgramId]=state.startDate;
+      programPauses[state.activeProgramId]=state.pause||null;
+      programSchedules[state.activeProgramId]={dayOverrides:state.dayOverrides||{},missedDismissed:state.missedDismissed||{}};
+    }
+    return {
+      activeProgramId:id,programDates,programPauses,programSchedules,
+      dayOverrides:(same?state.dayOverrides:programSchedules[id]?.dayOverrides)||{},
+      missedDismissed:(same?state.missedDismissed:programSchedules[id]?.missedDismissed)||{},
+      startDate:startDate||(same?state.startDate:programDates[id])||defaultStartDate,
+      pause:(same?state.pause:programPauses[id])||null,
+    };
+  }
   // Private whole-workout reflections are not reviewed or sent to the provider.
   // Ignore just this field when comparing evidence, retaining it in every write.
   const workoutReviewSignature=session=>{
@@ -226,12 +247,51 @@ window.RWDB = (() => {
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    isArchivedPlan,
+    activateSavedPlan: (id,startDate,defaultStartDate,fallback) => tx("kv","readwrite",async(store,programs)=>{
+      const [program,stored]=await Promise.all([req(programs.get(id)),req(store.get("state"))]);
+      if(!program)return {status:"missing"};
+      if(isArchivedPlan(program))return {status:"archived"};
+      const latest={...fallback,...stored};
+      const changes=planSelection(latest,id,startDate,defaultStartDate);
+      await req(store.put({...latest,...changes},"state"));
+      return {status:"activated",program,changes};
+    },"programs"),
+    setSavedPlanArchived: (id,archive) => tx("programs","readwrite",async(programs,kv)=>{
+      const [program,state,active]=await Promise.all([req(programs.get(id)),req(kv.get("state")),req(kv.get("active"))]);
+      if(!program)return {status:"missing"};
+      if(archive&&state?.activeProgramId===id)return {status:"active"};
+      if(archive&&active?.programId===id)return {status:"running"};
+      if(archive===isArchivedPlan(program))return {status:archive?"archived":"restored",program};
+      if(archive)program.archivedAt=Date.now();
+      else delete program.archivedAt;
+      await req(programs.put(program,id));
+      return {status:archive?"archived":"restored",program};
+    },"kv"),
+    duplicateSavedPlan: (id,newId) => tx("programs","readwrite",async programs=>{
+      const program=await req(programs.get(id));
+      if(!program)return null;
+      const {archivedAt,...next}=program;
+      next.id=newId;
+      next.name=program.name+" (copy)";
+      next.revisions=[];
+      next.original=structuredClone(program.blocks);
+      await req(programs.add(next,newId));
+      return next;
+    }),
     putStatePreservingBody: (next, {profileWeightEdited=false}={}) => tx("kv","readwrite",store=>new Promise((resolve,reject)=>{
       const read=store.get("state");
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
         try {
           const latest=read.result, updated={...next};
+          // A settings save from a stale window must not undo a newer plan selection.
+          if(Object.hasOwn(latest||{},"activeProgramId")&&latest.activeProgramId!==next.activeProgramId){
+            for(const key of planSelectionFields){
+              if(Object.hasOwn(latest,key))updated[key]=latest[key];
+              else delete updated[key];
+            }
+          }
           if (latest && Array.isArray(latest.body)) {
             const stale=JSON.stringify(next.body||[])!==JSON.stringify(latest.body);
             updated.body=latest.body;
@@ -993,8 +1053,10 @@ window.RWDB = (() => {
       const db = await open();
       return new Promise((resolve, reject) => {
         const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
+        const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
         const stores = new Set(Object.keys(changes));
-        if (importedActive) stores.add("sessions");
+        if(selectedPlan)stores.add("programs");
+        if(importedActive)stores.add("sessions");
         const tx = db.transaction([...stores], "readwrite");
         let bodyResult, conflict;
         tx.oncomplete = ()=>{ resolve(bodyResult); announce("kv"); };
@@ -1013,14 +1075,30 @@ window.RWDB = (() => {
             }
           }
         };
+        const writeWithPlanCheck=latest=>{
+          if(!selectedPlan||latest?.activeProgramId===selectedPlan)return writeAll();
+          // An archive in another window can change eligibility after the restore review.
+          const read=tx.objectStore("programs").get(selectedPlan);
+          read.onerror=()=>reject(read.error);
+          read.onsuccess=()=>{
+            const incoming=[...(changes.programs||[])].find(([id])=>id===selectedPlan)?.[1];
+            const selected=read.result||incoming;
+            if(!selected||isArchivedPlan(selected)){
+              conflict=Error("Backup records changed during restore");
+              tx.abort();
+              return;
+            }
+            writeAll();
+          };
+        };
         const mergeAndWrite=()=>{
-          if(typeof mergeBody==="function"||stateGuard){
+          if(typeof mergeBody==="function"||stateGuard||selectedPlan){
             const read=tx.objectStore("kv").get("state");
             read.onerror=()=>reject(read.error);
             read.onsuccess=()=>{try{
               if(stateGuard&&JSON.stringify(read.result)!==stateGuard.expected)throw Error("Backup records changed during restore");
               if(typeof mergeBody==="function")bodyResult=mergeBody(read.result?.body);
-              writeAll();
+              writeWithPlanCheck(read.result);
             }catch(error){tx.abort();reject(error);}};
           } else writeAll();
         };

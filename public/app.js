@@ -387,25 +387,13 @@ const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); 
 /* ================= programs ================= */
 const prog = () => PROGS[S.activeProgramId] || null;
 async function activateProgram(id, startDate = null) {
-  const sameProgram = S.activeProgramId === id;
-  const programDates = {...S.programDates};
-  const programPauses = {...S.programPauses};
-  const programSchedules = {...S.programSchedules};
-  if (!sameProgram && S.activeProgramId) {
-    programDates[S.activeProgramId] = S.startDate;
-    programPauses[S.activeProgramId] = S.pause || null;
-    programSchedules[S.activeProgramId] = {dayOverrides:S.dayOverrides||{},missedDismissed:S.missedDismissed||{}};
-  }
-  const changes = {
-    activeProgramId:id, programDates, programPauses, programSchedules,
-    dayOverrides:sameProgram?S.dayOverrides||{}:programSchedules[id]?.dayOverrides||{},
-    missedDismissed:sameProgram?S.missedDismissed||{}:programSchedules[id]?.missedDismissed||{},
-    startDate:startDate || (sameProgram ? S.startDate : programDates[id]) || ymd(mondayOf(new Date())),
-    pause:sameProgram ? S.pause : programPauses[id] || null,
-  };
-  await RWDB.putStatePreservingBody({...S, ...changes});
-  Object.assign(S, changes);
-  if (!sameProgram) { planWeek = null; editBuf = null; }
+  const previous = S.activeProgramId;
+  const result = await RWDB.activateSavedPlan(id,startDate,ymd(mondayOf(new Date())),S);
+  if(result.status==="archived")throw Error("Restore this archived plan before activating it.");
+  if(result.status!=="activated")throw Error("Couldn’t find that saved plan.");
+  PROGS[id]=result.program;
+  Object.assign(S,result.changes);
+  if(previous!==id){planWeek=null;editBuf=null;}
 }
 function trainingProfile(p = ACTIVE?.programId ? PROGS[ACTIVE.programId] : prog(), userProfile = S.profile) {
   const f = p?.preferences;
@@ -1416,14 +1404,23 @@ VIEWS.planimport.after=()=>{
   };
 };
 VIEWS.plan = () => {
-  const p = prog(), plans = Object.values(PROGS);
+  const p = prog(), library = Object.values(PROGS);
+  const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
+  const archived = library.filter(plan=>RWDB.isArchivedPlan(plan)&&plan.id!==p?.id)
+    .sort((a,b)=>b.archivedAt-a.archivedAt);
+  const libraryAction = (saved,action,label) => `<button class="btn sm${action==="switchPlan"?"":" ghost"}" data-act="${action}" data-id="${esc(saved.id)}" aria-label="${esc(label)} ${esc(saved.name)}">${label}</button>`;
   const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}</div>`;
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
       <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
-      <div class="row">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : `<button class="btn sm" data-act="switchPlan" data-id="${esc(saved.id)}" aria-label="Activate ${esc(saved.name)}">Activate</button><button class="btn sm ghost" data-act="sharePlan" data-id="${esc(saved.id)}" aria-label="Share ${esc(saved.name)}">Share</button>`}</div>
-    </div>`).join("")}</div>` : '<p class="mute">You haven’t saved a plan yet.</p>'}
+      <div class="row wrap">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : libraryAction(saved,"switchPlan","Activate")+libraryAction(saved,"sharePlan","Share")+
+        (ACTIVE?.programId===saved.id?"":libraryAction(saved,"archiveSavedPlan","Archive"))}</div>
+    </div>`).join("")}</div>` : '<p class="mute">No plans in your saved list.</p>'}
+    ${archived.length ? `<details id="archivedPlans" class="stack"><summary>Archived plans · ${archived.length}</summary>
+      <div class="list">${archived.map(saved=>`<div class="li saved-plan"><span class="grow"><b>${esc(saved.name)}</b>
+        <span class="small mute">${esc(saved.weeksTotal)} weeks · Archived ${esc(fmtDate(saved.archivedAt))}</span></span>
+        <div class="row wrap">${libraryAction(saved,"restoreSavedPlan","Restore")}${libraryAction(saved,"dupProgram","Duplicate")}${libraryAction(saved,"sharePlan","Share")}</div></div>`).join("")}</div></details>` : ""}
     ${ACTIVE ? '<p class="small mute">Switching plans keeps your current workout open in Train.</p>' : ""}
   </section>`;
   if (!p) return `<div class="stack plan-view"><h1>Plans</h1>${planActions}${savedPlans}<a class="btn" href="#fitnesstests">Fitness test preparation</a></div>`;
@@ -10195,7 +10192,8 @@ async function restoreBackup(d, preferences) {
     programDates:{...d.state?.programDates, ...local.programDates},
     imported:local.imported || !!d.state?.imported,
   };
-  if (next.activeProgramId && !programs.has(next.activeProgramId) && !Object.hasOwn(PROGS,next.activeProgramId)) {
+  const selectedPlan = programs.get(next.activeProgramId)||(Object.hasOwn(PROGS,next.activeProgramId)?PROGS[next.activeProgramId]:null);
+  if (next.activeProgramId && (!selectedPlan || RWDB.isArchivedPlan(selectedPlan))) {
     next.activeProgramId = local.activeProgramId;
     next.startDate = local.startDate;
     next.pause = local.pause;
@@ -20807,13 +20805,45 @@ document.addEventListener("click", async e => {
       if (!plan || plan.id === S.activeProgramId) break;
       b.disabled = true;
       try { await activateProgram(plan.id); }
-      catch (error) { warnSave(error); b.disabled = false; break; }
+      catch (error) { toast(error.message||"Couldn’t activate the plan."); if(b.isConnected)b.disabled=false;break; }
       render();
-      toast(`${plan.name} is active.`);
+      toast(`${PROGS[plan.id].name} is active.`);
       break;
     }
     case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
-    case "dupProgram": { const p = prog(); const c = JSON.parse(JSON.stringify(p)); c.id = uid(); c.name = p.name + " (copy)"; c.revisions = []; c.original = JSON.parse(JSON.stringify(p.blocks)); PROGS[c.id] = c; await saveProgram(c); toast("Duplicated — activate it under Saved plans"); render(); break; }
+    case "archiveSavedPlan":
+    case "restoreSavedPlan": {
+      b.disabled=true;
+      const archive=b.dataset.act==="archiveSavedPlan";
+      try{
+        const result=await RWDB.setSavedPlanArchived(b.dataset.id,archive);
+        if(result.status==="active")return toast("Switch to another plan before archiving this one.");
+        if(result.status==="running")return toast("Finish the current workout before archiving this plan.");
+        if(!result.program)return toast("Couldn’t find that saved plan.");
+        PROGS[result.program.id]=result.program;
+        if(route()==="plan"){
+          render();
+          $("#savedPlansHeading")?.focus();
+        }
+        toast(`${result.program.name} ${archive?"archived":"restored to Saved plans"}.`);
+      }catch{toast("Couldn’t update the plan. Try again.");}
+      finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
+    case "dupProgram": {
+      const id=b.dataset.id||prog()?.id;
+      if(!id)break;
+      b.disabled=true;
+      try{
+        const saved=await RWDB.duplicateSavedPlan(id,uid());
+        if(!saved)return toast("Couldn’t find that saved plan.");
+        PROGS[saved.id]=saved;
+        if(route()==="plan")render();
+        toast("Program duplicated. The copy is in Saved plans.");
+      }catch{toast("Couldn’t duplicate the plan. Try again.");}
+      finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
     case "edMove": { const D = editBuf.day, i = +b.dataset.i, j = i + +b.dataset.d; if (j >= 0 && j < D.items.length) [D.items[i], D.items[j]] = [D.items[j], D.items[i]]; render(); break; }
     case "edDel": editBuf.day.items.splice(+b.dataset.i, 1); render(); break;
     case "edDupEx": { const D=editBuf.day, i=+b.dataset.i, it=D.items[i]; if(!it)break; if(D.items.length>=20){toast("This workout already has 20 exercises.");break;}
