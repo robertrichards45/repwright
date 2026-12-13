@@ -15286,6 +15286,16 @@ const COACH_UNDO = {
     S.profile = profile;
     return {ok:true, message:"Your previous equipment list is back."};
   },
+  async profileField(u) {
+    const read = profile => JSON.stringify(profile?.[u.field] ?? (u.field === "avoid" ? "" : []));
+    if (read(S.profile) !== u.after) return {ok:false, message:"Your fitness profile changed after that. Edit it in your fitness profile."};
+    const profile = {...S.profile, [u.field]:JSON.parse(u.before), profileUpdatedAt:Date.now()};
+    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+    const stored = await RWDB.get("kv", "state");
+    if (read(stored?.profile) !== u.before) return {ok:false, message:"I couldn’t confirm the undo saved."};
+    S.profile = profile;
+    return {ok:true, message:"Your previous fitness profile settings are back."};
+  },
   async gym(u) {
     const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
     if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your saved gyms changed after that. Edit the limit in Settings → Gyms."};
@@ -17001,6 +17011,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const gear = C.parseEquipmentChange(q);
   if (gear) { await coachEquipment(q, gear); return true; }
+  const profileChange = C.parseProfileChange(q, coachKnownExercises());
+  if (profileChange) { await coachProfileFields(q, profileChange); return true; }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
   const bodyReading = C.parseBodyMeasurementReport(q);
@@ -19030,6 +19042,31 @@ async function coachEquipment(q, request) {
       return {ok:true, message:`Saved: ${request.add ? `added ${changed} to` : `removed ${changed} from`} your equipment.`,
         undo:{type:"equipment", before:expected, after:JSON.stringify(next)}};
     }, `I’ll ${request.add ? `add ${changed} to` : `remove ${changed} from`} your saved equipment. Save it?`);
+}
+// "My main goal is fat loss now", "avoid knee stress", "never give me burpees": goals, movement limits and the
+// exercises to avoid in the fitness profile, after a yes.
+async function coachProfileFields(q, request) {
+  const plan = RWCoachActions.planProfileChange(S.profile, request, {goals:RW.FITNESS_GOALS, limits:FITNESS_LIMITS});
+  if (plan.invalid) return coachPost(q, plan.invalid);
+  const field = plan.field, read = profile => JSON.stringify(profile?.[field] ?? (field === "avoid" ? "" : []));
+  const expected = read(S.profile), next = plan.next, f = prog()?.preferences;
+  const reason = field === "goals"
+    ? (f?.goal ? "New plans use this goal. Your current plan keeps the goal it was built for, and past workouts don’t change." : "New plans and suggestions use this goal. Past workouts don’t change.")
+    : field === "limits" ? "Swaps, suggestions and new plans follow these limits. Past workouts don’t change."
+    : "Swaps, suggestions and new plans leave these out. Past workouts don’t change.";
+  const titles = {goals:"Update your fitness goals", limits:"Update your movement limits", avoid:"Update exercises to avoid"};
+  return offerCoachChange(q, {title:titles[field], rows:plan.rows, scopeLabel:"Fitness profile", reason, major:false},
+    async () => {
+      if (read(S.profile) !== expected) return {ok:false, stale:true, message:"Your fitness profile changed. Ask me again."};
+      const profile = {...S.profile, [field]:next, profileUpdatedAt:Date.now()};
+      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+      const stored = await RWDB.get("kv", "state");
+      if (read(stored?.profile) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
+      S.profile = profile;
+      if (route() === "profile") render();
+      return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} now ${r.after}`).join(", ")}.`,
+        undo:{type:"profileField", field, before:expected, after:JSON.stringify(next)}};
+    }, `${plan.say} Save it?`);
 }
 async function coachNutrition(q, request) {
   const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);
