@@ -471,8 +471,51 @@ async def main():
         await expect(status).not_to_contain_text("Only you can tell whether your music kept playing")
         assert snapshot==await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
         assert len([url for url in requested if "/api/" in url and not url.endswith("/api/health")])==provider_before
+        practice=region.get_by_role("button",name="Practice a spoken set",exact=True)
+        stop=region.get_by_role("button",name="Cancel microphone check",exact=True)
+        await expect(practice).to_be_enabled()
+        await practice.evaluate("button=>button.click()")
+        await expect(status).not_to_contain_text("Opening the microphone")
+        count=await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")
+        async def begin_practice():
+            await practice.click()
+            await expect(status).to_have_text("Opening the microphone…")
+            await expect(stop).to_be_visible()
+            await expect(button).to_be_disabled()
+            await expect(music_button).to_be_disabled()
+            current=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
+            assert current["source"]=="wake" and current["readyToken"]
+            return current
+        async def practice_reply(request,words):
+            await page.evaluate("""([request,text])=>dispatchEvent(new CustomEvent('rw-guided-result',
+              {detail:{id:request.id,text}}))""",[request,words])
+        current=await begin_practice()
+        assert await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")==count+1
+        await page.evaluate("""({id,readyToken})=>dispatchEvent(new CustomEvent('rw-guided-capture-ready',
+          {detail:{id,token:readyToken}}))""",current)
+        await expect(status).to_contain_text("I did eight reps at one hundred thirty-five pounds")
+        await practice_reply(current,"I did eight reps at one hundred thirty-five pounds.")
+        await expect(status).to_contain_text("Practice phrase understood: 8 reps at 135 pounds. Nothing was saved.")
+        await expect(stop).to_be_hidden()
+        current=await begin_practice()
+        await practice_reply(current,"I did 8 reps at 135 pounds?")
+        await expect(status).to_contain_text("didn’t match the sample set")
+        current=await begin_practice()
+        await practice_reply(current,"A PRIVATE SAMPLE PHRASE")
+        await expect(status).not_to_contain_text("PRIVATE SAMPLE PHRASE")
+        await expect(status).to_contain_text("didn’t match the sample set")
+        current=await begin_practice()
+        await stop.click()
+        await expect(status).to_have_text("Microphone check cancelled. Nothing was saved.")
+        await practice_reply(current,"I did 8 reps at 135 pounds.")
+        await expect(status).to_have_text("Microphone check cancelled. Nothing was saved.")
+        assert await page.evaluate("()=>bridge.every(x=>!['appleMusic','guidedCue','coachWakePoll'].includes(x.type))")
+        assert await page.evaluate("()=>[micCheckAlarmContexts,micCheckAlarmResumes]")==[0,0]
+        assert snapshot==await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+        assert len([url for url in requested if "/api/" in url and not url.endswith("/api/health")])==provider_before
         await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=true;render();}")
         await expect(music_button).to_have_count(0)
+        await expect(practice).to_have_count(0)
         await expect(button).to_have_count(0)
         await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=false;render();}")
         await expect(music_button).to_be_enabled()

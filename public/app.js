@@ -9480,7 +9480,7 @@ async function refreshHealth() {
   try { const health=await readServerHealth(); SERVER.health=health; SERVER.healthAt=Date.now(); }
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
-let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="",deviceMicReadyToken=null,deviceMicWithMusic=false;
+let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="",deviceMicReadyToken=null,deviceMicWithMusic=false,deviceMicPracticeSet=false;
 const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
@@ -9550,7 +9550,10 @@ function deviceVoiceCard(){
   return `<section class="card stack" aria-label="Device voice check"><h3>Device voice check</h3>
     <p class="small mute">${esc(description)}</p>${enabled?`<button class="btn sm" data-act="deviceMicCheck" ${deviceMicCheck?'disabled':''}>Test microphone</button>
     ${window.RW_NATIVE?.platform==="ios"?`<button class="btn sm" data-act="deviceMicMusicCheck" aria-describedby="deviceMicMusicHelp" ${deviceMicCheck?'disabled':''}>Test microphone with music</button>
+    <button class="btn sm" data-act="deviceMicPracticeSet" aria-describedby="deviceMicPracticeHelp" ${deviceMicCheck?'disabled':''}>Practice a spoken set</button>
+    <p id="deviceMicPracticeHelp" class="small mute">Try a sample weight and reps using the same iPhone microphone mode. It checks what Coach understood without logging a workout or using AI credits.</p>
     <p id="deviceMicMusicHelp" class="small mute">Start music in your usual app, then return here. This uses Coach’s music-friendly workout microphone mode. It does not test the wake phrase or log a workout.</p>`:""}`:""}
+    <button class="btn sm ghost" data-act="deviceMicCancel" ${deviceMicCheck?'':'hidden'}>Cancel microphone check</button>
     <p id="deviceMicStatus" role="status" class="small">${esc(deviceMicStatus)}</p>
     <button class="btn sm" data-act="deviceToneCheck">Play a short audio test</button><p id="deviceToneStatus" role="status" class="small"></p>
     ${deviceTimerCheckMarkup()}
@@ -9559,22 +9562,32 @@ function deviceVoiceCard(){
 function stopDeviceMicCheck(message="",stopNative=true){
   if(deviceMicCheck){deviceMicCheck=null;deviceMicReadyToken=null;clearTimeout(deviceMicCheckTimeout);if(stopNative)native({type:"guidedStop"});}
   deviceMicWithMusic=false;
+  deviceMicPracticeSet=false;
   deviceMicStatus=message;
   const output=$("#deviceMicStatus");
   if(output)output.textContent=message;
-  $$('[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"]').forEach(button=>button.disabled=false);
+  setDeviceMicButtons(false);
 }
-function startDeviceMicCheck(withMusic=false){
+function setDeviceMicButtons(pending){
+  $$('[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"]').forEach(button=>button.disabled=pending);
+  const cancel=$('[data-act="deviceMicCancel"]');
+  if(cancel)cancel.hidden=!pending;
+}
+function deviceMicInstruction(){
+  return deviceMicPracticeSet?'Say “I did eight reps at one hundred thirty-five pounds.”':'Say “Coach check” once.';
+}
+function startDeviceMicCheck(withMusic=false,practiceSet=false){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck)return;
   if(withMusic&&window.RW_NATIVE?.platform!=="ios")return;
   deviceMicWithMusic=withMusic;
+  deviceMicPracticeSet=withMusic&&practiceSet;
   const id=deviceMicCheck=`help:${deviceMicDocument}:${++deviceMicCheckId}`;
   const token=deviceMicReadyToken=window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.guidedCaptureReady===true
     ? window.crypto?.randomUUID?.()??null:null;
-  deviceMicStatus=token?"Opening the microphone…":"Microphone check requested. Say “Coach check” once. This build can confirm the phrase, not when listening starts.";
+  deviceMicStatus=token?"Opening the microphone…":`Microphone check requested. ${deviceMicInstruction()} This build can confirm the phrase, not when listening starts.`;
   const output=$("#deviceMicStatus");
   if(output)output.textContent=deviceMicStatus;
-  $$('[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"]').forEach(button=>button.disabled=true);
+  setDeviceMicButtons(true);
   // The installed bridge calls its stereo-compatible one-shot route "wake".
   // This explicit diagnostic neither arms the wake listener nor starts Coach.
   if(!native({type:"guidedListen",id,...(withMusic?{source:"wake"}:{}),...(token?{readyToken:token}:{})})){
@@ -20680,7 +20693,7 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicCancel"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
@@ -20752,6 +20765,8 @@ document.addEventListener("click", async e => {
     case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
     case "deviceMicCheck": startDeviceMicCheck();break;
     case "deviceMicMusicCheck": if(e.isTrusted)startDeviceMicCheck(true);break;
+    case "deviceMicPracticeSet": if(e.isTrusted)startDeviceMicCheck(true,true);break;
+    case "deviceMicCancel": if(e.isTrusted&&deviceMicCheck)stopDeviceMicCheck("Microphone check cancelled. Nothing was saved.");break;
     case "deviceToneCheck": if(e.isTrusted)await playDeviceToneCheck();break;
     case "statusCheck": await refreshHealth(); render(); break;
     case "memDel": case "memEdit": case "memLoadDel": case "memRepDel": case "memReset": await coachMemoryAction(a, b); break;
@@ -21549,7 +21564,7 @@ window.addEventListener("rw-guided-capture-ready",event=>{
   if(!deviceMicCheck||!deviceMicReadyToken||event.detail?.id!==deviceMicCheck||
      event.detail.token!==deviceMicReadyToken||route()!=="help"||document.hidden||S.settings.coachMicMuted||ACTIVE)return;
   deviceMicReadyToken=null;  // a native start is one receipt, not another request
-  deviceMicStatus="Listening. Say “Coach check” once.";
+  deviceMicStatus=`Listening. ${deviceMicInstruction()}`;
   const output=$("#deviceMicStatus");
   if(output)output.textContent=deviceMicStatus;
 });
@@ -21565,6 +21580,16 @@ window.addEventListener("rw-guided-result",event=>{
   if(!deviceMicCheck||event.detail?.id!==deviceMicCheck)return;
   if(document.hidden||route()!=="help"||S.settings.coachMicMuted||ACTIVE){stopDeviceMicCheck();return;}
   const captured=typeof event.detail.text==="string"?event.detail.text.trim().toLowerCase().replace(/[.!?]+$/,""):"";
+  if(deviceMicPracticeSet){
+    const parsed=!event.detail.notice&&RWGuided.parseExactUnnumberedWakeSet?.(event.detail.text);
+    const matched=parsed?.type==="set"&&parsed.reps===8&&parsed.load===135&&parsed.unit==="lb";
+    const result=matched?"Practice phrase understood: 8 reps at 135 pounds. Nothing was saved.":
+      deviceMicFailures.get(event.detail.notice)??(captured?
+        "Dictation heard speech but didn’t match the sample set. Nothing was saved.":
+        "Dictation didn’t return the sample set. Nothing was saved.");
+    stopDeviceMicCheck(result+" Only you can tell whether your music kept playing.");
+    return;
+  }
   const result=captured==="coach check"?"Microphone check passed. On-device dictation heard the test phrase.":
     captured?"Dictation heard speech but not the test phrase. Try “Coach check” again.":
     deviceMicFailures.get(event.detail.notice)??"Dictation didn’t return the test phrase. Try again; this doesn’t identify the cause.";
@@ -21572,6 +21597,7 @@ window.addEventListener("rw-guided-result",event=>{
 });
 window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
+window.addEventListener("pagehide",()=>{if(deviceMicCheck)stopDeviceMicCheck();});
 
 // A wake event only opens the existing Coach surface; it never commits a
 // workout action. A generation invalidates delayed native events on rename,
