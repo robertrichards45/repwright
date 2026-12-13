@@ -166,6 +166,10 @@ async def main():
         r = await say("change yesterday's bench to dumbbell bench press")
         await expect(r).to_contain_text("record weight differently")
         check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "a barbell weight isn't relabeled as dumbbells")
+        for other in ("assisted pull-up machine", "front plank"):
+            r = await say(f"change yesterday's bench to {other}")
+            await expect(r).to_contain_text("timed, assisted or per-side sets")
+            check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], f"bench isn't relabeled as {other}")
         check(await page.evaluate(OLD) == older, "the older workout was never touched")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")

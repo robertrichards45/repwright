@@ -17168,7 +17168,13 @@ async function coachHistory(q, request) {
   if (P.op === "history_replace_exercise") {
     const logged = JSON.parse(P.expected).exercises?.[P.exerciseIndex];
     const basis = logged && recordedLoadBasis(logged);
-    if (!logged || basis === "unknown" || basis !== defaultLoadBasis(exOf(P.toId))) {
+    const target = exOf(P.toId), modes = target && kindOf(target) === "strength" ? setModesFor(target) : null;
+    const relabeled = logged && {...logged, exId:P.toId, name:P.toName};
+    if (!modes || modes.timed || modes.assisted || modes.sides || relabeled?.sets?.some(z => builtInTimedHold(relabeled, z))) {
+      coachChangeQuestion = null;
+      return coachPost(null, `${P.toName} is logged with timed, assisted or per-side sets, so open the workout in History to change it. Nothing changed.`, {movementNoWriteAt:Date.now()});
+    }
+    if (!logged || basis === "unknown" || basis !== defaultLoadBasis(target)) {
       coachChangeQuestion = null;
       return coachPost(null, `${P.exerciseName} and ${P.toName} record weight differently (per dumbbell or in total), so open the workout in History to change it. Nothing changed.`, {movementNoWriteAt:Date.now()});
     }
