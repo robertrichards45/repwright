@@ -939,7 +939,7 @@
         const step = m[2].toLowerCase() === "kg" ? 2.5 : 5, w = Number(m[1]), next = Math.round(w * 0.9 / step) * step;
         return next > 0 && next < w ? `${Number(next.toFixed(2))} ${m[2].toLowerCase()}` : s;
       }
-      if ((m = /^rpe ?(\d(?:\.5)?)$/i.exec(s))) return `RPE ${Math.max(5, Number(m[1]) - 2)}`;
+      if ((m = /^rpe ?(10|\d(?:\.5)?)$/i.exec(s))) return `RPE ${Math.max(5, Number(m[1]) - 2)}`;
       if ((m = /^(\d{1,3}) ?%(.*)$/.exec(s))) return `${Math.max(30, Number(m[1]) - 10)}%${m[2]}`;
       return s;
     };
@@ -955,10 +955,10 @@
         if (!Number.isInteger(n) || n < 1) continue;
         const keep = fewer(n, item.kind === "main"), load = lighter(item.load);
         before += n; after += keep;
-        if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w)) continue;
+        if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w && r.t === "n")) continue;
         if (rowsNow) {
           let left = keep;
-          const next = rowsNow.filter(r => r.t === "w" || left-- > 0).map(r => r.w ? {...r, w:lighter(`${r.w} ${r.u}`).split(" ")[0]} : r);
+          const next = rowsNow.filter(r => r.t === "w" || left-- > 0).map(r => r.w && r.t === "n" ? {...r, w:lighter(`${r.w} ${r.u}`).split(" ")[0]} : r);
           if (item.load) item.load = load;
           delete item.setTargets;
           storeSetTargets(item, next, units);

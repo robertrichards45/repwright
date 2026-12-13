@@ -1877,7 +1877,10 @@ test("a deload trims and lightens individual planned sets", () => {
   C.storeSetTargets(sq, [{t:"w", r:"5", w:"135", u:"lb"}, {t:"n", r:"5", w:"275", u:"lb"}, {t:"n", r:"5", w:"285", u:"lb"}, {t:"n", r:"3", w:"295", u:"lb"}]);
   const r = C.planDeload(p, {week:2, currentWeek:1}, LIB);
   const item = r.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0];
-  assert.deepEqual(C.activeSetTargets(item).map(x => [x.t, x.w]), [["w", "120"], ["n", "250"], ["n", "255"]]);
+  assert.deepEqual(C.activeSetTargets(item).map(x => [x.t, x.w]), [["w", "135"], ["n", "250"], ["n", "255"]], "warm-ups stay as planned");
+  const rpe = program();
+  rpe.blocks[0].days[1].items[0].load = "RPE 10";
+  assert.equal(C.planDeload(rpe, {week:2, currentWeek:1}, LIB).next.blocks.find(b => b.weeks.includes(2)).days[1].items[0].load, "RPE 8");
   const other = r.next.blocks.find(b => b.weeks.includes(3)).days[0].items[0];
   assert.equal(C.activeSetTargets(other).length, 4, "other weeks keep their sets");
 });
