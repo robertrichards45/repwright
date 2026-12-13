@@ -1948,3 +1948,33 @@ test("a harder phase leaves done days and deload weeks alone, and grows planned 
   const fewer = C.planIntensity(sets, {direction:"easier", scope:"week", currentWeek:2, week:2}, LIB);
   assert.deepEqual(C.activeSetTargets(fewer.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0]).map(x => x.t), ["w", "n", "n"], "main lifts keep two working sets");
 });
+
+// -------- replace one day's workout with another day's --------
+test("reads requests to replace one day's workout with another's", () => {
+  assert.deepEqual(C.parseDayCopy("replace Saturday with Monday's workout"), {from:1, to:6, copy:true, replace:true, scope:null});
+  assert.deepEqual(C.parseDayCopy("make Tuesday the same as Monday"), {from:1, to:2, copy:true, replace:true, scope:null});
+  assert.deepEqual(C.parseDayCopy("do my Monday workout on Thursday instead"), {from:1, to:4, copy:true, replace:true, scope:null});
+  assert.equal(C.parseDayCopy("replace my Thursday workout with my Monday workout every week").scope, "program");
+  assert.equal(C.parseDayCopy("replace Thursday with Monday this week").scope, "week");
+  for (const q of ["replace squats with leg press", "replace Monday with Monday", "should I replace Thursday with Monday", "replace Thursday with Monday?"])
+    assert.equal(C.parseDayCopy(q), null, q);
+});
+
+test("replacing a day puts a copy of the other day in its place", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayMove(p, {from:1, to:4, copy:true, replace:true, scope:"phase", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  const thu = wk(2).days.filter(d => d.dow === 4);
+  assert.equal(thu.length, 1, "one Thursday workout");
+  assert.equal(thu[0].name, "Lower A");
+  assert.deepEqual(thu[0].items.map(i => i.exId), wk(2).days.find(d => d.dow === 1).items.map(i => i.exId));
+  assert.equal(wk(2).days.find(d => d.dow === 1).name, "Lower A", "Monday stays");
+  assert.equal(wk(1).days.find(d => d.dow === 4).name, "Lower B", "past weeks stay");
+  assert.equal(wk(5).days.find(d => d.dow === 1).name, "Lower A", "the next phase stays");
+  assert.deepEqual(r.rows[0], {label:"Thursday · weeks 2–4", before:"Lower B", after:"Lower A (same as Monday)"});
+  assert.equal(r.rows.length, 1);
+  assert.equal(C.planDayMove(p, {from:1, to:4, copy:true, scope:"phase", currentWeek:2}).reason, "occupied", "a plain copy still refuses");
+  const free = C.planDayMove(p, {from:1, to:6, copy:true, replace:true, scope:"phase", currentWeek:2});
+  assert.equal(free.rows[0].before, "Rest day");
+});
