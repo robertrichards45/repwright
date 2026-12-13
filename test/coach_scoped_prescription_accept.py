@@ -64,6 +64,22 @@ async def main():
         async def restored():
             await page.wait_for_function("async (o) => JSON.stringify((await RWDB.get('programs','pa')).blocks) === o", arg=original)
 
+        # The next occurrence of this lift is distinct from every occurrence
+        # and from the next workout when it does not contain the requested lift.
+        history=await page.evaluate("()=>RWDB.all('sessions')")
+        card=await say("Change lateral raises to 15 pounds next time")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS)==original,"next-occurrence review does not save before approval")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        weights=await page.evaluate("""async()=> (await RWDB.get('programs','pa')).blocks.flatMap(
+            b=>b.days.flatMap(d=>d.items.filter(i=>i.exId==='dumbbell-lateral-raise').map(i=>[b.weeks,d.dow,i.load])))""")
+        changed=[row for row in weights if row[2]=="15 lb"]
+        check(len(changed)==1 and changed[0][1]==today and len(changed[0][0])==1,"only the next lateral raise changes")
+        check(await page.evaluate("()=>RWDB.all('sessions')")==history,"prior workout records are unchanged")
+        await say("undo that")
+        await restored()
+
         # Tomorrow only: sets and reps
         card = await say("Make lateral raises 4x10 on tomorrow's workout")
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
