@@ -2168,3 +2168,40 @@ test("saved equipment changes when the person says they got or lost gear, never 
   assert.match(C.planEquipmentChange(["pb"], {add:["pb"]}, labels).invalid, /already lists Pull-up bar/);
   assert.match(C.planEquipmentChange(["db"], {remove:["bb"]}, labels).invalid, /doesn’t list Barbell/);
 });
+
+test("goals, movement limits and exercises to avoid change in the profile, never for one workout", () => {
+  const P = q => C.parseProfileChange(q, LIB);
+  assert.deepEqual(P("my main goal is fat loss now"), {goal:"fatloss"});
+  assert.deepEqual(P("change my goal to build muscle"), {goal:"muscle"});
+  assert.deepEqual(P("my goal is to get stronger"), {goal:"strength"});
+  assert.deepEqual(P("add endurance to my goals"), {addGoals:["conditioning"]});
+  assert.deepEqual(P("remove fat loss from my goals"), {removeGoals:["fatloss"]});
+  assert.deepEqual(P("avoid knee stress"), {addLimits:["knee"]});
+  assert.deepEqual(P("go easy on my shoulders"), {addLimits:["shoulder"]});
+  assert.deepEqual(P("my knees are fine now"), {removeLimits:["knee"]});
+  assert.deepEqual(P("no more high impact"), {addLimits:["impact"]});
+  assert.deepEqual(P("never give me burpees"), {avoidExercises:[{name:"burpee", count:1}]});
+  assert.equal(P("don't give me lunges anymore").avoidExercises[0].name, "lunge", "a family word leaves out every lunge");
+  assert.ok(P("don't give me lunges anymore").avoidExercises[0].count > 1);
+  assert.deepEqual(P("I can do burpees again"), {allowExercises:[{name:"burpee", count:1}]});
+  for (const q of ["avoid burpees", "avoid knee stress today", "what's my goal", "no more squats today", "set my goal to 2000 calories",
+    "stop the timer", "my goal is world peace", "should I avoid knee stress?"]) assert.equal(P(q), null, q);
+  const labels = {goals:{general:"General health and fitness", fatloss:"Fat loss", muscle:"Build muscle"}, limits:{knee:"Knee stress", impact:"High-impact movements"}};
+  const goal = C.planProfileChange({goals:["muscle", "general"]}, {goal:"fatloss"}, labels);
+  assert.deepEqual(goal.next, ["fatloss", "muscle", "general"]);
+  assert.match(goal.say, /fat loss your main goal in place of build muscle/);
+  assert.match(C.planProfileChange({goals:["fatloss"]}, {goal:"fatloss"}, labels).invalid, /already fat loss/);
+  assert.match(C.planProfileChange({goals:["fatloss"]}, {removeGoals:["fatloss"]}, labels).invalid, /at least one goal/);
+  assert.deepEqual(C.planProfileChange({limits:["impact"]}, {addLimits:["knee"]}, labels).next, ["impact", "knee"]);
+  assert.deepEqual(C.planProfileChange({limits:["impact", "knee"]}, {removeLimits:["knee"]}, labels).next, ["impact"]);
+  const avoid = C.planProfileChange({avoid:"Burpee"}, {avoidExercises:[{name:"lunge", count:7}]}, labels);
+  assert.equal(avoid.next, "Burpee, lunge");
+  assert.match(avoid.say, /leaves out 7 exercises/);
+  assert.match(C.planProfileChange({avoid:"Burpee"}, {avoidExercises:[{name:"burpee", count:1}]}, labels).invalid, /already avoids/);
+  assert.equal(C.planProfileChange({avoid:"Burpee, lunge"}, {allowExercises:[{name:"burpee", count:1}]}, labels).next, "lunge");
+  assert.deepEqual(P("my goal is general health and fitness"), {goal:"general"});
+  assert.equal(C.planProfileChange({avoid:"Reverse lunge"}, {avoidExercises:[{name:"lunge", count:7}]}, labels).next, "Reverse lunge, lunge",
+    "one avoided variant doesn't cover the whole family");
+  assert.equal(C.planProfileChange({avoid:"Reverse lunge"}, {allowExercises:[{name:"lunge", count:7}]}, labels).next, "");
+  assert.match(C.planProfileChange({avoid:"lunge"}, {allowExercises:[{name:"reverse lunge", count:1}]}, labels).invalid, /every exercise with “lunge”/);
+});

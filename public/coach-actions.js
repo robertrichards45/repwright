@@ -2695,6 +2695,140 @@
       changed:request.add ? request.add.filter(k => !before.includes(k)) : request.remove.filter(k => before.includes(k))};
   }
 
+  // "My main goal is fat loss now", "avoid knee stress", "never give me burpees": goals, movement limits and exercises
+  // to avoid in the fitness profile. One-workout words ("today", "this workout") stay with the workout.
+  const GOAL_WORDS = [
+    [/^(?:general (?:health|fitness)|health|overall (?:health|fitness)|general health and fitness|stay(?:ing)? (?:healthy|fit)|be(?:ing)? healthy)$/, "general"],
+    [/^(?:fat loss|los(?:e|ing) (?:fat|weight|body fat)|weight loss|cut(?:ting)?|get(?:ting)? lean(?:er)?|lean(?:ing)? out)$/, "fatloss"],
+    [/^(?:build(?:ing)? muscle|muscle(?: gain| growth| building)?|gain(?:ing)? muscle|hypertrophy|bulk(?:ing)?|get(?:ting)? bigger|size)$/, "muscle"],
+    [/^(?:bodybuilding|body building)$/, "bodybuilding"],
+    [/^(?:strength|get(?:ting)? stronger|build(?:ing)? strength|be(?:ing)? stronger)$/, "strength"],
+    [/^(?:powerlifting|power lifting)$/, "powerlifting"],
+    [/^(?:endurance|conditioning|endurance and conditioning|cardio|stamina|improv(?:e|ing) (?:my )?(?:endurance|conditioning|cardio))$/, "conditioning"],
+    [/^(?:consistency|build(?:ing)? a (?:routine|habit)|be(?:ing)? consistent|stay(?:ing)? consistent)$/, "consistency"]
+  ];
+  const LIMIT_WORDS = [
+    [/^(?:(?:lower |my )?back|spine|spinal|back (?:stress|loading)|spine (?:stress|loading)|spinal loading)$/, "spine"],
+    [/^(?:knees?|knee (?:stress|pain)|stress on (?:my )?knees?)$/, "knee"],
+    [/^(?:shoulders?|shoulder (?:stress|pain)|stress on (?:my )?shoulders?)$/, "shoulder"],
+    [/^(?:wrists?|wrist (?:stress|pain)|stress on (?:my )?wrists?)$/, "wrist"],
+    [/^(?:(?:high )?impact(?: movements| exercises| work)?|high-impact(?: movements| exercises| work)?|jumping|jumps|plyometrics|plyos)$/, "impact"]
+  ];
+  const ONE_WORKOUT = /\b(?:today|tonight|this (?:workout|session|morning|evening|set|round)|right now|for now on this|next set)\b/;
+  const PERMANENT = /\b(?:anymore|any more|again|ever|from now on|going forward|in my (?:plans?|program|workouts))\b/;
+  const listItems = s => s.split(/,? and |, | or /).map(w => w.replace(/^(?:a|an|the|my|any|more)\s+/, "").replace(/\s+(?:too|as well|please)$/, "").trim()).filter(Boolean);
+  const mapAll = (s, table) => {
+    // A whole name with "and" in it ("general health and fitness") is one item before "and" splits a list.
+    const whole = s.replace(/^(?:a|an|the|my)\s+/, "").trim(), one = table.find(([re]) => re.test(whole));
+    if (one) return [one[1]];
+    const keys = [];
+    for (const w of listItems(s)) { const hit = table.find(([re]) => re.test(w)); if (!hit) return null; if (!keys.includes(hit[1])) keys.push(hit[1]); }
+    return keys.length ? keys : null;
+  };
+  function parseProfileChange(text, library = []) {
+    const t = normalize(String(text || "").replace(/\s*,\s*(?:and\s+)?/g, " and ")).replace(/[.!]+$/, "");
+    if (!t || ADVICE.test(t) || ONE_WORKOUT.test(t) || /\?$/.test(String(text || "").trim())) return null;
+    const tail = "(?: (?:for now|from now on|going forward|please|now))?$";
+    let m;
+    // goals
+    if ((m = new RegExp(`^(?:please )?(?:change|set|switch|update|make) my (?:main |primary |fitness )?goal (?:to|into) (?:be )?(.+?)${tail}`).exec(t))
+      || (m = new RegExp(`^my (?:main |primary |fitness )?goal is (?:now |actually )?(?:to )?(.+?)${tail}`).exec(t))) {
+      const keys = mapAll(m[1], GOAL_WORDS);
+      return keys && keys.length === 1 ? {goal:keys[0]} : null;
+    }
+    if ((m = /^(?:please )?add (.+?) (?:to|as) (?:one of )?my (?:fitness )?goals?$/.exec(t))) { const keys = mapAll(m[1], GOAL_WORDS); return keys ? {addGoals:keys} : null; }
+    if ((m = /^(?:please )?(?:remove|take|drop|delete) (.+?) (?:from|off|out of) my (?:fitness )?goals$/.exec(t))) { const keys = mapAll(m[1], GOAL_WORDS); return keys ? {removeGoals:keys} : null; }
+    // movement limits
+    if ((m = /^(?:please )?add (.+?) to my (?:movement )?(?:limitations|limits|restrictions)$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {addLimits:keys} : null; }
+    if ((m = /^(?:please )?(?:remove|take|drop|delete) (.+?) (?:from|off|out of) my (?:movement )?(?:limitations|limits|restrictions)$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {removeLimits:keys} : null; }
+    if ((m = /^my (.+?) (?:is|are) (?:fine|better|healed|okay|ok|good|all good|back to normal)(?: now| again)?$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {removeLimits:keys} : null; }
+    if ((m = new RegExp(`^(?:please )?(?:avoid|limit|go easy on|protect|take it easy on|be careful with|cut out|no more) (?:my )?(.+?)${tail}`).exec(t))) {
+      const bare = m[1].replace(/ (?:anymore|any more|again|ever|from now on|going forward|in my (?:plans?|program|workouts))$/, "");
+      const keys = mapAll(bare, LIMIT_WORDS);
+      if (keys) return {addLimits:keys};
+    }
+    // exercises to avoid
+    const exercises = s => {
+      const out = [];
+      for (const w of listItems(s.replace(/ (?:anymore|any more|again|ever|from now on|going forward|in my (?:plans?|program|workouts))$/, ""))) {
+        // The profile's avoid list matches by name, so "lunges" is saved as "lunge" and leaves out every lunge.
+        const word = normalize(w), term = /(?:ss|ches|shes|xes)es$|(?:sses|ches|shes|xes)$/.test(word) ? word.replace(/es$/, "") : word.replace(/(?<!s)s$/, "");
+        let count = library.filter(x => !x.reference && normalize(x.n).includes(term)).length, name = term;
+        if (!count) { const x = matchExercise(w, library); if (!x) return null; name = normalize(x.n); count = Math.max(1, library.filter(y => !y.reference && normalize(y.n).includes(name)).length); }
+        if (!out.some(e => e.name === name)) out.push({name, count});
+      }
+      return out.length ? out : null;
+    };
+    if ((m = /^(?:please )?add (.+?) to (?:my |the )?(?:exercises to avoid|avoid list|list of exercises to avoid)$/.exec(t))
+      || (m = /^(?:please )?(?:never (?:give me|program|include|add|put in)|don't (?:give me|program|include) (.+?) (?:anymore|any more|again)|stop (?:giving me|programming|including|adding|putting in)) ?(.*)$/.exec(t))
+      || (PERMANENT.test(t) && (m = /^(?:please )?(?:avoid|no more|cut out|leave out|skip) (.+)$/.exec(t)))) {
+      const said = (m[2] !== undefined && m[2] !== "" ? m[2] : m[1]) || "";
+      const list = said && exercises(said.replace(/ (?:from|in) my (?:plans?|program|workouts)$/, ""));
+      return list ? {avoidExercises:list} : null;
+    }
+    if ((m = /^(?:please )?(?:remove|take|drop|delete) (.+?) (?:from|off) (?:my |the )?(?:exercises to avoid|avoid list|list of exercises to avoid)$/.exec(t))
+      || (m = /^(?:i can do (.+?) again|stop avoiding (.+?)|you can (?:give me|program|include) (.+?) again)$/.exec(t))) {
+      const list = exercises(m[1] || m[2] || m[3] || "");
+      return list ? {allowExercises:list} : null;
+    }
+    return null;
+  }
+  // The new goals, limits and avoid list, with rows to show before saving. Nothing that is already so counts as a change.
+  function planProfileChange(profile, request, labels) {
+    const P = profile || {}, goals = (P.goals || []).filter(g => labels.goals[g]), limits = (P.limits || []).filter(l => labels.limits[l]);
+    const avoid = String(P.avoid || "").split(",").map(s => s.trim()).filter(Boolean);
+    const names = (keys, table) => keys.map(k => table[k]).join(", ");
+    if (request.goal) {
+      if (goals[0] === request.goal) return {invalid:`Your main goal is already ${labels.goals[request.goal].toLowerCase()}. Nothing changed.`};
+      const next = [request.goal, ...goals.filter(g => g !== request.goal)];
+      return {field:"goals", next, rows:[{label:"Main goal", before:labels.goals[goals[0]] || "not set", after:labels.goals[request.goal]}],
+        say:`I’ll make ${labels.goals[request.goal].toLowerCase()} your main goal${goals[0] ? ` in place of ${labels.goals[goals[0]].toLowerCase()}` : ""}.`};
+    }
+    if (request.addGoals || request.removeGoals) {
+      const add = request.addGoals || [], remove = request.removeGoals || [];
+      const fresh = add.filter(g => !goals.includes(g)), gone = remove.filter(g => goals.includes(g));
+      if (add.length && !fresh.length) return {invalid:`Your goals already include ${names(add, labels.goals).toLowerCase()}. Nothing changed.`};
+      if (remove.length && !gone.length) return {invalid:`Your goals don’t include ${names(remove, labels.goals).toLowerCase()}. Nothing changed.`};
+      const next = [...goals.filter(g => !gone.includes(g)), ...fresh];
+      if (!next.length) return {invalid:"Your profile needs at least one goal. Tell me the new main goal instead."};
+      return {field:"goals", next, rows:[{label:"Goals", before:names(goals, labels.goals) || "none saved", after:names(next, labels.goals)}],
+        say:fresh.length ? `I’ll add ${names(fresh, labels.goals).toLowerCase()} to your goals.` : `I’ll remove ${names(gone, labels.goals).toLowerCase()} from your goals.`};
+    }
+    if (request.addLimits || request.removeLimits) {
+      const add = request.addLimits || [], remove = request.removeLimits || [];
+      const fresh = add.filter(l => !limits.includes(l)), gone = remove.filter(l => limits.includes(l));
+      if (add.length && !fresh.length) return {invalid:`Your profile already avoids ${names(add, labels.limits).toLowerCase()}. Nothing changed.`};
+      if (remove.length && !gone.length) return {invalid:`Your profile doesn’t list ${names(remove, labels.limits).toLowerCase()}. Nothing changed.`};
+      const next = [...limits.filter(l => !gone.includes(l)), ...fresh];
+      return {field:"limits", next, rows:[{label:"Movement limits", before:names(limits, labels.limits) || "none", after:names(next, labels.limits) || "none"}],
+        say:fresh.length ? `I’ll add ${names(fresh, labels.limits).toLowerCase()} to the movement limits in your profile.` : `I’ll remove ${names(gone, labels.limits).toLowerCase()} from the movement limits in your profile.`};
+    }
+    // An avoid term leaves out every name that contains it, so "lunge" covers "reverse lunge" but not the other way round.
+    const covers = (term, x) => normalize(x.name).includes(normalize(term));
+    const coveredBy = (term, x) => normalize(term).includes(normalize(x.name));
+    const leaves = list => { const n = list.reduce((sum, x) => sum + (x.count || 1), 0); return n > 1 ? ` That leaves out ${n} exercises from the library.` : ""; };
+    if (request.avoidExercises) {
+      const fresh = request.avoidExercises.filter(x => !avoid.some(term => covers(term, x)));
+      if (!fresh.length) return {invalid:`Your profile already avoids ${request.avoidExercises.map(x => x.name).join(", ")}. Nothing changed.`};
+      const next = [...avoid, ...fresh.map(x => x.name)];
+      if (next.join(", ").length > 220) return {invalid:"Your list of exercises to avoid is full. Remove one in your fitness profile first."};
+      return {field:"avoid", next:next.join(", "), rows:[{label:"Exercises to avoid", before:avoid.join(", ") || "none", after:next.join(", ")}],
+        say:`I’ll add ${fresh.map(x => x.name).join(", ")} to the exercises your plans avoid.${leaves(fresh)}`};
+    }
+    if (request.allowExercises) {
+      const gone = avoid.filter(term => request.allowExercises.some(x => coveredBy(term, x)));
+      if (!gone.length) {
+        const broader = avoid.find(term => request.allowExercises.some(x => covers(term, x)));
+        if (broader) return {invalid:`Your profile avoids every exercise with “${broader}” in its name, which includes ${request.allowExercises.map(x => x.name).join(", ")}. To allow them again, take “${broader}” off the list. Nothing changed.`};
+        return {invalid:`Your profile doesn’t avoid ${request.allowExercises.map(x => x.name).join(", ")}. Nothing changed.`};
+      }
+      const next = avoid.filter(term => !gone.includes(term));
+      return {field:"avoid", next:next.join(", "), rows:[{label:"Exercises to avoid", before:avoid.join(", "), after:next.join(", ") || "none"}],
+        say:`I’ll take ${gone.join(", ")} off the exercises your plans avoid.`};
+    }
+    return {invalid:"I couldn’t tell what to change in your profile. Nothing changed."};
+  }
+
   // "I'm at Big Gym today", "back at my home gym", "training at the hotel": which saved gym the person means.
   function parseGym(text, gyms) {
     const t = normalize(text);
@@ -2723,5 +2857,7 @@
   api.shiftSessionTime = shiftSessionTime;
   api.parseEquipmentChange = parseEquipmentChange;
   api.planEquipmentChange = planEquipmentChange;
+  api.parseProfileChange = parseProfileChange;
+  api.planProfileChange = planProfileChange;
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
