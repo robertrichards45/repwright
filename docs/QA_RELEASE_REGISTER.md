@@ -19,6 +19,8 @@ For each defect, record date, expected and actual behavior, severity and impact,
 
 ## Audit scope
 
+The [Program Builder release register](PROGRAM_BUILDER_REGISTER.md) records this feature's verified defects, merged commits, production checks, and blockers.
+
 | System | Evidence required and current boundary |
 | --- | --- |
 | Authentication, privacy and request limits | Local account isolation, recovery, deletion, bounded inputs and retention. Production configuration and authoritative enforcement pending. |
