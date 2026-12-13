@@ -31,6 +31,8 @@ FREQUENT = """async () => {
     exercises:[{uid:'u' + id, exId:'close-grip-bench-press', name:'Close-grip bench press', kind:'strength', target:{sets:3, reps:String(reps)},
       sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:String(reps), rpe:'8', done:true}))}]});
   for (const [d, w] of [[29, 135], [22, 135], [15, 145], [8, 150]]) await RWDB.put('sessions', 'cg' + d, lift('cg' + d, d, w, 8));
+  // The oldest heavy day started an hour later, so the four calendar weeks span just under 21 elapsed days.
+  const late = lift('cg29', 29, 135, 8); late.start = at(29, 19); late.end = late.start + 3600e3; await RWDB.put('sessions', 'cg29', late);
   for (const d of [10, 12, 17, 19, 24, 26]) await RWDB.put('sessions', 'cl' + d, lift('cl' + d, d, 95, 12)); }"""
 SNAP = "async () => JSON.stringify(await RWDB.all('sessions'))"
 

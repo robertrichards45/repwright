@@ -19891,7 +19891,9 @@ function coachStrengthTrend(P,id,now){
   if(days.length<5||days[0]-days[3]>=21)return {trend,weekly:null};
   const picks=[0,7,14,21].map(k=>mine.filter(s=>dayNo(s.start)===days[0]-k));
   if(picks.some(p=>p.length!==1))return {trend,weekly:null};
-  const sampled=P.strengthTrend(picks.flat(),id,now);
+  // Calendar weeks can span a little under 21 elapsed days (a later start time three weeks back, or a clock change),
+  // which strengthTrend rejects, so each sampled copy is dated exactly one week apart from the newest session.
+  const sampled=P.strengthTrend(picks.flat().map((s,k)=>({...s,start:mine[0].start-k*7*DAYMS})),id,now);
   if(!sampled||sampled.status==="insufficient")return {trend,weekly:null};
   const perWeek=Math.round(days.filter(d=>d>dayNo(now)-28).length/4*10)/10;
   const weekday=new Date(mine[0].start).toLocaleDateString("en-US",{weekday:"long"});
