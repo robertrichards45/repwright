@@ -1,7 +1,7 @@
 """Integrated manual + Coach editing of the same Nutrition diary across two windows: a food typed on the Nutrition screen
 is the one Coach changes, the Nutrition screen shows Coach's change, a manual correction made after Coach's change is
 never overwritten by Coach's undo, and a Coach proposal whose food was deleted in the other window before the yes saves
-nothing. Synthetic records, no AI consent, all non-loopback traffic blocked."""
+nothing and is checked again against the latest diary. Synthetic records, no AI consent, all non-loopback traffic blocked."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright, expect
 
@@ -92,7 +92,8 @@ async def main():
         await expect(fuel.get_by_role("button", name="Edit Turkey sandwich", exact=True)).to_have_count(0)
         check(await fuel.evaluate(TODAY) == [], "the food was deleted on the Nutrition screen")
         r = await say("yes")
-        await expect(r).to_contain_text("already gone")
+        await expect(r).to_contain_text("Nothing was saved because the records changed")
+        await expect(answers.last).to_contain_text("couldn’t find")
         check(await fuel.evaluate(TODAY) == [], "the stale Coach proposal changed nothing")
 
         check(not errors, f"no page errors {errors}")
