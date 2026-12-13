@@ -2000,3 +2000,34 @@ test("replacing a day puts a copy of the other day in its place", () => {
   const free = C.planDayMove(p, {from:1, to:6, copy:true, replace:true, scope:"phase", currentWeek:2});
   assert.equal(free.rows[0].before, "Rest day");
 });
+
+// -------- make a day a rest day --------
+test("reads requests to make a day a rest day", () => {
+  assert.deepEqual(C.parseDayRemove("make Friday a rest day"), {dow:5, remove:true, scope:null});
+  assert.deepEqual(C.parseDayRemove("remove my Friday workout"), {dow:5, remove:true, scope:null});
+  assert.equal(C.parseDayRemove("take Fridays off from now on").scope, "program");
+  assert.equal(C.parseDayRemove("make Fridays rest days").scope, "program");
+  assert.equal(C.parseDayRemove("skip Friday this week").scope, "week");
+  assert.equal(C.parseDayRemove("cancel my Friday workout next week").nextWeek, true);
+  assert.equal(C.parseDayRemove("drop Thursday's workout from my plan").dow, 4);
+  for (const q of ["skip Friday", "remove lunges from Friday", "should I make Friday a rest day", "make Friday a rest day?", "make Friday harder"])
+    assert.equal(C.parseDayRemove(q), null, q);
+});
+
+test("a rest day takes one weekday's workout off the weeks asked for", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDayRemove(p, {dow:4, scope:"phase", currentWeek:2});
+  assert.equal(JSON.stringify(p), snapshot);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.equal(wk(2).days.some(d => d.dow === 4), false);
+  assert.equal(wk(4).days.some(d => d.dow === 4), false);
+  assert.equal(wk(1).days.some(d => d.dow === 4), true, "past weeks stay");
+  assert.equal(wk(2).days.length, 4, "other days stay");
+  assert.deepEqual(r.rows[0], {label:"Thursday · weeks 2–4", before:"Lower B", after:"Rest day"});
+  assert.equal(r.count, 1);
+  const week = C.planDayRemove(p, {dow:4, scope:"week", currentWeek:2, week:3});
+  assert.deepEqual(week.weeks, [3, 3]);
+  assert.equal(week.next.blocks.find(b => b.weeks.includes(4)).days.some(d => d.dow === 4), true, "only week 3 changes");
+  assert.equal(C.planDayRemove(p, {dow:6, scope:"phase", currentWeek:2}).reason, "missing");
+  assert.equal(C.planDayRemove(p, {dow:1, scope:"week", currentWeek:6, week:6}).reason, "last", "the only workout stays");
+});
