@@ -10977,6 +10977,23 @@ function foodLogSummary(items) {
   }
   return totals;
 }
+// Coach in another window or tab can change the diary. Reread the shown day when Nutrition opens or this window comes back,
+// so the journal never shows a stale list (every write already checks the expected row). An open sheet or draft is left alone.
+let fuelRefreshRun=0;
+async function refreshFuelDay(){
+  if(!appLoaded||route()!=="fuel"||!S.settings.nutritionOn||document.hidden||foodDraft||$("#sheet"))return;
+  const day=fuelDate, run=++fuelRefreshRun;
+  let stored;
+  try{stored=await RWDB.get("meals",day);}catch{return;}
+  if(run!==fuelRefreshRun||route()!=="fuel"||fuelDate!==day||foodDraft||$("#sheet"))return;
+  const next=Array.isArray(stored)?stored:[];
+  if(JSON.stringify(next)===JSON.stringify(FOOD[day]||[]))return;
+  FOOD[day]=next;
+  render();
+}
+window.addEventListener("hashchange",()=>{if(route()==="fuel")refreshFuelDay();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshFuelDay();});
+window.addEventListener("focus",()=>{refreshFuelDay();});
 function openManualFoodCorrection(day,index,id){
   const entries=FOOD[day], entry=entries?.[index];
   if(route()!=="fuel"||fuelDate!==day||!S.settings.nutritionOn||entry?.id!==id||
