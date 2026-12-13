@@ -375,7 +375,7 @@ async def main():
         page.on("pageerror", lambda err: errors.append(str(err)))
         await page.goto(BASE + "/#help")
         region=page.get_by_role("region",name="Device voice check")
-        button=region.get_by_role("button",name="Test microphone")
+        button=region.get_by_role("button",name="Test microphone",exact=True)
         await expect(button).to_be_enabled()
         assert not await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedListen')")
         await button.click()
@@ -433,6 +433,41 @@ async def main():
         await expect(status).to_contain_text("this doesn’t identify the cause")
         await expect(status).not_to_contain_text("PRIVATE_UNKNOWN_NOTICE")
         await expect(button).to_be_enabled()
+
+        # An explicit music test uses the same mixing capture route as
+        # Guided, without opening a wake listener, a music player, or a workout.
+        music_button=region.get_by_role("button",name="Test microphone with music",exact=True)
+        await expect(music_button).to_be_enabled(timeout=4000)
+        await expect(region.locator("#deviceMicMusicHelp")).to_contain_text("Start music in your usual app")
+        snapshot=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+        provider_before=len([url for url in requested if "/api/" in url and not url.endswith("/api/health")])
+        await music_button.click()
+        await expect(music_button).to_be_disabled()
+        await expect(button).to_be_disabled()
+        music_request=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
+        assert music_request["source"]=="wake" and music_request["readyToken"]
+        assert music_request["id"]!=request["id"]
+        await page.evaluate("""({id,readyToken})=>dispatchEvent(new CustomEvent(
+          'rw-guided-capture-ready',{detail:{id,token:readyToken}}))""",music_request)
+        await expect(status).to_have_text("Listening. Say “Coach check” once.")
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent(
+          'rw-guided-result',{detail:{id,text:'Coach check.'}}))""",music_request["id"])
+        await expect(status).to_contain_text("On-device dictation heard the test phrase")
+        await expect(status).to_contain_text("Only you can tell whether your music kept playing")
+        assert await page.evaluate("()=>bridge.every(x=>!['appleMusic','guidedCue','coachWakePoll'].includes(x.type))")
+        await expect(music_button).to_be_enabled()
+        await button.click()
+        assert await page.evaluate("()=>!bridge.findLast(x=>x.type==='guidedListen').source")
+        await page.evaluate("""()=>{const id=bridge.findLast(x=>x.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Coach check'}}));}""")
+        await expect(status).not_to_contain_text("Only you can tell whether your music kept playing")
+        assert snapshot==await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+        assert len([url for url in requested if "/api/" in url and not url.endswith("/api/health")])==provider_before
+        await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=true;render();}")
+        await expect(music_button).to_have_count(0)
+        await expect(button).to_have_count(0)
+        await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=false;render();}")
+        await expect(music_button).to_be_enabled()
 
         # A disconnected bridge returns immediately rather than pretending to
         # listen or leaving the repair button disabled for fifteen seconds.
