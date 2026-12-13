@@ -74,8 +74,6 @@ async def main():
         for w in (1, 3):
             same = await page.evaluate(DAYITEMS, [w, b])
             check([i["sets"] for i in same] == [3, 3] and same[0]["load"] == "225 lb", f"week {w} is unchanged {same}")
-        r = await say("make week 2 a deload week")
-        await expect(r).to_contain_text("already a deload week")
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put the normal week back")
@@ -85,6 +83,15 @@ async def main():
         await card.locator('[data-act="coachChangeCancel"]').click()
         await expect(answers.last).to_contain_text("didn’t change anything")
         check(await page.evaluate(BLOCKS) == original, "Cancel saves nothing")
+
+        # A week that is already a deload isn't lightened twice
+        card = await say("deload week 3")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        once = await page.evaluate(BLOCKS)
+        r = await say("make week 3 a deload week")
+        await expect(r).to_contain_text("already a deload week")
+        check(await page.evaluate(BLOCKS) == once, "a second deload on the same week changes nothing")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()
