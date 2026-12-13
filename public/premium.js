@@ -349,16 +349,23 @@ window.RWPremium = (() => {
       return `<div class="stack"><h1>Week ${w} balance</h1>${balanceCard(blockFor(p, w).days)}${goLink("plan", "Back to program")}</div>`;
     };
     function sessionWorkingSets(sessions) {
-      const result = {};
-      for (const s of sessions) for (const e of s.exercises || []) {
-        if (e.skipped) continue;
-        const record = result[e.exId] ||= {name:e.name, sets:[]};
-        for (const z of e.sets || []) {
-          if (!z.done || z.t === "w") continue;
-          const reps = Number(z.r), weight = Number(z.w);
-          if (!finite(reps, 1, 50) || z.w === "" || !finite(weight, 0, 5000)) continue;
-          const pounds = z.u === "kg" ? weight * 2.20462262 : weight;
-          record.sets.push({pounds, reps, rpe:Number(z.rpe) || 0, date:s.start});
+      const result = Object.create(null);
+      const blocked = f=>f?.stoppedEarly || f?.effort==="pain";
+      for (const s of sessions) {
+        if (!s || s.completionOnly || !Number.isFinite(s.start) || s.readiness?.applied && s.readiness.level!=="keep") continue;
+        const gear=Array.isArray(s.equipmentToday?.available)?[...new Set(s.equipmentToday.available)].sort():null;
+        for (const e of s.exercises || []) {
+          if (!e?.exId || e.kind!=="strength" || e.skipped || e.assisted || e.timed || blocked(e.feedback)) continue;
+          if ((s.exercises||[]).filter(x=>x?.exId===e.exId).length!==1) continue;
+          const key=JSON.stringify([e.exId,s.gymProfileId??null,gear,e.loadBasis||""]);
+          const record = result[key] ||= {name:e.name, sets:[]};
+          for (const z of e.sets || []) {
+            if (!z?.done || z.t!=="n" || z.side || blocked(z.feedback) || !["lb","kg"].includes(z.u)) continue;
+            const reps = Number(z.r), weight = Number(z.w), rpe=Number(z.rpe);
+            if (!finite(reps, 1, 50) || !Number.isInteger(reps) || z.w === "" || z.w==null || !finite(weight, 0, 5000)) continue;
+            const pounds = z.u === "kg" ? weight * 2.20462262 : weight;
+            record.sets.push({pounds, reps, rpe:finite(rpe,1,10)?rpe:0, date:s.start});
+          }
         }
       }
       return result;
@@ -370,11 +377,12 @@ window.RWPremium = (() => {
         if (!current) return [];
         let best = null;
         for (const old of group.sets) for (const next of current.sets) {
+          if(next.date<=old.date) continue;
           const sameWeight = Math.abs(old.pounds - next.pounds) <= .25;
           if (!sameWeight && (old.reps !== next.reps || !old.pounds || !next.pounds)) continue;
-          const effort = old.rpe && next.rpe ? 1 : 0;
-          const priority = effort * 100000 + Math.min(old.pounds, next.pounds) * 10 + (sameWeight ? 1 : 0);
-          if (!best || priority > best.priority) best = {name:group.name, old, next, sameWeight, priority};
+          const comparableEffort=old.rpe>0 && next.rpe>0 && Math.abs(old.rpe-next.rpe)<=1;
+          const priority = Number(comparableEffort)*1000000 + Number(old.rpe>0&&next.rpe>0)*100000 + Math.min(old.pounds, next.pounds)*10 + Number(sameWeight);
+          if (!best || priority > best.priority) best = {name:group.name, old, next, sameWeight, priority,comparableEffort};
         }
         return best ? [best] : [];
       }).sort((a, b) => b.priority - a.priority);
@@ -401,7 +409,7 @@ window.RWPremium = (() => {
         for (const row of compareLifts(early, late).slice(0, 6)) {
           const {old, next, sameWeight} = row;
           const shift = sameWeight ? next.reps - old.reps : next.pounds - old.pounds;
-          const label = shift > 0.01 ? "Improved" : shift < -.01 ? "Declined" : "No measurable change";
+          const label = !row.comparableEffort ? "Logged comparison · effort not comparable" : shift > 0.01 ? "Higher logged performance" : shift < -.01 ? "Lower logged performance" : "No measurable change";
           const effort = old.rpe && next.rpe ? `RPE ${old.rpe} → ${next.rpe}${Math.abs(old.rpe - next.rpe) > 1 ? " (effort differed)" : ""}` : "Effort not recorded for both sets";
           outcomes.push(`<div class="li"><span class="grow"><b>${esc(row.name)} · ${label}</b><span class="small mute">${fmtDate(old.date)}: ${round(old.pounds)} lb × ${old.reps} → ${fmtDate(next.date)}: ${round(next.pounds)} lb × ${next.reps}. ${effort}.</span></span></div>`);
         }
@@ -484,6 +492,7 @@ window.RWPremium = (() => {
     }
 
     let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null,draftPhaseValues={};
+    let generatedDraftGuard=null;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
@@ -609,27 +618,44 @@ window.RWPremium = (() => {
         ${planDraft ? `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(planDraft.source)}</p></header><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
         ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
     };
-    function evidenceReview(plan) {
-      const days = plan.blocks[0].days;
+    // Count prescribed work, not observed fitness or medical clearance.
+    function phaseEvidence(block, preferences) {
       const totals = new Map();
-      let strengthDays = 0;
-      for (const day of days) {
+      let strengthDays = 0, steadyMinutes = 0, intervalWorkSeconds = 0;
+      for (const day of block.days) {
         const lifts = day.items.filter(item => item.kind === "strength");
         if (lifts.length) strengthDays++;
         for (const item of lifts) {
-          const muscle = exOf(item.exId).m || "Unclassified";
-          totals.set(muscle, (totals.get(muscle) || 0) + item.sets);
+          const muscle = exOf(item.exId)?.m || "Unclassified";
+          totals.set(muscle, (totals.get(muscle) || 0) + Number(item.sets));
+        }
+        for (const item of day.items.filter(item=>item.kind==="cardio")) {
+          const steady = /^(\d+(?:\.\d+)?)\s*min\b/i.exec(item.reps);
+          const interval = /^(\d+(?:\.\d+)?)\s*s\b/i.exec(item.reps);
+          if (steady) steadyMinutes += Number(steady[1])*Number(item.sets);
+          if (interval) intervalWorkSeconds += Number(interval[1])*Number(item.sets);
         }
       }
       const points = [];
-      if (strengthDays < 2) points.push("This plan has fewer than two resistance-training days. If general strength is a goal and your schedule allows it, review how to add another.");
-      if (["muscle","bodybuilding"].includes(plan.preferences.goal) && [...totals.values()].some(n => n < 10)) points.push("Some muscles listed have fewer than 10 primary working sets per week. The ACSM identifies higher weekly volume as helpful for muscle growth. Start with a volume you can recover from.");
-      if (totals.size < 4) points.push("The plan covers a limited set of primary muscle groups. Review coverage against your goal, equipment, and movement exclusions.");
-      if (["strength","powerlifting"].includes(plan.preferences.goal)) points.push("Practice the lifts you want to improve consistently. Increase load only when repeat performance and recovery support it.");
+      const goal = preferences.goal;
+      if (goal !== "conditioning" && strengthDays < 2) points.push("Fewer than two resistance-training days: consider another if it fits your goals and recovery.");
+      if (["muscle","bodybuilding"].includes(goal) && [...totals.values()].some(n=>n<10)) points.push("Some trained muscles have fewer than 10 primary working sets weekly. Higher volume can support hypertrophy, but this is not a mandatory starting target.");
+      if (goal !== "conditioning" && totals.size < 4) points.push("Limited primary muscle coverage: review against your goals and restrictions.");
+      if (["strength","powerlifting"].includes(goal)) points.push("Practice priority lifts consistently; progress only when repeat performance and recovery support it.");
+      if (goal === "conditioning" && steadyMinutes === 0 && intervalWorkSeconds === 0) points.push("No quantifiable timed aerobic work: review whether this meets your endurance goal.");
+      if (goal === "conditioning" && steadyMinutes > 0 && steadyMinutes < 150) points.push("Prescribed steady cardio is below the general adult target of 150 weekly moderate-intensity minutes; intensity, other activity, experience and gradual progression matter.");
+      return {totals,strengthDays,steadyMinutes,intervalWorkSeconds,points};
+    }
+    function evidenceReview(plan) {
       return `<div class="card stack"><h4>Training evidence and plan checks</h4>
-        <p class="small">${strengthDays} resistance-training days per week. ${esc([...totals].map(([name,n])=>`${name}: ${n} sets`).join(" · ") || "No counted strength sets.")}</p>
-        ${points.map(point=>`<p class="small mute">${esc(point)}</p>`).join("")}
-        <p class="small mute">Counts use each exercise’s primary muscle. Keep a manageable effort and progress when the target is repeatable. The research covers healthy adults, and individual limitations can change what fits.</p>
+        ${plan.blocks.map(block=>{
+          const review=phaseEvidence(block,plan.preferences);
+          return `<section><b>${esc(block.name)} — weekly workload</b>
+          <p class="small">${review.strengthDays} resistance-training days per week. ${esc([...review.totals].map(([name,n])=>`${name}: ${n} sets`).join(" · ") || "No counted strength sets.")}</p>
+          <p class="small">${review.steadyMinutes} min steady cardio · ${Math.round(review.intervalWorkSeconds/60*10)/10} min interval work (recovery excluded).</p>
+          ${review.points.map(point=>`<p class="small mute">${esc(point)}</p>`).join("")}</section>`;
+        }).join("")}
+        <p class="small mute">Counts use primary muscles only and prescribed timed cardio, not measured intensity or total physical activity. These are programming review flags, not medical clearance or a guarantee of results.</p>
         ${plan.research ? `<p class="small mute">${plan.research.status === "updated" ? `PubMed last checked ${esc(fmtDate(Date.parse(plan.research.checkedAt)))}.` : plan.research.status === "cached" ? `Using the last available PubMed check from ${esc(fmtDate(Date.parse(plan.research.checkedAt)))}.` : "PubMed was unavailable. Established references were used."}</p>
         <ul>${plan.research.sources.filter(source => /^\d+$/.test(source.id)).map(source => `<li><a href="https://pubmed.ncbi.nlm.nih.gov/${source.id}/" rel="noreferrer">${esc(source.title)}</a></li>`).join("")}</ul>` : '<a href="https://pubmed.ncbi.nlm.nih.gov/41843416/" rel="noreferrer">Read the ACSM resistance-training position stand</a>'}</div>`;
     }
@@ -749,7 +775,7 @@ window.RWPremium = (() => {
       return EX.filter(x => !x.custom && allowed(x,prof))
         .sort((a,b) => priority(b) - priority(a));
     }
-    const resistanceGoal = cfg => ["strength","muscle","bodybuilding"].includes(cfg.goal);
+    const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
     const isResistance = x => x.p !== "cardio" && x.p !== "mobility";
     function activityTradeoffs(cfg,candidates,scheduled = candidates) {
       const notes = [];
@@ -807,12 +833,17 @@ window.RWPremium = (() => {
         return {ex:x.n,exId:x.id,kind:"cardio",sets:easy ? 4 : phase ? 7 : 6,reps:`${work} s brisk`,rest,
           load:"Brisk effort you can repeat",note:x.n.includes("bodyweight") ? "Alternate a march in place, step jacks, and side steps with a reach. Take the easy recovery between work intervals." : "Ease in before your first brisk interval and recover at an easy pace between rounds."};
       }
-      if (x.p === "cardio") return {ex:x.n, exId:x.id, kind:"cardio", sets:1, reps:`${Math.min(18, Math.max(6, Math.floor(+cfg.minutes / 3)))} min`, rest:0, load:"Steady effort", note:""};
+      if (x.p === "cardio") {
+        const conservative=foundational(cfg)||cfg.recovery==="limited";
+        const endurance=cfg.goal==="conditioning";
+        const minutes=endurance ? Math.min(conservative?20:45,Math.max(6,Math.floor(Number(cfg.minutes)*0.6))) : Math.min(18,Math.max(6,Math.floor(Number(cfg.minutes)/3)));
+        return {ex:x.n,exId:x.id,kind:"cardio",sets:1,reps:`${minutes} min`,rest:0,load:conservative?"Easy to moderate conversational effort":"Steady effort",note:"Keep the effort sustainable; adjust duration to current capacity."};
+      }
       if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"8–10", rest:40, load:"Controlled range", note:""};
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
       const advanced = ["advanced","competitive","professional"].includes(cfg.experience);
-      const heavy = !novice && ["strength","powerlifting"].includes(cfg.goal) && ["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"].includes(x.p);
-      const volume = advanced && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
+      const heavy = !novice && !limited && ["strength","powerlifting"].includes(cfg.goal) && ["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"].includes(x.p);
+      const volume = advanced && !limited && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
       const sets = novice || limited || +cfg.minutes < 35 ? 2 : volume && phase ? 4 : 3;
       const reps = heavy ? phase && advanced ? "3–5" : "5–8" : volume && phase ? "10–15" : "8–12";
       return {ex:x.n, exId:x.id, kind:"strength", sets, reps, rest:heavy ? 150 : 90,
@@ -823,7 +854,7 @@ window.RWPremium = (() => {
       const integer = (value,min,max) => Number.isInteger(value) && value >= min && value <= max;
       if (timedIntervals(x)) {
         const easy = foundational(cfg) || cfg.recovery === "limited";
-        if (![entry.sets,entry.workSeconds,entry.restSeconds].some(value=>value != null)) return item;
+        // Require explicit interval targets in AI drafts; never silently substitute a different prescription.
         if (!integer(entry.sets,2,easy ? 6 : 12) || !integer(entry.workSeconds,10,easy ? 30 : 60) || !integer(entry.restSeconds,easy ? 30 : 20,180)) {
           throw new Error("An interval target was outside the program limits. Regenerate the draft.");
         }
@@ -848,9 +879,27 @@ window.RWPremium = (() => {
       const range = (start,length) => Array.from({length},(_,i)=>start+i);
       return first === weeks ? [range(1,first)] : [range(1,first),range(first+1,weeks-first)];
     }
+    // Offline phases retain exercise identity so recorded performance can inform progression.
+    // Recovery phases are conservative templates, not a claim that fixed deloads are necessary.
+    function offlinePhaseSpecs(weeks,cfg) {
+      const range=(start,end)=>Array.from({length:end-start+1},(_,i)=>start+i);
+      const recovery=cfg.recovery==="limited";
+      if (weeks<8 || foundational(cfg) || recovery) return phaseWeeks(weeks).map((w,i)=>({weeks:w,mode:i===0?"base":"review"}));
+      const midpoint=Math.floor(weeks/2);
+      return [{weeks:range(1,midpoint-1),mode:"base"},{weeks:[midpoint],mode:"recovery"},{weeks:range(midpoint+1,weeks),mode:"review"}];
+    }
+    function recoveryPrescription(item) {
+      if (item.kind==="strength") return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy effort; leave at least 4 reps in reserve"};
+      if (item.kind==="cardio") {
+        const steady=/^(\d+) min$/.exec(item.reps);
+        if (steady) return {...item,reps:`${Math.max(3,Math.floor(Number(steady[1])*0.7))} min`,load:"Easy conversational effort"};
+        return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy repeatable effort",reps:item.reps.replace("brisk","easy")};
+      }
+      return {...item};
+    }
     let offlineVariation = 0;
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
-      const split = cfg.split === "auto" ? (+cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
+      const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
       const full = cfg.goal === "conditioning" ? [5,0,2,1,3,4] : index % 2 ? [3,2,1,0,4,5] : [0,1,2,3,4,5];
       const roles = split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
@@ -860,9 +909,10 @@ window.RWPremium = (() => {
         ? candidates.filter(isResistance) : [];
       const pool = favorites.length && cfg.goal !== "powerlifting" ? favorites : candidates;
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
-      const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" ? activeModes[index % activeModes.length] : undefined;
+      const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
       const add = exercise => {
+        if (!exercise || day.items.some(item=>item.exId===exercise.id)) return;
         const item = movementFor(exercise,cfg,phase);
         if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) day.items.push(item);
       };
@@ -874,15 +924,15 @@ window.RWPremium = (() => {
         day.name = `${RW.ACTIVITY_TYPES[emphasis]} ${index+1}`;
       }
       if (supplemental.length) {
-        const optional = supplemental.find(x=>roles.some(role=>patternsByRole[role].includes(x.p)) &&
+        const optional = supplemental.find(x=>!day.items.some(item=>item.exId===x.id) && roles.some(role=>patternsByRole[role].includes(x.p)) &&
           estMinutes({items:[...day.items,movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (optional) add(optional);
       }
       for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id));
+        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && estMinutes({items:[...day.items,movementFor(x,cfg,phase)]})<=Number(cfg.minutes));
         if (!choices.length) continue;
-        const exercise = (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
+        const exercise = (role===5 && cfg.goal==="conditioning" && (foundational(cfg)||cfg.recovery==="limited") && choices.find(x=>!timedIntervals(x))) || (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
           choices.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choices[(index+variation)%choices.length];
         add(exercise);
         if (day.items.length === 6) break;
@@ -916,11 +966,44 @@ window.RWPremium = (() => {
         return {name:String(block.name || `Phase ${phase+1}`).slice(0,60),note:String(block.note || "").slice(0,450),weeks:phases[phase],days};
       });
     }
+    // Shared generated-plan contract: reject malformed scheduling and incomplete phases
+    // before publishing a preview. These are product constraints, not medical thresholds.
+    function auditGeneratedPlan(blocks,cfg,candidates,phases) {
+      const fail = ()=>{throw new Error("A phase failed the independent schedule, eligibility or session-time check. Review your settings and rebuild.");};
+      const eligible = new Set(candidates.map(x=>x.id));
+      if (!Array.isArray(blocks) || blocks.length!==phases.length) fail();
+      for (let i=0;i<blocks.length;i++) {
+        const block=blocks[i];
+        if (JSON.stringify(block.weeks)!==JSON.stringify(phases[i]) ||
+            !Array.isArray(block.days) || block.days.length!==cfg.weekdays.length) fail();
+        for (let j=0;j<block.days.length;j++) {
+          const day=block.days[j];
+          if (day.dow!==cfg.weekdays[j] || !Array.isArray(day.items) || !day.items.length ||
+              day.items.some(item=>!eligible.has(item.exId) || !Number.isInteger(item.sets) || item.sets<1 ||
+                !Number.isInteger(item.rest) || item.rest<0) ||
+              new Set(day.items.map(item=>item.exId)).size!==day.items.length) fail();
+          const duration=estMinutes(day);
+          if (!Number.isFinite(duration) || duration>Number(cfg.minutes)) fail();
+        }
+      }
+    }
+    function checkGeneratedIntake(cfg,profile) {
+      if (profile.age!=="" && profile.age!=null && Number(profile.age)>0 && Number(profile.age)<18)
+        throw new Error("Automatic program design currently supports adults only. A qualified youth fitness professional should guide programming for minors.");
+      if (!Number.isInteger(Number(cfg.days)) || Number(cfg.days)<1 || Number(cfg.days)>6 ||
+          !Number.isInteger(Number(cfg.minutes)) || Number(cfg.minutes)<15 || Number(cfg.minutes)>120 ||
+          Number(cfg.minutes)%5!==0 || ![4,6,8,12].includes(Number(cfg.weeks)) ||
+          !Array.isArray(cfg.weekdays) || cfg.weekdays.length!==Number(cfg.days) ||
+          new Set(cfg.weekdays).size!==cfg.weekdays.length ||
+          cfg.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6))
+        throw new Error("Choose a supported program length, session duration and distinct training days.");
+    }
     async function generatePlan(useAI) {
       builder = readBuilder();
       const originalInputs = JSON.stringify(builder);
+      const originalProfile = JSON.stringify(state().S.profile);
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
-      if (cfg.weekdays.length !== Number(cfg.days)) throw new Error(`Choose exactly ${cfg.days} weekdays.`);
+      checkGeneratedIntake(cfg,profile);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
       if (cfg.eventDate && (!dateValid(cfg.eventDate) || cfg.eventDate < ymd())) throw new Error("Enter an upcoming event date or leave it blank.");
       if (cfg.recentSets !== "" && (!Number.isInteger(+cfg.recentSets) || +cfg.recentSets < 0 || +cfg.recentSets > 40)) throw new Error("Enter 0 to 40 recent working sets or leave that field blank.");
@@ -931,11 +1014,12 @@ window.RWPremium = (() => {
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
       const preferenceSummary = [names.length ? `${cfg.onlyActivities ? "Activity choices" : "Activities prioritized"}: ${names.join(", ")}.` : "", cfg.noWeights ? "Weights and strength machines are excluded." : ""].filter(Boolean).join(" ");
-      const weeks = Number(cfg.weeks), phases = phaseWeeks(weeks);
+      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
       let blocks, research;
       if (useAI) {
         const groups = candidates.reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
-        const shortlist = Object.values(groups).flatMap(group=>group.slice(0,7));
+        // Preserve movement diversity while exposing more eligible alternatives to the planner.
+        const shortlist = Object.values(groups).flatMap(group=>group.slice(0,14));
         const keys = new Map(shortlist.map(x=>[x.id,x]));
         const planInput = {goal:metricLabels[cfg.goal],secondaryGoals:(profile.goals || []).slice(1),experience:RW.TRAINING_LEVELS[cfg.experience],
           outcome:cfg.outcome,preferredExercises:cfg.prefer,sex:cfg.trainingSex || undefined,sexSpecificContext:cfg.sexNotes,
@@ -953,17 +1037,19 @@ window.RWPremium = (() => {
         cfg.benchmark = typeof response.json.benchmark === "string" ? response.json.benchmark.slice(0,240) : "";
       } else {
         const variation = offlineVariation++;
-        blocks = phases.map((phase,i)=>({name:i===0 ? "Foundation" : "Progression and review",weeks:phase,
-          note:i===0 ? "Establish repeatable sets and record effort." : "Progress where the last phase was repeatable. Hold or reduce effort when recovery is limited.",
-          days:cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,i,variation))}));
+        const baseDays=cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,0,variation));
+        blocks=offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?"Recovery and reassessment":"Progression and review",weeks:spec.weeks,
+          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
+          days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
       }
-      if (route() !== "build" || state().S.profile !== profile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
-      const planned = new Set(blocks[0].days.flatMap(day=>day.items.map(item=>item.exId)));
-      const tradeoffs = activityTradeoffs(cfg,candidates,candidates.filter(x=>planned.has(x.id)));
+      if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
+      auditGeneratedPlan(blocks,cfg,candidates,phases);
+      const tradeoffs = [...new Set(blocks.flatMap(block=>{const ids=new Set(block.days.flatMap(day=>day.items.map(item=>item.exId)));return activityTradeoffs(cfg,candidates,candidates.filter(x=>ids.has(x.id)));}))];
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,preferenceSummary,tradeoffs};
+      generatedDraftGuard={id:planDraft.id,profile:originalProfile,inputs:originalInputs};
       render();
       focusPanelHeading("rwBuildPreview");
     }
@@ -2433,6 +2519,9 @@ window.RWPremium = (() => {
           if (!planDraft) return;
           const draft = planDraft;
           const {S, PROGS, ACTIVE} = state();
+          if (generatedDraftGuard?.id===draft.id && (JSON.stringify(S.profile)!==generatedDraftGuard.profile || JSON.stringify(readBuilder())!==generatedDraftGuard.inputs)) {
+            clearBuilderPreview(); render(); throw new Error("Your profile or planning choices changed. Rebuild before saving.");
+          }
           const targets=window.RWWorkoutPhases?.readTargets(draftPhaseValues);
           const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};

@@ -249,3 +249,127 @@ test("mixed profile units round-trip independently and preserving displayed valu
   assert.equal(after.goalWeightLb,200);
   assert.equal(profileEntryUnits({profileHeightUnit:"kg",profileWeightUnit:"cm"},false).height,"in");
 });
+
+
+test('program builder keeps offline limited-recovery prescriptions conservative and rejects missing AI intervals', () => {
+  const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start = source.indexOf('    const foundational =');
+  const end = source.indexOf('    function phaseWeeks',start);
+  assert.ok(start >= 0 && end > start);
+  const {movementFor,validatePrescription} = vm.runInNewContext(source.slice(start,end)+'\n;({movementFor,validatePrescription})');
+  const cfg = {experience:'advanced',recovery:'limited',goal:'strength',minutes:60,recentSets:20};
+  const lift = {n:'Bench press',id:'bench',p:'hpush'};
+  const target = movementFor(lift,cfg,1);
+  assert.equal(target.sets,2);
+  assert.equal(target.reps,'8–12');
+  assert.match(target.load,/3–4/);
+  const cardio = {n:'Bike intervals',id:'bike',p:'cardio'};
+  assert.throws(()=>validatePrescription(cardio,cfg,{}),/interval target/);
+  assert.equal(validatePrescription(cardio,cfg,{sets:4,workSeconds:20,restSeconds:60}).sets,4);
+});
+
+
+test('phase evidence separates steady cardio, interval work and primary strength volume', () => {
+  const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function phaseEvidence(');
+  const end=source.indexOf('    function evidenceReview(',start);
+  assert.ok(start>=0 && end>start);
+  const review=vm.runInNewContext(source.slice(start,end)+'\n;phaseEvidence',{exOf:()=>({m:'chest'})});
+  const block={days:[{items:[{kind:'strength',exId:'bench',sets:3},{kind:'cardio',sets:1,reps:'20 min'},{kind:'cardio',sets:6,reps:'30 s brisk',rest:60}]}]};
+  const result=review(block,{goal:'conditioning'});
+  assert.equal(result.steadyMinutes,20);
+  assert.equal(result.intervalWorkSeconds,180);
+  assert.equal(result.strengthDays,1);
+  assert.equal(result.totals.get('chest'),3);
+  assert.ok(result.points.some(p=>p.includes('150')));
+  assert.ok(!result.points.some(p=>p.includes('Fewer than two')));
+  const growth=review(block,{goal:'muscle'});
+  assert.ok(growth.points.some(p=>p.includes('10 primary')));
+  const later=review({days:[{items:[]}]},{goal:'conditioning'});
+  assert.equal(later.steadyMinutes,0);
+  assert.ok(later.points.some(p=>p.includes('No quantifiable')));
+});
+
+
+test('automatic programming intake and independent phase contract reject malformed drafts', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function auditGeneratedPlan(');
+  const end=source.indexOf('    async function generatePlan(',start);
+  assert.ok(start>=0 && end>start);
+  const {auditGeneratedPlan:audit,checkGeneratedIntake:intake}=vm.runInNewContext(source.slice(start,end)+'\n;({auditGeneratedPlan,checkGeneratedIntake})',{estMinutes:day=>day.duration});
+  const cfg={days:2,minutes:45,weeks:4,weekdays:[1,4]};
+  const phases=[[1,2,3,4]];
+  const catalog=[{id:'bench'},{id:'row'}];
+  const make=()=>[{weeks:[1,2,3,4],days:[1,4].map(dow=>({dow,duration:35,items:[{exId:'bench',sets:3,rest:90}]}))}];
+  assert.doesNotThrow(()=>intake(cfg,{age:42}));
+  assert.doesNotThrow(()=>intake(cfg,{age:''}));
+  assert.throws(()=>intake(cfg,{age:16}),/adults only/);
+  for(const change of [{weekdays:[1,1]},{weekdays:[1,7]},{minutes:41},{weeks:500},{days:0}])
+    assert.throws(()=>intake({...cfg,...change},{age:42}),/supported program/);
+  assert.doesNotThrow(()=>audit(make(),cfg,catalog,phases));
+  for(const mutate of [
+    p=>p[0].weeks.pop(),p=>p[0].days.pop(),p=>p[0].days[1].dow=1,
+    p=>p[0].days[0].items[0].exId='unavailable',p=>p[0].days[0].items[0].sets=0,
+    p=>p[0].days[0].items[0].rest=-1,p=>p[0].days[0].duration=NaN,
+    p=>p[0].days[0].duration=46,p=>p[0].days[0].items.push({...p[0].days[0].items[0]})
+  ]) {
+    const plan=make();mutate(plan);
+    assert.throws(()=>audit(plan,cfg,catalog,phases),/independent schedule/);
+  }
+});
+
+
+test('offline endurance programming prioritizes sustainable aerobic duration across experience levels', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    const foundational =');
+  const end=source.indexOf('    function phaseWeeks',start);
+  assert.ok(start>=0 && end>start);
+  const movement=vm.runInNewContext(source.slice(start,end)+'\n;movementFor');
+  const bike={id:'bike',n:'Stationary bike',p:'cardio'};
+  const base={goal:'conditioning',experience:'advanced',recovery:'good',minutes:60};
+  assert.equal(movement(bike,base).reps,'36 min');
+  assert.equal(movement(bike,{...base,experience:'new'}).reps,'20 min');
+  assert.equal(movement(bike,{...base,recovery:'limited'}).reps,'20 min');
+  assert.equal(movement(bike,{...base,goal:'strength'}).reps,'18 min');
+  assert.equal(movement(bike,{...base,minutes:120}).reps,'45 min');
+});
+
+
+test('offline recovery phases cover every week and reduce work without replacing exercises', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    const foundational =');
+  const end=source.indexOf('    let offlineVariation',start);
+  assert.ok(start>=0 && end>start);
+  const {offlinePhaseSpecs:phases,recoveryPrescription:reduce}=vm.runInNewContext(source.slice(start,end)+'\n;({offlinePhaseSpecs,recoveryPrescription})');
+  for(const weeks of [4,6,8,12]) for(const experience of ['new','advanced']) for(const recovery of ['good','limited']) {
+    const result=phases(weeks,{experience,recovery});
+    assert.equal(result.flatMap(p=>p.weeks).join(','),Array.from({length:weeks},(_,i)=>i+1).join(','));
+    assert.equal(result.some(p=>p.mode==='recovery'),weeks>=8&&experience==='advanced'&&recovery==='good');
+  }
+  const lift={exId:'bench',kind:'strength',sets:5,reps:'8–12',rest:90};
+  const easy=reduce(lift);
+  assert.equal(easy.exId,lift.exId);
+  assert.equal(easy.sets,3);
+  assert.equal(lift.sets,5);
+  assert.equal(reduce({kind:'cardio',sets:1,reps:'30 min'}).reps,'21 min');
+  assert.equal(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).sets,3);
+  assert.match(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).reps,/easy/);
+});
+
+
+test('program performance comparisons require comparable setups and identify effort uncertainty', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function sessionWorkingSets(');
+  const end=source.indexOf('    const round = value =>',start);
+  assert.ok(start>=0 && end>start);
+  const compare=vm.runInNewContext(source.slice(start,end)+'\n;compareLifts',{finite:(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max});
+  const session=(start,w,rpe=7)=>({start,gymProfileId:'home',equipmentToday:{available:['bb','bn']},exercises:[{exId:'bench',name:'Bench',kind:'strength',loadBasis:'total',sets:[{done:true,t:'n',r:8,w,u:'lb',rpe}]}]});
+  const a=session(100,100), b=session(200,110);
+  assert.equal(compare([a],[b])[0].comparableEffort,true);
+  assert.equal(compare([a],[session(200,110,10)])[0].comparableEffort,false);
+  assert.equal(compare([a],[{...b,gymProfileId:'other'}]).length,0);
+  assert.equal(compare([a],[{...b,completionOnly:true}]).length,0);
+  assert.equal(compare([a],[{...b,readiness:{applied:true,level:'ease'}}]).length,0);
+  assert.equal(compare([a],[{...b,exercises:[{...b.exercises[0],feedback:{effort:'pain'}}]}]).length,0);
+  assert.equal(compare([b],[a]).length,0);
+});

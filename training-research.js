@@ -12,10 +12,11 @@ const goalTerms = {
   growth:'(bodybuilding[Title/Abstract] OR hypertrophy[Title/Abstract] OR "muscle growth"[Title/Abstract])',
   general:'(prescription[Title/Abstract] OR strength[Title/Abstract] OR hypertrophy[Title/Abstract] OR progression[Title/Abstract])',
 };
+const enduranceTerms = '("aerobic training"[Title/Abstract] OR "endurance training"[Title/Abstract] OR running[Title/Abstract] OR cycling[Title/Abstract] OR swimming[Title/Abstract]) AND ("training intensity"[Title/Abstract] OR "training volume"[Title/Abstract] OR intervals[Title/Abstract] OR progression[Title/Abstract] OR taper[Title/Abstract] OR "concurrent training"[Title/Abstract])';
 const programmingTerms = '(powerlifting[Title] OR bodybuilding[Title] OR periodization[Title] OR taper*[Title] OR "training volume"[Title] OR "training frequency"[Title] OR "training load"[Title] OR "resistance training prescription"[Title] OR "resistance exercise prescription"[Title] OR "training to failure"[Title] OR "repetitions in reserve"[Title] OR "proximity to failure"[Title] OR "rest interval"[Title] OR "range of motion"[Title] OR "velocity-based"[Title] OR "cluster sets"[Title] OR "exercise order"[Title])';
 const offTopic = '(creatine[Title] OR supplement*[Title] OR "protein intake"[Title] OR rehabilitation[Title] OR disease[Title] OR patients[Title])';
 const baseURL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
-const groupFor = goal => ['strength','powerlifting'].includes(goal) ? 'strength' : ['muscle','bodybuilding'].includes(goal) ? 'growth' : 'general';
+const groupFor = goal => ['strength','powerlifting'].includes(goal) ? 'strength' : ['muscle','bodybuilding'].includes(goal) ? 'growth' : ['conditioning','endurance','running','cycling','swimming'].includes(goal) ? 'endurance' : 'general';
 const text = xml => String(xml ?? '').replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, entity => {
   const fixed = {'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"};
   const code = entity.startsWith('&#x') ? parseInt(entity.slice(3),16) : parseInt(entity.slice(2),10);
@@ -51,7 +52,8 @@ function createResearchLookup({fetcher = fetch, now = Date.now} = {}) {
       let value, ttl = DAY;
       try {
         const from = new Date(now() - 730 * DAY).toISOString().slice(0,10).replaceAll('-','/');
-        const term = `("resistance training"[Title/Abstract] OR "strength training"[Title/Abstract] OR powerlifting[Title/Abstract]) AND ${goalTerms[group]} AND ${programmingTerms} AND (systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR randomized controlled trial[pt] OR "systematic review"[Title] OR randomized[Title]) AND ${from}:3000/12/31[dp] NOT (animals[mh] NOT humans[mh]) NOT ${offTopic}`;
+        const topic = group === "endurance" ? enduranceTerms : `("resistance training"[Title/Abstract] OR "strength training"[Title/Abstract] OR powerlifting[Title/Abstract]) AND ${goalTerms[group]} AND ${programmingTerms}`;
+        const term = `${topic} AND (systematic review[pt] OR meta-analysis[pt] OR practice guideline[pt] OR randomized controlled trial[pt] OR "systematic review"[Title] OR randomized[Title]) AND ${from}:3000/12/31[dp] NOT (animals[mh] NOT humans[mh]) NOT ${offTopic}`;
         const search = await (await get('esearch.fcgi',{retmode:'json',retmax:'14',sort:'pub date',term})).json();
         if (search.error || !Array.isArray(search.esearchresult?.idlist)) throw new Error('No PubMed search result');
         const ids = search.esearchresult.idlist.filter(id => typeof id === 'string' && /^\d+$/.test(id) && !baseline.some(s => s.id === id));

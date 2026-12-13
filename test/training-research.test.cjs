@@ -46,3 +46,19 @@ test('a PubMed outage uses the last successful evidence or established reference
   assert.equal(fallback.status,'baseline');
   assert.ok(fallback.sources.some(s=>s.id === '41843416'));
 });
+
+
+test('conditioning retrieves endurance-specific evidence and uses a separate cache', async () => {
+  const calls = [];
+  const research = createResearchLookup({fetcher:async url=>{
+    calls.push(url.searchParams.get('term'));
+    return new Response(JSON.stringify({esearchresult:{idlist:[]}}));
+  }});
+  const endurance = await research('conditioning');
+  assert.match(calls[0], /aerobic training.*endurance training.*intervals/);
+  assert.doesNotMatch(calls[0], /powerlifting/);
+  assert.equal(await research('cycling'),endurance);
+  await research('strength');
+  assert.equal(calls.length,2);
+  assert.match(calls[1], /resistance training/);
+});
