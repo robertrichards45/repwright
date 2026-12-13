@@ -21809,6 +21809,9 @@ function openCoachAfterWake(){
             // Keep a fresh wake on its exact missed workout check-in
             // rather than opening a general conversation or provider lease.
             if(guide.listenFromNativeWorkoutRecovery?.())return;
+            // An opted-in working set is a local workout check-in even
+            // when iOS doesn't expose the external player's playback state.
+            if(guide.listenFromNativeOpenLift?.())return;
             // Keep Guided on its mixing route during in-app music or
             // recently observed Apple Music playback. Don't open Live Coach.
             if(premiumBridge?.optionalCoachCueCanPlay?.()===false||
