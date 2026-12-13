@@ -3075,9 +3075,20 @@ VIEWS.train = () => {
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
   const draftNotice = setFeedbackDraftNotice(A);
-  const progression = busy.filter(e => e.kind === "strength").map(e => ({
-    exercise:e, evidence:RWProgression.suggest(SESS, e.exId, e.target, A.programId)
-  })).filter(x => x.evidence);
+  const progression = [];
+  if (!A.readiness?.level || A.readiness.level === "keep") {
+    for (const exercise of busy) {
+      if (exercise.kind !== "strength" || exercise.assisted || exercise.timed || exerciseReportedPain(exercise)) continue;
+      const evidence = RWProgression.suggest(SESS, exercise.exId, exercise.target, A.programId);
+      if (!evidence || evidence[0].basis !== (exercise.loadBasis || "")) continue;
+      const {weight,unit} = evidence[0];
+      const step = stepFor(exercise.exId,unit);
+      const proposed = step ? Math.round((weight + step) * 100) / 100 : null;
+      if (exercise.workoutLoadLimit && (!RWGuided.equipmentLoadLimit(exercise) || proposed === null ||
+          RWGuided.exceedsEquipmentLoadLimit(exercise,proposed,unit))) continue;
+      progression.push({exercise,evidence,step,proposed});
+    }
+  }
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `<div class="stack logger">
@@ -3107,10 +3118,9 @@ VIEWS.train = () => {
   <details class="card"><summary>Workout audio</summary><div class="row">
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
-  ${progression.map(({exercise,evidence}) => `<p><b>${esc(exercise.name)}</b> · ${(() => { const step = stepFor(exercise.exId, evidence[0].unit);
-    // RW-17.01: the user's own weight jump for this exercise wins over a generic hint.
-    return step ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${Math.round((Number(evidence[0].weight) + step) * 100) / 100} ${evidence[0].unit}.`
-      : "Consider the smallest load increase your equipment allows."; })()} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
+  ${progression.map(({exercise,evidence,step,proposed}) => `<p><b>${esc(exercise.name)}</b> · ${step
+    ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${proposed} ${evidence[0].unit}.`
+    : "Consider the smallest load increase your equipment allows."} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
   </div>
   <div class="thumbbar train-dock" id="thumbbar">
