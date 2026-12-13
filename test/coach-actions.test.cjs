@@ -159,6 +159,19 @@ test("history corrections read everyday wordings and a weight for every set", ()
   assert.match(C.planHistoryCorrection(SESSIONS, parse("change yesterday's bench to 205"), LIB, NOW).invalid, /already shows 205/);
 });
 
+test("history corrections can remove one logged set but never a lift's only set", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("delete the last set of bench from yesterday"), {daysAgo:1, set:-1, exercise:"bench", remove:true});
+  assert.equal(parse("I didn't do the third set of bench yesterday").remove, true);
+  assert.equal(parse("remove bench from yesterday"), null, "a whole exercise is not a set");
+  const plan = C.planHistoryCorrection(SESSIONS, parse("remove set 2 of bench from yesterday"), LIB, NOW).proposal;
+  assert.deepEqual([plan.op, plan.setIndex, plan.rows[0].before], ["history_remove_set", 1, "205 lb × 8"]);
+  assert.match(plan.confirm, /your other 2 sets stay/);
+  const one = JSON.parse(JSON.stringify(SESSIONS)); one[0].exercises[0].sets.splice(1);
+  assert.match(C.planHistoryCorrection(one, parse("delete the last set of bench from yesterday"), LIB, NOW).invalid, /only logged set/);
+  assert.ok(C.planHistoryCorrection(SESSIONS, parse("remove set 5 of bench from yesterday"), LIB, NOW).question);
+});
+
 test("corrects cardio readings and saves feedback against the right exercise", () => {
   const run = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run was 3.1 miles not 2.8"), LIB, NOW).proposal;
   assert.equal(run.op, "history_cardio");
