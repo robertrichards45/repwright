@@ -204,6 +204,74 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     print("PASS Coach off timer music protection",{"paused":paused,"apple":apple})
 
 
+async def music_started_before_workout_recovery(browser, deliberate_pause=False):
+    """A file started on Today can recover inside the first active Train workout."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    blocked=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.musicBeforeWorkoutPlayers=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.ReactNativeWebView={postMessage(){}};
+      const RealAudio=window.Audio;
+      window.Audio=function(...args){const a=new RealAudio(...args);musicBeforeWorkoutPlayers.push(a);return a;};
+    """)
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,n=new Date(),m=new Date(n);
+      m.setDate(n.getDate()-(n.getDay()+6)%7);
+      const day=new Date(m-m.getTimezoneOffset()*60000).toISOString().slice(0,10);
+      await RWDB.put('programs','music-before-plan',{id:'music-before-plan',name:'Music test',weeksTotal:1,
+        blocks:[{name:'Build',weeks:[1],days:[{dow:n.getDay(),name:'Music fixture workout',
+          items:[{exId:'barbell-bench-press',kind:'main',sets:2,reps:'8',rest:60}]}]}]});
+      await RWDB.put('kv','state',{...s,imported:true,activeProgramId:'music-before-plan',startDate:day,welcomeDismissed:true,
+        settings:{...s.settings,coachWakeEnabled:false,guideAutoStart:false,aiConsent:false}});
+    }""")
+    await page.reload()
+    start=page.get_by_role("button",name="Start workout: Music fixture workout",exact=True)
+    await expect(start).to_be_visible()
+    assert not await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.locator('[data-premium="music"]').first.click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    await panel.get_by_role("button",name="Play",exact=True).click()
+    await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
+    await page.evaluate("()=>{window.originalWorkoutMusic=musicBeforeWorkoutPlayers.find(a=>a.src.startsWith('blob:'));originalWorkoutMusic.currentTime=7;}")
+    if deliberate_pause:
+        await panel.get_by_role("button",name="Pause",exact=True).click()
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    await start.click()
+    await page.locator("#rcSkip").click()
+    await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))?.id")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    resume=page.get_by_role("button",name="Resume workout music",exact=True)
+    await expect(resume).to_be_hidden()
+    if deliberate_pause:
+        assert await page.evaluate("()=>originalWorkoutMusic.paused")
+    else:
+        assert await page.evaluate("()=>!originalWorkoutMusic.paused")
+        await page.evaluate("()=>{originalWorkoutMusic.pause();window.oldMusicPosition=originalWorkoutMusic.currentTime;}")
+        await expect(resume).to_be_visible(timeout=3000)
+        assert await page.evaluate("()=>originalWorkoutMusic.paused")
+        await resume.click()
+        await page.wait_for_function("()=>!originalWorkoutMusic.paused")
+        assert await page.evaluate("()=>musicBeforeWorkoutPlayers.filter(a=>a.src.startsWith('blob:')).length===1&&Math.abs(originalWorkoutMusic.currentTime-oldMusicPosition)<1")
+        await expect(resume).to_be_hidden()
+    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    assert not blocked and not errors,(blocked,errors)
+    await ctx.close()
+    print("PASS music started before workout recovery",{"deliberate_pause":deliberate_pause})
+
+
 async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False, wake_failures=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -2038,6 +2106,8 @@ async def run():
         await missing_atomic_wake_writer(browser)
         await reconnect_missing_native_wake_bridge(browser)
         await native_wake_settings_status(browser)
+        await music_started_before_workout_recovery(browser)
+        await music_started_before_workout_recovery(browser,deliberate_pause=True)
         await wake_local_music_handoff(browser)
         await wake_local_music_handoff(browser,early_retry=True)
         await guided_wake_while_music_plays(browser)

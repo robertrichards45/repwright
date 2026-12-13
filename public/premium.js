@@ -1952,9 +1952,17 @@ window.RWPremium = (() => {
         // OS/media interruptions can pause an already playing local file
         // without a Coach lease. Offer a tap on the same track and playhead,
         // never replay automatically or second-guess the user's Pause.
-        if(musicWantsPlayback&&musicPlaybackWorkout&&player.paused&&!player.ended&&
-           !(pendingMusicStart&&ownsMusicStart(pendingMusicStart))&&offerPausedMusic(musicPlaybackWorkout))
-          musicNotice="Workout music paused. Tap Resume to continue the same track.";
+        // Music started on Today or in Settings may still be playing
+        // when the athlete starts Train. Bind an unexpected pause to that
+        // workout only if the playback has never belonged to another one.
+        if(musicWantsPlayback&&player.paused&&!player.ended&&
+           !(pendingMusicStart&&ownsMusicStart(pendingMusicStart))){
+          const workout=musicPlaybackWorkout??(route()==="train"?state().ACTIVE:null);
+          if(offerPausedMusic(workout)){
+            musicPlaybackWorkout=workout;
+            musicNotice="Workout music paused. Tap Resume to continue the same track.";
+          }
+        }
         updateMusicControls();
       });
       player.addEventListener("ended",()=>{
