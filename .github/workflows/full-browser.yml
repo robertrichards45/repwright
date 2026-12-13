@@ -110,6 +110,8 @@ jobs:
             test/text_size_accept.py \
             test/guided_warmup_start_accept.py \
             test/plan_editor_actions_accept.py \
+            test/program_locks_accept.py \
+            test/program_save_constraints_accept.py \
             test/plan_set_targets_accept.py \
             test/pre_workout_edit_accept.py \
             test/coach_undo_words_accept.py \

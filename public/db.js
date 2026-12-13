@@ -39,6 +39,44 @@ window.RWDB = (() => {
   const isArchivedPlan = plan => Number.isFinite(plan?.archivedAt) && plan.archivedAt > 0;
   const planSelectionFields = ["activeProgramId","programDates","programPauses","programSchedules","dayOverrides","missedDismissed","startDate","pause"];
 
+  const savedPlanLocks=program=>Array.isArray(program?.planLocks)?program.planLocks:[];
+  const movementKey=item=>String(item?.exId||item?.ex||"").trim().toLowerCase();
+  function plannedWorkout(program,week,dow){
+    const blocks=(Array.isArray(program?.blocks)?program.blocks:[]).filter(block=>Array.isArray(block?.weeks)&&block.weeks.includes(week));
+    return blocks?.length===1&&Array.isArray(blocks[0].days)?blocks[0].days.find(day=>day?.dow===dow):null;
+  }
+  function workoutLockTarget(day,lock){
+    if(!lock.exercise)return day;
+    return (Array.isArray(day?.items)?day.items:[]).filter(item=>movementKey(item)===lock.exercise)[lock.occurrence];
+  }
+  function lockForWorkout(program,week,dow,index=null){
+    if(!Number.isInteger(week)||week<1||week>program?.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)return null;
+    const day=plannedWorkout(program,week,dow);
+    if(!day)return null;
+    if(index===null)return {week,dow};
+    const item=Array.isArray(day.items)&&day.items[index];
+    const exercise=movementKey(item);
+    if(!Number.isInteger(index)||index<0||!exercise||item.kind==="warmup")return null;
+    const occurrence=day.items.slice(0,index).filter(other=>movementKey(other)===exercise).length;
+    return {week,dow,exercise,occurrence};
+  }
+  const sameLock=(a,b)=>a?.week===b.week&&a?.dow===b.dow&&a?.exercise===b.exercise&&a?.occurrence===b.occurrence;
+  function programLockConflict(current,next){
+    if(!current)return "";
+    const locks=savedPlanLocks(current);
+    if(JSON.stringify(locks)!==JSON.stringify(savedPlanLocks(next)))return "Change plan locks in the Plan screen.";
+    for(const lock of locks){
+      if(!lock||!Number.isInteger(lock.week)||!Number.isInteger(lock.dow))return "This plan has an unreadable lock.";
+      const before=plannedWorkout(current,lock.week,lock.dow);
+      const after=plannedWorkout(next,lock.week,lock.dow);
+      const target=workoutLockTarget(before,lock);
+      if(target&&JSON.stringify(target)===JSON.stringify(workoutLockTarget(after,lock)))continue;
+      const label=lock.exercise?target?.ex||lock.exercise:before?.name||"Workout";
+      return `${label} is locked in Week ${lock.week}. Unlock it in Plan before changing it.`;
+    }
+    return "";
+  }
+
   function planSelection(state,id,startDate,defaultStartDate){
     const same = state.activeProgramId === id;
     const programDates = {...state.programDates};
@@ -246,8 +284,34 @@ window.RWDB = (() => {
       });
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
-    put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
+      if(store==="programs"){
+        const [current,saved]=await Promise.all([req(records.get(key)),reviewProgram?req(kv.get("state")):null]);
+        const conflict=programLockConflict(current,value);
+        if(conflict)throw Error(conflict);
+        if(reviewProgram)reviewProgram(saved);
+      }
+      await req(records.put(value,key));
+    },store==="programs"&&reviewProgram?"kv":undefined),
     isArchivedPlan,
+    createSavedPlan: plan => tx("programs","readwrite",store=>req(store.add(plan,plan.id))),
+    programLockConflict,
+    isProgramOccurrenceLocked: (program,week,dow,index=null) => {
+      const target=lockForWorkout(program,week,dow,index);
+      return !!target&&savedPlanLocks(program).some(lock=>sameLock(lock,target));
+    },
+    setProgramOccurrenceLock: (id,expected,week,dow,index,locked) => tx("programs","readwrite",async programs=>{
+      const program=await req(programs.get(id));
+      if(!program||JSON.stringify(program)!==expected||isArchivedPlan(program))return null;
+      const target=lockForWorkout(program,week,dow,index);
+      if(!target)return null;
+      const locks=savedPlanLocks(program).filter(lock=>!sameLock(lock,target));
+      if(locked)locks.push(target);
+      if(locks.length)program.planLocks=locks;
+      else delete program.planLocks;
+      await req(programs.put(program,id));
+      return program;
+    }),
     activateSavedPlan: (id,startDate,defaultStartDate,fallback) => tx("kv","readwrite",async(store,programs)=>{
       const [program,stored]=await Promise.all([req(programs.get(id)),req(store.get("state"))]);
       if(!program)return {status:"missing"};
@@ -279,7 +343,7 @@ window.RWDB = (() => {
     duplicateSavedPlan: (id,newId) => tx("programs","readwrite",async programs=>{
       const program=await req(programs.get(id));
       if(!program)return null;
-      const {archivedAt,...next}=program;
+      const {archivedAt,planLocks,...next}=program;
       next.id=newId;
       next.name=program.name+" (copy)";
       next.revisions=[];
@@ -478,7 +542,8 @@ window.RWDB = (() => {
       const read=store.get(id);
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
-        if(!read.result||JSON.stringify(read.result)!==expected||next?.id!==id)return resolve(false);
+        if(!read.result||JSON.stringify(read.result)!==expected||next?.id!==id||
+           programLockConflict(read.result,next))return resolve(false);
         const write=store.put(next,id);
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
@@ -504,7 +569,7 @@ window.RWDB = (() => {
           try{
             if(typeof key!=="string"||!Number.isFinite(validUntil)||Date.now()>=validUntil||!state.result||
                state.result.activeProgramId!==id||state.result.pause||next?.id!==id||
-               JSON.stringify(plan.result)!==expected||
+               JSON.stringify(plan.result)!==expected||programLockConflict(plan.result,next)||
                JSON.stringify([state.result,active.result,gyms.result,history.result])!==key)return;
             programs.put(next,id).onsuccess=()=>{saved=true;};
           }catch(error){reject(error);transaction.abort();}
@@ -529,7 +594,7 @@ window.RWDB = (() => {
              (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey))return;
           const program=programs.get(id);
           program.onsuccess=()=>{
-            if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow())return;
+            if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow()||programLockConflict(program.result,next))return;
             const write=()=>{if(inWindow()&&(lease===undefined||typeof lease==="function"&&lease()===true))programs.put(next,id).onsuccess=()=>{saved=true;};};
             if(!exact){write();return;}
             const active=state.get("active"),history=transaction.objectStore("sessions").getAll();
