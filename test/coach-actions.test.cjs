@@ -2288,4 +2288,6 @@ test("weekly volume questions count finished working sets, never pounds", () => 
   assert.equal(week.days, 2);
   assert.deepEqual([...week.byKey], [["a", 2], ["b", 1]]);
   assert.equal(countWorkingSets(sessions, {from:now - 7 * day, to:now + 1, include:e => e.exId === "a"}).sets, 2);
+  const sided = [{start:now - day, exercises:[{exId:"c", sets:[{...set(true), side:"L"}, {...set(true), side:"R"}, {...set(true), side:"L"}, {...set(true), side:"R"}]}]}];
+  assert.equal(countWorkingSets(sided, {from:now - 7 * day, to:now + 1}).sets, 2, "a left and right pair is one set");
 });

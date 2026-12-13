@@ -19912,7 +19912,8 @@ function coachLocalProgress(question){
 function coachLocalVolume(ask,logged,seenIds,now){
   const C=window.RWCoachActions, DAYMS=864e5;
   const to=ask.week==="last"?now-7*DAYMS:now+1, from=to-7*DAYMS, base=from-28*DAYMS;
-  const muscleOf=id=>EXI.get(id)?.m||"";
+  // Stored muscle names (including reference-library ones like "upper back") are mapped to their filter group first.
+  const muscleOf=id=>muscleGroup(EXI.get(id)?.m||"");
   const strength=e=>e.kind!=="cardio"&&muscleOf(e.exId)!=="cardio"&&EXI.get(e.exId)?.p!=="cardio";
   let include=strength, label="strength work", ex=null;
   if(ask.target){

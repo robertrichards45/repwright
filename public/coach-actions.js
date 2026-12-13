@@ -2625,7 +2625,7 @@
   }
   // Volume is counted in finished working sets by each exercise's main muscle, never by adding pounds, because per-hand
   // dumbbell, combined barbell, machine and bodyweight loads cannot be added into one honest number.
-  const VOLUME_GROUPS = {chest:["chest"], pecs:["chest"], back:["back","lats","traps","rear delts"], "upper back":["back","traps","rear delts"],
+  const VOLUME_GROUPS = {chest:["chest"], pecs:["chest"], back:["back","lats","traps","rear delts"],
     lats:["lats"], traps:["traps"], shoulders:["shoulders","rear delts"], delts:["shoulders","rear delts"], "rear delts":["rear delts"],
     quads:["quads"], quadriceps:["quads"], hamstrings:["hamstrings"], glutes:["glutes"], calves:["calves"], biceps:["biceps"],
     triceps:["triceps"], forearms:["forearms"], core:["core","obliques"], abs:["core","obliques"], obliques:["obliques"],
@@ -2646,7 +2646,8 @@
       if (!s || s.completionOnly || !Number.isFinite(s.start) || s.start < from || s.start >= to) continue;
       for (const e of s.exercises || []) {
         if (!e || e.skipped || !include(e)) continue;
-        const n = (e.sets || []).filter(z => z && z.done === true && z.t !== "w").length;
+        // A per-side pair (L and R rows) is one set, as in the app's own set counts.
+        const n = (e.sets || []).filter(z => z && z.done === true && z.t !== "w" && z.side !== "R").length;
         if (!n) continue;
         sets += n; days.add(new Date(s.start).toDateString());
         byKey.set(e.exId, (byKey.get(e.exId) || 0) + n);
