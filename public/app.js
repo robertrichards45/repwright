@@ -13398,7 +13398,8 @@ function coachSetStatusRequest(question) {
     /^(?:is|was) (?:my|the) last set feedback (?:saved|logged)(?: (?:in|from) (?:my|the) last workout)?$/.test(q) ||
     /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   const record = /^(?:(?:what did i log (?:for|on)|did (?:you|coach) (?:save|log)|show(?: me)?) (?:my |the )?last (?:logged )?set|last logged set)(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
-  return record||request?{mode:record?"record":"feedback",history}:null;
+  const liftReceipt=/^did (?:you|coach) (?:save|log|record) (?:my |the )?(?:weight and reps|reps and weight) (?:for|on) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
+  return record||liftReceipt||request?{mode:record||liftReceipt?"record":"feedback",history}:null;
 }
 const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
 const lastSetRecordRequested=words=>coachSetStatusRequest(words)?.mode==="record";

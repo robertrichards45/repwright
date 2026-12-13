@@ -1934,7 +1934,10 @@ async def spoken_last_set_receipt(browser,mode):
         await page.evaluate("""async()=>{const saved=await RWDB.get('kv','active');saved.exercises[0].sets[0].w='145';
           await RWDB.put('kv','active',saved);}""")
         before=await read()
-    await reply(await wake(),"Did you save my last set feedback?" if mode in ("feedback","missing") else "Did you log my last set?")
+    phrase = ("Did you save my last set feedback?" if mode in ("feedback","missing") else
+              "Did you save my weight and reps for my last set?" if mode in ("set","empty","changed") else
+              "Did you log my last set?")
+    await reply(await wake(),phrase)
     expected={"set":"Barbell bench press, set 1, 8 reps, 135 pounds","feedback":"Feedback was saved for Barbell bench press, set 1",
               "missing":"No feedback is saved for Barbell bench press, set 1","sided":"Half-kneeling single-arm cable row, set 1 right, 10 reps, 35 pounds",
               "empty":"No set has been saved in this workout yet","tied":"couldn’t verify the last saved set",
