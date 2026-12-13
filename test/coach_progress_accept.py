@@ -1,5 +1,5 @@
 """Longitudinal questions: Coach answers "how is my bench going?", "am I plateauing on back squat?", "how often do I bench?"
-and "how consistent have I been?" from saved workouts on the device, explains when evidence is too thin, and changes
+"how consistent have I been?" and "how many sets did I do for chest this week?" from saved workouts on the device, explains when evidence is too thin, and changes
 nothing. Synthetic records, no AI consent, all non-loopback traffic blocked."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright, expect
@@ -73,6 +73,16 @@ async def main():
         r = await say("how consistent have I been?")
         await expect(r).to_contain_text("2 days in the last 7 days")
         await expect(r).to_contain_text("Your profile plans 3 a week")
+        # Weekly volume in finished working sets; the completion-only and unfinished bench records add nothing.
+        r = await say("How many sets did I do for chest this week?")
+        await expect(r).to_contain_text("In the last 7 days you did 3 working sets for chest on 1 day")
+        await expect(r).to_contain_text("averaged about 2.3 a week")
+        await expect(r).to_contain_text("not pounds")
+        r = await say("what's my weekly volume")
+        await expect(r).to_contain_text("6 working sets for strength work on 2 days")
+        await expect(r).to_contain_text("averaged about 5.3 a week")
+        r = await say("how many sets of bench did I do last week")
+        await expect(r).to_contain_text("you did 3 working sets of barbell bench press on 1 day")
         r = await say("how is my deadlift going?")
         await expect(r).to_contain_text("enough comparable")
         await expect(r).to_contain_text("last 12 weeks")
