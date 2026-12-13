@@ -4,6 +4,52 @@ from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
+async def date_only_travel(browser):
+    fixture = b"date,time,workout,exercise,weight,unit,reps\n2026-12-07,,Travel workout,Barbell bench press,135,lb,5\n"
+    async def import_workout(page):
+        await page.get_by_role("button",name="Add past workout",exact=True).click()
+        await page.locator("#pastFile").set_input_files(
+            {"name":"beyondrep-sets.csv","mimeType":"text/csv","buffer":fixture})
+        await expect(page.locator("#pastStatus")).to_contain_text("1 workout")
+        await page.get_by_role("button",name="Save selected workouts",exact=True).click()
+        await expect(page.get_by_role("dialog",name="Add past workout")).to_have_count(0)
+
+    source = await browser.new_context(timezone_id="Pacific/Kiritimati", locale="en-US", service_workers="block")
+    destination = await browser.new_context(timezone_id="America/Los_Angeles", locale="en-US", service_workers="block")
+    try:
+        for context in (source, destination):
+            await context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(BASE+"/") else route.abort())
+        original = await source.new_page()
+        await original.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await original.goto(BASE+"/#history")
+        await import_workout(original)
+        [[key,workout]] = await original.evaluate("()=>RWDB.all('sessions')")
+        assert workout["dateOnly"] is True and workout["recordedDate"] == "2026-12-07"
+        moved = await destination.new_page()
+        await moved.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await moved.goto(BASE+"/#history")
+        await moved.wait_for_function("()=>!!window.__rw?.state.S")
+        await moved.evaluate("([key,workout])=>RWDB.put('sessions',key,workout)", [key,workout])
+        await moved.reload()
+        await expect(moved.locator("#history-day-2026-12-07")).to_be_visible()
+        await expect(moved.locator("#history-day-2026-12-06")).to_have_count(0)
+        await import_workout(moved)
+        assert await moved.evaluate("()=>RWDB.all('sessions')") == [[key,workout]]
+        await moved.get_by_role("link",name=re.compile("Travel workout")).click()
+        await expect(moved.locator(".fp-sess .tag")).to_have_text("Mon, Dec 7")
+        await moved.get_by_role("button",name="Share workout",exact=True).click()
+        await expect(moved.locator("#shareText")).to_have_value(re.compile("Monday, December 7, 2026"))
+        await moved.get_by_role("button",name="Close",exact=True).click()
+        await moved.goto(BASE+"/#progress")
+        async with moved.expect_download() as exported:
+            await moved.get_by_role("button",name="Sets (CSV)",exact=True).click()
+        path = await (await exported.value).path()
+        assert "2026-12-07,,Travel workout," in path.read_text(encoding="utf-8")
+    finally:
+        await destination.close()
+        await source.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -160,6 +206,7 @@ async def main():
         await expect(milestones).to_contain_text("0 records this month")
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
+        await date_only_travel(browser)
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
 asyncio.run(main())
