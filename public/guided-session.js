@@ -2976,11 +2976,13 @@ window.RWGuidedSession = (() => {
     }
     function listenFromNativeOpenLift(){
       const {ACTIVE:workout}=state(), next=currentSet(), lift=next?.e, row=lift?.sets?.[next?.si];
-      if(!enabled()||!canListen()||session.quiet||resting()||workout?.phaseTimer||workout?.interval||workout?.outdoorRun||
+      if(!enabled()||!canListen()||session.quiet||session.spoken||state().S.settings.guideSpoken!==false||
+         resting()||workout?.phaseTimer||workout?.interval||workout?.outdoorRun||
          workout?.guidanceOff||lift?.kind!=="strength"||lift.skipped||lift.timed||lift.assisted||
          lift.sides||lift.group||!lift.uid||row?.t!=="n"||!row.id||row.side||row.done!==false||
          !targetKey(next)||workout.exercises.filter(e=>e.uid===lift.uid).length!==1||
          workout.exercises.flatMap(e=>e.sets).filter(set=>set.id===row.id).length!==1)return false;
+      // Preserve the existing spoken Guide handoff and its cached voice.
       // One intentionally triggered, mixing-compatible command. Busy or
       // review-owned captures must not open a second voice conversation.
       listenFromNativeWake();
