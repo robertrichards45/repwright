@@ -142,6 +142,7 @@ async def main():
         await expect(reply).to_contain_text("No feedback is saved for Barbell bench press, set 2")
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
+        await ask("Did you save my weight and reps for my last set?", "8 reps, 135 lb")
         await ask("Did you save my last exercise feedback?", "No exercise feedback is saved for Barbell bench press")
         await ask("Did you save how that set felt?", "No feedback is saved for Barbell bench press, set 2")
         await ask("Did you save how that exercise felt?", "No exercise feedback is saved for Barbell bench press")
@@ -151,6 +152,9 @@ async def main():
         await ask("Last set feedback from my last workout", "Too hard; written note saved")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Barbell back squat, set 2")
         await ask("Show me my last logged set from my last workout", "5 reps. Feedback is saved")
+        await ask("Did you record the reps and weight on my last set from my last workout?", "5 reps. Feedback is saved")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("Barbell back squat, set 2")
+        await expect(page.locator("#chat .msg.a").last).not_to_contain_text("135 lb")
         chat=await page.evaluate("async()=>JSON.stringify(await RWDB.get('kv','chat'))")
         assert "Private old active note" not in chat and "Private previous session note" not in chat
         await field.fill("Show my saved note for my last set in my last workout")
