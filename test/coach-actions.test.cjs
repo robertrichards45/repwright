@@ -2239,3 +2239,24 @@ test("goals, movement limits and exercises to avoid change in the profile, never
   assert.equal(C.planProfileChange({avoid:"Reverse lunge"}, {allowExercises:[{name:"lunge", count:7}]}, labels).next, "");
   assert.match(C.planProfileChange({avoid:"lunge"}, {allowExercises:[{name:"reverse lunge", count:1}]}, labels).invalid, /every exercise with “lunge”/);
 });
+
+test("questions about logged progress are read-only and explain thin or mixed evidence", () => {
+  const P = C.parseProgressQuestion;
+  assert.deepEqual(P("How is my bench going?"), {kind:"trend", exercise:"bench"});
+  assert.deepEqual(P("am I plateauing on squats?"), {kind:"stall", exercise:"squats"});
+  assert.deepEqual(P("is my deadlift stuck"), {kind:"stall", exercise:"deadlift"});
+  assert.deepEqual(P("how often do I deadlift"), {kind:"frequency", exercise:"deadlift"});
+  assert.deepEqual(P("how often do I do bench press"), {kind:"frequency", exercise:"bench press"});
+  assert.deepEqual(P("how consistent have I been?"), {kind:"consistency"});
+  assert.deepEqual(P("how many workouts did I do this week"), {kind:"consistency"});
+  for (const q of ["make my bench heavier", "how is my workout going", "am I plateauing", "how do I bench", "change my squat progress"])
+    assert.equal(P(q), null, q);
+  const day = d => Date.UTC(2026, 10, d), fmt = d => new Date(d).toISOString().slice(5, 10);
+  const logs = [185, 185, 195, 200].map((weight, i) => ({date:day(1 + i * 7), weight, rpe:null}));
+  assert.match(C.describeProgress("bench press", {status:"higher", unit:"lb", reps:8, logs}, null, {fmtDate:fmt}), /going up\. At 8 reps you went from 185 lb to 200 lb/);
+  assert.match(C.describeProgress("bench press", {status:"setup"}, null), /same setup/);
+  assert.match(C.describeProgress("bench press", {status:"insufficient"}, null, {seen:2}), /found 2 bench press sessions/);
+  assert.match(C.describeProgress("back squat", {status:"insufficient"}, {status:"review", weeks:5, sessions:[1, 2, 3, 4, 5, 6]}), /looks like a plateau.*6 sessions over 5 weeks/);
+  assert.match(C.describeProgress("back squat", {status:"higher", unit:"kg", reps:5, logs}, {status:"changed"}, {fmtDate:fmt}), /^No plateau/);
+  assert.match(C.describeProgress("back squat", {status:"insufficient"}, {status:"gaps"}), /gaps of more than three weeks/);
+});

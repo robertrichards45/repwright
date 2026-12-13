@@ -19407,7 +19407,7 @@ async function ask(q,{typedHere=false}={}) {
     }
     const equipmentLimitRead=RWGuided.parse(q).type==="get_workout_load_limit"
       ? RWGuided.describeEquipmentLoadLimit(nextOpenSet()?.e):null;
-    const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??
+    const onDevice=coachLocalWorkoutRecap(q)??equipmentLimitRead??coachLocalSetFeedbackStatus(q)??coachLocalMath(q)??coachLocalReference(q)??coachLocalSchedule(q)??coachLocalFoodLog(q)??coachLocalProgress(q)??
       window.RWNutritionReview?.mealTimeAnswer?.(q,S)??coachLocalEquipment(q)??coachLocalSavedWarmup(q)??
       window.RWWorkoutTargets?.readback?.(q,workoutTargets,SESS,new Date())??
       window.RWWorkoutReminders?.presetReadback?.(q,workoutReminderPresets)??null;
@@ -19841,6 +19841,40 @@ async function coachGymSelectionReadback(workout){
   if(typeof gym.id!=="string"||!gym.id||!name||name.length>40||/[\p{Cc}\p{Cf}]/u.test(name))
     return "I couldn’t verify the gym for this workout. Check Train.";
   return `This workout is set up for ${name}. That’s the saved preset for this workout, not a location check.`;
+}
+// Read-only questions about logged history: strength trends, plateaus, how often a lift is trained and overall consistency.
+// Uses only saved workouts; different setups or load bases are never mixed into one trend.
+function coachLocalProgress(question){
+  const C=window.RWCoachActions, ask=C?.parseProgressQuestion?.(question);
+  if(!ask)return null;
+  const now=Date.now(), DAYMS=864e5, dayKey=ms=>new Date(ms).toDateString();
+  const done=SESS.filter(s=>s&&Number.isFinite(s.start)&&s.start<=now);
+  if(ask.kind==="consistency"){
+    const days=from=>new Set(done.filter(s=>s.start>=now-from*DAYMS).map(s=>dayKey(s.start))).size;
+    const week=days(7), month=days(28);
+    if(!done.length)return "You haven’t saved any workouts yet, so there’s nothing to measure consistency from.";
+    let active=0;for(let i=0;i<8;i++)if(done.some(s=>s.start<=now-i*7*DAYMS&&s.start>now-(i+1)*7*DAYMS))active++;
+    const target=Number(S.profile?.daysPerWeek);
+    const avg=Math.round(month/4*10)/10;
+    return `You trained on ${week} day${week===1?"":"s"} in the last 7 days and ${month} in the last 4 weeks, about ${avg} a week. You worked out in ${active} of the last 8 weeks.`+
+      (target>=1&&target<=7?` Your profile plans ${target} a week.`:"");
+  }
+  const seenIds=[...new Set(done.filter(s=>s.start>=now-84*DAYMS).flatMap(s=>(s.exercises||[]).map(e=>e.exId)).filter(Boolean))];
+  const ex=C.matchExercise(ask.exercise,EX,seenIds);
+  if(!ex)return `I couldn’t match “${ask.exercise}” to an exercise. Try its full name, like “bench press”.`;
+  const name=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
+  const withIt=done.filter(s=>(s.exercises||[]).some(e=>e.exId===ex.id&&!e.skipped));
+  const inDays=from=>new Set(withIt.filter(s=>s.start>=now-from*DAYMS).map(s=>dayKey(s.start))).size;
+  if(ask.kind==="frequency"){
+    const four=inDays(28), twelve=inDays(84);
+    if(!twelve)return withIt.length?`You haven’t done ${name} in the last 12 weeks. The last time was ${fmtDate(Math.max(...withIt.map(s=>s.start)))}.`:`I don’t see ${name} in your saved workouts.`;
+    return `You did ${name} on ${four} day${four===1?"":"s"} in the last 4 weeks and ${twelve} in the last 12 weeks, about ${Math.round(twelve/12*10)/10} a week. The last time was ${fmtDate(Math.max(...withIt.map(s=>s.start)))}.`;
+  }
+  const P=window.RWProgression;
+  if(!P?.strengthTrend)return "Strength trends aren’t available right now. Open Progress to see your logged sessions.";
+  if(kindOf(ex)==="cardio")return `${name} isn’t tracked by weight, so I can’t show a strength trend for it. Open Progress to see its history.`;
+  const trend=P.strengthTrend(SESS,ex.id,now), stall=ask.kind==="stall"?P.strengthStallReview?.(SESS,ex.id,now)??null:null;
+  return C.describeProgress(name,trend,stall,{fmtDate,seen:inDays(84)});
 }
 function coachLocalSavedWarmup(question){
   if(!window.RWWorkoutPhases) return null;
