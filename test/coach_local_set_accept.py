@@ -2201,6 +2201,9 @@ async def wake_ordinary_set_receipt(browser,mode):
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
         sides:realSide,target:{sets:2,reps:'8',rest:mode==='reuse-feedback-short'?5:30},sets:[previous,pending]};
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
+      if(['natural-dumbbell-each','natural-dumbbell-missing'].includes(mode)){
+        lift.exId='dumbbell-bench-press';lift.name='Dumbbell bench press';lift.loadBasis='each';
+      }
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
       if(mode==='natural-superset')lift.group='G';
@@ -2266,6 +2269,9 @@ async def wake_ordinary_set_receipt(browser,mode):
             "natural-spoken":"I did eight reps at one hundred and thirty-five pounds",
             "natural-question":"8 reps at 135 pounds?","natural-same":"8 reps at the same weight",
             "natural-compound":"8 reps at 135 pounds and it was hard","natural-previous":"I did 8 reps at 135 pounds last week",
+            "natural-dumbbell-each":"I got eight reps at thirty-five pounds each",
+            "natural-dumbbell-missing":"I got eight reps at thirty-five pounds",
+            "natural-dumbbell-wrong":"I got eight reps at thirty-five pounds each",
             "natural-got":"I got 8 reps at 135 pounds","natural-with":"I got eight reps with one hundred and thirty-five pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
                 mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
     if mode.startswith("reuse-"):
@@ -2553,7 +2559,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         await ctx.close()
         print(f"PASS wake-origin ordinary set receipt: {mode}")
         return
-    if mode in ("natural-question","natural-same","natural-compound","natural-previous","natural-superset","natural-assisted","natural-warmup","natural-duplicate"):
+    if mode in ("natural-dumbbell-missing","natural-dumbbell-wrong","natural-question","natural-same","natural-compound","natural-previous","natural-superset","natural-assisted","natural-warmup","natural-duplicate"):
         status=panel.locator("#liveCoachStatus")
         await expect(status).to_contain_text("Nothing was logged" if mode not in ("natural-same","natural-superset","natural-assisted","natural-warmup") else
             "Nothing was logged" if mode=="natural-same" else "regular strength working sets")
@@ -2573,7 +2579,8 @@ async def wake_ordinary_set_receipt(browser,mode):
     if cached or mode in ("optout","phone-wake-peer-on"):
         assert await words()==[]
     else:
-        await page.wait_for_function("()=>sameWords.some(w=>w.includes('135')&&w.toLowerCase().includes('tap to speak again'))")
+        await page.wait_for_function("weight=>sameWords.some(w=>w.includes(weight)&&w.toLowerCase().includes('tap to speak again'))",
+            arg="35" if mode=="natural-dumbbell-each" else "135")
     assert await read()==before
     await reply(ident,"Confirm this set")
     await page.evaluate("""()=>{const w=wakeLease;dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name:w.name,epoch:w.epoch}}));
@@ -2746,11 +2753,14 @@ async def wake_ordinary_set_receipt(browser,mode):
         print(f"PASS exact wake set selected cache-only receipt: {mode}")
         return
     if mode.startswith("natural-") or mode in ("voice","legacy","button","optout","shortcut","shortcut-effort","shortcut-food","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on"):
-        await expect(status).to_contain_text("Saved Barbell bench press, set "+("2" if mode=="natural-prefix" else "1")+": 8 reps at 135 lb")
+        each=mode=="natural-dumbbell-each"
+        label="Dumbbell bench press" if each else "Barbell bench press"
+        weight="35" if each else "135"
+        await expect(status).to_contain_text(f"Saved {label}, set "+("2" if mode=="natural-prefix" else "1")+f": 8 reps at {weight} lb"+(" each" if each else ""))
         after=await read()
         set1,set2=after["exercises"][0]["sets"]
         if mode=="natural-prefix":set1,set2=set2,set1
-        assert set1["done"] and (set1["r"],set1["w"],set1["u"])==("8","135","lb")
+        assert set1["done"] and (set1["r"],set1["w"],set1["u"])==("8",weight,"lb")
         assert set2==before["exercises"][0]["sets"][0 if mode=="natural-prefix" else 1]
         assert after["restSource"]["set"]==set1["id"] and after["restEnd"]-set1["at"]==30000
         await page.clock.run_for(200)
@@ -5617,7 +5627,8 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
                      "natural-question","natural-same","natural-compound","natural-previous",
-                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight"):
+                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight",
+                     "natural-dumbbell-each","natural-dumbbell-missing","natural-dumbbell-wrong"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("cached-wake-hit","cached-wake-miss","cached-wake-stale","cached-wake-revoke-during","cached-wake-revoke-before","cached-wake-delayed"):
             await wake_ordinary_set_receipt(browser,mode)

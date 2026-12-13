@@ -127,3 +127,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Verified work after a partial exercise skip · 2026-12-13 UTC
 - Dot owns the narrow recorded-work gate in `public/workout-phases.js` and the phase unit and Train-to-History browser fixtures. Skipping remaining sets cannot uncount a saved, non-excluded working set or block cool-down; skipping a wholly unperformed exercise or a cardio draft still earns no working credit. Expired phase timer integrity and workout storage are otherwise unchanged.
+
+### Explicit per-dumbbell weight after a deliberate Coach wake · 2026-12-13 UTC
+- Dot owns the exact ordinary set report decoder and installed-bridge acceptance in `public/guided-coach.js`, `public/app.js` (keep the simple practice phrase unqualified), and the parser/voice fixtures. An explicit “each,” “per hand,” or “per dumbbell” must match the verified current exercise's per-hand convention; never infer it or convert it to total weight. Keep current next-set identity, explicit fresh confirmation, and write verification. No new native, audio, provider, or workout schema changes.

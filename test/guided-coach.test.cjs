@@ -1871,11 +1871,13 @@ test("exact unnumbered wake reports require actual reps, load and explicit unit"
     "eight reps with one hundred thirty-five pounds"])
     assert.deepEqual(G.parseExactUnnumberedWakeSet(phrase),expected,phrase);
   assert.deepEqual(G.parseExactUnnumberedWakeSet("I did eight reps at 62.5 kilograms."),{...expected,load:62.5,unit:"kg"});
+  for(const phrase of ["I got eight reps at 35 pounds each","eight reps with thirty-five pounds per hand","8 reps at 35 lb per dumbbell"])
+    assert.deepEqual(G.parseExactUnnumberedWakeSet(phrase),{...expected,load:35,basis:"each"},phrase);
   for(const phrase of ["8 reps at 135 pounds?","I plan to do 8 reps at 135 pounds","I did 8 reps at 135 pounds last week",
     "8 reps at the same weight","8 reps at 135 pounds and it was hard","8 reps at 135","8 reps at bodyweight",
     "I got eight reps with 135 pounds?","I got eight reps with 135 pounds yesterday",
     "I got eight reps with 135 pounds then rest","I got eight reps with 135",
-    "0 reps at 135 pounds","8 reps at 0 pounds","8 reps at 135 pounds each","8 reps at 135 pounds then rest"])
+    "0 reps at 135 pounds","8 reps at 0 pounds","8 reps at 135 pounds total","8 reps at 135 pounds each?","8 reps at 135 pounds each then rest","8 reps at 135 pounds then rest"])
     assert.equal(G.parseExactUnnumberedWakeSet(phrase),null,phrase);
 });
 

@@ -21929,7 +21929,7 @@ window.addEventListener("rw-guided-result",event=>{
   const captured=typeof event.detail.text==="string"?event.detail.text.trim().toLowerCase().replace(/[.!?]+$/,""):"";
   if(deviceMicPracticeSet){
     const parsed=!event.detail.notice&&RWGuided.parseExactUnnumberedWakeSet?.(event.detail.text);
-    const matched=parsed?.type==="set"&&parsed.reps===8&&parsed.load===135&&parsed.unit==="lb";
+    const matched=parsed?.type==="set"&&parsed.reps===8&&parsed.load===135&&parsed.unit==="lb"&&!parsed.basis;
     const result=matched?"Practice phrase understood: 8 reps at 135 pounds. Nothing was saved.":
       deviceMicFailures.get(event.detail.notice)??(captured?
         "Dictation heard speech but didn’t match the sample set. Nothing was saved.":
