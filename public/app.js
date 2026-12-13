@@ -1155,8 +1155,12 @@ VIEWS.today = () => {
   </section>` : "";
   const ns = nx ? nx.day : null;
   const when = nx ? (nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()]) : "";
-  const wkStart = +RWDB.workoutBoundary(mondayOf(trainingDate()),S);
-  const done = SESS.filter(s => s.start >= wkStart).length;
+  const now = new Date(), today = trainingDate(now), firstDay = ymd(mondayOf(today)), lastDay = ymd(today);
+  const weekRecords = SESS.filter(session=>{
+    const day=workoutRecordDay(session);
+    return day >= firstDay && day <= lastDay && (session.dateOnly === true || session.start <= +now);
+  });
+  const done = weekRecords.length;
   const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
   const missed = missedThisWeek() || [];
   const missedHtml = missed.length ? `<section class="fp-card fp-missed" aria-label="Missed workouts"><div class="fp-card-hd"><h3>${ic("cal",18)} ${missed.length} missed this week</h3></div>
@@ -1166,7 +1170,7 @@ VIEWS.today = () => {
   // BeyondRep Today dashboard: brand header, greeting, workout card, live weekly progress (no fabricated stats).
   const hr = new Date().getHours(), part = hr < 12 ? "morning" : hr < 18 ? "afternoon" : "evening";
   const firstName = (S.profile.firstName || "").trim();
-  const weekSess = SESS.filter(s => s.start >= wkStart && !s.completionOnly);
+  const weekSess = weekRecords.filter(s => !s.completionOnly);
   const weekSets = weekSess.reduce((a, s) => a + (s.setCount || 0), 0);
   const volumeRows = weekSess.map(session=>({session,lb:sessionStrengthVolumeLb(session)})).filter(row=>row.lb>0);
   const volumeUnit = S.settings.units === "kg" ? "kg" : "lb";
@@ -7971,7 +7975,7 @@ let progEx = null, calMonth = null;
 // RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
 function milestonesCard() {
   if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
-  const m = RWRecords.milestones(SESS,Date.now(),8,sessionStrengthVolumeLb);
+  const m = progressMilestones();
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
@@ -8069,15 +8073,21 @@ function confirmRemoveWorkoutTarget(id){
   button.onclick=async()=>{button.disabled=true;if(await writeWorkoutTarget(null,expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
 }
 // Date-only imports retain the explicitly entered calendar date.
-const progressWorkoutDay=s=>s.dateOnly===true?ymd(new Date(s.start)):trainingDay(new Date(s.start));
+const workoutRecordDay=s=>s.dateOnly===true?ymd(new Date(s.start)):trainingDay(new Date(s.start));
+function progressMilestones(now=Date.now()){
+  return RWRecords.milestones(SESS,now,8,sessionStrengthVolumeLb,{
+    calendarDate:+trainingDate(new Date(now)),
+    sessionDay:session=>+parseYmd(workoutRecordDay(session))
+  });
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
-  const byDay = {}; SESS.forEach(s => { const k = progressWorkoutDay(s); (byDay[k] = byDay[k] || []).push(s); });
+  const byDay = {}; SESS.forEach(s => { const k = workoutRecordDay(s); (byDay[k] = byDay[k] || []).push(s); });
   const lifted = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
   if (!progEx || !lifted.includes(progEx)) progEx = lifted[0] || null;
   const monthKey = ymd(now).slice(0,7);
-  const monthN = SESS.filter(x => progressWorkoutDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
+  const monthN = SESS.filter(x => workoutRecordDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
   <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div></section>
   ${milestonesCard()}
@@ -8101,7 +8111,7 @@ VIEWS.progress.after = () => {
     void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
   };
   const wk0 = mondayOf(trainingDate()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => progressWorkoutDay(x)>=ymd(new Date(s)) && progressWorkoutDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionStrengthVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => workoutRecordDay(x)>=ymd(new Date(s)) && workoutRecordDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionStrengthVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const machine=$("#progMachineDistance");
   if(machine){
@@ -8116,7 +8126,7 @@ let historyQuery = "";
 VIEWS.history = () => {
   const days = new Map();
   for (const session of SESS.slice(0,300)) {
-    const date = ymd(new Date(session.start));
+    const date = workoutRecordDay(session);
     if (!days.has(date)) days.set(date,[]);
     days.get(date).push(session);
   }
@@ -8126,8 +8136,8 @@ VIEWS.history = () => {
     </div>
     ${days.size ? `<label class="f history-search">Find a workout<input id="historySearch" type="search" placeholder="Search workouts or exercises" value="${esc(historyQuery)}" autocomplete="off"></label>
       <p class="small mute" id="historyMatches" role="status" hidden></p>
-      ${[...days].map(([date,sessions]) => {
-        const label = date === ymd() ? "Today" : fmtDate(parseYmd(date));
+      ${[...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,sessions]) => {
+        const label = date === trainingDay() ? "Today" : fmtDate(parseYmd(date));
         return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
           <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2><span class="small mute">${sessions.length} workout${sessions.length === 1 ? "" : "s"}</span></div>
             <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share workouts from ${esc(label)}">Share day</button>
@@ -8594,7 +8604,7 @@ function sessionText(s) {
 }
 function shareTextSheet(title, text, date = null, shareCsv = null) {
   const dialog = sheet(`<h3>${esc(title)}</h3>
-    ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${ymd()}"></label>` : ""}
+    ${date ? `<label class="f">Workout date<input type="date" id="shareDayDate" value="${esc(date)}" max="${trainingDay()}"></label>` : ""}
     <label class="f">Preview<textarea id="shareText" rows="10">${esc(text)}</textarea></label>
     ${shareCsv?'<div class="row wrap"><button type="button" class="btn sm" id="sharePlanCsv">Download importable plan CSV</button><span class="small mute">Shares the schedule and exercise targets, not weights, notes or workout history.</span></div>':""}
     <div class="row"><button class="btn pri" id="shareNow">Share</button><button class="btn" data-act="copy" data-from="shareText">Copy text</button><button class="btn" id="shareFile">Share text file</button><button class="btn ghost" data-act="close">Close</button></div>`);
@@ -8604,7 +8614,7 @@ function shareTextSheet(title, text, date = null, shareCsv = null) {
   const file = dialog.querySelector("#shareFile");
   const filename = () => `${slug(title)}${day?.value ? "-" + day.value : ""}.txt`;
   function refresh() {
-    preview.value = SESS.filter(session => ymd(new Date(session.start)) === day.value).slice().reverse().map(sessionText).join("\n\n");
+    preview.value = SESS.filter(session => workoutRecordDay(session) === day.value).slice().reverse().map(sessionText).join("\n\n");
     share.disabled = file.disabled = !preview.value;
     preview.placeholder = "No completed workouts on this date.";
   }
@@ -20360,8 +20370,8 @@ document.addEventListener("click", async e => {
       if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
       break;
     }
-    case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || ymd()); break;
-    case "shareRecord": { const r = RWRecords.milestones(SESS).recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
+    case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || trainingDay()); break;
+    case "shareRecord": { const r = progressMilestones().recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
     case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
