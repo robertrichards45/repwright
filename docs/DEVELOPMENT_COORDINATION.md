@@ -109,3 +109,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Spoken-set diagnostic · 2026-12-13 UTC
 - Dot owns Help's one-shot test of a sample spoken set and immediate cancel in `public/app.js` and `test/device_readiness_accept.py`. Use the existing mixing-compatible iPhone microphone and read-only local command decoder. Do not start, simulate a save into, or modify a real workout. No transcript display or retention, no automatic wake, no scoring of external playback, and no AI provider calls. This is not a full workout sandbox or a physical-device pass.
+
+### Wake observation · 2026-12-13 UTC
+- Dot owns the foreground Help window for observing an already-enabled iPhone wake phrase in `public/app.js` and `test/device_readiness_accept.py`. A current exact native detection ends the short check without opening a conversation or a command microphone. Existing wake behavior outside the check remains enabled and unchanged. No permissions, provider, audio, data writes, or claims of microphone startup.
