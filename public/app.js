@@ -1551,14 +1551,16 @@ async function stageStudioChange(mode, candidate=null, expected=null){
     JSON.stringify(saved)!==(expected||JSON.stringify(current)))
     throw Error("Your saved plan or locks changed. Review the latest version.");
   const now=Date.now(), eligible=studioSchedule(saved,snapshot,now), profile=trainingProfile(saved,snapshot.state.profile);
-  const currentProfile={...profile,equipment:snapshot.state.profile?.equipment||[]};
+  const gyms=RWNamedGyms.normalize(snapshot.gyms,Object.keys(RW.EQUIP));
+  const inventories=[snapshot.state.profile?.equipment||[],...gyms.map(gym=>gym.equipment)];
   const scope=RW.automaticProgramScope(snapshot.state.profile,saved.preferences?.scope,saved.preferences);
   if(scope)throw Error(scope);
   const requestedProfile=candidate?trainingProfile({preferences:candidate.preferences},snapshot.state.profile):null;
   const fitsDay=day=>day.items.every(item=>{
     if(item.kind==="warmup"||item.kind==="rest")return true;
     const exercise=EXI.get(item.exId||exOf(item.ex).id);
-    return !!exercise&&allowed(exercise,profile)&&allowed(exercise,currentProfile)&&(!requestedProfile||allowed(exercise,requestedProfile));
+    return !!exercise&&allowed(exercise,profile)&&inventories.some(equipment=>allowed(exercise,{...profile,equipment}))&&
+      (!requestedProfile||allowed(exercise,requestedProfile));
   });
   const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay};
   let result;
@@ -1567,7 +1569,6 @@ async function stageStudioChange(mode, candidate=null, expected=null){
     const conflict=RWDB.programLockConflict(saved,{...saved,blocks:result.blocks});
     if(conflict)throw Error(conflict);
   }else{
-    const gyms=RWNamedGyms.normalize(snapshot.gyms,Object.keys(RW.EQUIP));
     const active=snapshot.active?.programId===saved.id?snapshot.active:null;
     const concern=new Map();
     result=RWProgramStudio.adapt(saved,snapshot.sessions,{...base,now,eligible:(week,dow)=>eligible(week,dow,28),

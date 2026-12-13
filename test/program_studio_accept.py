@@ -13,12 +13,13 @@ SEED = """async () => {
   const curl={exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'10-12',rest:60};
   const days=[{name:'Bench day',dow:1,items:[bench,curl]}, {name:'Press practice',dow:5,items:[bench,curl]}];
   const blocks=[{name:'Build',weeks:[1,2,3,4],days}];
-  await RWDB.put('programs',id,{id,name:'Studio fixture',weeksTotal:4,blocks,original:blocks,revisions:[],
-    planLocks:[{week:1,dow:5},{week:2,dow:5,exercise:bench.exId,occurrence:0}]});
   const gear=['bb','db','bn','rk','bk'];
+  await RWDB.put('programs',id,{id,name:'Studio fixture',weeksTotal:4,blocks,original:blocks,revisions:[],preferences:{goal:'strength',gear},
+    planLocks:[{week:1,dow:5},{week:2,dow:5,exercise:bench.exId,occurrence:0}]});
+  await RWDB.put('kv','gymProfiles',[{id:'gym',label:'Gym',equipment:gear}]);
   await RWDB.put('kv','state',{...state,activeProgramId:id,startDate:'2026-12-07',
     settings:{...state.settings,units:'lb',readinessCheckIn:false,guideAutoStart:false},
-    profile:{...state.profile,age:35,goals:['strength'],experience:'intermediate',equipment:gear,sessionMin:50},
+    profile:{...state.profile,age:35,goals:['strength'],experience:'intermediate',equipment:['db','bn'],sessionMin:50},
     exSetup:{[bench.exId]:{step:5,stepUnit:'lb'}}});
   for (const daysAgo of [1,4]){
     const key='verified-'+daysAgo, start=now-daysAgo*86400000;
@@ -71,11 +72,11 @@ async def main():
         studio = page.get_by_role("heading",name="Plan studio",exact=True)
         await page.get_by_role("link",name="Open plan studio").click()
         await expect(studio).to_be_visible()
-        await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[{id:'garage',label:'Garage',equipment:['bb','bn','rk'],
+        await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[{id:'gym',label:'Gym',equipment:['bb','bn','rk','db','bk'],
           loadLimits:[{exerciseId:'barbell-bench-press',basis:'',weight:62,unit:'kg'}]}])""")
         await page.get_by_role("button",name="Review my progress",exact=True).click()
         await expect(page.get_by_text("No changes to apply.",exact=False)).to_be_visible()
-        await page.evaluate("()=>RWDB.put('kv','gymProfiles',[])")
+        await page.evaluate("()=>RWDB.put('kv','gymProfiles',[{id:'gym',label:'Gym',equipment:['bb','bn','rk','db','bk']}])")
         await page.get_by_role("button",name="Review my progress",exact=True).click()
         apply = page.get_by_role("button",name="Apply reviewed changes",exact=True)
         await expect(apply).to_be_visible()
