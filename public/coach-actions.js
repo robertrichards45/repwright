@@ -2582,6 +2582,71 @@
     return {key,value,unit};
   }
 
+  // -------- longitudinal questions --------
+  // "How is my bench going?", "am I plateauing on squats?", "how often do I deadlift?", "how consistent have I been?":
+  // read-only questions about logged history. Requests to change something never land here.
+  function parseProgressQuestion(text) {
+    const raw = String(text || "").trim();
+    const t = normalize(raw).replace(/[.?!]+$/, "");
+    if (!t || /\b(?:change|make|set|add|remove|replace|swap|move|increase|decrease|lower|raise|update|log|delete)\b/.test(t.replace(/^how (?:has|have) my /, ""))) return null;
+    const ex = "(?:my |the )?(.+?)";
+    let m;
+    if ((m = new RegExp(`^(?:am i|have i) (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|hit(?:ting)? a (?:plateau|wall)|hit a plateau)(?: (?:on|with|at|in) ${ex})?$`).exec(t)) ||
+        (m = new RegExp(`^(?:is|has) ${ex} (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|been stuck|stalled out)$`).exec(t)))
+      return m[1] ? {kind:"stall", exercise:m[1]} : null;
+    if ((m = new RegExp(`^how (?:is|are|has|have) ${ex} (?:been )?(?:going|progressing|coming along|trending|doing|improving)(?: lately| recently)?$`).exec(t)) ||
+        (m = new RegExp(`^how (?:am i|have i been) (?:progressing|doing|improving) (?:on|with|at|in) ${ex}$`).exec(t)) ||
+        (m = new RegExp(`^(?:am i|have i been) getting stronger (?:on|at|in|with) ${ex}$`).exec(t)) ||
+        (m = new RegExp(`^(?:is|are) ${ex} (?:going up|improving|getting better|getting heavier)$`).exec(t)) ||
+        (m = new RegExp(`^(?:what(?:s| is) my|show me my|tell me about my) (.+?) (?:progress|trend|progression)$`).exec(t)))
+      return /^(?:workouts?|workout today|session|it|that|this|things|everything)$/.test(m[1]) ? null
+        : /^(?:training|my training|consistency)$/.test(m[1]) ? {kind:"consistency"} : {kind:"trend", exercise:m[1]};
+    if ((m = new RegExp(`^how (?:often|many times|frequently) (?:do|did|have) i (?:do|done|train(?:ed)?|hit|did|perform(?:ed)?|work(?:ed)?) ${ex}(?: (?:a|per|each|every) week| (?:this|last|past) (?:week|month)| lately| recently)?$`).exec(t)))
+      return /^(?:out|workouts?|training)$/.test(m[1]) ? {kind:"consistency"} : {kind:"frequency", exercise:m[1]};
+    if ((m = /^how (?:often|many times|frequently) (?:do|did|have) i (squat|bench|deadlift|row|curl|lunge|press|run|bike|cycle|swim|walk|hike)(?:ed|ped)?(?: (?:a|per|each|every) week| (?:this|last|past) (?:week|month)| lately| recently)?$/.exec(t)))
+      return {kind:"frequency", exercise:{bike:"bike", cycle:"bike"}[m[1]] || m[1]};
+    if (/^(?:how consistent (?:have i been|am i)(?: lately| recently| this month)?|am i (?:training|working out|being) consistent(?:ly)?|how many workouts (?:did i do|have i done|have i had)(?: this week| this month| last week| lately| recently)?|how often (?:do|have) i (?:work(?:ed)? out|train(?:ed)?|lift(?:ed)?)(?: lately| recently| a week| per week)?)$/.test(t))
+      return {kind:"consistency"};
+    return null;
+  }
+  // Plain words for a strength trend (RWProgression.strengthTrend) and, for a plateau question, its stall review.
+  function describeProgress(name, trend, stall, {fmtDate = d => new Date(d).toDateString(), seen = 0} = {}) {
+    const n = name, logs = trend?.logs || [], u = trend?.unit === "kg" ? "kg" : "lb";
+    const w = r => `${Math.round(r.weight * 10) / 10} ${u}`;
+    const span = logs.length ? ` (${fmtDate(logs[0].date)} to ${fmtDate(logs[logs.length - 1].date)})` : "";
+    const why = {
+      setup:`Your recent ${n} sessions don’t use the same setup (units, per-side or combined loads, equipment, program or targets), so comparing their weights would be misleading.`,
+      modified:`A recent ${n} session was cut short, skipped, flagged for pain or adjusted for readiness, so I won’t read a trend from it.`,
+      insufficient:`I don’t have enough comparable ${n} sessions to call a trend yet. I need four sessions over at least three weeks at the same reps and setup, with the latest in the past three weeks.` +
+        (seen ? ` I found ${seen} ${n} session${seen === 1 ? "" : "s"} in the last 12 weeks.` : ` I don’t see ${n} in your last 12 weeks.`)
+    };
+    let text;
+    switch (trend?.status) {
+      case "higher": text = `Your ${n} is going up. At ${trend.reps} reps you went from ${w(logs[0])} to ${w(logs[3])} across your last four comparable sessions${span}.`; break;
+      case "lower": text = `Your ${n} has come down. At ${trend.reps} reps it went from ${w(logs[0])} to ${w(logs[3])}${span}. Sleep, stress or a lighter plan can do that, so it’s worth checking before you change anything.`; break;
+      case "mixed": text = `No clear direction yet for ${n}. Your last four comparable sessions at ${trend.reps} reps were ${logs.map(w).join(", ")}${span}.`; break;
+      case "easier": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, and it has felt easier lately. You may be ready to add weight.`; break;
+      case "harder": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, and it has felt harder lately. Recovery may be worth a look before adding weight.`; break;
+      case "steady": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, with no clear change in how hard it felt.`; break;
+      case "effort_unknown": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}. Logging how hard sets feel (RPE) would show whether it’s getting easier.`; break;
+      default: text = why[trend?.status] || why.insufficient;
+    }
+    if (!stall) return text;
+    if (stall.status === "review") return `It looks like a plateau. Your ${n} has had the same weights, reps and effort for ${stall.sessions.length} sessions over ${stall.weeks} weeks. A small weight jump, a different rep range or a lighter week can help; you can say “make next week a deload”.`;
+    if (stall.status === "changed") return `No plateau: your ${n} weights or reps have changed over the last five weeks. ${text}`;
+    if (stall.status === "effort_changed") return `Not a clear plateau: your ${n} numbers have held, but how hard the sets felt has changed. ${text}`;
+    const stallWhy = {
+      insufficient:`I can’t call a plateau yet. That needs at least six ${n} sessions across five weeks.`,
+      gaps:`I can’t call a plateau because your ${n} sessions have gaps of more than three weeks or the latest is over three weeks old.`,
+      same_day:`I can’t call a plateau because ${n} was logged twice on one day in the comparison window.`,
+      incomplete:`I can’t call a plateau because a recent ${n} session wasn’t fully completed.`,
+      disrupted:`I can’t call a plateau because a recent ${n} session had pain, stopped early or a readiness change.`,
+      setup:`I can’t call a plateau because your ${n} setup changed (units, per-side loads, equipment, program or targets).`,
+      effort_unknown:`Your ${n} numbers have held, but without logged effort (RPE) I can’t tell a plateau from steady practice.`
+    };
+    return `${stallWhy[stall.status] || stallWhy.insufficient} ${trend && ["higher", "lower", "mixed", "steady", "easier", "harder", "effort_unknown"].includes(trend.status) ? text : ""}`.trim();
+  }
+
   // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": edits to a food
   // already in today's or yesterday's diary. Workout words ("set", "exercise") never land here.
   const FOOD_FRACTIONS = [[/^half(?: of)?$|^a half(?: of)?$/, 0.5], [/^(?:a|one) third(?: of)?$/, 1 / 3], [/^two thirds(?: of)?$/, 2 / 3],
@@ -2971,6 +3036,8 @@
   api.parseFoodLogEdit = parseFoodLogEdit;
   api.findFoodEntry = findFoodEntry;
   api.scaleFoodEntry = scaleFoodEntry;
+  api.parseProgressQuestion = parseProgressQuestion;
+  api.describeProgress = describeProgress;
   api.foodAmount = foodAmount;
   api.resizeFoodEntry = resizeFoodEntry;
   api.parseEquipmentChange = parseEquipmentChange;
