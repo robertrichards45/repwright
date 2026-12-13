@@ -13798,7 +13798,10 @@ function coachSetStatusRequest(question) {
     /^(?:did (?:you|coach) (?:save|log)|what did i log for) (?:my |the )?feedback (?:on|for) (?:my |the )?last set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   const record = /^(?:(?:what did i log (?:for|on)|did (?:you|coach) (?:save|log)|show(?: me)?) (?:my |the )?last (?:logged )?set|last logged set)(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
   const liftReceipt=/^did (?:you|coach) (?:save|log|record) (?:my |the )?(?:weight and reps|reps and weight) (?:for|on) (?:my |the )?last (?:logged )?set(?: (?:in|from) (?:my|the) last workout)?$/.test(q);
-  return record||liftReceipt||request?{mode:record||liftReceipt?"record":"feedback",history}:null;
+  // These exact questions read the latest durable set. No target, save,
+  // correction, or implied weight is allowed on this conversational route.
+  const naturalLiftReceipt=/^(?:did (?:you|coach) (?:save|log|record) (?:my |the )?(?:weight|reps|repetitions)(?: (?:for|on) (?:that|(?:my|the) last) (?:logged )?set)|(?:what weight|how many (?:reps|repetitions)) did i just (?:log|save|record))$/.test(q);
+  return record||liftReceipt||naturalLiftReceipt||request?{mode:record||liftReceipt||naturalLiftReceipt?"record":"feedback",history}:null;
 }
 const setRirStatusRequested=words=>coachSetStatusRequest(words)?.mode==="rir";
 const lastSetRecordRequested=words=>coachSetStatusRequest(words)?.mode==="record";
