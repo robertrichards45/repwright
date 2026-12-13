@@ -872,6 +872,24 @@ window.RWPremium = (() => {
       const range = (start,length) => Array.from({length},(_,i)=>start+i);
       return first === weeks ? [range(1,first)] : [range(1,first),range(first+1,weeks-first)];
     }
+    // Offline phases retain exercise identity so recorded performance can inform progression.
+    // Recovery phases are conservative templates, not a claim that fixed deloads are necessary.
+    function offlinePhaseSpecs(weeks,cfg) {
+      const range=(start,end)=>Array.from({length:end-start+1},(_,i)=>start+i);
+      const recovery=cfg.recovery==="limited";
+      if (weeks<8 || foundational(cfg) || recovery) return phaseWeeks(weeks).map((w,i)=>({weeks:w,mode:i===0?"base":"review"}));
+      const midpoint=Math.floor(weeks/2);
+      return [{weeks:range(1,midpoint-1),mode:"base"},{weeks:[midpoint],mode:"recovery"},{weeks:range(midpoint+1,weeks),mode:"review"}];
+    }
+    function recoveryPrescription(item) {
+      if (item.kind==="strength") return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy effort; leave at least 4 reps in reserve"};
+      if (item.kind==="cardio") {
+        const steady=/^(\d+) min$/.exec(item.reps);
+        if (steady) return {...item,reps:`${Math.max(3,Math.floor(Number(steady[1])*0.7))} min`,load:"Easy conversational effort"};
+        return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy repeatable effort",reps:item.reps.replace("brisk","easy")};
+      }
+      return {...item};
+    }
     let offlineVariation = 0;
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
@@ -989,7 +1007,7 @@ window.RWPremium = (() => {
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
       const preferenceSummary = [names.length ? `${cfg.onlyActivities ? "Activity choices" : "Activities prioritized"}: ${names.join(", ")}.` : "", cfg.noWeights ? "Weights and strength machines are excluded." : ""].filter(Boolean).join(" ");
-      const weeks = Number(cfg.weeks), phases = phaseWeeks(weeks);
+      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
       let blocks, research;
       if (useAI) {
         const groups = candidates.reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
@@ -1012,9 +1030,10 @@ window.RWPremium = (() => {
         cfg.benchmark = typeof response.json.benchmark === "string" ? response.json.benchmark.slice(0,240) : "";
       } else {
         const variation = offlineVariation++;
-        blocks = phases.map((phase,i)=>({name:i===0 ? "Foundation" : "Progression and review",weeks:phase,
-          note:i===0 ? "Establish repeatable sets and record effort." : "Progress where the last phase was repeatable. Hold or reduce effort when recovery is limited.",
-          days:cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,i,variation))}));
+        const baseDays=cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,0,variation));
+        blocks=offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?"Recovery and reassessment":"Progression and review",weeks:spec.weeks,
+          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
+          days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
       auditGeneratedPlan(blocks,cfg,candidates,phases);
