@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const path = require('node:path');
 const {createResearchLookup, publicResearch} = require('../training-research');
 
 const xml = `<?xml version="1.0"?><PubmedArticleSet>
@@ -61,4 +64,55 @@ test('conditioning retrieves endurance-specific evidence and uses a separate cac
   await research('strength');
   assert.equal(calls.length,2);
   assert.match(calls[1], /resistance training/);
+});
+
+test('the live training-plan route keeps discovered articles out of prescription input', {timeout:9000}, async () => {
+  const discoveryTitle = 'Only a discovery fixture';
+  const discoverySummary = 'This result is waiting for independent review';
+  const fixtureXml = `<PubmedArticle><PMID>12345678</PMID><ArticleTitle>${discoveryTitle}</ArticleTitle>
+    <AbstractText>${discoverySummary}</AbstractText></PubmedArticle>`;
+  const mock = `
+    const http = require('node:http');
+    const listen = http.Server.prototype.listen;
+    http.Server.prototype.listen = function (...args) {
+      this.once('listening', () => process.send(this.address().port));
+      return listen.apply(this,args);
+    };
+    global.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.hostname === 'eutils.ncbi.nlm.nih.gov') {
+        return url.pathname.endsWith('esearch.fcgi')
+          ? Response.json({esearchresult:{idlist:['12345678']}})
+          : new Response(${JSON.stringify(fixtureXml)});
+      }
+      if (url.hostname === 'api.openai.com') {
+        const observed = JSON.parse(init.body).input[0].content;
+        return Response.json({status:'completed',output:[{type:'message',content:[
+          {type:'output_text',text:JSON.stringify({observed})}
+        ]}]});
+      }
+      throw new Error('Fixture blocks all other network traffic');
+    };
+    require('./server.js');
+  `;
+  const child = spawn(process.execPath,['-e',mock],{
+    cwd:path.join(__dirname,'..'),
+    env:{...process.env,PORT:'0',OPENAI_API_KEY:'fixture-key',APP_PASSCODE:'local-fixture',RW_USAGE_LEDGER_FILE:'',
+      RW_AI_PAUSED:'',RW_AI_MAX_CONCURRENT:'',RW_AI_DAILY_REQUEST_LIMIT:''},
+    stdio:['ignore','ignore','ignore','ipc']
+  });
+  try {
+    const [port] = await once(child,'message',{signal:AbortSignal.timeout(4000)});
+    const res = await fetch(`http://127.0.0.1:${port}/api/ai`,{
+      method:'POST', headers:{'Content-Type':'application/json','x-rw-pass':'local-fixture','x-rw-provider':'openai'},
+      body:JSON.stringify({task:'trainingPlan',goal:'strength',prompt:'Use exercise A'}), signal:AbortSignal.timeout(4000)
+    });
+    assert.equal(res.status,200);
+    const data = await res.json();
+    assert.match(data.json.observed,/41843416/);
+    assert.doesNotMatch(data.json.observed,/Only a discovery fixture|waiting for independent review|12345678/);
+    assert.ok(data.research.sources.some(source=>source.title===discoveryTitle));
+  } finally {
+    child.kill();
+  }
 });
