@@ -9957,13 +9957,19 @@ VIEWS.settings.after = () => {
   $("#readinessCheckIn").onchange = e => { S.settings.readinessCheckIn = e.target.checked; void saveState(); };
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
-  $("#restore").onchange = async event => {
-    const file = event.target.files[0];
+  const restoreInput = $("#restore");
+  let restoreSelection = 0;
+  restoreInput.onchange = async () => {
+    const file = restoreInput.files[0];
     if (!file) return;
-    event.target.value = "";
+    const selection = ++restoreSelection;
+    const isCurrentSelection = () => selection === restoreSelection && restoreInput.isConnected && route() === "settings";
+    restoreInput.value = "";
     try {
-      const backup = JSON.parse(await file.text());
-      if (backup.app !== "Repwright" || backup.version !== 1 ||
+      const contents = await file.text();
+      if (!isCurrentSelection()) return;
+      const backup = JSON.parse(contents);
+      if (backup?.app !== "Repwright" || backup.version !== 1 ||
           !Array.isArray(backup.programs) || !Array.isArray(backup.sessions) ||
           backup.programs.some(p => typeof p?.id !== "string" || p.id === "__proto__" || !Array.isArray(p.blocks) || !p.blocks.length) ||
           backup.sessions.some(s => typeof s?.id !== "string" || !Number.isFinite(s.start) || !Array.isArray(s.exercises)) ||
@@ -9971,9 +9977,10 @@ VIEWS.settings.after = () => {
         throw new Error("This file isn’t a supported BeyondRep backup.");
       }
       const integrity=await RWBackupIntegrity.verify(backup);
+      if (!isCurrentSelection()) return;
       const preview=await backupRestorePreview(backup);
-      if(route()!=="settings")return;
-      const dialog = sheet(`<h3>Restore backup</h3><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
+      if (!isCurrentSelection()) return;
+      const dialog = sheet(`<h3>Restore backup</h3><p class="small mute">${esc(file.name)}</p><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
         <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${esc(label)}:</b> ${esc(stats.summary ?? `${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}`)}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
@@ -9981,13 +9988,18 @@ VIEWS.settings.after = () => {
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
       const confirm = dialog.querySelector("#restoreConfirm");
       confirm.onclick = async () => {
+        if (!dialog.isConnected) return;
+        if (!isCurrentSelection()) {
+          closeSheet();
+          return;
+        }
         confirm.disabled = true;
         try {
           const bodyResult = await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
           closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : "") + (bodyResult.fitnessConflicts ? " Kept "+bodyResult.fitnessConflicts+" conflicting fitness test records from this device." : "") + (bodyResult.gymFull ? " The local gym preset list is full; some presets didn’t fit." : ""));
         } catch (error) { if(error?.message==="Fitness tests changed during backup restore")toast("Fitness tests changed in another tab. Nothing from the backup was saved. Refresh and try again.");else if(error?.message==="Backup records changed during restore")toast("Local records changed. Nothing from the backup was saved. Refresh and try again.");else warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
-    } catch (error) { toast(error.message); }
+    } catch (error) { if (isCurrentSelection()) toast(error.message); }
   };
 };
 async function backupLocalLists(backup){
