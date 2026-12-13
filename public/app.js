@@ -9871,6 +9871,7 @@ function modelCheckSummary() {
     `Voice: ${c.speech.current} vs ${c.speech.replacement}`, ...c.voiceLines.map((l, i) => `  ${i + 1}. ${name(picks.voice[i])}`),
     `Answers: ${c.text.current} vs ${c.text.replacement}`, ...c.textQuestions.map((q, i) => `  Q${i + 1}. ${name(picks.text[i])}`)].join("\n");
 }
+let backupRestoreSelection = 0;
 VIEWS.settings.after = () => {
   const focusSection = id => {
     const heading = document.getElementById(id);
@@ -9958,12 +9959,11 @@ VIEWS.settings.after = () => {
   $("#coachAdultLanguage").onchange = e => { S.settings.coachAdultLanguage = e.target.checked; void saveState(); };
   $("#coachFrequencySetting").onchange = e => { S.settings.coachFrequency = RWPersonalities.frequencyKey(e.target.value); void saveState(); };
   const restoreInput = $("#restore");
-  let restoreSelection = 0;
   restoreInput.onchange = async () => {
     const file = restoreInput.files[0];
     if (!file) return;
-    const selection = ++restoreSelection;
-    const isCurrentSelection = () => selection === restoreSelection && restoreInput.isConnected && route() === "settings";
+    const selection = ++backupRestoreSelection;
+    const isCurrentSelection = () => selection === backupRestoreSelection && route() === "settings";
     restoreInput.value = "";
     try {
       const contents = await file.text();

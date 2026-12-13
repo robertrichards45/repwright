@@ -42,11 +42,12 @@ async def most_recent_backup_selection(browser, errors):
           };
           File.prototype.text = async function() {
             const data = await read.call(this);
-            if (this.name !== 'older-selection.json') return data;
-            window.__olderBackup = new Promise(resolve => {
-              window.__releaseOlderBackup = () => resolve(data);
+            const key = this.name.split('-')[0];
+            if (!['older','newer'].includes(key)) return data;
+            window.__heldBackups ??= {};
+            return new Promise(resolve => {
+              window.__heldBackups[key] = () => resolve(data);
             });
-            return window.__olderBackup;
           };
         }""")
         def fixture(name, ids):
@@ -57,13 +58,15 @@ async def most_recent_backup_selection(browser, errors):
 
         restore_input = page.locator("#restore")
         await restore_input.set_input_files(fixture("older-selection.json", ["older-first", "older-second"]))
-        await page.wait_for_function("() => !!window.__releaseOlderBackup")
+        await page.wait_for_function("() => !!window.__heldBackups?.older")
         await restore_input.set_input_files(fixture("newer-selection.json", ["newer-workout"]))
+        await page.wait_for_function("() => !!window.__heldBackups?.newer")
+        # A routine Settings redraw can replace the input while the file is still being read.
+        await page.evaluate("() => { render(); window.__heldBackups.newer(); }")
         await expect(page.locator("[aria-label='Backup restore counts']")).to_contain_text("Workouts: 1 to add")
         await expect(page.get_by_role("dialog").get_by_text("newer-selection.json",exact=True)).to_be_visible()
         await page.evaluate("""async () => {
-          window.__releaseOlderBackup();
-          await window.__olderBackup;
+          window.__heldBackups.older();
           await new Promise(resolve => setTimeout(resolve, 0));
         }""")
         assert await page.evaluate("() => window.__checkedBackupIds") == ["newer-workout"], "An older file was processed after a newer selection."
