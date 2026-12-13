@@ -608,27 +608,44 @@ window.RWPremium = (() => {
         ${planDraft ? `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(planDraft.source)}</p></header><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
         ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
     };
-    function evidenceReview(plan) {
-      const days = plan.blocks[0].days;
+    // Count prescribed work, not observed fitness or medical clearance.
+    function phaseEvidence(block, preferences) {
       const totals = new Map();
-      let strengthDays = 0;
-      for (const day of days) {
+      let strengthDays = 0, steadyMinutes = 0, intervalWorkSeconds = 0;
+      for (const day of block.days) {
         const lifts = day.items.filter(item => item.kind === "strength");
         if (lifts.length) strengthDays++;
         for (const item of lifts) {
-          const muscle = exOf(item.exId).m || "Unclassified";
-          totals.set(muscle, (totals.get(muscle) || 0) + item.sets);
+          const muscle = exOf(item.exId)?.m || "Unclassified";
+          totals.set(muscle, (totals.get(muscle) || 0) + Number(item.sets));
+        }
+        for (const item of day.items.filter(item=>item.kind==="cardio")) {
+          const steady = /^(\d+(?:\.\d+)?)\s*min\b/i.exec(item.reps);
+          const interval = /^(\d+(?:\.\d+)?)\s*s\b/i.exec(item.reps);
+          if (steady) steadyMinutes += Number(steady[1])*Number(item.sets);
+          if (interval) intervalWorkSeconds += Number(interval[1])*Number(item.sets);
         }
       }
       const points = [];
-      if (strengthDays < 2) points.push("This plan has fewer than two resistance-training days. If general strength is a goal and your schedule allows it, review how to add another.");
-      if (["muscle","bodybuilding"].includes(plan.preferences.goal) && [...totals.values()].some(n => n < 10)) points.push("Some muscles listed have fewer than 10 primary working sets per week. The ACSM identifies higher weekly volume as helpful for muscle growth. Start with a volume you can recover from.");
-      if (totals.size < 4) points.push("The plan covers a limited set of primary muscle groups. Review coverage against your goal, equipment, and movement exclusions.");
-      if (["strength","powerlifting"].includes(plan.preferences.goal)) points.push("Practice the lifts you want to improve consistently. Increase load only when repeat performance and recovery support it.");
+      const goal = preferences.goal;
+      if (goal !== "conditioning" && strengthDays < 2) points.push("Fewer than two resistance-training days: consider another if it fits your goals and recovery.");
+      if (["muscle","bodybuilding"].includes(goal) && [...totals.values()].some(n=>n<10)) points.push("Some trained muscles have fewer than 10 primary working sets weekly. Higher volume can support hypertrophy, but this is not a mandatory starting target.");
+      if (goal !== "conditioning" && totals.size < 4) points.push("Limited primary muscle coverage: review against your goals and restrictions.");
+      if (["strength","powerlifting"].includes(goal)) points.push("Practice priority lifts consistently; progress only when repeat performance and recovery support it.");
+      if (goal === "conditioning" && steadyMinutes === 0 && intervalWorkSeconds === 0) points.push("No quantifiable timed aerobic work: review whether this meets your endurance goal.");
+      if (goal === "conditioning" && steadyMinutes > 0 && steadyMinutes < 150) points.push("Prescribed steady cardio is below the general adult target of 150 weekly moderate-intensity minutes; intensity, other activity, experience and gradual progression matter.");
+      return {totals,strengthDays,steadyMinutes,intervalWorkSeconds,points};
+    }
+    function evidenceReview(plan) {
       return `<div class="card stack"><h4>Training evidence and plan checks</h4>
-        <p class="small">${strengthDays} resistance-training days per week. ${esc([...totals].map(([name,n])=>`${name}: ${n} sets`).join(" · ") || "No counted strength sets.")}</p>
-        ${points.map(point=>`<p class="small mute">${esc(point)}</p>`).join("")}
-        <p class="small mute">Counts use each exercise’s primary muscle. Keep a manageable effort and progress when the target is repeatable. The research covers healthy adults, and individual limitations can change what fits.</p>
+        ${plan.blocks.map(block=>{
+          const review=phaseEvidence(block,plan.preferences);
+          return `<section><b>${esc(block.name)} — weekly workload</b>
+          <p class="small">${review.strengthDays} resistance-training days per week. ${esc([...review.totals].map(([name,n])=>`${name}: ${n} sets`).join(" · ") || "No counted strength sets.")}</p>
+          <p class="small">${review.steadyMinutes} min steady cardio · ${Math.round(review.intervalWorkSeconds/60*10)/10} min interval work (recovery excluded).</p>
+          ${review.points.map(point=>`<p class="small mute">${esc(point)}</p>`).join("")}</section>`;
+        }).join("")}
+        <p class="small mute">Counts use primary muscles only and prescribed timed cardio, not measured intensity or total physical activity. These are programming review flags, not medical clearance or a guarantee of results.</p>
         ${plan.research ? `<p class="small mute">${plan.research.status === "updated" ? `PubMed last checked ${esc(fmtDate(Date.parse(plan.research.checkedAt)))}.` : plan.research.status === "cached" ? `Using the last available PubMed check from ${esc(fmtDate(Date.parse(plan.research.checkedAt)))}.` : "PubMed was unavailable. Established references were used."}</p>
         <ul>${plan.research.sources.filter(source => /^\d+$/.test(source.id)).map(source => `<li><a href="https://pubmed.ncbi.nlm.nih.gov/${source.id}/" rel="noreferrer">${esc(source.title)}</a></li>`).join("")}</ul>` : '<a href="https://pubmed.ncbi.nlm.nih.gov/41843416/" rel="noreferrer">Read the ACSM resistance-training position stand</a>'}</div>`;
     }
