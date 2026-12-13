@@ -1472,17 +1472,22 @@ window.RWPremium = (() => {
             <header class="barcode-product-head"><span class="tag">Review serving</span><h4 id="rwBarcodeProduct" tabindex="-1">${esc(product.name)}</h4>
               <p class="small mute">${servingText ? "Package serving · " + esc(servingText) : "No package serving listed"}</p></header>
             ${base?"":`<p class="small mute">${unclear?"The label doesn’t give one clear serving weight in grams.":"The label doesn’t give a serving weight in grams."} Enter the amount you ate to calculate nutrients.</p>`}
-            <label class="f">Amount eaten (grams)<input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
+            <div class="grid2"><label class="f"><span id="rwBarcodeAmountLabel">Amount eaten (grams)</span><input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
+            <label class="f">Amount unit<select id="rwBarcodeUnit"><option value="g">Grams (g)</option><option value="oz">Ounces (oz)</option></select></label></div>
             ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
             <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
             <p class="small mute">Compare these values with the package. Changing the amount scales your label corrections or the original values from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
             <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
           </section>`;
-          const grams=$("#rwBarcodeGrams",panel),log=$("#rwBarcodeLog",panel);
+          const amountInput=$("#rwBarcodeGrams",panel),unitInput=$("#rwBarcodeUnit",panel),log=$("#rwBarcodeLog",panel);
           const presets=$$("[data-barcode-portion]",panel), another=$("#rwBarcodeAnother",panel);
-          let logging=false;
+          const gramsPerOunce=28.349523125;
+          let logging=false, unit="g";
+          const factor=()=>unit==="oz"?gramsPerOunce:1;
+          const amountInGrams=()=>Number((Number(amountInput.value)*factor()).toFixed(6));
+          const displayAmount=grams=>String(Number((grams/factor()).toFixed(8)));
           const setValues=()=>{
-            const amount=Number(grams.value),ready=finite(amount,1,5000);
+            const amount=amountInGrams(),ready=finite(amount,1,5000);
             log.disabled=!ready||logging;
             for(const k of nutritionFields){
               const edit=corrected.get(k);
@@ -1492,11 +1497,21 @@ window.RWPremium = (() => {
             for(const preset of presets)preset.setAttribute("aria-pressed",String(ready&&amount===base*Number(preset.dataset.barcodePortion)));
           };
           setValues();
-          grams.addEventListener("input",setValues);
+          amountInput.addEventListener("input",setValues);
+          unitInput.onchange=()=>{
+            if(logging)return;
+            const grams=amountInput.value===""?null:amountInGrams();
+            unit=unitInput.value;
+            $("#rwBarcodeAmountLabel",panel).textContent=unit==="oz"?"Amount eaten (ounces)":"Amount eaten (grams)";
+            amountInput.min=String(1/factor());
+            amountInput.max=String(5000/factor());
+            amountInput.value=grams===null?"":displayAmount(grams);
+            setValues();
+          };
           for(const k of nutritionFields){
             const field=$("#rwBarcode_"+k,panel);
             field.addEventListener("input",()=>{
-              const amount=Number(grams.value);
+              const amount=amountInGrams();
               if(logging||!finite(amount,1,5000)||field.validity.badInput)return;
               if(field.value==="")corrected.set(k,{amount,value:null});
               else if(finite(Number(field.value),0,k==="cal"?20000:2500))corrected.set(k,{amount,value:Number(field.value)});
@@ -1504,7 +1519,7 @@ window.RWPremium = (() => {
           }
           for(const preset of presets)preset.onclick=()=>{
             if(logging||!isCurrent())return;
-            grams.value=String(base*Number(preset.dataset.barcodePortion));
+            amountInput.value=displayAmount(base*Number(preset.dataset.barcodePortion));
             setValues();
           };
           another.onclick=()=>{
@@ -1517,8 +1532,8 @@ window.RWPremium = (() => {
           panel.scrollIntoView({block:"start"});
           log.onclick = async () => {
             if(logging||log.disabled||!refresh()||!isCurrent())return;
-            const quantity = Number(grams.value);
-            if (!finite(quantity, 1, 5000)) return toast("Enter the amount you ate in grams.");
+            const quantity = amountInGrams();
+            if (!finite(quantity, 1, 5000)) return toast("Enter an amount between 1 and 5,000 grams or the equivalent in ounces.");
             const values = {};
             for (const k of nutritionFields) {
               const value = $("#rwBarcode_" + k, panel).value;
@@ -1526,9 +1541,9 @@ window.RWPremium = (() => {
               if (value === "" || !finite(Number(value), 0, k === "cal" ? 20000 : 2500)) return toast("Check the nutrition values before saving.");
               values[k] = Number(value);
             }
-            logging=grams.disabled=log.disabled=true;
+            logging=amountInput.disabled=unitInput.disabled=log.disabled=true;
             try{
-              const item={id:uid(),name:`${product.name} (${quantity} g)`,...values,src:"Open Food Facts (reviewed)"};
+              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,src:"Open Food Facts (reviewed)"};
               const items=await RWDB.appendFoodEntry(day,item);
               state().FOOD[day]=items;
               if(isCurrent())closeSheet();
@@ -1537,7 +1552,7 @@ window.RWPremium = (() => {
               if(isCurrent())toast("Couldn’t save this food. Your serving is still here to review.");
             }finally{
               logging=false;
-              if(isCurrent()){grams.disabled=false;log.disabled=!finite(Number(grams.value),1,5000);}
+              if(isCurrent()){amountInput.disabled=unitInput.disabled=false;log.disabled=!finite(amountInGrams(),1,5000);}
             }
           };
         } catch (err) {
