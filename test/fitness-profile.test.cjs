@@ -287,3 +287,25 @@ test('offline endurance programming prioritizes sustainable aerobic duration acr
   assert.equal(movement(bike,{...base,goal:'strength'}).reps,'18 min');
   assert.equal(movement(bike,{...base,minutes:120}).reps,'45 min');
 });
+
+
+test('offline recovery phases cover every week and reduce work without replacing exercises', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    const foundational =');
+  const end=source.indexOf('    let offlineVariation',start);
+  assert.ok(start>=0 && end>start);
+  const {offlinePhaseSpecs:phases,recoveryPrescription:reduce}=vm.runInNewContext(source.slice(start,end)+'\n;({offlinePhaseSpecs,recoveryPrescription})');
+  for(const weeks of [4,6,8,12]) for(const experience of ['new','advanced']) for(const recovery of ['good','limited']) {
+    const result=phases(weeks,{experience,recovery});
+    assert.equal(result.flatMap(p=>p.weeks).join(','),Array.from({length:weeks},(_,i)=>i+1).join(','));
+    assert.equal(result.some(p=>p.mode==='recovery'),weeks>=8&&experience==='advanced'&&recovery==='good');
+  }
+  const lift={exId:'bench',kind:'strength',sets:5,reps:'8–12',rest:90};
+  const easy=reduce(lift);
+  assert.equal(easy.exId,lift.exId);
+  assert.equal(easy.sets,3);
+  assert.equal(lift.sets,5);
+  assert.equal(reduce({kind:'cardio',sets:1,reps:'30 min'}).reps,'21 min');
+  assert.equal(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).sets,3);
+  assert.match(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).reps,/easy/);
+});
