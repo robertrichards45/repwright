@@ -20588,7 +20588,7 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);

@@ -369,7 +369,13 @@ async def main():
                 await r.abort()
         await ctx.route("**/*", route)
         await ctx.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true,heartRateImport:true,version:'fixture'};
-            window.bridge=[]; window.ReactNativeWebView={postMessage:m=>window.bridge.push(JSON.parse(m))};""")
+            window.bridge=[]; window.ReactNativeWebView={postMessage:m=>window.bridge.push(JSON.parse(m))};
+            window.micCheckAlarmContexts=0;window.micCheckAlarmResumes=0;
+            window.AudioContext=class{
+              constructor(){window.micCheckAlarmContexts++;this.state="suspended";}
+              resume(){window.micCheckAlarmResumes++;this.state="running";return Promise.resolve();}
+              close(){this.state="closed";return Promise.resolve();}
+            };""")
         page = await ctx.new_page()
         errors = []
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -379,6 +385,7 @@ async def main():
         await expect(button).to_be_enabled()
         assert not await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedListen')")
         await button.click()
+        assert await page.evaluate("()=>[micCheckAlarmContexts,micCheckAlarmResumes]")==[0,0], "mic-only tap must not arm workout audio"
         await expect(region.locator("#deviceMicStatus")).to_contain_text("Say “Coach check” once")
         old_check=await page.evaluate("()=>window.bridge.findLast(x=>x.type==='guidedListen').id")
         await page.reload()
@@ -442,6 +449,7 @@ async def main():
         snapshot=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
         provider_before=len([url for url in requested if "/api/" in url and not url.endswith("/api/health")])
         await music_button.click()
+        assert await page.evaluate("()=>[micCheckAlarmContexts,micCheckAlarmResumes]")==[0,0]
         await expect(music_button).to_be_disabled()
         await expect(button).to_be_disabled()
         music_request=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
