@@ -133,3 +133,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Named timer readback during a workout · 2026-12-13 UTC
 - Dot owns the read-only countdown question parser and existing timer read path in `public/guided-coach.js` and `public/app.js`, with current Coach readback browser fixtures. A named warm-up, cool-down or cardio timer resolves only its exact current clock, including a paused clock. Refuse ambiguous/stale state or a different active timer without guessing; preserve the current safe-to-speak window and leave timer controls and records unchanged. No new native or provider dependency.
+
+### Recall recorded work before an equipment skip · 2026-12-13 UTC
+- Dot owns the read-only Coach history lookup and the real Train → History → next workout regression. Allow a timestamped, unique saved working row from an exercise whose unfinished portion was skipped as equipment busy. A skipped draft, malformed row or other skip reason doesn't supply a result. Keep load suggestions, autofill, timer behavior, and persisted history unchanged.
