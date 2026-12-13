@@ -166,15 +166,31 @@
   function parseHistoryCorrection(text) {
     const t = normalize(text);
     if (scopeOf(t) !== "history") return null;
-    const out = {};
-    if (/\byesterday\b/.test(t)) out.daysAgo = 1;
-    else if (/\b(?:earlier today|this morning)\b/.test(t)) out.daysAgo = 0;
-    else { const ago = /\b(\d+|[a-z]+) days? ago\b/.exec(t); if (ago && num(ago[1]) >= 0) out.daysAgo = num(ago[1]); }
-    const day = /\b(?:on|last) (sun|mon|tues|wednes|thurs|fri|satur)day\b/.exec(t);
-    if (day && out.daysAgo == null) out.weekday = DAYS.findIndex(d => d.startsWith(day[1]));
-    if (out.daysAgo == null && out.weekday == null) out.last = true;
+    // Which day the words name: {daysAgo}, {weekday} or {last}.
+    const dayIn = words => {
+      const found = {};
+      if (/\byesterday\b/.test(words)) found.daysAgo = 1;
+      else if (/\b(?:earlier today|this morning)\b/.test(words)) found.daysAgo = 0;
+      else { const ago = /\b(\d+|[a-z]+) days? ago\b/.exec(words); if (ago && num(ago[1]) >= 0) found.daysAgo = num(ago[1]); }
+      const day = /\b(?:on|last) (sun|mon|tues|wednes|thurs|fri|satur)day\b/.exec(words);
+      if (day && found.daysAgo == null) found.weekday = DAYS.findIndex(d => d.startsWith(day[1]));
+      if (found.daysAgo == null && found.weekday == null) found.last = true;
+      return found;
+    };
     // Words that name the day, never part of an exercise name ("set 2 of bench yesterday").
     const WHEN = String.raw`(?:yesterday|today|earlier today|this morning|last (?:workout|session|time)|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.
+    const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const move = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|change|shift|put|fix|correct|update)(?: the (?:date|day) (?:of|for|on))? (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from )?${WHEN})?(?:'s (?:date|day))? to (?:the )?${TARGET}()$`).exec(t)
+      || new RegExp(String.raw`\b(?:workout|session)(?: ${WHEN})? (?:was|happened)(?: actually| really)?(?: on)? ${TARGET}(?:,? not (${WHEN}))?$`).exec(t);
+    if (move) {
+      const [whole, target, ago, weekday, not] = move;
+      const moveTo = weekday && !/\b(?:today|yesterday|ago|morning)\b/.test(target) ? {weekday:DAYS.findIndex(d => d.startsWith(weekday))}
+        : /\byesterday\b/.test(target) ? {daysAgo:1} : /\b(?:today|morning)\b/.test(target) ? {daysAgo:0} : {daysAgo:num(ago)};
+      if (moveTo.weekday >= 0 || Number.isInteger(moveTo.daysAgo) && moveTo.daysAgo >= 0)
+        return {...dayIn(not || t.slice(0, move.index + whole.lastIndexOf(target))), moveTo};
+    }
+    const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
     const setWord = new RegExp(String.raw`\b(${ORDS}) set (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
@@ -253,6 +269,21 @@
   }
   const workingSets = exercise => (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done && set.t !== "w");
 
+  // A copy of a workout moved by delta ms: its start and end, and every time inside it that falls during the workout.
+  const TIME_KEYS = new Set(["at", "start", "end", "startedAt", "endedAt", "startAt", "endAt", "doneAt"]);
+  function shiftSessionTime(session, delta) {
+    const lo = session.start - 6 * 3600000, hi = Math.max(session.start, session.end || 0) + 6 * 3600000;
+    const walk = value => {
+      if (Array.isArray(value)) return value.map(walk);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(Object.entries(value).map(([key, v]) =>
+        [key, TIME_KEYS.has(key) && Number.isFinite(v) && v >= lo && v <= hi ? v + delta : walk(v)]));
+    };
+    const next = walk(session);
+    next.start = session.start + delta;
+    if (Number.isFinite(session.end)) next.end = session.end + delta;
+    return next;
+  }
   const sidedHistoryRefusal=()=>({
     invalid:"Open the workout in History and choose the exact left or right row. No set was changed.",
     historyCorrectionNoWrite:true
@@ -264,6 +295,30 @@
     const candidates = sessionForDay(sessions, request, now);
     if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
     const pool = request.last ? candidates.slice(0, 1) : candidates;
+    if (request.moveTo) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to move the right one.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so its date stays as that app recorded it.");
+      const target = new Date(now);
+      if (request.moveTo.daysAgo != null) target.setDate(target.getDate() - request.moveTo.daysAgo);
+      else { const back = (target.getDay() - request.moveTo.weekday + 7) % 7 || 7; target.setDate(target.getDate() - back); }
+      const from = new Date(session.start);
+      const to = new Date(target.getFullYear(), target.getMonth(), target.getDate(), from.getHours(), from.getMinutes(), from.getSeconds(), from.getMilliseconds());
+      const show = d => d.toLocaleDateString(undefined, {weekday:"long", month:"long", day:"numeric"});
+      if (localDay(to.getTime()) === localDay(session.start)) return stop(`That workout is already on ${show(from)}.`);
+      if (now - to.getTime() > 366 * 86400000) return stop("I can move a workout up to a year back.");
+      const length = session.end > session.start ? session.end - session.start : 0;
+      if (to.getTime() + length > now) return stop("That would put the workout in the future, so I left it where it is.");
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${show(from).split(",")[0]}’s`;
+      const name = session.name || "workout";
+      return {proposal:{kind:"history", op:"history_move", sessionId:session.id, sessionStart:session.start, delta:to.getTime() - session.start,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${from.toDateString()}`,
+        title:`Move ${when} ${name} to ${show(to)}`,
+        rows:[{label:"Date", before:show(from), after:show(to)}],
+        reason:"The workout keeps its sets and time of day. Records are recalculated in date order; your plan stays the same.", major:false,
+        confirm:`I found ${when} ${name} on ${show(from)}. I’ll move it to ${show(to)} at the same time of day and recalculate your records. Is that right?`}};
+    }
     if (Number.isFinite(request.durationMin)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to change the right one’s time.`);
@@ -273,6 +328,9 @@
       const show = m => m >= 60 ? `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
       const before = session.end > session.start ? Math.round((session.end - session.start) / 60000) : null;
       if (before === minutes) return stop(`That workout already shows ${show(minutes)}.`);
+      const lastAt = Math.max(-Infinity, ...(session.exercises || []).flatMap(e => (e.sets || []).map(z => z.at)).filter(Number.isFinite));
+      if (lastAt > session.start + minutes * 60000)
+        return stop(`Your last set was logged ${show(Math.ceil((lastAt - session.start) / 60000))} in, so the time can’t be shorter than that.`);
       const date = new Date(session.start);
       const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
       const name = session.name || "workout";
@@ -2560,5 +2618,6 @@
     planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDayRemove, planDayRemove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
+  api.shiftSessionTime = shiftSessionTime;
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

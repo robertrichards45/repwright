@@ -186,6 +186,35 @@ test("changes a past workout's recorded time only", () => {
   assert.match(C.planHistoryCorrection(timed, parse("yesterday's workout took 45 minutes"), LIB, NOW).invalid, /another app/);
 });
 
+test("moves a past workout to another day, asking first", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday's workout was actually on sunday"), {daysAgo:1, moveTo:{weekday:0}});
+  assert.deepEqual(parse("move my last workout to yesterday"), {last:true, moveTo:{daysAgo:1}});
+  assert.deepEqual(parse("change the date of yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
+  assert.deepEqual(parse("that workout was 3 days ago, not yesterday"), {daysAgo:1, moveTo:{daysAgo:3}});
+  assert.equal(parse("move my workout to monday"), null);
+  const plan = C.planHistoryCorrection(SESSIONS, parse("yesterday's workout was actually on sunday"), LIB, NOW).proposal;
+  assert.deepEqual([plan.op, plan.delta], ["history_move", -DAY]);
+  assert.match(plan.confirm, /I’ll move it to .* at the same time of day/);
+  assert.equal(C.planHistoryCorrection(SESSIONS, parse("move yesterday's workout to today"), LIB, NOW).proposal.delta, DAY);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("move yesterday's workout to today"), LIB, NOW - 3 * 3600e3 + 1800e3).invalid, /future/);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("yesterday's workout was really yesterday"), LIB, NOW).invalid, /already on/);
+  const other = JSON.parse(JSON.stringify(SESSIONS)); other[0].source = "apple-health";
+  assert.match(C.planHistoryCorrection(other, parse("move yesterday's workout to today"), LIB, NOW).invalid, /another app/);
+  const s = {...SESSIONS[0], exercises:[{...SESSIONS[0].exercises[0], sets:[{at:SESSIONS[0].start + 60e3, w:"0", note:{at:5}}]}]};
+  const shifted = C.shiftSessionTime(s, DAY);
+  assert.deepEqual([shifted.start, shifted.end, shifted.exercises[0].sets[0].at, shifted.exercises[0].sets[0].note.at],
+    [s.start + DAY, s.end + DAY, s.start + 60e3 + DAY, 5]);
+  assert.equal(s.exercises[0].sets[0].at, SESSIONS[0].start + 60e3);
+});
+
+test("won't shorten a past workout's time to before its last logged set", () => {
+  const timed = JSON.parse(JSON.stringify(SESSIONS)); timed[0].exercises[0].sets[2].at = timed[0].start + 50 * 60e3;
+  assert.match(C.planHistoryCorrection(timed, C.parseHistoryCorrection("yesterday's workout took 45 minutes"), LIB, NOW).invalid,
+    /last set was logged 50 min in/);
+  assert.equal(C.planHistoryCorrection(timed, C.parseHistoryCorrection("yesterday's workout took 55 minutes"), LIB, NOW).proposal.minutes, 55);
+});
+
 test("removes a whole logged strength exercise from a past workout, asking first", () => {
   const parse = C.parseHistoryCorrection;
   for (const q of ["remove bench from yesterday's workout", "delete yesterday's bench", "I didn't do bench yesterday"])

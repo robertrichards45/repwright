@@ -123,6 +123,20 @@ test("corrected history only rebuilds dependent badges, preserving unrelated raw
   assert.match(changes[1].prs[1].text,/115 lb × 8.*previous best 100 lb/);
 });
 
+test("a workout moved later gives the workouts it now follows their own records",()=>{
+  const first=sess(4,ex([set(100,8)]),{source:"repwright",prs:[]});
+  const heavy=sess(3,ex([set(120,8)]),{source:"repwright",prs:[{exId:"bench",type:"load",text:"old"}]});
+  const between=sess(1,ex([set(110,8)]),{source:"repwright",prs:[]});
+  const moved={...heavy,start:T,end:T+3600e3};
+  const changes=R.movedHistory([first,heavy,between],moved,"lb",heavy.start);
+  assert.deepStrictEqual(changes.map(row=>row.id).sort(),[between.id,heavy.id].sort());
+  const now=Object.fromEntries(changes.map(row=>[row.id,row]));
+  assert.ok(now[between.id].prs.some(r=>r.type==="load"&&/110 lb/.test(r.text)));
+  assert.ok(now[heavy.id].prs.some(r=>r.type==="load"&&/120 lb/.test(r.text)));
+  const back=R.movedHistory([first,now[heavy.id],now[between.id]],{...now[heavy.id],start:heavy.start,end:undefined},"lb",T);
+  assert.deepStrictEqual(Object.fromEntries(back.map(row=>[row.id,row]))[between.id].prs,[]);
+});
+
 test("single-side dumbbell rows count once across strength volume paths", () => {
   const source = require("node:fs").readFileSync(require.resolve("../public/app.js"), "utf8");
   const helper = source.split("\n").find(line => line.startsWith("const handsFor ="));
