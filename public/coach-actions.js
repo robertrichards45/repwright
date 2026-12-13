@@ -1039,16 +1039,18 @@
           const now = activeSetTargets(item, units);
           const n = now ? now.filter(r => r.t === "n").length : Number(item.sets);
           if (!Number.isInteger(n) || n < 1) continue;
-          const want = harder ? Math.min(6, Math.max(n, n + 1)) : Math.max(item.kind === "main" ? 2 : 1, n - 1);
-          const next = harder ? want : Math.min(n, want);
+          // A lift already at 6 working sets or more keeps its count, and so does one whose planned sets are full.
+          const full = harder && now && now.length >= 10;
+          const next = harder ? (n >= 6 || full ? n : n + 1) : Math.min(n, Math.max(item.kind === "main" ? 2 : 1, n - 1));
           before += n; after += next;
           if (next === n) continue;
           if (now) {
             const working = now.filter(r => r.t === "n"), last = working[working.length - 1];
             let left = next;
             const rowsNext = harder ? [...now, {...last}] : now.filter(r => r.t === "w" || left-- > 0);
+            const kept = item.setTargets, keptSets = item.sets;
             delete item.setTargets;
-            storeSetTargets(item, rowsNext, units);
+            if (!storeSetTargets(item, rowsNext, units)) { item.setTargets = kept; item.sets = keptSets; after += n - next; continue; }
           } else item.sets = next;
         }
         if (after === before) continue;

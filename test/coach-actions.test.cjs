@@ -1916,6 +1916,13 @@ test("a harder or easier phase adds or removes one working set and leaves weight
   const capped = program();
   capped.blocks[0].days = [{dow:1, name:"Lower A", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:6, reps:"5", rest:180}]}];
   assert.equal(C.planIntensity(capped, {direction:"harder", scope:"phase", currentWeek:1}, LIB).reason, "nothing");
+  capped.blocks[0].days[0].items[0].sets = 8;
+  assert.equal(C.planIntensity(capped, {direction:"harder", scope:"phase", currentWeek:1}, LIB).reason, "nothing", "8 sets stay 8, never fewer");
+  const full = program(), sq = full.blocks[0].days[0].items[0];
+  C.storeSetTargets(sq, [...Array(5)].map(() => ({t:"w", r:"5", w:"135", u:"lb"})).concat([...Array(5)].map(() => ({t:"n", r:"5", w:"275", u:"lb"}))));
+  const grown = C.planIntensity(full, {direction:"harder", scope:"week", currentWeek:2, week:2}, LIB);
+  const kept = grown.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0];
+  assert.deepEqual(C.activeSetTargets(kept).map(x => x.t).join(""), "wwwwwnnnnn", "full planned sets stay as they are");
   capped.blocks[0].days[0].items[0].sets = 2;
   assert.equal(C.planIntensity(capped, {direction:"easier", scope:"phase", currentWeek:1}, LIB).reason, "nothing");
 });
