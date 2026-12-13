@@ -70,8 +70,10 @@ async def main():
         await expect(r).to_contain_text("Saved: Turkey sandwich is now 200 calories")
         check(await fuel.evaluate(TODAY) == [["Turkey sandwich", 200, 15]], "Coach halved the manually typed food")
 
-        # The Nutrition screen shows Coach's change, and a manual correction after it wins over Coach's undo.
-        await show_fuel()
+        # The Nutrition screen already open in the other window shows Coach's change without reopening it, and a manual
+        # correction after it wins over Coach's undo.
+        await fuel.bring_to_front()
+        await expect(fuel.locator(".fuel-journal .li").filter(has_text="Turkey sandwich").locator(".num")).to_have_text("200")
         await fuel.get_by_role("button", name="Edit Turkey sandwich", exact=True).click()
         dialog = fuel.get_by_role("dialog", name="Correct manual food entry", exact=True)
         calories = dialog.get_by_role("textbox", name="Calories", exact=True)
