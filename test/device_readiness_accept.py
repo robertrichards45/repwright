@@ -191,6 +191,89 @@ async def interrupted_device_tone(browser):
     await c.close()
 
 
+async def bounded_wake_observation(browser):
+    ctx=await browser.new_context(service_workers="block",viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    denied=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET" or "/api/" in r.request.url and not r.request.url.endswith("/api/health"):
+            denied.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.wakeCheckBridge=[]; window.ReactNativeWebView={postMessage:raw=>wakeCheckBridge.push(JSON.parse(raw))};""")
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#help")
+    button=page.get_by_role("button",name="Check the wake phrase",exact=True)
+    status=page.locator("#deviceWakeStatus")
+    dialog=page.locator("#liveCoachAudio")
+    cancel=page.get_by_role("button",name="Cancel wake check",exact=True)
+    await expect(button).to_have_count(0)
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S;
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,coachName:'Steve'});
+      await RWDB.put('kv','state',s);
+    }""")
+    await page.reload()
+    await expect(button).to_be_enabled()
+    durable=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('sessions')])")
+    snapshot=await durable()
+    async def latest():
+        await page.wait_for_function("()=>wakeCheckBridge.some(m=>m.type==='coachWakePoll')")
+        return await page.evaluate("()=>wakeCheckBridge.findLast(m=>m.type==='coachWakePoll')")
+    async def matched(message):
+        await page.evaluate("""(detail)=>dispatchEvent(new CustomEvent('rw-coach-wake',{detail}))""",message)
+    async def start():
+        previous=await latest()
+        await button.click()
+        await expect(status).to_contain_text("Say “Hey Steve”")
+        await expect(cancel).to_be_visible()
+        await expect(page.get_by_role("button",name="Practice a spoken set",exact=True)).to_be_disabled()
+        fresh=await latest()
+        assert fresh["epoch"]!=previous["epoch"]
+        return previous,fresh
+    previous,fresh=await start()
+    await matched(previous)
+    await matched({**fresh,"name":"Coach"})
+    await expect(status).not_to_contain_text("detected on this iPhone")
+    await matched(fresh)
+    await expect(status).to_contain_text("Wake phrase detected on this iPhone. Coach was not opened.")
+    await page.clock.run_for(1200)
+    await expect(dialog).to_have_count(0)
+    await expect(button).to_be_enabled()
+    _,fresh=await start()
+    await cancel.click()
+    await matched(fresh)
+    await page.clock.run_for(1200)
+    await expect(status).to_have_text("Wake phrase check cancelled.")
+    await expect(dialog).to_have_count(0)
+    _,fresh=await start()
+    await page.clock.run_for(15100)
+    await expect(status).to_contain_text("No wake phrase was detected")
+    await matched(fresh)
+    await page.clock.run_for(1200)
+    await expect(dialog).to_have_count(0)
+    _,fresh=await start()
+    await page.evaluate("()=>location.hash='settings'")
+    await matched(fresh)
+    await page.clock.run_for(1200)
+    await expect(dialog).to_have_count(0)
+    await page.evaluate("()=>location.hash='help'")
+    await expect(status).to_have_text("")
+    assert snapshot==await durable()
+    assert await page.evaluate("()=>wakeCheckBridge.every(x=>!['guidedListen','guidedCue','appleMusic','coachWakePermission'].includes(x.type))")
+    # Once the diagnostic exits, a new ordinary wake works as before.
+    packet=await latest()
+    await matched(packet)
+    await page.clock.run_for(1200)
+    await expect(dialog).to_have_count(1)
+    assert not denied,denied
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -540,6 +623,7 @@ async def main():
         assert not errors, errors
         await rearm_existing_rest(browser)
         await interrupted_device_tone(browser)
+        await bounded_wake_observation(browser)
         await browser.close()
     print("PASS Chromium: native microphone fixture isolated from workout/AI, browser capability labels, local timers and stale alarm cancellation")
 
