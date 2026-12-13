@@ -146,7 +146,7 @@
     const match=pattern.exec(value.trim());
     return !!match&&Number.isFinite(Number(match[1]))&&Number(match[1])>0;
   };
-  const recorded=(e,z)=>!!e&&!!z&&!e.skipped&&z.t!=='w'&&!z.excludeFromWorkout&&(z.done===true||(e.kind==='cardio'&&(positiveMeasurement(z.min)||positiveMeasurement(z.hr)||positiveMeasurement(z.dist,true))));
+  const recorded=(e,z)=>!!e&&!!z&&z.t!=='w'&&!z.excludeFromWorkout&&(z.done===true||(!e.skipped&&e.kind==='cardio'&&(positiveMeasurement(z.min)||positiveMeasurement(z.hr)||positiveMeasurement(z.dist,true))));
   function hasWork(workout){return (Array.isArray(workout?.exercises)?workout.exercises:[]).some(e=>e&&Array.isArray(e.sets)&&e.sets.some(z=>recorded(e,z)));}
   function safety(workout){
     if(workout?.readiness?.level==='urgent')return 'Stop exercising and seek appropriate urgent medical care. A cool-down is not treatment.';

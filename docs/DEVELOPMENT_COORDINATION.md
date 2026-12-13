@@ -121,3 +121,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Natural measured set wording after Hey Coach · 2026-12-13 UTC
 - Dot owns the report decoder in `public/guided-coach.js` and existing parser and iPhone-bridge workout fixtures. "I got eight reps with 135 pounds" uses the same strict ordinary-strength review as "I did eight reps at 135 pounds." It still requires measured reps and weight with an explicit unit, the exact fresh workout/set, and separate confirmation. Questions, additional actions, bodyweight, and ambiguous weight conventions don't gain hands-free authority. No new capture/audio or paid provider path.
+
+### Verified work after a partial exercise skip · 2026-12-13 UTC
+- Dot owns the narrow recorded-work gate in `public/workout-phases.js` and the phase unit and Train-to-History browser fixtures. Skipping remaining sets cannot uncount a saved, non-excluded working set or block cool-down; skipping a wholly unperformed exercise or a cardio draft still earns no working credit. Expired phase timer integrity and workout storage are otherwise unchanged.
