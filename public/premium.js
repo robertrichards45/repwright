@@ -2044,7 +2044,9 @@ window.RWPremium = (() => {
       clearApplePlaybackFollowup();
       return new Promise(resolve=>{
         const seq=++appleMusicSequence, id="music-"+Date.now()+"-"+seq, bridge=window.ReactNativeWebView;
-        const source=defaultMusicSource(),epoch=appleMusicMixEpoch;
+        const source=defaultMusicSource(),epoch=appleMusicMixEpoch,fileEpoch=musicEpoch;
+        const currentMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
+          source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&appleMusicAvailable()&&!document.hidden;
         if(action!=="authorize")appleMusicMixProof=null;
         let timer,settled=false;
         function finish(result){
@@ -2053,9 +2055,7 @@ window.RWPremium = (() => {
           signal?.removeEventListener("abort",cancel);
           // A request acknowledgement is not playback. Accept only a
           // current observed playing state, never a stale or paused receipt.
-          const sameMusicRequest=()=>seq===appleMusicSequence&&epoch===appleMusicMixEpoch&&
-            source!=="files"&&source===defaultMusicSource()&&bridge===window.ReactNativeWebView&&
-            appleMusicAvailable()&&!document.hidden;
+          const sameMusicRequest=()=>source!=="files"&&currentMusicRequest();
           if(result?.ok===true&&sameMusicRequest()&&!signal?.aborted){
             if(result.state==="playing"&&!["authorize","pause","stop"].includes(action))
               appleMusicMixProof={bridge,source,at:Date.now()};
@@ -2076,7 +2076,12 @@ window.RWPremium = (() => {
           }
           resolve(result);
         }
-        function receive(event){if(event.detail?.id===id)finish(event.detail);}
+        function receive(event){
+          if(event.detail?.id!==id)return;
+          // A late native acknowledgement cannot take ownership from a
+          // newer local-file action, source choice, or foreground visit.
+          finish(currentMusicRequest()&&fileEpoch===musicEpoch?event.detail:{ok:false,reason:"changed"});
+        }
         function cancel(){finish({ok:false,reason:"cancelled"});}
         window.addEventListener("rw-apple-music",receive);
         signal?.addEventListener("abort",cancel,{once:true});
@@ -2099,7 +2104,8 @@ window.RWPremium = (() => {
         query:"Enter a song, artist, album or playlist name.",
         busy:"Apple Music is handling another request. Try again.",
         timeout:action==="authorize"?"Apple Music access didn’t respond. If iPhone shows a permission prompt, answer it, then try again.":"Apple Music didn’t respond. Check playback before trying again.",
-        cancelled:"Music request cancelled."
+        cancelled:"Music request cancelled.",
+        changed:"Music selection changed. Check Now playing if you still hear Apple Music."
       })[result?.reason]||"Apple Music controls are unavailable in this build.";
       if(action==="authorize")return "Apple Music access is enabled.";
       if(result.state==="starting")return "Apple Music playback requested.";

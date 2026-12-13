@@ -1305,6 +1305,59 @@ async def guided_apple_start_confirmation(browser, interrupt=""):
     print("PASS Apple Music start readback",interrupt or "confirmed")
 
 
+async def late_apple_music_reply_keeps_new_file(browser):
+    """A delayed native Resume must not pause the file chosen afterward."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def local(route):
+        req=route.request
+        if not req.url.startswith(BASE+"/") or req.method not in ("GET","HEAD"):
+            outside.append((req.method,req.url))
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.lateMusic=[];window.latePlayers=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>lateMusic.push(JSON.parse(raw))};
+      const Audio0=window.Audio;
+      window.Audio=function(...args){const a=new Audio0(...args);latePlayers.push(a);return a;};""")
+    page=await ctx.new_page()
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    await page.goto(BASE+"/#today")
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    # Start can render Train before its queued IndexedDB write completes.
+    # Take the no-write baseline only once the synthetic workout is durable.
+    await page.wait_for_function("""async()=>{
+      const active=window.__rw?.state.ACTIVE, saved=await RWDB.get('kv','active');
+      return !!active?.id && saved?.id===active.id && saved.start===active.start;
+    }""")
+    before=await page.evaluate("()=>RWDB.get('kv','active')")
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.get_by_role("button",name="Play music",exact=True).click()
+    request=await page.evaluate("()=>lateMusic.find(m=>m.type==='appleMusic')")
+    assert request["action"]=="resume"
+    await panel.get_by_text("Play audio files instead",exact=True).click()
+    await panel.locator("#rwAudioFile").set_input_files({"name":"New choice.wav","mimeType":"audio/wav","buffer":wav_fixture()})
+    await panel.get_by_role("button",name="Play",exact=True).click()
+    await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: New choice.wav")
+    await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-apple-music',
+      {detail:{id,ok:true,state:'playing',title:'Old Apple queue'}}))""",request["id"])
+    await expect(panel.get_by_role("button",name="Play music",exact=True)).to_be_enabled()
+    assert await page.evaluate("()=>!latePlayers.find(p=>p.src.startsWith('blob:')).paused")
+    await expect(panel.locator("#rwAppleStatus")).to_contain_text("Music selection changed")
+    await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: New choice.wav")
+    assert await page.evaluate("()=>lateMusic.filter(m=>m.type==='appleMusic').map(m=>m.action)")==["resume"]
+    after=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert after==before,(before,after)
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS late Apple Music reply leaves the newer local file playing")
+
+
 async def guided_automatic_music_owner(browser, local_playing=False, rejected=False):
     """An idle file should not take a command away from confirmed Apple Music."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -2025,6 +2078,7 @@ async def run():
                 await guided_timer_apple_music_confirmation(browser,stale,interval)
         for interrupt in ("","still-paused","hidden","pause","bridge","late"):
             await guided_apple_start_confirmation(browser,interrupt)
+        await late_apple_music_reply_keeps_new_file(browser)
         await guided_automatic_music_owner(browser)
         await guided_automatic_music_owner(browser,local_playing=True)
         await guided_automatic_music_owner(browser,rejected=True)

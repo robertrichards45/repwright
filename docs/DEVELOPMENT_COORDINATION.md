@@ -91,3 +91,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Device microphone check · 2026-12-13 UTC
 - Dot owns the foreground Help microphone check in `public/app.js` and `test/device_readiness_accept.py`. Older shells cannot acknowledge mic start and report only that the check was requested. Supporting shells require the current request ID and readiness nonce. Known native failures get specific troubleshooting; unknown native text is not shown. No workout data, provider calls, audio routing, or native build changes. This does not prove hands-free capture, headphone output, or music coexistence on a physical iPhone.
+
+### Late workout music replies · 2026-12-13 UTC
+- Dot owns the native Apple Music reply guard in `public/premium.js` and the local-file handoff regression in `test/workout_music_accept.py`. A reply to an older Apple Music request cannot pause a file selected or started afterward. Preserve current-source commands and the read-only Now playing check. No native, provider, workout-data, or peer plan/Coach changes. Browser bridge proof only; the earlier iPhone audio report still needs device verification.
