@@ -95,3 +95,15 @@ Baseline main was 94ea170 (#587, a verified schedule test synchronization fix). 
 | #496 | Closed as superseded by #510, #514 and #531. Current workout journey, Nutrition review/barcode and camera countdown checks passed in Chromium. Native permissions, camera and music remain device gates. |
 | #60 | Conflicts with current voice and server code. Keep request admission and full-session spend enforcement open under #541. No live spend or billing mutations authorized. Reconcile specific safeguards without replacing newer voice behavior. |
 | #639 | Dot owns the active temporary-equipment review. Its proposal parser and tests were kept separate from reporting and memory. Consult the latest Dot handoff before changing that lane. |
+
+## Parallel development checkpoint
+
+| Priority | Owner and scope | Evidence and next gate |
+| --- | --- | --- |
+| P0 · bounded request admission | Codex, #653. Narrow server change for #541. | Eight local tests passed with a mocked provider. Hosted checks pending. Request identity and server enforcement for the full Realtime session remain separate, alongside #60. |
+| P1 · workout-day reporting | Codex, #654. History grouping, daily shares, Today counters, and Progress milestones. | Twenty-two Node checks and local Chromium passed. Tested 4 AM Eastern across a week and month boundary, date-only imports, and unchanged logged timestamps. Hosted checks pending. Verify date-only imports during time-zone travel separately. |
+| P1 · barcode serving accuracy | Codex, #655. Portion review in Nutrition only. | Twenty-six Node checks and local Chromium passed. Switching between grams and ounces preserves the mass and scales reviewed label corrections. Hosted checks pending. Device camera and keyboard acceptance remain open. |
+| Coach next scheduled load | #652 merged at 68127c9 after hosted acceptance and regression checks. | Railway confirmed production at that commit. Dot owns ongoing Guided microphone and audio work in #648 and #651. No native installation evidence. |
+| Production baseline | Railway repwright service, production environment, main branch, and /api/health health check verified. | Source uses current main. Railway check-suite gating is off, so keep verifying hosted checks before merging. No deploy settings changed. |
+
+Next independent lanes: verify the bounded admission rollout and classify the remaining #541 work from authoritative ingress documentation. Then extend local portion and backup coverage, review date-only imports across time-zone changes, and build on the existing no-provider Coach browser fixtures in coordination with Dot. HealthKit, Apple Watch, TestFlight signing, StoreKit purchases and hardware audio still require the appropriate owner setup or device acceptance.
