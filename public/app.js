@@ -929,6 +929,7 @@ function render() {
     if (log) log.scrollTop = chatScroll ?? log.scrollHeight;
   }
   if (v.after) v.after();
+  if (r === "review" && p) void renderWeeklyCoachReview(p);
   if (bodyDraft) RWBody.restoreDraft(document,bodyDraft);
   if(odometerDrafts?.size)restoreTrainOdometerDrafts(odometerDrafts);
   if (coachDraft) {
@@ -3129,7 +3130,12 @@ function guidedNextOpenSet(){
 }
 const guidedSetIssue=()=>nextOpenSet()?.e.group&&!guidedNextOpenSet()?pairedSetUnverified:"";
 
-function weeklyProposals(program, sessions = SESS, state = S) {
+function weeklyProposals(program, {sessions, state, active, gyms:rawGyms}) {
+  if (state?.activeProgramId !== program.id || state.pause) return [];
+  const workout = active?.programId === program.id ? active : null;
+  if (workout?.readiness?.level && workout.readiness.level !== "keep") return [];
+  const profile = trainingProfile(program,state.profile);
+  const gyms = RWNamedGyms.normalize(rawGyms,Object.keys(RW.EQUIP));
   const choices = new Map();
   const conflicting = new Set();
   for (const day of blockFor(program,curWeek(program,state.startDate)).days) {
@@ -3142,34 +3148,63 @@ function weeklyProposals(program, sessions = SESS, state = S) {
     }
   }
   return [...choices.values()].flatMap(({exercise, item}) => {
-    if (conflicting.has(exercise.id)) return [];
+    if (conflicting.has(exercise.id) || !allowed(exercise,profile)) return [];
     const evidence = RWProgression.weeklyEvidence(sessions, exercise.id, item, program.id);
     if (!evidence) return [];
-    const {weight, unit, ceiling} = evidence[0];
+    const {weight, unit, ceiling, basis} = evidence[0];
     if (unit !== state.settings?.units) return [];
     const saved = state.guidedLoads?.[program.id]?.[exercise.id];
     if (saved && saved.unit === unit && saved.weight !== weight) return [];
-    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null, stepFor(exercise.id, unit));
+    const suggestion = RWGuided.loadProposal({w:weight, r:ceiling, u:unit}, true, null, stepFor(exercise.id, unit, state));
     if (!suggestion) return [];
+    const current = workout?.exercises?.filter(row => row.exId === exercise.id) || [];
+    if (current.some(row => row.skipped || exerciseReportedPain(row))) return [];
+    // A weekly default can prefill this movement at any saved gym.
+    const limits = [
+      ...current.map(row => RWGuided.equipmentLoadLimit(row)),
+      ...gyms.flatMap(gym => [RWNamedGyms.loadLimit(gym,exercise.id,basis),RWNamedGyms.loadLimit(gym,exercise.id,"")])
+    ].filter(Boolean);
+    const inUnit = limit => limit.unit === unit ? limit.weight : unit === "kg" ? limit.weight * KG : limit.weight / KG;
+    const max = Math.floor(Math.min(Math.max(weight * 1.1,suggestion.weight), ...limits.map(inUnit)) * 100 + 1e-9) / 100;
+    if (suggestion.weight > max) return [];
     const key = JSON.stringify(evidence.map(x => [x.date, x.weight, x.unit, x.ceiling, x.sets]));
     if (state.weeklyDecisions?.[program.id]?.[exercise.id]?.key === key) return [];
-    return [{id:exercise.id, name:exercise.n, evidence, key, ...suggestion}];
+    return [{id:exercise.id, name:exercise.n, evidence, key, max, ...suggestion}];
   });
 }
-function weeklyCoachReview(program) {
-  const recentSessions = SESS.filter(s => s.programId === program.id && s.start >= Date.now() - 7 * 86400000).length;
-  const suggestions = weeklyProposals(program);
-  const decisions = Object.entries(S.weeklyDecisions?.[program.id] || {});
-  return `<div class="card stack"><h3>Weekly Coach Review</h3>
+function weeklyCoachReview() {
+  return '<section class="card stack"><h3>Weekly Coach Review</h3><div id="weeklyCoachReviewContent" class="stack"><p class="small mute" role="status">Checking saved training and equipment…</p></div></section>';
+}
+async function renderWeeklyCoachReview(program) {
+  const host = $("#weeklyCoachReviewContent");
+  if (!host) return;
+  try {
+    const snapshot = await RWDB.readCoachProgressionEvidence();
+    if (!host.isConnected || prog() !== program) return;
+    if (snapshot.state?.activeProgramId !== program.id) {
+      host.textContent = "Your active plan changed. Reopen Program Review to continue.";
+      return;
+    }
+    host.innerHTML = weeklyCoachReviewContent(program,snapshot);
+  } catch {
+    if (host.isConnected) host.textContent = "Couldn’t verify saved training or equipment for this review.";
+  }
+}
+function weeklyCoachReviewContent(program,snapshot) {
+  const now = Date.now();
+  const recentSessions = snapshot.sessions.filter(s => s?.programId === program.id && s.start >= now - 7 * 86400000 && s.start <= now).length;
+  const suggestions = weeklyProposals(program,snapshot);
+  const decisions = Object.entries(snapshot.state.weeklyDecisions?.[program.id] || {});
+  return `
     <p class="small mute">${recentSessions} workouts logged for this plan in the last 7 days. You can record RPE in Log set.</p>
     ${suggestions.map(change => `<div class="stack">
       <b>${esc(change.name)} · ${change.evidence[0].weight} → ${change.weight} ${change.unit}</b>
       <p class="small mute">On ${change.evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}, you hit ${change.evidence[0].ceiling}+ reps on every working set at RPE 7 or lower.</p>
       <div class="row"><button class="btn sm pri" data-act="reviewIncrease" data-ex="${esc(change.id)}">Review increase</button><button class="btn sm" data-act="reviewDismiss" data-ex="${esc(change.id)}">Dismiss</button></div>
-    </div>`).join("") || '<p class="small mute">No new load changes suggested. Log two sessions on the same lift with working-set reps, weight, and RPE to build a comparison.</p>'}
+    </div>`).join("") || '<p class="small mute">No new load changes suggested. An increase requires comparable logged sets and must fit your saved equipment and recovery settings.</p>'}
     ${decisions.map(([id, decision]) => `<div class="row between"><span class="small">${esc(decision.name)} · ${decision.status === "accepted" ? `Saved ${decision.weight} ${decision.unit} for future workouts` : "Dismissed"}</span>
       <button class="btn sm ghost" data-act="${decision.status === "accepted" ? "reviewUndo" : "reviewShow"}" data-ex="${esc(id)}">${decision.status === "accepted" ? "Undo" : "Show again"}</button></div>`).join("")}
-  </div>`;
+  `;
 }
 async function saveReviewDecision(program, change, status, weight) {
   if (prog() !== program) return;
@@ -3178,7 +3213,7 @@ async function saveReviewDecision(program, change, status, weight) {
   const expected = JSON.stringify([previous,priorLoad]);
   let result;
   try {
-    result = await RWDB.saveWeeklyReviewDecision(program.id,(state,savedProgram,sessions) => {
+    result = await RWDB.saveWeeklyReviewDecision(program.id,(state,savedProgram,sessions,active,gyms) => {
       if (state?.activeProgramId !== program.id || !savedProgram) return null;
       const decisions = {...state.weeklyDecisions, [program.id]:{...state.weeklyDecisions?.[program.id]}};
       const loads = {...state.guidedLoads, [program.id]:{...state.guidedLoads?.[program.id]}};
@@ -3193,7 +3228,8 @@ async function saveReviewDecision(program, change, status, weight) {
         }
         delete programDecisions[change.id];
       } else {
-        if (!weeklyProposals(savedProgram,sessions,state).some(item => item.id === change.id && item.key === change.key)) return null;
+        const valid = weeklyProposals(savedProgram,{state,sessions,active,gyms}).find(item => item.id === change.id && item.key === change.key);
+        if (!valid || (status === "accepted" && !(Number.isFinite(weight) && weight > valid.evidence[0].weight && weight <= valid.max))) return null;
         programDecisions[change.id] = {name:change.name, key:change.key, status, weight, unit:change.unit};
         if (status === "accepted") {
           programDecisions[change.id].previousLoad = currentLoad || null;
@@ -20739,7 +20775,7 @@ function missedThisWeek() {
 /* ---- notebook ---- */
 // RW-P54.04: per-exercise setup (seat/position, grip, attachment, note) and the smallest weight jump the
 // person's equipment allows. Shown above the exercise during workouts; used to size suggested increases.
-const setupOf = id => (S.exSetup || {})[id] || null;
+const setupOf = (id, state = S) => (state.exSetup || {})[id] || null;
 function setupLine(id) {
   const x = setupOf(id); if (!x) return "";
   return [x.seat && `Seat/position ${x.seat}`, x.grip && `Grip ${x.grip}`, x.attachment && `Attachment ${x.attachment}`, x.note,
@@ -20771,7 +20807,7 @@ function exSetupSheet(id) {
   };
   dialog.querySelector("#exSetupClear")?.addEventListener("click", () => void save(null));
 }
-const stepFor = (id, unit) => { const x = setupOf(id); if (!(x?.step > 0)) return null; return x.stepUnit === unit ? x.step : Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 100) / 100; };
+const stepFor = (id, unit, state) => { const x = setupOf(id,state); if (!(x?.step > 0)) return null; return x.stepUnit === unit ? x.step : Math.round((x.stepUnit === "kg" ? x.step / KG : x.step * KG) * 100) / 100; };
 const notesFor = id => ((S.notes || {})[id] || []);
 function notesSheet(id) {
   const x = exOf(id); const ns = notesFor(id);
@@ -21072,10 +21108,15 @@ document.addEventListener("click", async e => {
     case "copyPrev": { const e2 = A.exercises[ei]; if(builtInTimedHold(e2,e2.sets[si]))break; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0&&(!hasEnteredLoad(p0)||comparablePreviousLoad(e2,pv.e))) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "reviewIncrease": {
       const program = prog();
-      const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
-      if (!change) break;
+      let change;
+      try {
+        const snapshot = await RWDB.readCoachProgressionEvidence();
+        change = program && weeklyProposals(program,snapshot).find(x => x.id === b.dataset.ex);
+      } catch { toast("Couldn’t verify saved training or equipment for this review."); break; }
+      if (!b.isConnected || prog() !== program) break;
+      if (!change) { render(); toast("The recommendation changed. Review it again."); break; }
       const min = change.evidence[0].weight;
-      const max = Math.floor(min * 110) / 100;
+      const max = change.max;
       const dialog = sheet(`<h3>${esc(change.name)}</h3><p>Choose a load your equipment supports. The saved weight will prefill working sets in future workouts on this plan.</p>
         <form class="stack" id="reviewLoad"><label class="f">New load (${change.unit})<input name="load" type="number" inputmode="decimal" step="any" min="${min}" max="${max}" value="${change.weight}" required></label>
         <div class="row"><button class="btn pri">Confirm load</button><button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
@@ -21084,7 +21125,7 @@ document.addEventListener("click", async e => {
         event.preventDefault();
         const load = Number(new FormData(form).get("load"));
         if (!Number.isFinite(load) || load <= min || load > max) return toast("Choose a small increase above your current load.");
-        if (prog() !== program || !weeklyProposals(program).some(x => x.id === change.id && x.key === change.key)) {
+        if (prog() !== program) {
           closeSheet(); return toast("The recommendation changed. Review it again.");
         }
         closeSheet();
@@ -21094,8 +21135,14 @@ document.addEventListener("click", async e => {
     }
     case "reviewDismiss": {
       const program = prog();
-      const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
-      if (change) { b.disabled = true; await saveReviewDecision(program, change, "dismissed"); if (b.isConnected) b.disabled = false; }
+      b.disabled = true;
+      try {
+        const snapshot = await RWDB.readCoachProgressionEvidence();
+        const change = program && weeklyProposals(program,snapshot).find(x => x.id === b.dataset.ex);
+        if (change && b.isConnected) await saveReviewDecision(program,change,"dismissed");
+        else if (b.isConnected) render();
+      } catch { toast("Couldn’t verify saved training or equipment for this review."); }
+      finally { if (b.isConnected) b.disabled = false; }
       break;
     }
     case "reviewUndo": case "reviewShow": {

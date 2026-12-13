@@ -985,13 +985,15 @@ window.RWDB = (() => {
         const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
         const kv = transaction.objectStore("kv");
         const state = kv.get("state");
+        const active = kv.get("active");
+        const gyms = kv.get("gymProfiles");
         const program = transaction.objectStore("programs").get(programId);
         const history = transaction.objectStore("sessions").getAll();
         let result;
         history.onsuccess = () => {
           try {
             const sessions = history.result.sort((a,b) => b.start - a.start);
-            const changes = decide(state.result,program.result,sessions);
+            const changes = decide(state.result,program.result,sessions,active.result,gyms.result);
             if (changes) kv.put({...state.result,...changes},"state");
             result = {changes,sessions,state:state.result,program:program.result};
           } catch (error) { reject(error); transaction.abort(); }

@@ -449,7 +449,7 @@ window.RWPremium = (() => {
       return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Program review</h1>${goLink("plan","View plan")}</div><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></header><div class="card stack"><h2>Progress evidence</h2><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
         <p class="small mute">Performance compares the first two weeks with the latest two available non-overlapping weeks. Extra workouts outside this program are excluded.</p></div>
         <div class="card list">${outcomes.join("") || "<h3>Not enough comparable evidence</h3><p class='small mute'>Keep logging repeat sessions or measurements for your chosen goal.</p>"}</div>
-        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview(p)}</div>`;
+        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview()}</div>`;
     };
     VIEWS.review.after = () => { const input = $("#rwReviewMetric"); if (input) input.onchange = async e => {
       reviewMetric = e.target.value; state().S.reviewMetric = reviewMetric; await saveState(); render();
