@@ -1567,6 +1567,28 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.match(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:2, sets:11, scope:"program", currentWeek:1}, LIB).invalid, /1–10/);
   });
 
+  test("a cardio session added to a free weekday becomes its own cardio day", () => {
+    const p = program(), snapshot = JSON.stringify(p);
+    assert.deepEqual(C.parseExerciseListChange("add a 20 minute run on Saturday"), {action:"add", exercise:"run", sets:1, reps:"20 min", dow:6, scope:null});
+    assert.equal(C.parseExerciseListChange("add 30 minutes of rowing to Sundays").reps, "30 min");
+    assert.equal(C.parseExerciseListChange("add an easy 25-minute bike ride on Saturday").exercise, "bike ride");
+    assert.equal(C.parseExerciseListChange("add a 500 minute run on Saturday"), null);
+    const r = C.planExerciseListChange(p, {action:"add", exId:"treadmill-run", dow:6, scope:"program", currentWeek:2, sets:1, reps:"20 min", rest:0}, LIB);
+    assert.equal(JSON.stringify(p), snapshot, "the input program is not mutated");
+    assert.ok(r.count >= 1 && r.created === r.count);
+    const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+    assert.equal(wk(1).days.some(d => d.dow === 6), false, "week 1 already happened");
+    const sat = wk(3).days.find(d => d.dow === 6);
+    assert.equal(sat.name, "Cardio");
+    assert.deepEqual(sat.items.map(i => [i.exId, i.kind, i.sets, i.reps]), [["treadmill-run", "cardio", 1, "20 min"]]);
+    assert.equal(wk(3).days.at(-1).dow, 6, "Saturday is placed in weekday order");
+    assert.equal(r.rows[0].before, "Rest day");
+    const once = C.planExerciseListChange(p, {action:"add", exId:"treadmill-run", dow:6, scope:"week", currentWeek:1, week:2, sets:1, reps:"20 min"}, LIB);
+    assert.equal(once.count, 1);
+    assert.equal(once.next.blocks.find(b => b.weeks.includes(3)).days.some(d => d.dow === 6), false, "only week 2 changes");
+    assert.equal(C.planExerciseListChange(p, {action:"add", exId:"face-pull-cable", dow:6, scope:"program", currentWeek:1}, LIB).reason, "noday", "a strength exercise still needs a workout that day");
+  });
+
   test("plural exercise names match their singular library names", () => {
     const ctx = ["dumbbell-walking-lunge", "barbell-bench-press"];
     assert.equal(C.matchExercise("lunges", LIB, ctx)?.id, "dumbbell-walking-lunge");

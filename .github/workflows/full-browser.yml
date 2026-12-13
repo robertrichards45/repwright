@@ -111,6 +111,7 @@ jobs:
             test/pre_workout_edit_accept.py \
             test/coach_undo_words_accept.py \
             test/coach_add_remove_exercise_accept.py \
+            test/coach_cardio_day_accept.py \
             test/coach_move_exercise_accept.py \
             test/coach_exercise_order_accept.py \
             test/coach_move_day_accept.py \
