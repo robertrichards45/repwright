@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None):
     """With Coach off, rest/cardio never steals an observed playing iPhone file."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -83,11 +83,12 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.musicGuardPackets=[];window.musicGuardVoice=[];window.musicGuardPlayers=[];
       window.AudioContext=window.webkitAudioContext=undefined;
+      window.fakeApplePlayback="playing";
       window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true,appleMusic:true};
       window.ReactNativeWebView={postMessage:s=>{
         const p=JSON.parse(s);musicGuardPackets.push(p);
-        if(p.type==='appleMusic'&&p.action==='status')queueMicrotask(()=>window.dispatchEvent(
-          new CustomEvent('rw-apple-music',{detail:{id:p.id,ok:true,state:'playing',title:'Test track'}})));
+        if(p.type==='appleMusic'&&p.action==='status'&&fakeApplePlayback!=="no reply")queueMicrotask(()=>window.dispatchEvent(
+          new CustomEvent('rw-apple-music',{detail:{id:p.id,ok:true,state:fakeApplePlayback,title:'Test track'}})));
       }};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{
@@ -132,7 +133,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await page.evaluate("()=>{window.RW_NATIVE.appleMusic=false}")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     if apple:
-        await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")-11000)
+        await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")-(75000 if expired else 11000))
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
     if apple:
@@ -145,6 +146,8 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await page.evaluate("()=>{musicGuardTrack=musicGuardPlayers.find(a=>a.src.startsWith('blob:'));musicGuardTrack.currentTime=5;}")
         if paused: await panel.get_by_role("button",name="Pause",exact=True).click()
     await panel.get_by_role("button",name="Done",exact=True).click()
+    if expired:
+        await page.evaluate("state=>window.fakeApplePlayback=state",expired)
     num=await page.evaluate("()=>musicGuardPlayers.length")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     resume=page.get_by_role("button",name="Resume workout music",exact=True)
@@ -175,6 +178,20 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    if expired:
+        assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
+          musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
+          musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0""")
+        if expired=="paused":
+            assert await page.evaluate("n=>musicGuardPlayers.length>n",num),"the timer should be audible after a verified pause"
+        else:
+            assert await page.evaluate("n=>musicGuardPlayers.length===n",num),"a fallback player could interrupt music"
+            await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+        assert not outside and not errors,(outside,errors)
+        if expired!="playing":
+            await ctx.close()
+            print("PASS aged Apple Music protection",expired)
+            return
     if apple:
         await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
         assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
@@ -2097,6 +2114,8 @@ async def run():
         await coach_off_timer_preserves_workout_music(browser)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
         await coach_off_timer_preserves_workout_music(browser,apple=True)
+        for apple_state in ("playing","paused","no reply"):
+            await coach_off_timer_preserves_workout_music(browser,apple=True,expired=apple_state)
         await coach_off_timer_preserves_workout_music(browser,unexpected=True)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
