@@ -349,16 +349,23 @@ window.RWPremium = (() => {
       return `<div class="stack"><h1>Week ${w} balance</h1>${balanceCard(blockFor(p, w).days)}${goLink("plan", "Back to program")}</div>`;
     };
     function sessionWorkingSets(sessions) {
-      const result = {};
-      for (const s of sessions) for (const e of s.exercises || []) {
-        if (e.skipped) continue;
-        const record = result[e.exId] ||= {name:e.name, sets:[]};
-        for (const z of e.sets || []) {
-          if (!z.done || z.t === "w") continue;
-          const reps = Number(z.r), weight = Number(z.w);
-          if (!finite(reps, 1, 50) || z.w === "" || !finite(weight, 0, 5000)) continue;
-          const pounds = z.u === "kg" ? weight * 2.20462262 : weight;
-          record.sets.push({pounds, reps, rpe:Number(z.rpe) || 0, date:s.start});
+      const result = Object.create(null);
+      const blocked = f=>f?.stoppedEarly || f?.effort==="pain";
+      for (const s of sessions) {
+        if (!s || s.completionOnly || !Number.isFinite(s.start) || s.readiness?.applied && s.readiness.level!=="keep") continue;
+        const gear=Array.isArray(s.equipmentToday?.available)?[...new Set(s.equipmentToday.available)].sort():null;
+        for (const e of s.exercises || []) {
+          if (!e?.exId || e.kind!=="strength" || e.skipped || e.assisted || e.timed || blocked(e.feedback)) continue;
+          if ((s.exercises||[]).filter(x=>x?.exId===e.exId).length!==1) continue;
+          const key=JSON.stringify([e.exId,s.gymProfileId??null,gear,e.loadBasis||""]);
+          const record = result[key] ||= {name:e.name, sets:[]};
+          for (const z of e.sets || []) {
+            if (!z?.done || z.t!=="n" || z.side || blocked(z.feedback) || !["lb","kg"].includes(z.u)) continue;
+            const reps = Number(z.r), weight = Number(z.w), rpe=Number(z.rpe);
+            if (!finite(reps, 1, 50) || !Number.isInteger(reps) || z.w === "" || z.w==null || !finite(weight, 0, 5000)) continue;
+            const pounds = z.u === "kg" ? weight * 2.20462262 : weight;
+            record.sets.push({pounds, reps, rpe:finite(rpe,1,10)?rpe:0, date:s.start});
+          }
         }
       }
       return result;
@@ -370,11 +377,12 @@ window.RWPremium = (() => {
         if (!current) return [];
         let best = null;
         for (const old of group.sets) for (const next of current.sets) {
+          if(next.date<=old.date) continue;
           const sameWeight = Math.abs(old.pounds - next.pounds) <= .25;
           if (!sameWeight && (old.reps !== next.reps || !old.pounds || !next.pounds)) continue;
-          const effort = old.rpe && next.rpe ? 1 : 0;
-          const priority = effort * 100000 + Math.min(old.pounds, next.pounds) * 10 + (sameWeight ? 1 : 0);
-          if (!best || priority > best.priority) best = {name:group.name, old, next, sameWeight, priority};
+          const comparableEffort=old.rpe>0 && next.rpe>0 && Math.abs(old.rpe-next.rpe)<=1;
+          const priority = Number(comparableEffort)*1000000 + Number(old.rpe>0&&next.rpe>0)*100000 + Math.min(old.pounds, next.pounds)*10 + Number(sameWeight);
+          if (!best || priority > best.priority) best = {name:group.name, old, next, sameWeight, priority,comparableEffort};
         }
         return best ? [best] : [];
       }).sort((a, b) => b.priority - a.priority);
@@ -401,7 +409,7 @@ window.RWPremium = (() => {
         for (const row of compareLifts(early, late).slice(0, 6)) {
           const {old, next, sameWeight} = row;
           const shift = sameWeight ? next.reps - old.reps : next.pounds - old.pounds;
-          const label = shift > 0.01 ? "Improved" : shift < -.01 ? "Declined" : "No measurable change";
+          const label = !row.comparableEffort ? "Logged comparison · effort not comparable" : shift > 0.01 ? "Higher logged performance" : shift < -.01 ? "Lower logged performance" : "No measurable change";
           const effort = old.rpe && next.rpe ? `RPE ${old.rpe} → ${next.rpe}${Math.abs(old.rpe - next.rpe) > 1 ? " (effort differed)" : ""}` : "Effort not recorded for both sets";
           outcomes.push(`<div class="li"><span class="grow"><b>${esc(row.name)} · ${label}</b><span class="small mute">${fmtDate(old.date)}: ${round(old.pounds)} lb × ${old.reps} → ${fmtDate(next.date)}: ${round(next.pounds)} lb × ${next.reps}. ${effort}.</span></span></div>`);
         }
