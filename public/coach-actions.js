@@ -330,7 +330,19 @@
     if (scope === "week" || scope === "tomorrow" || scope === "date") return [week, week];
     if (scope === "phase") {
       const block = program.blocks.find(b => b.weeks.includes(currentWeek));
-      return block ? [currentWeek, Math.max(...block.weeks)] : [currentWeek, currentWeek];
+      if (!block) return [currentWeek, currentWeek];
+      // A one-week edit or a deload week splits a phase into pieces with the same name; the phase runs on
+      // through them until a differently named phase starts.
+      const order = [...program.blocks].sort((x, y) => Math.min(...x.weeks) - Math.min(...y.weeks));
+      let end = Math.max(...block.weeks);
+      for (const next of order.slice(order.indexOf(block) + 1)) {
+        if (Math.min(...next.weeks) !== end + 1) break;
+        const same = next.name === block.name, deload = /deload/i.test(next.name || "") && !/deload/i.test(block.name || "");
+        if (!same && !deload) break;
+        if (deload && !order.slice(order.indexOf(next) + 1).some(b => Math.min(...b.weeks) === Math.max(...next.weeks) + 1 && b.name === block.name)) break;
+        end = Math.max(...next.weeks);
+      }
+      return [currentWeek, end];
     }
     return [currentWeek, total];
   }
@@ -975,6 +987,84 @@
     if (!count) return {invalid:skip.length ? `Every workout left in week ${week} is already done or running. Nothing changed.` : `Week ${week} has no strength work to lighten. Nothing changed.`, reason:"nothing"};
     block.name = "Deload";
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[week, week]};
+  }
+  // "Make my workouts harder for the rest of the phase", "make the program a bit easier from now on",
+  // "make next week harder". direction is "harder" or "easier"; scope is "phase", "program" or "week" (with
+  // week "this" or "next"), or null when unsaid.
+  function parseIntensity(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    const UP = "harder|tougher|more challenging|more intense", DOWN = "easier|less intense|less demanding";
+    const object = "(?:my |the |our )?(?:workouts?|training|program|plan|lifting|sessions?|lifts?)";
+    const tail = "(?: (for the rest of (?:the |this |my )?(?:phase|block|program|plan)|from now on|going forward|for the rest of the program|this week|next week))?";
+    const m = new RegExp(`^(?:make|turn|set) (${object}|next week|this week)(?: (?:a )?(?:little|bit|touch|tad|little bit))?(?: (?:a )?(?:little|bit))? (${UP}|${DOWN})${tail}$`).exec(t);
+    if (!m) return null;
+    const direction = new RegExp(`^(?:${UP})$`).test(m[2]) ? "harder" : "easier";
+    const when = /week$/.test(m[1]) ? m[1] : m[3] || null;
+    if (!when) return {direction, scope:null};
+    if (/phase|block/.test(when)) return {direction, scope:"phase"};
+    if (when === "this week") return {direction, scope:"week", week:"this"};
+    if (when === "next week") return {direction, scope:"week", week:"next"};
+    return {direction, scope:"program"};
+  }
+  // One working set more (up to 6) or fewer (main lifts keep 2, others 1) on every lift and accessory in the
+  // weeks of the scope. Weights, reps, warm-ups and cardio stay as planned. Deload weeks are left alone, and so
+  // are days listed in skip, keyed by week (already done or running).
+  function planIntensity(program, {direction, scope = "program", currentWeek, week = currentWeek, skip = {}, units = "lb"}, library = []) {
+    const harder = direction === "harder";
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed.", reason:"noweeks"};
+    // Give a week with skipped days its own copy so the days it skips still change in later weeks.
+    const split = [];
+    for (const block of isolateWeeks(program, a, b)) {
+      if (!block._target) { split.push(block); continue; }
+      const own = block.weeks.filter(w => (skip[w] || []).length);
+      const rest = block.weeks.filter(w => !own.includes(w));
+      own.forEach(w => split.push({...clone(block), weeks:[w], _target:true}));
+      if (rest.length) split.push({...clone(block), weeks:rest, _target:true});
+    }
+    split.sort((x, y) => Math.min(...x.weeks) - Math.min(...y.weeks));
+    const rows = [], seen = new Set();
+    let count = 0, deloads = 0;
+    const label = weeks => weeks.length === 1 ? `week ${weeks[0]}` : `weeks ${Math.min(...weeks)}–${Math.max(...weeks)}`;
+    for (const block of split) {
+      if (!block._target) continue;
+      if (/deload/i.test(block.name || "")) { deloads += block.weeks.length; continue; }
+      const skipped = block.weeks.length === 1 ? skip[block.weeks[0]] || [] : [];
+      for (const day of block.days) {
+        if (skipped.includes(day.dow)) continue;
+        let before = 0, after = 0;
+        for (const item of day.items) {
+          if (item.kind === "warmup" || item.kind === "cardio" || library.find(x => x.id === item.exId)?.p === "cardio") continue;
+          const now = activeSetTargets(item, units);
+          const n = now ? now.filter(r => r.t === "n").length : Number(item.sets);
+          if (!Number.isInteger(n) || n < 1) continue;
+          const want = harder ? Math.min(6, Math.max(n, n + 1)) : Math.max(item.kind === "main" ? 2 : 1, n - 1);
+          const next = harder ? want : Math.min(n, want);
+          before += n; after += next;
+          if (next === n) continue;
+          if (now) {
+            const working = now.filter(r => r.t === "n"), last = working[working.length - 1];
+            let left = next;
+            const rowsNext = harder ? [...now, {...last}] : now.filter(r => r.t === "w" || left-- > 0);
+            delete item.setTargets;
+            storeSetTargets(item, rowsNext, units);
+          } else item.sets = next;
+        }
+        if (after === before) continue;
+        count += block.weeks.length;
+        const key = `${day.dow}|${before}|${after}`;
+        if (rows.length < 7 && !seen.has(key)) {
+          seen.add(key);
+          rows.push({label:`${day.name} · ${label(block.weeks)}`, before:`${before} working sets`, after:`${after} working sets`});
+        }
+      }
+    }
+    if (!count) {
+      const why = harder ? "Every lift already has 6 working sets" : "Every lift is already at its fewest working sets";
+      return {invalid:deloads && deloads > b - a ? `Those weeks are deload weeks, so I left them alone. Nothing changed.` : `${why} in ${label(Array.from({length:b - a + 1}, (_, i) => a + i))}. Nothing changed.`, reason:"nothing"};
+    }
+    return {next:{...clone(program), blocks:finish(split)}, rows, count, weeks:[a, b], deloads};
   }
   // "Copy my Monday workout to Saturday", "repeat Monday's workout on Saturday every week".
   // The copy goes on a day with no workout; scope is null when unsaid.
@@ -2259,7 +2349,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDeload, planDeload, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

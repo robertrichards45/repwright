@@ -1884,3 +1884,60 @@ test("a deload trims and lightens individual planned sets", () => {
   const other = r.next.blocks.find(b => b.weeks.includes(3)).days[0].items[0];
   assert.equal(C.activeSetTargets(other).length, 4, "other weeks keep their sets");
 });
+
+// -------- harder or easier phase (program modification) --------
+test("reads requests to make the plan harder or easier", () => {
+  assert.deepEqual(C.parseIntensity("make my workouts harder"), {direction:"harder", scope:null});
+  assert.deepEqual(C.parseIntensity("Make my workouts easier for the rest of the phase"), {direction:"easier", scope:"phase"});
+  assert.deepEqual(C.parseIntensity("make my training a bit harder from now on"), {direction:"harder", scope:"program"});
+  assert.deepEqual(C.parseIntensity("make the program more challenging for the rest of the program"), {direction:"harder", scope:"program"});
+  assert.deepEqual(C.parseIntensity("make next week easier"), {direction:"easier", scope:"week", week:"next"});
+  assert.deepEqual(C.parseIntensity("make my workouts a little easier this week"), {direction:"easier", scope:"week", week:"this"});
+  assert.deepEqual(C.parseIntensity("make my lifting tougher for the rest of the block"), {direction:"harder", scope:"phase"});
+  for (const q of ["why are my workouts harder", "make bench harder", "make it harder", "should I make my workouts harder",
+    "make my workouts harder?", "my workouts are too easy", "make my workouts shorter", "make next week a deload"])
+    assert.equal(C.parseIntensity(q), null, q);
+});
+
+test("a harder or easier phase adds or removes one working set and leaves weights alone", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planIntensity(p, {direction:"harder", scope:"phase", currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.deepEqual(r.weeks, [2, 4]);
+  assert.deepEqual(wk(2).days.find(d => d.dow === 1).items.map(i => [i.sets, i.load || ""]), [[4, "275 lb"], [4, "350 lb"], [5, ""]]);
+  assert.equal(wk(2).days.find(d => d.dow === 3).items[0].sets, 1, "cardio stays as planned");
+  assert.deepEqual(wk(1).days.find(d => d.dow === 1).items.map(i => i.sets), [3, 3, 4], "past weeks stay");
+  assert.equal(wk(5).days[0].items[0].sets, 5, "the next phase stays");
+  assert.equal(r.count, 12);
+  const easy = C.planIntensity(p, {direction:"easier", scope:"program", currentWeek:2}, LIB);
+  assert.deepEqual(easy.weeks, [2, 8]);
+  assert.deepEqual(easy.next.blocks.find(b => b.weeks.includes(6)).days[0].items.map(i => i.sets), [4]);
+  const capped = program();
+  capped.blocks[0].days = [{dow:1, name:"Lower A", items:[{exId:"back-squat", ex:"Back squat", kind:"main", sets:6, reps:"5", rest:180}]}];
+  assert.equal(C.planIntensity(capped, {direction:"harder", scope:"phase", currentWeek:1}, LIB).reason, "nothing");
+  capped.blocks[0].days[0].items[0].sets = 2;
+  assert.equal(C.planIntensity(capped, {direction:"easier", scope:"phase", currentWeek:1}, LIB).reason, "nothing");
+});
+
+test("a harder phase leaves done days and deload weeks alone, and grows planned sets", () => {
+  const p = program();
+  const r = C.planIntensity(p, {direction:"harder", scope:"phase", currentWeek:2, skip:{2:[1]}}, LIB);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.deepEqual(wk(2).weeks, [2]);
+  assert.deepEqual(wk(2).days.find(d => d.dow === 1).items.map(i => i.sets), [3, 3, 4], "a done day stays");
+  assert.deepEqual(wk(2).days.find(d => d.dow === 2).items.map(i => i.sets), [5, 5, 5]);
+  assert.deepEqual(wk(3).days.find(d => d.dow === 1).items.map(i => i.sets), [4, 4, 5], "later weeks still change");
+  const deload = C.planDeload(program(), {week:3, currentWeek:2}, LIB).next;
+  const d = C.planIntensity(deload, {direction:"harder", scope:"phase", currentWeek:2}, LIB);
+  assert.deepEqual(d.next.blocks.find(b => b.weeks.includes(3)).days.find(x => x.dow === 1).items.map(i => i.sets), [2, 2, 2], "the deload stays light");
+  assert.equal(d.deloads, 1);
+  assert.deepEqual(d.weeks, [2, 4], "the phase runs on past its deload week");
+  const sets = program(), sq = sets.blocks[0].days[0].items[0];
+  C.storeSetTargets(sq, [{t:"w", r:"5", w:"135", u:"lb"}, {t:"n", r:"5", w:"275", u:"lb"}, {t:"n", r:"3", w:"295", u:"lb"}]);
+  const s = C.planIntensity(sets, {direction:"harder", scope:"week", currentWeek:2, week:2}, LIB);
+  const item = s.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0];
+  assert.deepEqual(C.activeSetTargets(item).map(x => [x.t, x.r, x.w]), [["w", "5", "135"], ["n", "5", "275"], ["n", "3", "295"], ["n", "3", "295"]]);
+  const fewer = C.planIntensity(sets, {direction:"easier", scope:"week", currentWeek:2, week:2}, LIB);
+  assert.deepEqual(C.activeSetTargets(fewer.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0]).map(x => x.t), ["w", "n", "n"], "main lifts keep two working sets");
+});
