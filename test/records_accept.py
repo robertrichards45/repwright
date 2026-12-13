@@ -1,5 +1,6 @@
 """Chromium acceptance: finishing a workout shows specific, comparable records (RW-P52.02). Synthetic data."""
-import asyncio, os
+import asyncio, os, re
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
@@ -122,6 +123,43 @@ async def main():
         await expect(page.locator(".fp-tile").filter(has_text="Volume")).to_contain_text("600")
         assert await page.evaluate("()=>RWDB.get('sessions','imported-single-side')")==before
         assert not errors, errors
+        overnight = await browser.new_context(timezone_id="America/New_York",service_workers="block")
+        await overnight.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        shift=await overnight.new_page()
+        await shift.clock.set_fixed_time(datetime(2026,6,1,7,30,tzinfo=timezone.utc))
+        await shift.goto(BASE+"/#today")
+        await shift.wait_for_function("()=>!!window.__rw?.state.S")
+        await shift.evaluate("""async()=>{
+          const state=window.__rw.state.S;
+          await RWDB.put('kv','state',{...state,settings:{...state.settings,units:'lb',workoutDayStart:'04:00'}});
+          const start=Date.parse('2026-06-01T05:00:00Z');
+          await RWDB.put('sessions','overnight-shift',{id:'overnight-shift',name:'Overnight shift workout',
+            start,end:start+1200000,source:'legacy-import',volumeLb:600,setCount:1,exercises:[],
+            prs:[{name:'Dumbbell row',text:'Heaviest yet: 60 lb × 10'}]});
+          const entered=Date.parse('2026-05-31T04:00:00Z');
+          await RWDB.put('sessions','entered-sunday',{id:'entered-sunday',name:'Entered Sunday',
+            start:entered,dateOnly:true,source:'past-workout',volumeLb:100,setCount:1,exercises:[],prs:[]});
+        }""")
+        await shift.reload()
+        today=shift.get_by_role("region",name="Your progress this week")
+        await expect(today.locator(".fp-tile").filter(has_text="Total Volume")).to_contain_text("700 lb")
+        await shift.goto(BASE+"/#history")
+        sunday=shift.locator("[data-history-day]").filter(has_text="Overnight shift workout")
+        await expect(sunday).to_contain_text("Entered Sunday")
+        await sunday.locator('[data-act="shareDay"]').click()
+        await expect(shift.locator("#shareDayDate")).to_have_value("2026-05-31")
+        await expect(shift.locator("#shareText")).to_have_value(re.compile("Overnight shift workout"))
+        await expect(shift.locator("#shareText")).to_have_value(re.compile("Entered Sunday"))
+        await shift.goto(BASE+"/#progress")
+        milestones=shift.locator("section[aria-labelledby=msHd]")
+        await expect(milestones).to_contain_text("This week: 2 workouts, 2 sets, 700 lb lifted")
+        await expect(milestones).to_contain_text("1 record this month")
+        await shift.clock.set_fixed_time(datetime(2026,6,1,8,1,tzinfo=timezone.utc))
+        await shift.reload()
+        await expect(milestones).to_contain_text("Last week: 2 workouts, 2 sets")
+        await expect(milestones).to_contain_text("0 records this month")
+        assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
+        await overnight.close()
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
 asyncio.run(main())
