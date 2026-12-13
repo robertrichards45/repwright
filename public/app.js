@@ -8073,7 +8073,15 @@ function confirmRemoveWorkoutTarget(id){
   button.onclick=async()=>{button.disabled=true;if(await writeWorkoutTarget(null,expected)){if(dialog.isConnected)closeSheet();}else button.disabled=false;};
 }
 // Date-only imports retain the explicitly entered calendar date.
-const workoutRecordDay=s=>s.dateOnly===true?ymd(new Date(s.start)):trainingDay(new Date(s.start));
+function workoutCivilDate(session) {
+  const entered = session.dateOnly === true && session.recordedDate;
+  if (typeof entered === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entered)) {
+    const date = historicalDate(entered);
+    if (date) return date;
+  }
+  return new Date(session.start);
+}
+const workoutRecordDay = session => session.dateOnly === true ? ymd(workoutCivilDate(session)) : trainingDay(new Date(session.start));
 function progressMilestones(now=Date.now()){
   return RWRecords.milestones(SESS,now,8,sessionStrengthVolumeLb,{
     calendarDate:+trainingDate(new Date(now)),
@@ -8179,7 +8187,7 @@ VIEWS.history.after = () => {
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
   const sc = sessionCategory(s);
-  return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(s.start))}</span><h1>${esc(s.name)}</h1></header>
+  return `<div class="stack session-detail"><a class="btn sm ghost session-back" href="#history">${ic("chev",16)} Back to history</a><header class="fp-sess"${sc && !fpLowData() ? ` style="--photo:${FP_PHOTOS[sc]}"` : ""}><span class="tag">${esc(fmtDate(workoutCivilDate(s)))}</span><h1>${esc(s.name)}</h1></header>
   <div class="session-actions"><button class="btn pri" data-act="repeat" data-id="${esc(s.id)}">Repeat this session</button><button class="btn" data-act="copyText" data-id="${esc(s.id)}">Share workout</button>${s.exercises.length ? '<button class="btn ghost" id="sessionJump">View exercise log</button>' : ""}</div>
   ${s.completionOnly ? "" : `<div class="fp-tiles" style="margin-top:0"><div class="fp-tile">${ic("timer",20)}<b>${s.end > s.start ? workoutDuration(s.end - s.start) : "—"}</b><span>Duration</span></div>${workoutEntryTiles(s,true)}<div class="fp-tile">${ic("trend",20)}<b>${Math.round(sessionStrengthVolumeLb(s) * (S.settings.units === "kg" ? KG : 1)).toLocaleString()}<small> ${esc(S.settings.units)}</small></b><span>Volume</span></div></div>`}${s.completionOnly ? `<p class="mute" style="margin:0">${s.end > s.start ? workoutDuration(s.end - s.start) + " total · " : ""}Completion only</p>` : ""}
   ${(s.prs || []).length ? `<div class="card">${s.prs.map(x => `<div class="li"><span class="tag gold">PR</span><span class="grow"><b>${esc(x.name)}</b><span class="small mute">${esc(x.text)}</span></span></div>`).join("")}</div>` : ""}
@@ -8372,7 +8380,7 @@ function exportSetsCsv() {
     "notes","average_heart_rate_bpm","distance_scope","distance_unit","workout_id","exercise_order","exercise_kind",
     "workout_duration_seconds","interval_work_seconds","interval_recovery_seconds","interval_effort","completed","side","seconds","assisted","machine_start_reading"]];
   for (const workout of SESS.slice().reverse()) {
-    const date = new Date(workout.start);
+    const date = workoutCivilDate(workout);
     const time = workout.dateOnly ? "" : `${pad(date.getHours())}:${pad(date.getMinutes())}`;
     const duration = workout.end > workout.start ? Math.round((workout.end - workout.start) / 1000) : "";
     workout.exercises.forEach((exercise,index) => {
@@ -8591,7 +8599,7 @@ function sharedSetLines(exercise) {
   return lines;
 }
 function sessionText(s) {
-  const d = new Date(s.start);
+  const d = workoutCivilDate(s);
   const day = d.toLocaleDateString(undefined, {weekday:"long", year:"numeric", month:"long", day:"numeric"});
   const date = s.dateOnly ? day : `${day} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const headings = [s.name, date];
@@ -10562,7 +10570,7 @@ async function readScreenshotBatch(files,progress = () => {},active = () => true
     const sameDateTitle = entry => screenshotWorkoutKey({...entry,time:""}) === screenshotWorkoutKey({...draft,time:""});
     const similar = entry => reader.looksSimilar(entry.screenshotVisualHash,draft.screenshotVisualHash);
     const stored = SESS.filter(entry => entry.dateOnly || !draft.time || `${pad(new Date(entry.start).getHours())}:${pad(new Date(entry.start).getMinutes())}` === draft.time)
-      .map(entry=>({name:entry.name,date:ymd(new Date(entry.start)),time:entry.dateOnly ? "" : `${pad(new Date(entry.start).getHours())}:${pad(new Date(entry.start).getMinutes())}`,
+      .map(entry=>({name:entry.name,date:ymd(workoutCivilDate(entry)),time:entry.dateOnly ? "" : `${pad(new Date(entry.start).getHours())}:${pad(new Date(entry.start).getMinutes())}`,
         screenshotVisualHash:entry.screenshotVisualHash,exercises:entry.exercises}));
     const match = [...earlier,...stored].find(entry => sameDateTitle(entry) &&
       (!entry.time || !draft.time || entry.time === draft.time) &&
@@ -10602,7 +10610,7 @@ function buildPastSession(draft) {
   const sets = exercises.flatMap(e => e.sets.filter(z => z.t !== "w").map(z => ({e, z})));
   const volume = sets.reduce((total, {e, z}) => total + (e.kind === "strength" && ["lb","kg"].includes(z.u) ? toLb(+z.w || 0,z.u) * (+z.r || 0) * handsFor(e,z) : 0), 0);
   return {id:"past-" + uid(), name, start:+date, ...(draft.durationSeconds > 0 ? {end:+date + draft.durationSeconds * 1000} : {}),
-    source:"past-workout", dateOnly:!draft.time,
+    source:"past-workout", dateOnly:!draft.time, ...(!draft.time ? {recordedDate:draft.date} : {}),
     ...(draft.screenshotHash ? {screenshotHash:draft.screenshotHash,screenshotTotal:draft.screenshotTotal, ...(draft.screenshotVisualHash ? {screenshotVisualHash:draft.screenshotVisualHash} : {})} : {}), ...(draft.inputId ? {importId:draft.inputId} : {}), ...(day ? {programId:plan.p.id,wk:plan.wk,dow:day.dow} : {}),
     workoutNote:draft.workoutNote, exercises, volumeLb:Math.round(volume), setCount:sets.length, prs:[],
     completionOnly:!exercises.some(e => e.sets.length)};
@@ -10611,7 +10619,7 @@ function samePastWorkout(other, session) {
   if (session.importId && (other.id === session.importId || other.importId === session.importId)) return true;
   if (session.screenshotHash) return false;
   if (!other.dateOnly && !session.dateOnly && sessionKey(other) === sessionKey(session)) return true;
-  if (ymd(new Date(other.start)) !== ymd(new Date(session.start)) || other.name.toLowerCase() !== session.name.toLowerCase()) return false;
+  if (ymd(workoutCivilDate(other)) !== ymd(workoutCivilDate(session)) || other.name.toLowerCase() !== session.name.toLowerCase()) return false;
   if (!other.dateOnly && !session.dateOnly) return false;
   const details = s => JSON.stringify([s.end > s.start ? Math.round((s.end - s.start) / 1000) : null,
     s.exercises.map(e => [e.name, e.sets.map(z => [z.t,z.w,z.u,z.r,z.min,z.dist,z.hr])])]);
