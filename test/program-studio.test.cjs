@@ -77,6 +77,26 @@ test("repeated hard comparable work reduces only the next eligible session and p
   assert.equal(studio.adapt(program,[makeLog(1,{rpe:9}),makeLog(4,{rpe:7})],opts).details.length,0);
 });
 
+test("fresh logs of the previous applied target let an unchanged authored baseline progress again",()=>{
+  const four=plan([workout(1,[bench])]);
+  const program={...four,weeksTotal:6,blocks:[{...four.blocks[0],weeks:[1,2,3,4,5,6]}]};
+  const first=studio.adapt(program,[makeLog(1),makeLog(5)],opts);
+  const revised={...program,blocks:first.blocks,revisions:[{label:studio.ADAPT_LABEL,at:now}]};
+  const later=now+21*86400000;
+  const recent=(week,days)=>({
+    ...makeLog(days,{weight:140}),start:later-days*86400000,wk:week,dow:1,
+    exercises:makeLog(days,{weight:140}).exercises.map(exercise=>({...exercise,target:{...exercise.target,load:"140 lb"}}))
+  });
+  const logs=[recent(4,1),recent(3,7)];
+  const laterOptions={...opts,now:later,eligible:week=>week>=5};
+  const second=studio.adapt(revised,logs,laterOptions);
+  assert.deepEqual(second.details.map(row=>[row.week,row.after]),[[5,"145 lb"],[6,"145 lb"]]);
+  assert.equal(studio.adapt(revised,[{...logs[0],wk:2},logs[1]],laterOptions).details.length,0);
+  const manual={...revised,blocks:revised.blocks.map(block=>block.weeks.includes(5)?
+    {...block,days:[workout(1,[{...bench,load:"125 lb"}])]}:block)};
+  assert.equal(studio.adapt(manual,logs,laterOptions).details.length,0);
+});
+
 test("steady cardio adaptation uses measured time at comparable effort and respects the session cap",()=>{
   const bike=move("bike",{kind:"cardio",sets:1,reps:"20 min",rest:0,load:"Conversational effort"});
   const program=plan([workout(1,[bike])]);
@@ -93,6 +113,14 @@ test("steady cardio adaptation uses measured time at comparable effort and respe
   assert.equal(studio.adapt(program,[log(2),log(5,"right",200)],limits).details.length,0);
   assert.equal(studio.adapt(program,[log(2),log(5,"pain")],limits).details.length,0);
   assert.equal(studio.adapt(program,[log(2,"hard"),log(5,"hard",18)],limits).details[0].after,"18 min");
+  const extended={...program,weeksTotal:6,blocks:[{...program.blocks[0],weeks:[1,2,3,4,5,6]}]};
+  const first=studio.adapt(extended,comfortable,limits);
+  const revised={...extended,blocks:first.blocks,revisions:[{label:studio.ADAPT_LABEL,at:now}]};
+  const later=now+21*86400000;
+  const recent=(week,days)=>({...log(days,"right",22),wk:week,dow:1,start:later-days*86400000,
+    exercises:log(days,"right",22).exercises.map(exercise=>({...exercise,target:{reps:"22 min",load:bike.load}}))});
+  const second=studio.adapt(revised,[recent(4,1),recent(3,6)],{...limits,now:later,eligible:week=>week>=5,timeLimit:24});
+  assert.deepEqual(second.details.map(row=>row.after),["24 min","24 min"]);
 });
 
 test("the Coach intent opens a review and rejects unrelated or combined instructions",()=>{

@@ -126,20 +126,41 @@
       const weight=Number(work[0]?.w),unit=work[0]?.u;
       if(!Number.isFinite(weight)||weight<=0||!["lb","kg"].includes(unit)||
         work.some(set=>Number(set.w)!==weight||set.u!==unit))return null;
-      return {weight,unit,setup,
+      return {weight,unit,setup,week:row.wk,dow:row.dow,targetLoad:exercise.target.load,
         hard:exercise.feedback?.effort==="hard"||work.some(set=>set.feedback?.effort==="hard"||Number(set.rpe)>=9)||
           (row.readiness?.applied&&row.readiness.level!=="keep"),date:row.start};
     });
     return rows.every(Boolean)&&rows[0].setup===rows[1].setup&&rows[0].weight===rows[1].weight&&rows[0].unit===rows[1].unit?rows:null;
   }
+  // A planned load that was left at its original baseline can progress after
+  // the athlete logs the previous Studio target on two scheduled occurrences.
+  function followsAppliedLoad(weeks,readings,item,basis){
+    return readings.every(reading=>{
+      const day=weeks.get(reading.week)?.days.find(row=>row.dow===reading.dow);
+      const matching=day?.items.filter(row=>row.exId===item.exId);
+      const target=matching?.length===1?matching[0]:null;
+      const measured=explicitLoad({load:reading.targetLoad});
+      return target?.studioLoad&&target.studioBaseline===item.load&&target.load===reading.targetLoad&&
+        target.setTargets?.base?.load===target.load&&sameTarget(target,item)&&!!measured&&
+        Number(measured[1])===reading.weight&&measured[2]===reading.unit&&(measured[3]||"")===basis;
+    });
+  }
   const steadyMinutes=item=>Number(/^([1-9]\d?) min$/.exec(String(item?.reps||"").trim())?.[1]);
-  function cardioChange(program,sessions,item,used,cutoff,now){
-    const minutes=steadyMinutes(item);
-    if(item.sets!==1||item.setTargets||!Number.isInteger(minutes)||minutes<5||minutes>45||
+  function cardioChange(program,weeks,sessions,item,used,cutoff,now){
+    const baseline=steadyMinutes(item);
+    if(item.sets!==1||item.setTargets||!Number.isInteger(baseline)||baseline<5||baseline>45||
        !/\b(?:easy|steady|conversational|moderate|comfortable)\b/i.test(item.load||"")||
        /\b(?:hard|vigorous|threshold|race)\b/i.test(item.load||""))return null;
     const log=recentPair(sessions,program.id,item.exId,now);
     if(!log||log[0].row.start<=cutoff||log[0].setup!==log[1].setup)return null;
+    const minutes=steadyMinutes(log[0].exercise?.target);
+    if(!Number.isInteger(minutes)||minutes<baseline||minutes>45)return null;
+    if(minutes!==baseline&&!log.every(({row,exercise})=>{
+      const match=weeks.get(row.wk)?.days.find(day=>day.dow===row.dow)?.items.filter(target=>target.exId===item.exId);
+      const scheduled=match?.length===1?match[0]:null;
+      return scheduled?.studioCardioBase===baseline&&steadyMinutes(scheduled)===minutes&&
+        scheduled.load===item.load&&exercise?.target?.load===scheduled.load;
+    }))return null;
     const efforts=log.map(({row,exercise})=>{
       const set=exercise?.sets?.length===1?exercise.sets[0]:null;
       if(exercise?.kind!=="cardio"||exercise.skipped||pain(exercise.feedback)||pain(set?.feedback)||exercise.intervalLog?.length||
@@ -155,7 +176,7 @@
     const progress=used<2&&minutes>=10&&minutes+step<=45&&efforts.every(effort=>effort==="comfortable");
     if(!recovery&&!progress)return null;
     const next=minutes+(recovery?-step:step);
-    return {item:{...item,reps:`${next} min`},before:`${minutes} min`,after:`${next} min`,
+    return {item:{...item,reps:`${next} min`,studioCardioBase:item.studioCardioBase||baseline},before:`${minutes} min`,after:`${next} min`,
       dates:log.map(({row})=>row.start),reason:recovery?
         "Two comparable steady workouts were hard or needed reduced work. Try a slightly shorter session.":
         "Two comparable steady workouts reached the planned time at a comfortable effort. Keep the intensity the same."};
@@ -163,6 +184,7 @@
   function adapt(program,sessions,options){
     const {eligible,isLocked,fits,ordinary,basisFor,evidence,concern,propose,withinLimit,duration,timeLimit,now}=options;
     const cutoff=(program.revisions||[]).find(rev=>rev.label===ADAPT_LABEL)?.at||0;
+    const weeks=new Map(schedule(program));
     const adjustments=new Map(), details=[];
     const blocks=compile(program,(week,day,block)=>{
       if(!eligible(week,day.dow)||isLocked(program,week,day.dow)||recovery(block)||!fits(day))return day;
@@ -174,7 +196,7 @@
         const used=adjustments.get(item.exId)||0;
         if(item.kind==="cardio"){
           if(cardioEdited)return item;
-          const change=cardioChange(program,sessions,item,used,cutoff,now);
+          const change=cardioChange(program,weeks,sessions,item,used,cutoff,now);
           if(!change||duration({...day,items:day.items.map((row,i)=>i===index?change.item:row)})>timeLimit)return item;
           const {item:next,...detail}=change;
           cardioEdited=true;
@@ -187,7 +209,8 @@
         const basis=basisFor(item), readings=measuredPair(sessions,program,item,basis,now);
         if(!readings||readings[0].date<=cutoff)return item;
         const [last,previous]=readings, load=explicitLoad(item);
-        if(load&&(Number(load[1])!==last.weight||load[2]!==last.unit||(load[3]||"")!==basis))return item;
+        if(load&&(load[2]!==last.unit||(load[3]||"")!==basis||
+          (Number(load[1])!==last.weight&&(Number(load[1])>last.weight||!followsAppliedLoad(weeks,readings,item,basis)))))return item;
         let next, reason, before, after;
         if(last.hard&&previous.hard&&!used&&!item.setTargets){
           next={...item,sets:item.sets-1};
@@ -197,7 +220,7 @@
           const target=propose(last,item);
           if(!target||target.weight<=last.weight||target.unit!==last.unit||!withinLimit(item,target,basis))return item;
           const text=`${target.weight} ${target.unit}${basis?" "+basis:""}`;
-          next={...item,load:text,studioLoad:true,setTargets:{version:1,base:{exId:item.exId,reps:item.reps,load:text},
+          next={...item,load:text,studioLoad:true,studioBaseline:item.studioBaseline||(load?item.load:""),setTargets:{version:1,base:{exId:item.exId,reps:item.reps,load:text},
             rows:Array.from({length:item.sets},()=>({t:"n",w:String(target.weight),u:target.unit,r:""}))}};
           before=`${last.weight} ${last.unit}${basis?" "+basis:""}`;after=text;
           reason="Two comparable sessions reached the top of the rep range at RPE 7 or lower.";
