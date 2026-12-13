@@ -25,6 +25,13 @@ SEED = """async () => {
   st.profile = {...st.profile, daysPerWeek:3};
   Object.assign(st.settings, {units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
   await RWDB.put('kv','state', st); }"""
+FREQUENT = """async () => {
+  const at = (daysAgo, h = 18) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const lift = (id, daysAgo, w, reps) => ({id, source:'repwright', name:'Workout', start:at(daysAgo), end:at(daysAgo) + 3600e3, prs:[],
+    exercises:[{uid:'u' + id, exId:'close-grip-bench-press', name:'Close-grip bench press', kind:'strength', target:{sets:3, reps:String(reps)},
+      sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:String(reps), rpe:'8', done:true}))}]});
+  for (const [d, w] of [[29, 135], [22, 135], [15, 145], [8, 150]]) await RWDB.put('sessions', 'cg' + d, lift('cg' + d, d, w, 8));
+  for (const d of [10, 12, 17, 19, 24, 26]) await RWDB.put('sessions', 'cl' + d, lift('cl' + d, d, 95, 12)); }"""
 SNAP = "async () => JSON.stringify(await RWDB.all('sessions'))"
 
 class Fail(Exception): pass
@@ -89,6 +96,16 @@ async def main():
         r = await say("how is my deadlift going?")
         await expect(r).to_contain_text("enough comparable")
         await expect(r).to_contain_text("last 12 weeks")
+        # A lift trained three times a week: the newest four sessions span under three weeks, so Coach compares the same
+        # weekday one week apart (the heavy day here) and says so; the light days use other targets and are not mixed in.
+        await page.evaluate(FREQUENT); await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        before = await page.evaluate(SNAP)
+        await page.goto(BASE + "/#coach")
+        r = await say("How is my close-grip bench press going?")
+        await expect(r).to_contain_text("times a week, so for the trend I compared your")
+        await expect(r).to_contain_text("is going up")
+        await expect(r).to_contain_text("from 135 lb to 150 lb")
         check(await page.evaluate(SNAP) == before, "questions never change saved workouts")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")

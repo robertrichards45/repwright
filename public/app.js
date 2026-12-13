@@ -19878,6 +19878,25 @@ async function coachGymSelectionReadback(workout){
 }
 // Read-only questions about logged history: strength trends, plateaus, how often a lift is trained and overall consistency.
 // Uses only saved workouts; different setups or load bases are never mixed into one trend.
+// A lift trained several times a week fills strengthTrend's four-session window in under three weeks, so the plain
+// read says "not enough". Coach then compares the same weekday one, two and three weeks back (usually the same planned
+// day) and says so. strengthTrend still refuses sessions whose program, targets, load basis or equipment differ.
+function coachStrengthTrend(P,id,now){
+  const trend=P.strengthTrend(SESS,id,now);
+  if(trend?.status!=="insufficient")return {trend,weekly:null};
+  const DAYMS=864e5, dayNo=t=>{const d=new Date(t);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAYMS;};
+  const mine=SESS.filter(s=>s&&!s.completionOnly&&Number.isFinite(s.start)&&s.start<=now&&s.start>=now-84*DAYMS&&(s.exercises||[]).some(e=>e.exId===id))
+    .sort((a,b)=>b.start-a.start);
+  const days=[...new Set(mine.map(s=>dayNo(s.start)))];
+  if(days.length<5||days[0]-days[3]>=21)return {trend,weekly:null};
+  const picks=[0,7,14,21].map(k=>mine.filter(s=>dayNo(s.start)===days[0]-k));
+  if(picks.some(p=>p.length!==1))return {trend,weekly:null};
+  const sampled=P.strengthTrend(picks.flat(),id,now);
+  if(!sampled||sampled.status==="insufficient")return {trend,weekly:null};
+  const perWeek=Math.round(days.filter(d=>d>dayNo(now)-28).length/4*10)/10;
+  const weekday=new Date(mine[0].start).toLocaleDateString("en-US",{weekday:"long"});
+  return {trend:sampled,weekly:{perWeek,weekday}};
+}
 function coachLocalProgress(question){
   const C=window.RWCoachActions, ask=C?.parseProgressQuestion?.(question);
   if(!ask)return null;
@@ -19903,7 +19922,7 @@ function coachLocalProgress(question){
     if(!P?.strengthTrend)return "Strength trends aren’t available right now. Open Progress to see your logged sessions.";
     const rows=seenIds.map(id=>EXI.get(id)).filter(x=>x&&kindOf(x)==="strength").map(x=>({
       name:/^[A-Z][a-z]/.test(x.n)?x.n[0].toLowerCase()+x.n.slice(1):x.n,
-      trend:P.strengthTrend(SESS,x.id,now)?.status, stall:P.strengthStallReview?.(SESS,x.id,now)?.status}));
+      trend:coachStrengthTrend(P,x.id,now).trend?.status, stall:P.strengthStallReview?.(SESS,x.id,now)?.status}));
     return C.describeDeload(rows);
   }
   const ex=C.matchExercise(ask.exercise,EX,seenIds);
@@ -19919,8 +19938,9 @@ function coachLocalProgress(question){
   const P=window.RWProgression;
   if(!P?.strengthTrend)return "Strength trends aren’t available right now. Open Progress to see your logged sessions.";
   if(kindOf(ex)==="cardio")return `${name} isn’t tracked by weight, so I can’t show a strength trend for it. Open Progress to see its history.`;
-  const trend=P.strengthTrend(SESS,ex.id,now), stall=ask.kind==="stall"?P.strengthStallReview?.(SESS,ex.id,now)??null:null;
-  return C.describeProgress(name,trend,stall,{fmtDate,seen:inDays(84)});
+  const {trend,weekly}=coachStrengthTrend(P,ex.id,now), stall=ask.kind==="stall"?P.strengthStallReview?.(SESS,ex.id,now)??null:null;
+  const text=C.describeProgress(name,trend,stall,{fmtDate,seen:inDays(84)});
+  return weekly?`You do ${name} about ${weekly.perWeek} times a week, so for the trend I compared your ${weekly.weekday} sessions, one week apart. ${text}`:text;
 }
 // Weekly volume in finished working sets, by each exercise's main muscle or for one exercise. Pounds are never added up,
 // because per-hand dumbbell, combined barbell, machine and bodyweight loads don't add into one honest number.
