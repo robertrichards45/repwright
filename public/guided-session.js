@@ -1991,10 +1991,10 @@ window.RWGuidedSession = (() => {
       else beginGuidance(workout,savedGuidanceOptions(S.settings));
       return true;
     }
-    function resume(workout){
+    function resume(workout,{preload=true}={}){
       const {ACTIVE,S}=state();
       if(ACTIVE!==workout||document.hidden||!offersManualResume(workout))return false;
-      beginGuidance(workout,savedGuidanceOptions(S.settings),true);
+      beginGuidance(workout,savedGuidanceOptions(S.settings),true,preload);
       render();
       return true;
     }
@@ -2940,6 +2940,31 @@ window.RWGuidedSession = (() => {
         if(resume(workout)&&!document.querySelector("#sheet"))listen(true,false,null,true);
       }catch{/* No verified active workout; no mic. */}
       finally{checkingShortcutResume=false;}
+    }
+    async function resumeFromNativeWake(stillValid){
+      const workout=state().ACTIVE;
+      if(session||!offersManualResume(workout))return false;
+      // A fresh Hey Coach in reopened Train is an intentional check-in
+      // for this previously enabled workout, not a general voice call.
+      // Once claimed, a stale/muted/failed attempt must not fall through.
+      const eligible=()=>stillValid()&&!session&&state().ACTIVE===workout&&
+        offersManualResume(workout)&&!document.hidden&&!state().S.settings.guideQuiet&&
+        !micMuted()&&canListen()&&!document.querySelector('#sheet,dialog[open],[role="dialog"][aria-modal="true"]');
+      if(!eligible())return true;
+      const expected=workoutTarget?.(workout);
+      let timer,saved;
+      try{
+        const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2500);});
+        saved=await Promise.race([window.RWDB?.get("kv","active"),deadline]);
+      }catch{/* A failed read does not open the microphone. */}
+      finally{clearTimeout(timer);}
+      if(!eligible())return true;
+      if(!expected||workoutTarget(workout)!==expected||workoutTarget(saved)!==expected){
+        toast("Couldn’t verify the active workout for Guided Coach.");
+        return true;
+      }
+      if(resume(workout,{preload:false})&&stillValid())listenFromNativeWake();
+      return true;
     }
     function listenFromNativeWake(wakeRetry=false){
       if(!available()||window.location?.hash!=="#train"||document.hidden||state().ACTIVE.guidanceOff||
@@ -5227,7 +5252,7 @@ window.RWGuidedSession = (() => {
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
     }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, listenFromNativeWorkoutRecovery, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, listenFromNativeWorkoutRecovery, resumeFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();
