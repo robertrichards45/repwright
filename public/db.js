@@ -1012,6 +1012,8 @@ window.RWDB = (() => {
       });
     },
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    readActiveAndSessions: () => tx("kv","readonly",(kv,sessions)=>
+      Promise.all([req(kv.get("active")),req(sessions.getAll())]),"sessions"),
     keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),

@@ -1731,7 +1731,18 @@ VIEWS.revisions = () => {
 
 /* ================= TRAIN / LOGGER ================= */
 let restEnd = 0, restFor = "", tick = null, restCompletion = null, restControlWrite = false;
-function prevSetsFor(exId) { for (const s of SESS) { const e = s.exercises.find(x => x.exId === exId && !x.skipped); if (e) return {s, e, sets:e.sets.filter(z => z.t !== "w" && z.done)}; } return null; }
+function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE) {
+  for (const s of sessions) {
+    if (!Number.isFinite(s?.start) || (active && (s.id === active.id || s.start >= active.start)) || !Array.isArray(s.exercises)) continue;
+    for (const e of s.exercises) {
+      if (e?.exId !== exId || e.skipped || !Array.isArray(e.sets)) continue;
+      const sets=e.sets.filter(z=>z?.done===true && z.t!=="w" && !z.excludeFromWorkout && accepts(z));
+      if (sets.length) return {s,e,sets};
+    }
+  }
+  return null;
+}
+function prevSetsFor(exId) { return previousExerciseActuals(exId,SESS); }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
   for (const s of SESS) if (s.start < before) for (const e of s.exercises) if (e.exId === exId && !e.timed && !e.assisted) for (const z of e.sets) if (z.done && z.t !== "w" && z.w && z.r) { const v = e1rm(toLb(+z.w, z.u), +z.r); if (v > best.e1) best = {e1:v, w:+z.w, u:z.u, r:+z.r, date:s.start, sid:s.id}; }
@@ -5423,16 +5434,14 @@ function guidedSetKey(workout, next) {
 const guidedWorkoutKey = workout => workout ? JSON.stringify(workout) : null;
 const guidedNumber = (value, min, max) => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value) && +value >= min && +value <= max;
 let guidedWrite = false;
-function guidedHistory(next) {
+function guidedHistory(next,sessions,workout) {
   if (!next) return {ok:false, reason:"no_exercise"};
-  for (const session of SESS) {
-    const exercise = session.exercises.find(e => e.exId === next.e.exId && !e.skipped);
-    const set = exercise?.sets.find(z => z.done && z.t !== "w" &&
-      (evidentNumber(z.r) || evidentNumber(z.min) || evidentNumber(z.hr)));
-    if (set) return {ok:true, date:fmtDate(session.start), name:exercise.name,
-      kind:exercise.kind, w:set.w, u:set.u, r:set.r, min:set.min, hr:set.hr};
-  }
-  return {ok:false, reason:"no_history"};
+  const history=previousExerciseActuals(next.e.exId,sessions,
+    z=>evidentNumber(z.r)||evidentNumber(z.min)||evidentNumber(z.hr),workout);
+  if (!history) return {ok:false, reason:"no_history"};
+  const {s:session,e:exercise,sets:[set]}=history;
+  return {ok:true,date:fmtDate(session.start),name:exercise.name,
+    kind:exercise.kind,w:set.w,u:set.u,r:set.r,min:set.min,hr:set.hr};
 }
 const evidentNumber = value => Number.isFinite(Number(value)) && Number(value) > 0;
 function lastLoggedSet(workout) {
@@ -6089,12 +6098,18 @@ async function dispatchGuidedAction(action) {
     return saveWorkoutPhase(action.phase,changes,mode,action.minutes,action.target);
   }
   if (["get_current_workout","get_exercise_history"].includes(action.type)) {
-    const expected=guidedWorkoutKey(workout), snapshot=await RWDB.get("kv","active").catch(()=>null);
+    const history=action.type==="get_exercise_history", expected=guidedWorkoutKey(workout);
+    const [snapshot,sessions]=history
+      ? await RWDB.readActiveAndSessions().catch(()=>[null,null])
+      : [await RWDB.get("kv","active").catch(()=>null),null];
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(snapshot)!==expected)
       return {ok:false,message:"I couldn’t verify the active workout. Check Train before continuing."};
     if(ordinaryNext?.e.group&&!next)
       return {ok:false,message:"I couldn’t verify the next set in this superset. Check the exact row in Train."};
-    if(action.type==="get_exercise_history")return guidedHistory(next);
+    if(history){
+      const ordered=sessions.filter(s=>Number.isFinite(s?.start)).sort((a,b)=>b.start-a.start);
+      return guidedHistory(next,ordered,workout);
+    }
     const paused=pausedLiftingRestMs(snapshot);
     return {ok:true,name:workout.name,exercise:next?.e.name,set:next?setLabelSeq(next.e)[next.si]:null,
       restPaused:paused>0,restSeconds:Math.max(0,Math.ceil((paused||((snapshot.restEnd||0)-Date.now()))/1000))};
@@ -21301,8 +21316,11 @@ const guide = RWGuidedSession.install({
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
+    // Do not broaden inferred loads when the Previous display can find older actuals.
+    const recent=SESS.find(s=>s.exercises.some(x=>x.exId===e.exId&&!x.skipped));
+    const sameExercise=recent?.exercises.find(x=>x.exId===e.exId&&!x.skipped);
     const comparable = e.sets.slice(0,si).findLast(z => z.done && z.t === "n")
-      || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
+      || sameExercise?.sets.filter(z => z.t === "n" && z.done)[e.sets.slice(0,si).filter(z => z.t === "n").length];
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip,
