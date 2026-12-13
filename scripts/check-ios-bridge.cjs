@@ -34,7 +34,12 @@ for (const event of ["rw-native","rw-guided-wake","rw-guided-result","rw-health-
 has(app, "repwright://coach/check-in", "exact native Shortcut link");
 has(app, "url?.split('#')[0] !== APP_URL", "native privileged origin guard sentinel");
 has(app, "else stopGuidedNative()", "native background capture stop sentinel");
-has(app, "id: m.id", "correlated dictation result");
+has(app, "const id = m.id;", "capture request ID snapshot");
+has(app, "emitGuided('rw-guided-result', { ...result, id })", "correlated dictation result");
+has(app, "guidedCaptureReady: true", "native capture-ready capability");
+has(app, "emitGuided('rw-guided-capture-ready', { id, token })", "correlated capture-ready event");
+has(native, "recognition.addListener('start'", "real recognizer start listener");
+has(guide, 'ack.token!==event.detail?.token', "fresh readiness token fence");
 has(app, "request:m.request", "correlated outdoor GPS result");
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
 has(native, "requiresOnDeviceRecognition: true", "require on-device recognition");

@@ -97,7 +97,7 @@ export function stopGuidedNative() {
   stopListening?.();
 }
 
-export async function listenOnce(dispatch: (result: ListenResult) => void, preserveMusic = false) {
+export async function listenOnce(dispatch: (result: ListenResult) => void, preserveMusic = false, captureReady?: () => void) {
   if (stopListening || AppState.currentState !== 'active') { dispatch({notice:'The microphone is busy. Try again when ready.'}); return; }
   const interruptedWake = stopCoachWake();
   stopGuidedPlayback();
@@ -127,6 +127,14 @@ export async function listenOnce(dispatch: (result: ListenResult) => void, prese
     if (!permission.granted || AppState.currentState !== 'active') {
       finish({ notice: 'Allow microphone and speech recognition access, or type your check-in.' });
       return;
+    }
+    if (captureReady) {
+      let announced = false;
+      subscriptions.push(recognition.addListener('start', () => {
+        if (!started || finished || announced || AppState.currentState !== 'active') return;
+        announced = true;
+        try { captureReady(); } catch {}
+      }));
     }
     subscriptions.push(
       recognition.addListener('result', event => {

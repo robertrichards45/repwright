@@ -42,7 +42,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, guidedCaptureReady: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -126,7 +126,12 @@ export default function App() {
         if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
-          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
+          const id = m.id;
+          const token = typeof m.readyToken === 'string' && /^[0-9a-f-]{36}$/.test(m.readyToken) ? m.readyToken : undefined;
+          await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id }); }, m.source === 'wake',
+            token ? () => {
+              if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-capture-ready', { id, token });
+            } : undefined);
         }
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();

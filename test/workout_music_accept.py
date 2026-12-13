@@ -204,7 +204,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     print("PASS Coach off timer music protection",{"paused":paused,"apple":apple})
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False, capture_ready=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -620,7 +620,24 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert not outside,outside
         await ctx.close()
         return
+    if capture_ready:
+        await page.evaluate("()=>{RW_NATIVE.guidedCaptureReady=true}")
     epoch,first=await wake(0,1)
+    if capture_ready:
+        status=page.locator("#guidedStatus")
+        await expect(status).to_have_text("Opening the microphone…")
+        token=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen').readyToken")
+        assert isinstance(token,str) and len(token)==36
+        async def ready(id,key):
+            await page.evaluate("""([id,token])=>dispatchEvent(new CustomEvent('rw-guided-capture-ready',
+              {detail:{id,token}}))""",[id,key])
+        await ready(first,"wrong-page")
+        await ready("stale-request",token)
+        await expect(status).to_have_text("Opening the microphone…")
+        await ready(first,token)
+        await expect(status).to_have_text("Listening for one command…")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
     if early_guided_retry:
         await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
           notice:'I didn’t hear a clear command. Check in again or type it.'
@@ -662,6 +679,14 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await expect(page.locator("#guidedStatus")).to_contain_text("Say your wake phrase again")
         epoch,second=await wake(epoch,2)
     assert second!=first
+    if capture_ready:
+        newer_token=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen').readyToken")
+        assert newer_token!=token
+        await ready(first,token)
+        await ready(second,token)
+        await expect(status).to_have_text("Opening the microphone…")
+        await ready(second,newer_token)
+        await expect(status).to_have_text("Listening for one command…")
     if next_identity=="selected" or interval_identity=="selected":
         await page.evaluate("()=>{window.__rw.state.S.voiceEngine='coral';musicWarmupSpeech.length=0;}")
     count_rounds=isinstance(interval_identity,str) and interval_identity.startswith("rounds")
@@ -684,6 +709,10 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert spoken==(next_identity!="selected"),await page.evaluate("()=>musicWarmupSpeech")
     else:
         await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press")
+    if capture_ready:
+        after=await status.inner_text()
+        await ready(second,newer_token)
+        await expect(status).to_have_text(after)
     assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&invalidNativeIds===0")
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
     assert not outside,outside
@@ -1934,6 +1963,7 @@ async def run():
         await wake_local_music_handoff(browser)
         await wake_local_music_handoff(browser,early_retry=True)
         await guided_wake_while_music_plays(browser)
+        await guided_wake_while_music_plays(browser,capture_ready=True)
         await guided_wake_while_music_plays(browser,early_guided_retry=True)
         await guided_wake_while_music_plays(browser,early_guided_retry="exhausted")
         await guided_wake_while_music_plays(browser,early_guided_retry="hidden")
