@@ -2974,6 +2974,20 @@ window.RWGuidedSession = (() => {
       listen(true,false,null,true,null,null,true,wakeRetry===true);
       return session.listening?.preserveWakeMusic===true;
     }
+    function listenFromNativeOpenLift(){
+      const {ACTIVE:workout}=state(), next=currentSet(), lift=next?.e, row=lift?.sets?.[next?.si];
+      if(!enabled()||!canListen()||session.quiet||session.spoken||state().S.settings.guideSpoken!==false||
+         resting()||workout?.phaseTimer||workout?.interval||workout?.outdoorRun||
+         workout?.guidanceOff||lift?.kind!=="strength"||lift.skipped||lift.timed||lift.assisted||
+         lift.sides||lift.group||!lift.uid||row?.t!=="n"||!row.id||row.side||row.done!==false||
+         !targetKey(next)||workout.exercises.filter(e=>e.uid===lift.uid).length!==1||
+         workout.exercises.flatMap(e=>e.sets).filter(set=>set.id===row.id).length!==1)return false;
+      // Preserve the existing spoken Guide handoff and its cached voice.
+      // One intentionally triggered, mixing-compatible command. Busy or
+      // review-owned captures must not open a second voice conversation.
+      listenFromNativeWake();
+      return true;
+    }
     function listenFromNativeWorkoutRecovery(){
       const finalSet=currentPrompt()&&prompted.finalWakeRecovery?.()===true?prompted:null;
       const recoveryBpm=!currentPrompt()&&session?.interruptedRecoveryBpm?.valid()===true;
@@ -5252,7 +5266,7 @@ window.RWGuidedSession = (() => {
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
     }
-    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, listenFromNativeWorkoutRecovery, resumeFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
+    return {showPhaseNote:()=>enabled()&&!session.quiet&&!!phaseCue(currentSet())?.showNote, listenFromNativeWake, listenFromNativeOpenLift, listenFromNativeWorkoutRecovery, resumeFromNativeWake, open, resume, stop, stationDecision, stationConfirmationHint, reviewStationAfterSet, canListenForPhaseGuide, listenForPhaseGuide, cancelBrowserGpsListen:owner=>{if(session?.listening?.browserGpsAction?.owner===owner)endNavigatedListen();}, canOfferExerciseRamp, setMicMuted, setQuiet, holdConversation, controls, type:commandOnly=>type(commandOnly), listen:trusted=>listen(true,false,manualPortionTap,trusted===true), submit, confirmFromButton, cancelFromButton, nextCue, captureNaturalRestHandoff, capturePhaseTimerHandoff, afterSet, reconcileAfterSetUndo, cardioTick, reviewCamera, applySaved, forgetLoad, enabled, heartRateOn, askHeartRate, captureIntervalBpmResume, clearHeartRate, listenForHeartRate, openMissedIntervalHeartRate, unsavedIntervalHeartRate, hasCurrentIntervalHeartDraft, exerciseDone, intervalDone, captureSteadyVisit, steadyDone, canRetrySetFeedback, retrySetFeedback, unsavedSetFeedback, discardSetFeedback, saveReviewedSetFeedback, pendingSetFeedbackDrafts, unsavedExerciseFeedback, pendingExerciseFeedbackDrafts, discardExerciseFeedback, pruneSetFeedbackDrafts, cardioStarted, autoStart, autoStartEnabled, startRequested};
   }
   return {install};
 })();

@@ -103,3 +103,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Native wake after reopening an enabled workout · 2026-12-13 UTC
 - Dot owns native wake dispatch in `public/app.js`, exact manual Guided resume in `public/guided-session.js` and its existing schedule/workout fixture. A fresh Hey Coach on reopened Train can restore a manually enabled, still-identical workout and take one local, music-compatible command. Do not restore a different workout, start audio on page load, warm cloud cues or open general Live Coach when a claimed recovery goes stale. No native changes; synthetic wake/recognizer fixture only.
+
+### Open working-set wake · 2026-12-13 UTC
+- Dot owns wake routing for an ordinary open lifting set in an opted-in, foreground Guided workout with spoken cues off, in `public/app.js` and `public/guided-session.js`, with the exact set and voice-confirmation fixture in `test/coach_local_schedule_accept.py`. The deliberate wake stays on the on-device mixing route without relying on detection of the music player; active phases, cardio, rest, spoken Guided mode, and general Talk to Coach retain their existing routing. No new microphone permission, onset, audio processor, or provider path. Physical iPhone/third-party audio behavior remains a separate check.
