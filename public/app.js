@@ -1455,7 +1455,8 @@ VIEWS.plan = () => {
     ${planActions}
     <div class="card stack plan-settings"><h2>Program settings</h2>
       <label class="f">Week 1 started on (a Monday)<input type="date" id="startDate" value="${esc(S.startDate)}"></label>
-      <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a></div>
+      <div class="row"><button class="btn" data-act="saveProgSettings">Save</button><button class="btn" data-act="dupProgram">Duplicate program</button><a class="btn" href="#revisions">Edit history & undo</a>
+        <button class="btn ghost" data-act="reviewArchiveActive" data-id="${esc(p.id)}">Archive active plan</button></div>
       <a class="fp-link" href="#fitnesstests">Fitness test preparation</a>
     </div>
   </div>`;
@@ -20811,16 +20812,28 @@ document.addEventListener("click", async e => {
       break;
     }
     case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
+    case "reviewArchiveActive": {
+      const saved=prog();
+      if(!saved||saved.id!==b.dataset.id)break;
+      if(ACTIVE?.programId===saved.id)return toast("Finish the current workout before archiving this plan.");
+      sheet(`<h3>Archive ${esc(saved.name)}?</h3><p>Find this program in Archived plans. You can restore or duplicate it later. Your workout history and saved schedule stay available.</p>
+        <div class="row"><button class="btn pri" data-act="archiveSavedPlan" data-clear-active="true" data-id="${esc(saved.id)}">Archive plan</button>
+        <button class="btn" data-act="close">Cancel</button></div>`);
+      break;
+    }
     case "archiveSavedPlan":
     case "restoreSavedPlan": {
       b.disabled=true;
-      const archive=b.dataset.act==="archiveSavedPlan";
+      const archive=b.dataset.act==="archiveSavedPlan", clearActive=b.dataset.clearActive==="true";
+      const modal=b.closest("#sheet");
       try{
-        const result=await RWDB.setSavedPlanArchived(b.dataset.id,archive);
+        const result=await RWDB.setSavedPlanArchived(b.dataset.id,archive,{clearActive});
         if(result.status==="active")return toast("Switch to another plan before archiving this one.");
         if(result.status==="running")return toast("Finish the current workout before archiving this plan.");
         if(!result.program)return toast("Couldn’t find that saved plan.");
         PROGS[result.program.id]=result.program;
+        if(result.changes){Object.assign(S,result.changes);planWeek=null;editBuf=null;}
+        if(modal?.isConnected)closeSheet();
         if(route()==="plan"){
           render();
           $("#savedPlansHeading")?.focus();

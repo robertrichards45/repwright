@@ -1,6 +1,6 @@
 # Program Builder release register
 
-Audit baseline `062a7b6`. This register follows the Program Builder release gate and links verified work to the existing [development coordination](DEVELOPMENT_COORDINATION.md) and [QA release register](QA_RELEASE_REGISTER.md).
+Initial audit at `062a7b6`. Lifecycle candidate rebased to `36d286c` after reviewing concurrent changes. This register follows the Program Builder release gate and links verified work to the existing [development coordination](DEVELOPMENT_COORDINATION.md) and [QA release register](QA_RELEASE_REGISTER.md).
 
 ## Current architecture
 
@@ -22,8 +22,8 @@ The [scientific validation plan](PROGRAM_SCIENCE.md) tracks sources, population 
 | --- | --- |
 | Plan fit and review | Reserved with #663 for now. That branch expanded into independent validation, phase analysis, source display, interval and endurance targets, and recovery phases. Follow up on shared program analysis after integration. |
 | Offline recovery prescriptions and AI intervals | Existing [#663](https://github.com/robertrichards45/repwright/pull/663) owns the builder and research lookup. Its checked files are `public/premium.js`, `training-research.js` and their existing tests. Check the combined integration once it lands. |
-| Conversation and scoped edits | Claude owns [#662](https://github.com/robertrichards45/repwright/pull/662). Existing deload and phase intensity actions are on main. Preserve its Coach parser, replacement rules and persistence. Dot owns Guided readiness [#648](https://github.com/robertrichards45/repwright/pull/648) and verified prior-set readback [#664](https://github.com/robertrichards45/repwright/pull/664). |
-| Program studio and lifecycle | Codex, branch `qa/program-builder-contract`. Implement archive and restore in Saved plans, guarded activation and duplication with transactional persistence, and a legacy-safe migration path. Reserve only those ranges in `public/app.js` and `public/db.js` and the new lifecycle browser fixture. Locks and version staging remain separate. |
+| Conversation and scoped edits | Claude owns [#662](https://github.com/robertrichards45/repwright/pull/662). The replacement action merged at `6c5ac80`, and [#672](https://github.com/robertrichards45/repwright/pull/672) merged manual and Coach edit synchronization at `538d30e`. Preserve its Coach parser, replacement rules and persistence. Dot owns Guided readiness [#648](https://github.com/robertrichards45/repwright/pull/648). Prior-set readback [#664](https://github.com/robertrichards45/repwright/pull/664) merged at `d50e1cb`. |
+| Program studio and lifecycle | Codex, branch `qa/program-builder-contract`. Implements archive and restore in Saved plans, guarded activation and duplication with transactional persistence, and a legacy-safe migration path. The pre-change browser test reproduced a false duplicate receipt after a write failure. The candidate passed Chromium and WebKit lifecycle tests, legacy migration, plan editing, backup restore and manual/Coach synchronization. Hosted and deployment verification pending. Reserve only those ranges in `public/app.js` and `public/db.js` and the new lifecycle browser fixture. Locks and version staging remain separate. |
 | Evidence-based programming and adaptation | Open. Validate source-backed policy by goal and experience, connect verified recovery and training history, and surface explicit progression and deload rules in program previews. |
 | Release validation | Open. Synthetic end-to-end coverage across manual, Coach text, simulated voice, program execution and adaptation. Physical iPhone voice and live conversational validation are separate evidence. |
 

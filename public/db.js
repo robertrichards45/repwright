@@ -257,16 +257,24 @@ window.RWDB = (() => {
       await req(store.put({...latest,...changes},"state"));
       return {status:"activated",program,changes};
     },"programs"),
-    setSavedPlanArchived: (id,archive) => tx("programs","readwrite",async(programs,kv)=>{
+    setSavedPlanArchived: (id,archive,{clearActive=false}={}) => tx("programs","readwrite",async(programs,kv)=>{
       const [program,state,active]=await Promise.all([req(programs.get(id)),req(kv.get("state")),req(kv.get("active"))]);
       if(!program)return {status:"missing"};
-      if(archive&&state?.activeProgramId===id)return {status:"active"};
+      const isSelected=archive&&state?.activeProgramId===id;
       if(archive&&active?.programId===id)return {status:"running"};
-      if(archive===isArchivedPlan(program))return {status:archive?"archived":"restored",program};
-      if(archive)program.archivedAt=Date.now();
-      else delete program.archivedAt;
-      await req(programs.put(program,id));
-      return {status:archive?"archived":"restored",program};
+      if(isSelected&&!clearActive)return {status:"active"};
+      const changed=archive!==isArchivedPlan(program);
+      if(changed){
+        if(archive)program.archivedAt=Date.now();
+        else delete program.archivedAt;
+      }
+      const changes=isSelected?planSelection(state,null,null,state.startDate):null;
+      // Queue both writes before yielding. They commit or abort together.
+      const saves=[];
+      if(changed)saves.push(req(programs.put(program,id)));
+      if(changes)saves.push(req(kv.put({...state,...changes},"state")));
+      await Promise.all(saves);
+      return {status:archive?"archived":"restored",program,changes};
     },"kv"),
     duplicateSavedPlan: (id,newId) => tx("programs","readwrite",async programs=>{
       const program=await req(programs.get(id));

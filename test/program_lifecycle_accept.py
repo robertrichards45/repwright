@@ -98,6 +98,20 @@ async def main():
             (await RWDB.get('programs','race-plan')).archivedAt??null];
         }""") == ["archived","archived","activated","active","race-plan","kg",True,True,None]
 
+        await page.reload()
+        await expect(page.get_by_role("heading",name="Race fixture",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Archive active plan",exact=True).click()
+        await expect(page.get_by_role("dialog",name="Archive Race fixture?")).to_be_visible()
+        await page.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(page.get_by_role("heading",name="Race fixture",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Archive active plan",exact=True).click()
+        await page.get_by_role("button",name="Archive plan",exact=True).click()
+        await expect(page.get_by_role("heading",name="Plans",exact=True)).to_be_visible()
+        assert await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+          return [s.activeProgramId,s.programDates['race-plan'],!!(await RWDB.get('programs','race-plan')).archivedAt];
+        }""") == [None,"2026-12-07",True]
+        assert await page.evaluate("()=>RWDB.get('sessions','second-history')") == history_before
+
         await browser.close()
     print("PASS program lifecycle: durable duplication, archive and restore, workout history, remembered schedule, and stale or concurrent writes")
 
