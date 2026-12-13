@@ -14928,8 +14928,19 @@ async function undoCoachChange(id) {
 }
 
 // ---- validated writers (existing functions underneath) ----
+// A Plan editor that was opened and left without any change holds no draft worth keeping, so it doesn't block Coach.
+// Any staged change (exercises, sets, phase steps) still blocks until the person saves or cancels it.
+function releaseUntouchedPlanDraft(programId){
+  const edit=editBuf, p=PROGS[programId];
+  if(!edit||edit.programId!==programId||!p||route()==="edit"||planEditSaving)return;
+  if(edit.setDrafts?.size||edit.liftPhaseDrafts?.size||edit.phaseTargetValues||edit.phaseActivityValues||edit.phaseRoutineValues||edit.phaseSequenceValue!=null)return;
+  if(JSON.stringify(p)!==edit.expectedProgram)return;
+  const [wk,dow]=String(edit.key||"").split(":").map(Number), block=blockFor(p,wk), day=block?.days.find(d=>d.dow===dow);
+  if(day&&JSON.stringify(day)===JSON.stringify(edit.day))editBuf=null;
+}
 async function coachProgramWrite(programId, expected, blocks, label, scheduleGuard=null, evidenceGuard=null) {
   if (planEditSaving) return {ok:false, message:"Another plan change is saving. Try again in a moment."};
+  releaseUntouchedPlanDraft(programId);
   if (editBuf?.programId === programId) return {ok:false, message:"Save or cancel the plan edit you have open first."};
   const current = PROGS[programId];
   if (!current || JSON.stringify(current) !== expected)
