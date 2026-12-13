@@ -17059,8 +17059,13 @@ async function coachExerciseList(q,request){
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
   const add=request.action==="add";
-  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  // "A 20 minute run" names a steady cardio session, never a strength move that shares the word.
+  const timed=add&&/ min$/.test(String(request.reps??""));
+  if(add&&/^(?:some |a )?cardio(?: session)?$/i.test(String(request.exercise||"").trim()))
+    return coachPost(q,`What kind of cardio should I add? For example, “add a 20 minute run on ${request.dow!=null?DOWL[request.dow]:"Saturday"}.” Nothing changed.`);
+  const ex=(add&&RWCoachActions.cardioExercise(request.exercise,lib))||RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex)return coachPost(q,`I couldn’t find “${request.exercise}” in the exercise library. What’s it called? Nothing changed.`);
+  if(timed&&ex.p!=="cardio")return coachPost(q,`${ex.n} isn’t a cardio exercise, so I can’t add it by minutes. Nothing changed.`);
   if(!add&&!context.includes(ex.id))return coachPost(q,`I couldn’t find ${ex.n} in your plan. Nothing changed.`);
   if(request.invalidSets)return coachPost(q,"I can add 1 to 10 sets of 1 to 100 reps. Nothing changed.");
   if(add&&request.dow==null)return coachPost(q,`Which day should I add ${ex.n} to? For example, “add ${ex.n.toLowerCase()} to Thursday.” Nothing changed.`);
@@ -17091,9 +17096,9 @@ async function coachExerciseList(q,request){
     if(!day)return coachPost(q,`There’s no workout planned for ${when}. Nothing changed.`);
     if(!add)return coachPost(q,`${when[0].toUpperCase()+when.slice(1)}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`);
   }
-  const title=add?`Add ${ex.n} (${sets}×${reps})`:`Remove ${ex.n}`;
+  const title=add?(plan.created?`Add ${ex.n} (${reps}) on ${named}`:`Add ${ex.n} (${sets}×${reps})`):`Remove ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
-    reason:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
+    reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
 }
