@@ -203,3 +203,21 @@ test("mixed profile units round-trip independently and preserving displayed valu
   assert.equal(after.goalWeightLb,200);
   assert.equal(profileEntryUnits({profileHeightUnit:"kg",profileWeightUnit:"cm"},false).height,"in");
 });
+
+
+test('program builder keeps offline limited-recovery prescriptions conservative and rejects missing AI intervals', () => {
+  const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start = source.indexOf('    const foundational =');
+  const end = source.indexOf('    function phaseWeeks',start);
+  assert.ok(start >= 0 && end > start);
+  const {movementFor,validatePrescription} = vm.runInNewContext(source.slice(start,end)+'\n;({movementFor,validatePrescription})');
+  const cfg = {experience:'advanced',recovery:'limited',goal:'strength',minutes:60,recentSets:20};
+  const lift = {n:'Bench press',id:'bench',p:'hpush'};
+  const target = movementFor(lift,cfg,1);
+  assert.equal(target.sets,2);
+  assert.equal(target.reps,'8–12');
+  assert.match(target.load,/3–4/);
+  const cardio = {n:'Bike intervals',id:'bike',p:'cardio'};
+  assert.throws(()=>validatePrescription(cardio,cfg,{}),/interval target/);
+  assert.equal(validatePrescription(cardio,cfg,{sets:4,workSeconds:20,restSeconds:60}).sets,4);
+});
