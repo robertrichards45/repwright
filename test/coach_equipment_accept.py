@@ -71,7 +71,9 @@ async def main():
         r = await say("I just bought dumbbells")
         await expect(r).to_contain_text("already lists Dumbbells")
         check(await page.evaluate(GEAR) == ["db", "bn"], "gear already listed changes nothing")
-        await say("I only have dumbbells today")
+        # Without a workout open this may get a question or no chat bubble at all; only the saved list matters here.
+        await field.fill("I only have dumbbells today"); await field.press("Enter")
+        await page.wait_for_timeout(1500)
         check(await page.evaluate(GEAR) == ["db", "bn"], "one-workout equipment words never touch the saved list")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
