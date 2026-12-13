@@ -23,10 +23,16 @@ async def main():
           await RWDB.put('programs','evidence',{id:'evidence',name:'Reviewed fixture',weeksTotal:2,preferences:{goal:'strength'},
             research:{sources:[{title:'Fabricated fixture',url:'https://example.invalid/fabricated'}]},revisions:[],
             blocks:[{name:'Base',weeks:[1],days:[mixed,aerobic]},{name:'Aerobic emphasis',weeks:[2],days:[aerobic]}]});
+          const other=await RWDB.get('programs','evidence');
+          await RWDB.put('programs','saved/evidence',{...other,id:'saved/evidence',name:'Saved evidence fixture'});
           const state=window.__rw.state.S;
           await RWDB.put('kv','state',{...state,activeProgramId:'evidence',startDate:'2026-12-07',profile:{...state.profile,age:40}});
         }""")
         await page.reload()
+        await page.get_by_role("link",name="Scientific review for Saved evidence fixture",exact=True).click()
+        await expect(page.get_by_text("Saved evidence fixture · Week 1")).to_be_visible()
+        assert await page.evaluate("async()=> (await RWDB.get('kv','state')).activeProgramId")=="evidence"
+        await page.get_by_role("link",name="Back to plan",exact=True).click()
         await page.get_by_role("link",name="Scientific program review",exact=True).click()
         await expect(page.get_by_role("heading",name="Scientific program review",exact=True)).to_be_visible()
         await expect(page.get_by_text("Reviewed fixture · Week 1")).to_be_visible()
