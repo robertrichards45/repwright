@@ -6,6 +6,9 @@
 - The 2026 ACSM overview did not find consistent gains from mandatory momentary muscle failure or periodization across reviewed general resistance-training outcomes. Competition peaking and specialized programming need their own evidence. [ACSM position stand](https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/)
 - WHO publishes population-specific public-health guidance, including older adults, pregnancy and postpartum, children and adolescents, and people with chronic conditions or disabilities. These documents establish scope and applicability for future pathways. [WHO physical activity guidelines](https://www.who.int/publications/b/55518)
 
+- Schumann and colleagues reviewed concurrent aerobic and strength training in healthy adults. This source is relevant when a scheduled week contains both types of activity. Its conclusions distinguish maximal strength and muscle growth from explosive strength. [Concurrent training meta-analysis](https://pmc.ncbi.nlm.nih.gov/articles/PMC8891239/)
+- The NSCA position statement addresses long-term youth athletic development. It is shown as educational context for a younger profile. Automatic adult generation remains gated for minors. [NSCA youth position statement](https://www.nsca.com/about-us/position-statements/youth-training-and-long-term-athletic-development/long-term-athletic-development-position-statement/)
+
 ## Rule review and customer explanations
 
 The existing PubMed lookup caches discovery results. Give each shipping programming rule a version, an intended outcome, population criteria, primary source identifiers, an evidence grade, known limits, reviewer approval, and regression cases. Keep discovery, editorial review, and published programming rules as separate states. Require independent human approval and passing tests before a rule revision changes a customer program.

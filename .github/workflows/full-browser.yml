@@ -80,6 +80,7 @@ jobs:
             test/handsfree_panel_accept.py \
             test/history_set_feedback_accept.py \
             test/instructions_accept.py \
+            test/program_science_accept.py \
             test/journey_accept.py \
             test/library_accept.py \
             test/memory_injection_accept.py \

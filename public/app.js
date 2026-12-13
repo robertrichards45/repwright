@@ -1409,17 +1409,18 @@ VIEWS.plan = () => {
   const archived = library.filter(plan=>RWDB.isArchivedPlan(plan)&&plan.id!==p?.id)
     .sort((a,b)=>b.archivedAt-a.archivedAt);
   const libraryAction = (saved,action,label) => `<button class="btn sm${action==="switchPlan"?"":" ghost"}" data-act="${action}" data-id="${esc(saved.id)}" aria-label="${esc(label)} ${esc(saved.name)}">${label}</button>`;
+  const evidenceLink = saved => `<a class="small fp-link" href="#programscience/1/${encodeURIComponent(saved.id)}" aria-label="Scientific review for ${esc(saved.name)}">Scientific review</a>`;
   const planActions = `<div class="row plan-library-actions"><a class="btn sm pri" href="#build">Build a program</a><a class="btn sm" href="#planimport">Import a training plan</a>${p ? "" : '<a class="btn sm" href="#build/manual">Build my own</a>'}</div>`;
   const savedPlans = `<section class="card stack saved-plans" aria-labelledby="savedPlansHeading">
     <h2 id="savedPlansHeading" tabindex="-1">Saved plans</h2>
     ${plans.length ? `<div class="list">${plans.map(saved => `<div class="li saved-plan">
-      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span></span>
+      <span class="grow"><b>${esc(saved.name)}</b><span class="small mute">${esc(saved.weeksTotal)} weeks</span>${evidenceLink(saved)}</span>
       <div class="row wrap">${saved.id === p?.id ? '<span class="tag ok">Active</span>' : libraryAction(saved,"switchPlan","Activate")+libraryAction(saved,"sharePlan","Share")+
         (ACTIVE?.programId===saved.id?"":libraryAction(saved,"archiveSavedPlan","Archive"))}</div>
     </div>`).join("")}</div>` : '<p class="mute">No plans in your saved list.</p>'}
     ${archived.length ? `<details id="archivedPlans" class="stack"><summary>Archived plans · ${archived.length}</summary>
       <div class="list">${archived.map(saved=>`<div class="li saved-plan"><span class="grow"><b>${esc(saved.name)}</b>
-        <span class="small mute">${esc(saved.weeksTotal)} weeks · Archived ${esc(fmtDate(saved.archivedAt))}</span></span>
+        <span class="small mute">${esc(saved.weeksTotal)} weeks · Archived ${esc(fmtDate(saved.archivedAt))}</span>${evidenceLink(saved)}</span>
         <div class="row wrap">${libraryAction(saved,"restoreSavedPlan","Restore")}${libraryAction(saved,"dupProgram","Duplicate")}${libraryAction(saved,"sharePlan","Share")}</div></div>`).join("")}</div></details>` : ""}
     ${ACTIVE ? '<p class="small mute">Switching plans keeps your current workout open in Train.</p>' : ""}
   </section>`;
@@ -1449,7 +1450,7 @@ VIEWS.plan = () => {
           return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}</div>
       </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
-      <div class="row"><a class="btn sm" href="#balance/${wk}">Check balance</a></div>
+      <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
     </section>
     ${savedPlans}
     ${planActions}
@@ -1460,6 +1461,38 @@ VIEWS.plan = () => {
       <a class="fp-link" href="#fitnesstests">Fitness test preparation</a>
     </div>
   </div>`;
+};
+VIEWS.programscience = () => {
+  const [weekField,...idParts]=routeArg().split("/");
+  const savedId=idParts.join("/");
+  const program=savedId?(Object.hasOwn(PROGS,savedId)?PROGS[savedId]:null):prog();
+  if(!program)return `<div class="stack"><h1>Scientific program review</h1><p>Choose a saved plan to review its schedule and sources.</p><a class="btn" href="#plan">Saved plans</a></div>`;
+  const requested=Number(weekField);
+  const week=Number.isInteger(requested)&&requested>=1&&requested<=program.weeksTotal?requested:savedId?1:curWeek(program);
+  const classify=item=>{
+    if(!item||item.kind==="warmup"||item.kind==="mobility"||item.kind==="test")return "";
+    const exercise=exOf(item.exId||item.ex);
+    if(exercise.p==="cardio"||item.kind==="cardio")return "aerobic";
+    if(!exercise.custom&&exercise.p&&exercise.p!=="mobility")return "resistance";
+    return "";
+  };
+  const review=window.RWProgramEvidence.review(program,week,classify,{
+    age:S.profile?.age,specialized:!!RW.automaticProgramScope?.(S.profile)
+  });
+  const stat=(label,value)=>`<div class="fp-tile"><b>${value}</b><span>${label}</span></div>`;
+  return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Scientific program review</h1><a class="btn sm" href="#plan">Back to plan</a></div>
+    <p>${esc(program.name)} · Week ${week}</p></header>
+    <section class="card stack" aria-labelledby="programScienceSchedule"><h2 id="programScienceSchedule">Planned schedule</h2>
+    ${review.scheduled===null?'<p class="small mute">This saved week has no single schedule to summarize.</p>':
+      `<div class="fp-tiles">${stat("Sessions",review.scheduled)}${stat("Resistance sessions",review.resistance)}${stat("Aerobic sessions",review.aerobic)}</div>
+      <p class="small mute">One session can include resistance and aerobic work.</p>`}</section>
+    <section class="stack" aria-labelledby="programScienceSources"><h2 id="programScienceSources">Scientific foundation</h2>
+    <p class="small mute">These sources put the plan in context. Each entry describes the outcomes and populations studied.</p>
+    ${review.findings.map(({title,finding,source})=>`<article class="card stack">
+      <div class="row between"><h3>${esc(title)}</h3><span class="small mute">${esc(source.type)} · ${source.year}</span></div>
+      <p>${esc(finding)}</p><p class="small mute">${esc(source.population)}</p>
+      <a class="fp-link" href="${esc(source.url)}" rel="noreferrer">${esc(source.label)}</a></article>`).join("")}
+    <p class="small mute">Reference version ${esc(review.version)}</p></section></div>`;
 };
 VIEWS.plan.after = () => {
   const shortcut = $("#showSavedPlans");
