@@ -639,3 +639,21 @@ test('excluded, warm-up and malformed readings cannot advance the guided workout
  }
  assert.equal(P.hasWork({exercises:[{kind:'strength',sets:[{t:'n',done:true,excludeFromWorkout:true}]}]}),false);
 });
+
+
+test('skipped exercises and malformed history cannot unlock cool-down',()=>{
+ const w={exercises:[null,{kind:'cardio',skipped:'busy',sets:[{min:'10',done:true}]},{kind:'strength',sets:[null]}]};
+ assert.equal(P.hasWork(w),false);
+ assert.equal(P.canChange(w,'cooldown'),false);
+ assert.equal(P.canChange(w,'warmup'),true);
+ assert.equal(P.plan('warmup','general',w).warning,null);
+});
+test('expired phase timers must be reviewed rather than paused',()=>{
+ const w=workout();
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},1000);
+ assert.equal(P.timerView(w,NaN),null);
+ assert.equal(P.timerView(w,-1),null);
+ assert.throws(()=>P.timerChange(w,{phase:'warmup',action:'pause'},61000),/Invalid timer action/);
+ assert.equal(P.timerChange(w,{phase:'warmup',action:'review'},61000).elapsed,60);
+ assert.deepEqual(P.summary(w),[]);
+});
