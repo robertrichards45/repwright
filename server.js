@@ -6,7 +6,7 @@ const { timingSafeEqual } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
-const { createRequestGate } = require("./ai-request-limits");
+const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
 const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
@@ -74,12 +74,11 @@ async function ensurePoseModel() {
 }
 ensurePoseModel();
 
-// Simple per-IP rate limit for AI calls.
-const hits = new Map(), PER_MINUTE = 20;
-function limited(ip) {
-  const now = Date.now(), w = (hits.get(ip) || []).filter(t => now - t < 60000);
-  w.push(now); hits.set(ip, w); return w.length > PER_MINUTE;
-}
+// Independent route limits bound storage and preserve each endpoint's capacity.
+const PER_MINUTE = 20;
+const allowFeedback = createRouteWindow({requests:PER_MINUTE});
+const allowBarcode = createRouteWindow({requests:PER_MINUTE});
+const allowAI = createRouteWindow({requests:PER_MINUTE});
 
 // Security headers on every response (audit): no framing by other sites, no referrer leaks, only the device
 // features the app uses (camera, microphone, location for outdoor runs), HTTPS remembered by the browser.
@@ -198,7 +197,7 @@ const server = http.createServer(async (req, res) => {
     }, undefined, {"Cache-Control":"no-store"});
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
-      if (limited("feedback:" + ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
+      if (!allowFeedback(ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
       if (!FEEDBACK.enabled) return send(res, 503, {error:"Problem reports aren’t collected on this server yet.", collected:false});
       let body;
       try { body = await readBody(req, 16000); } catch { return send(res, 400, {error:"Invalid report."}); }
@@ -210,7 +209,7 @@ const server = http.createServer(async (req, res) => {
       const code = p.slice("/api/barcode/".length);
       if (!barcodeValid(code)) return send(res, 400, {error:"Enter a valid UPC, EAN or GTIN barcode."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
-      if (limited("barcode:" + ip)) return send(res, 429, {error:"Too many barcode lookups. Try again in a minute."});
+      if (!allowBarcode(ip)) return send(res, 429, {error:"Too many barcode lookups. Try again in a minute."});
       try {
         const product = await lookup(code);
         if (!product) return send(res, 404, {error:"No usable nutrition entry was found. You can log it manually."});
@@ -221,7 +220,7 @@ const server = http.createServer(async (req, res) => {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
-      if (limited(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
+      if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
       const expected = Buffer.from(PASS);
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {

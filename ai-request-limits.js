@@ -42,4 +42,33 @@ function createRequestGate(env = {}, {clock = Date.now} = {}) {
   };
   return Object.freeze({acquire, paused, dailyLimit, invalid:Object.freeze([...invalid])});
 }
-module.exports = {createRequestGate};
+function createRouteWindow({requests = 20, windowMs = 60000, maxClients = 8192, clock = () => performance.now()} = {}) {
+  if (![requests,windowMs,maxClients].every(value => Number.isSafeInteger(value) && value > 0))
+    throw new RangeError("Expected positive route limit settings");
+  const clients = new Map();
+  let lastTime = 0;
+  return function allow(key) {
+    if (typeof key !== "string" || !key || key.length > 256) return false;
+    const sample = clock();
+    if (!Number.isFinite(sample) || sample < 0) return false;
+    const now = lastTime = Math.max(lastTime, sample);
+    const cutoff = now - windowMs;
+
+    // Ordered by each client's last admission. Rejected requests never keep a bucket alive.
+    for (const [client, times] of clients) {
+      if (times.at(-1) > cutoff) break;
+      clients.delete(client);
+    }
+    const times = clients.get(key);
+    if (!times && clients.size >= maxClients) return false;
+
+    const recent = times ? times.filter(time => time > cutoff) : [];
+    if (recent.length >= requests) return false;
+    recent.push(now);
+    clients.delete(key);
+    clients.set(key, recent);
+    return true;
+  };
+}
+
+module.exports = {createRequestGate,createRouteWindow};

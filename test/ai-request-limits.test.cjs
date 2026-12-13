@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
 const path=require('node:path');
-const {createRequestGate}=require('../ai-request-limits');
+const {createRequestGate,createRouteWindow}=require('../ai-request-limits');
 
 test('configured limits use one lease per admitted request and roll over at UTC midnight',()=>{
   let now=Date.parse('2026-12-07T23:59:59Z');
@@ -26,6 +26,25 @@ test('limits are opt-in, invalid explicit settings pause AI, and zero disables a
   assert.equal(createRequestGate({RW_AI_PAUSED:'true'}).acquire().code,'paused');
   assert.deepEqual(createRequestGate({RW_AI_DAILY_REQUEST_LIMIT:'-1',RW_AI_MAX_CONCURRENT:'many',RW_AI_PAUSED:'typo'}).invalid,
     ['RW_AI_MAX_CONCURRENT','RW_AI_DAILY_REQUEST_LIMIT','RW_AI_PAUSED']);
+});
+
+test('route windows cap retained clients, reclaim expired buckets and keep rejected calls out',()=>{
+  let now=0;
+  const allow=createRouteWindow({requests:2, windowMs:100, maxClients:2, clock:()=>now});
+  assert.equal(allow('client-a'),true);
+  now=25;
+  assert.equal(allow('client-a'),true);
+  assert.equal(allow('client-b'),true);
+  now=99;
+  assert.equal(allow('client-a'),false);
+  assert.equal(allow('client-c'),false);
+  now=100;
+  assert.equal(allow('client-a'),true,'first admitted request ages out at the boundary');
+  now=125;
+  assert.equal(allow('client-c'),true,'idle client releases its capacity');
+  now=1;
+  assert.equal(allow('client-d'),false,'a backwards sample must not let capacity reset');
+  assert.equal(allow('x'.repeat(257)),false);
 });
 
 const source=`
@@ -82,6 +101,24 @@ test('server rejects AI during pause and still serves health and the manual app'
   assert.equal((await fetch(base+'/')).status,200);
   assert.equal(await count(),0);
 });
+test('the feedback limit remains 20 admissions and leaves AI and health independent',async t=>{
+  const {base,count}=await launch(t,{});
+  for(let i=0;i<20;i++){
+    const response=await fetch(base+'/api/feedback',{method:'POST'});
+    assert.equal(response.status,503);
+    await response.json();
+  }
+  const limited=await fetch(base+'/api/feedback',{method:'POST'});
+  assert.equal(limited.status,429);
+  assert.match((await limited.json()).error,/Too many reports/);
+  const health=await (await fetch(base+'/api/health')).json();
+  assert.equal(health.limits.perMinute,20);
+  const reply=await post(base);
+  assert.equal(reply.status,200);
+  await reply.json();
+  assert.equal(await count(),1);
+});
+
 test('authenticated admitted requests count once; subsequent AI work is blocked at the daily cap',async t=>{
   const {base,count}=await launch(t,{RW_AI_DAILY_REQUEST_LIMIT:'1'});
   assert.equal((await post(base,'wrong')).status,401);
