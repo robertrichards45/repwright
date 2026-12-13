@@ -198,6 +198,10 @@ async def main():
         await history_page.locator("#pickSafe").uncheck()
         await history_page.locator("#pickQ").fill("Barbell bench press")
         await history_page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        await history_page.get_by_role("button",name="Add exercise",exact=True).click()
+        await history_page.locator("#pickSafe").uncheck()
+        await history_page.locator("#pickQ").fill("Dumbbell bench press")
+        await history_page.locator('#pickList [data-pick="dumbbell-bench-press"]').first.click()
         # A newer visit with only a warm-up and an exercise rating must not
         # hide older actuals. The same exercise can also appear twice in a
         # session, with only the second occurrence having a working set.
@@ -216,6 +220,9 @@ async def main():
             ])
           ]);
           await put("older-actual",t-4*day,[row("older",[set("older-set","100","6")])]);
+          await put("prior-dumbbell",t-2*day,[{...row("prior-db",[set("prior-db-set","45","9")]),
+            name:"Dumbbell bench press",exId:"dumbbell-bench-press",loadBasis:"each"}]);
+
         }""", units)
         await history_page.reload()
         prior = history_page.locator('[data-act="copyPrev"][data-ei="0"][data-si="0"]')
@@ -250,6 +257,19 @@ async def main():
           }}));
         }""")
         await history_page.locator("#guidedStatus").filter(has_text="8 reps, 130").wait_for(state="visible")
+        async def history_voice(phrase, expected):
+            await history_page.get_by_role("button",name="Voice check-in",exact=True).click()
+            await history_page.evaluate("""text => {
+              const capture=historyBridge.findLast(m=>m.type==="guidedListen");
+              dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:capture.id,text}}));
+            }""", phrase)
+            await history_page.locator("#guidedStatus").filter(has_text=expected).wait_for(state="visible",timeout=6000)
+
+        before_named = await history_page.evaluate(STORED)
+        await history_voice("What did I lift last time on dumbbell bench press?", "9 reps, 45 pounds per dumbbell")
+        await history_voice("How much did I lift on bench press last time?", "Say the exact exercise name")
+        assert await history_page.evaluate("async () => JSON.stringify(await RWDB.all('sessions'))") == before_history
+        assert await history_page.evaluate(STORED) == before_named
         assert not outside, outside
 
         # A different saved active session must not return the old exercise.
