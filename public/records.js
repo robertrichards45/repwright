@@ -113,12 +113,12 @@
   // Rebuild derived badges only for the corrected movement and subsequent
   // workouts which could have compared against it. Other entered data is never
   // rewritten by this helper; callers persist the returned revisions atomically.
-  function correctedHistory(sessions, corrected, exId, units, basis="") {
+  function correctedHistory(sessions, corrected, exId, units, basis="", from=corrected.start) {
     const originals=new Map(sessions.map(row=>[row.id,row]));
     const merged=sessions.map(row=>row.id===corrected.id?corrected:row);
     const comparable=merged.filter(row=>!row.completionOnly&&row.exercises?.some(e=>e.exId===exId));
     return merged.flatMap(row=>{
-      if(row.id!==corrected.id&&(row.start<=corrected.start||row.source!=="repwright"||
+      if(row.id!==corrected.id&&(row.start<=from||row.source!=="repwright"||
         !row.exercises?.some(e=>e.exId===exId&&basisOf(e)===basis)))return [];
       let next=row;
       if(row.source==="repwright"){
@@ -137,7 +137,22 @@
     });
   }
 
-  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf, correctedHistory});
+  // A workout moved to another date: records for each of its exercises are recalculated from the earlier of the
+  // two dates on, so workouts it now comes before or after get the right records. Returns the rows that changed.
+  function movedHistory(sessions, moved, units, oldStart) {
+    const from = Math.min(oldStart, moved.start) - 1;
+    let rows = sessions.map(row => row.id === moved.id ? moved : row);
+    const pairs = new Map();
+    for (const e of moved.exercises || []) if (e?.exId) pairs.set(`${e.exId}\u0000${basisOf(e)}`, [e.exId, basisOf(e)]);
+    for (const [exId, basis] of pairs.values()) {
+      const changed = new Map(correctedHistory(rows, rows.find(row => row.id === moved.id), exId, units, basis, from).map(row => [row.id, row]));
+      rows = rows.map(row => changed.get(row.id) || row);
+    }
+    const originals = new Map(sessions.map(row => [row.id, JSON.stringify(row)]));
+    return rows.filter(row => row.id === moved.id || originals.get(row.id) !== JSON.stringify(row));
+  }
+
+  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf, correctedHistory, movedHistory});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWRecords = api;
 })(typeof window !== "undefined" ? window : globalThis);
