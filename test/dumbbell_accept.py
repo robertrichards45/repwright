@@ -79,6 +79,42 @@ async def main():
             window.__rw.state.ACTIVE.guidanceOff===true""")
         await expect(page.locator("#workoutGuidanceToggle")).to_be_focused()
 
+        # The quick sheet is another starting point for the exact same set.
+        # It can reuse comparable history, but never a total as per-hand load.
+        async def quick_defaults(expected_weight, expected_reps):
+            before = await page.evaluate("()=>RWDB.get('kv','active')")
+            await page.get_by_role("button",name="Log set",exact=True).click()
+            await expect(page.locator("#quickSet [name=weight]")).to_have_value(expected_weight)
+            await expect(page.locator("#quickSet [name=reps]")).to_have_value(expected_reps)
+            await page.locator("#quickSet").get_by_role("button",name="Cancel",exact=True).click()
+            assert before == await page.evaluate("()=>RWDB.get('kv','active')")
+
+        await quick_defaults("", "10")
+        await page.evaluate("""async id => {
+          const t=Date.now()-43200000;
+          await RWDB.put("sessions","same-basis",{id:"same-basis",start:t,end:t+60000,name:"Later workout",
+            exercises:[{uid:"later-dumbbells",exId:id,kind:"strength",name:"Dumbbell bench press",loadBasis:"each",
+              sets:[{id:"later-set",t:"n",done:true,r:"7",w:"55",u:"lb"}]}]});
+        }""", ids["Dumbbell bench press"])
+        await page.reload()
+        await quick_defaults("55", "7")
+
+        async def use_active_row(limit=None, draft_weight="", draft_reps=""):
+            await page.evaluate("""async ([limit,w,r]) => {
+              const workout=await RWDB.get("kv","active"), ex=workout.exercises[0];
+              if (limit == null) delete ex.workoutLoadLimit;
+              else ex.workoutLoadLimit={weight:limit,unit:"lb"};
+              Object.assign(ex.sets[0],{w,r,u:"lb"});
+              await RWDB.put("kv","active",workout);
+            }""",[limit,draft_weight,draft_reps])
+            await page.reload()
+
+        await use_active_row(40)
+        await quick_defaults("", "7")
+        await use_active_row(40, "35", "9")
+        await quick_defaults("35", "9")
+        await use_active_row()
+
         # Changing the label must never silently reinterpret an existing 60 lb
         # per-hand entry as 60 lb total. Test a typed draft and a saved set.
         read_exact = """async () => {

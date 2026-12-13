@@ -112,3 +112,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Wake observation · 2026-12-13 UTC
 - Dot owns the foreground Help window for observing an already-enabled iPhone wake phrase in `public/app.js` and `test/device_readiness_accept.py`. A current exact native detection ends the short check without opening a conversation or a command microphone. Existing wake behavior outside the check remains enabled and unchanged. No permissions, provider, audio, data writes, or claims of microphone startup.
+
+### Quick Log previous working set · 2026-12-13 UTC
+- Dot owns the Quick Log form defaults only in `public/app.js` and the existing dumbbell acceptance fixture. Preserve the reference to the exact previous working row when prefilling reps and compatible weights. An unknown or different weight convention, or a weight over the current equipment limit, cannot supply the weight. Opening or cancelling cannot save a set. This does not change workout-history selection, longer-term progression recommendations, or hands-free voice paths.
