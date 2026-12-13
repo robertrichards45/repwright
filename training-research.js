@@ -1,12 +1,12 @@
 const DAY = 86_400_000;
-const baseline = [
+const baseline = Object.freeze([
   {id:'41843416', title:'ACSM position stand on resistance training prescription for healthy adults', year:'2026',
     summary:'Strength, hypertrophy and power benefit from resistance training. Use goal-specific volume, loading, effort and frequency, with progression that fits the individual.'},
   {id:'40028215', title:'Sex differences in muscle growth after resistance training', year:'2025',
     summary:'This systematic review found similar relative hypertrophy potential in males and females, with limited evidence for some highly trained populations.'},
   {id:'37033884', title:'Menstrual cycle phase and resistance training outcomes', year:'2023',
     summary:'The umbrella review found inconsistent, methodologically limited evidence for cycle-phase programming. Individual symptoms or preferences can inform adjustments.'},
-];
+].map(Object.freeze));
 const goalTerms = {
   strength:'(powerlifting[Title/Abstract] OR strength[Title/Abstract] OR periodization[Title/Abstract] OR taper[Title/Abstract])',
   growth:'(bodybuilding[Title/Abstract] OR hypertrophy[Title/Abstract] OR "muscle growth"[Title/Abstract])',
@@ -75,4 +75,4 @@ function createResearchLookup({fetcher = fetch, now = Date.now} = {}) {
   };
 }
 const publicResearch = ({status,checkedAt,sources}) => ({status,checkedAt,sources:sources.map(({id,title,year}) => ({id,title,year}))});
-module.exports = {createResearchLookup, publicResearch};
+module.exports = {createResearchLookup, publicResearch, programmingEvidence:baseline};
