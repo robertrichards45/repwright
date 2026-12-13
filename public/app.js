@@ -9478,7 +9478,7 @@ async function refreshHealth() {
   try { const health=await readServerHealth(); SERVER.health=health; SERVER.healthAt=Date.now(); }
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
-let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
+let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="",deviceMicReadyToken=null;
 const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
@@ -9552,8 +9552,8 @@ function deviceVoiceCard(){
     ${deviceTimerCheckMarkup()}
     <a class="btn sm" href="#settings/coach">Coach settings</a></section>`;
 }
-function stopDeviceMicCheck(message=""){
-  if(deviceMicCheck){deviceMicCheck=null;clearTimeout(deviceMicCheckTimeout);native({type:"guidedStop"});}
+function stopDeviceMicCheck(message="",stopNative=true){
+  if(deviceMicCheck){deviceMicCheck=null;deviceMicReadyToken=null;clearTimeout(deviceMicCheckTimeout);if(stopNative)native({type:"guidedStop"});}
   deviceMicStatus=message;
   const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
   if(output)output.textContent=message;
@@ -9562,12 +9562,18 @@ function stopDeviceMicCheck(message=""){
 function startDeviceMicCheck(){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck)return;
   const id=deviceMicCheck=`help:${deviceMicDocument}:${++deviceMicCheckId}`;
-  deviceMicStatus="Listening. Say “Coach check” once.";
+  const token=deviceMicReadyToken=window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.guidedCaptureReady===true
+    ? window.crypto?.randomUUID?.()??null:null;
+  deviceMicStatus=token?"Opening the microphone…":"Microphone check requested. Say “Coach check” once. This build can confirm the phrase, not when listening starts.";
   const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
   if(output)output.textContent=deviceMicStatus;
   if(button)button.disabled=true;
-  native({type:"guidedListen",id});
-  deviceMicCheckTimeout=setTimeout(()=>{if(deviceMicCheck===id)stopDeviceMicCheck("No phrase heard. Check iPhone microphone and speech-recognition permissions, then try again.");},15000);
+  if(!native({type:"guidedListen",id,...(token?{readyToken:token}:{})})){
+    stopDeviceMicCheck("Couldn’t reach the installed app’s microphone. Close and reopen BeyondRep, then try again.",false);
+    return;
+  }
+  deviceMicCheckTimeout=setTimeout(()=>{if(deviceMicCheck===id)stopDeviceMicCheck(
+    "The microphone check didn’t return a result. Check iPhone microphone and speech recognition permissions, then try again.");},15000);
 }
 let deviceToneCheck=null;
 function stopDeviceToneCheck(check=deviceToneCheck){
@@ -21119,12 +21125,29 @@ document.addEventListener("visibilitychange",()=>{
   stopQuickBodyListening();
 });
 
+window.addEventListener("rw-guided-capture-ready",event=>{
+  if(!deviceMicCheck||!deviceMicReadyToken||event.detail?.id!==deviceMicCheck||
+     event.detail.token!==deviceMicReadyToken||route()!=="help"||document.hidden||S.settings.coachMicMuted||ACTIVE)return;
+  deviceMicReadyToken=null;  // a native start is one receipt, not another request
+  deviceMicStatus="Listening. Say “Coach check” once.";
+  const output=$("#deviceMicStatus");
+  if(output)output.textContent=deviceMicStatus;
+});
+const deviceMicFailures = new Map([
+  ["Allow microphone and speech recognition access, or type your check-in.","The iPhone didn’t grant microphone and speech recognition access. Check both in Settings."],
+  ["On-device dictation is unavailable. Type your check-in.","On-device dictation is unavailable on this iPhone."],
+  ["On-device dictation could not start. Type your check-in.","The iPhone couldn’t start on-device dictation. Try the check again."],
+  ["The microphone is busy. Try again when ready.","The microphone is busy. End other listening or dictation, then try again."],
+  ["I couldn’t separate that command from the background. Try again or type it.","Dictation couldn’t separate speech from background noise. Try again in a quieter spot."],
+  ["Voice check-in was interrupted. Try again or type it.","The iPhone interrupted dictation before it returned a phrase. Try again."],
+]);
 window.addEventListener("rw-guided-result",event=>{
   if(!deviceMicCheck||event.detail?.id!==deviceMicCheck)return;
   if(document.hidden||route()!=="help"||S.settings.coachMicMuted||ACTIVE){stopDeviceMicCheck();return;}
   const captured=typeof event.detail.text==="string"?event.detail.text.trim().toLowerCase().replace(/[.!?]+$/,""):"";
   stopDeviceMicCheck(captured==="coach check"?"Microphone check passed. On-device dictation heard the test phrase.":
-    captured?"Dictation heard speech but not the test phrase. Try “Coach check” again.":"No phrase heard. Check iPhone microphone and speech-recognition permissions, then try again.");
+    captured?"Dictation heard speech but not the test phrase. Try “Coach check” again.":
+    deviceMicFailures.get(event.detail.notice)??"Dictation didn’t return the test phrase. Try again; this doesn’t identify the cause.");
 });
 window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});

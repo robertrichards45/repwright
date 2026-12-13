@@ -398,6 +398,54 @@ async def main():
         assert await page.evaluate("()=>window.bridge.some(x=>x.type==='guidedStop')")
         assert await page.evaluate("()=>RWDB.all('sessions')")==[]
         assert not any("/api/ai" in url or "/api/guided-voice" in url for url in requested)
+        status=region.locator("#deviceMicStatus")
+        await button.click()
+        await expect(status).to_contain_text("not when listening starts")
+        assert (await status.inner_text()).startswith("Microphone check requested.")
+        await page.evaluate("""() => {
+          const id=bridge.findLast(x=>x.type==='guidedListen').id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,
+            notice:'Voice check-in was interrupted. Try again or type it.'}}));
+        }""")
+        await expect(status).to_contain_text("The iPhone interrupted dictation")
+        await expect(button).to_be_enabled()
+
+        # A supporting iPhone shell must confirm this exact start, including
+        # the nonce. Neither a stale event nor arbitrary native text is shown.
+        await page.evaluate("()=>RW_NATIVE.guidedCaptureReady=true")
+        await button.click()
+        await expect(status).to_have_text("Opening the microphone…")
+        request=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
+        assert request["readyToken"] and len(request["readyToken"])==36
+        await page.evaluate("""({id,readyToken})=>{
+          const ready=(detail)=>dispatchEvent(new CustomEvent('rw-guided-capture-ready',{detail}));
+          ready({id,token:'other-token'});
+          ready({id:'stale',token:readyToken});
+        }""",request)
+        await expect(status).to_have_text("Opening the microphone…")
+        await page.evaluate("""({id,readyToken})=>dispatchEvent(new CustomEvent(
+          'rw-guided-capture-ready',{detail:{id,token:readyToken}}))""",request)
+        await expect(status).to_have_text("Listening. Say “Coach check” once.")
+        await page.evaluate("""({id,readyToken})=>{
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'PRIVATE_UNKNOWN_NOTICE'}}));
+          dispatchEvent(new CustomEvent('rw-guided-capture-ready',{detail:{id,token:readyToken}}));
+        }""",request)
+        await expect(status).to_contain_text("this doesn’t identify the cause")
+        await expect(status).not_to_contain_text("PRIVATE_UNKNOWN_NOTICE")
+        await expect(button).to_be_enabled()
+
+        # A disconnected bridge returns immediately rather than pretending to
+        # listen or leaving the repair button disabled for fifteen seconds.
+        await page.evaluate("""()=>{
+          window.testSavedBridge=window.ReactNativeWebView;
+          delete window.ReactNativeWebView;
+        }""")
+        await button.click()
+        await expect(status).to_contain_text("Couldn’t reach the installed app’s microphone")
+        await expect(button).to_be_enabled()
+        await page.evaluate("()=>window.ReactNativeWebView=window.testSavedBridge")
+        assert await page.evaluate("()=>RWDB.all('sessions')")==[]
+        assert not any("/api/ai" in url or "/api/guided-voice" in url for url in requested)
         await button.click()
         await page.goto(BASE + "/#connect")
         await expect(page.locator("main")).to_contain_text("Heart-rate import available")
