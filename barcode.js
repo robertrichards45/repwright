@@ -1,4 +1,15 @@
 const cached = new Map();
+const pending = new Map();
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Physical limits for values listed per 100 g. A nutrient cannot weigh more
+// than the food it is measured in, and nothing is more energy-dense than pure
+// fat (about 9 kcal/g). Open Food Facts lists liquids per 100 ml, where dense
+// syrups and honey legitimately carry more than 100 g of sugar.
+const LIMITS = {
+  solid: {energy:905, nutrient:101, macros:105},
+  liquid: {energy:905, nutrient:150, macros:150},
+};
+const liquidServing = label => /\d\s*(?:ml|millilit(?:er|re)s?|cl|dl|l|lit(?:er|re)s?|fl\.?\s*oz)\b/i.test(label);
 const barcodeValid = code => /^(?:\d{8}|\d{12,14})$/.test(code);
 
 function productDetails(code, payload) {
@@ -26,18 +37,39 @@ function productDetails(code, payload) {
     const value = Number.isFinite(normalized) ? normalized : read(n[field+"_100g"]);
     if (value !== undefined) nutrition[key] = value;
   }
+  // Crowd-sourced records occasionally carry kJ in the kcal field, a
+  // per-package value in a per-100 g field, or a serving weight that does not
+  // match its serving values. Those numbers are impossible, so they are
+  // withheld (shown as not listed for the athlete to enter from the label)
+  // instead of being presented as package facts.
+  const limit = liquidServing(label) ? LIMITS.liquid : LIMITS.solid;
+  const withheld = [];
+  if (nutrition.cal > limit.energy) { delete nutrition.cal; withheld.push("cal"); }
+  const macros = ["protein","carbs","fat"];
+  for (const key of macros) if (nutrition[key] > limit.nutrient) { delete nutrition[key]; withheld.push(key); }
+  if (macros.reduce((sum, key) => sum + (nutrition[key] ?? 0), 0) > limit.macros)
+    for (const key of macros) if (key in nutrition) { delete nutrition[key]; withheld.push(key); }
   if (nutrition.cal == null) return null;
   return {
     code, name:String(p.product_name_en || p.product_name || p.brands || "Packaged food").slice(0,140),
     serving:String(p.serving_size || "").slice(0,60),
-    nutrition, source:"Open Food Facts"
+    nutrition, ...(withheld.length ? {withheld:macros.filter(key => withheld.includes(key))} : {}), source:"Open Food Facts"
   };
 }
 
-async function lookup(code, request = fetch) {
-  if (!barcodeValid(code)) return null;
+// Several taps, devices or users asking for one product at the same moment
+// share one upstream request instead of each spending Open Food Facts quota.
+function lookup(code, request = fetch) {
+  if (!barcodeValid(code)) return Promise.resolve(null);
   const existing = cached.get(code);
-  if (existing && Date.now() - existing.time < 24 * 60 * 60 * 1000) return existing.product;
+  if (existing && Date.now() - existing.time < DAY_MS) return Promise.resolve(existing.product);
+  if (pending.has(code)) return pending.get(code);
+  const work = fetchProduct(code, request).finally(() => pending.delete(code));
+  pending.set(code, work);
+  return work;
+}
+
+async function fetchProduct(code, request) {
   const url = new URL(`https://world.openfoodfacts.org/api/v2/product/${code}.json`);
   url.searchParams.set("fields", "product_name,product_name_en,brands,serving_size,nutriments");
   const response = await request(url, {headers:{"User-Agent":"Repwright/1.0 (https://github.com/robertrichards45/repwright)"}, signal:AbortSignal.timeout(9000)});
