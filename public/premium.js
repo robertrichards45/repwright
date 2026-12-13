@@ -768,7 +768,7 @@ window.RWPremium = (() => {
         RW.activityAllowed(x,cfg.gear,[cfg]))
         .sort((a,b) => priority(b) - priority(a));
     }
-    const resistanceGoal = cfg => ["strength","muscle","bodybuilding"].includes(cfg.goal);
+    const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
     const isResistance = x => x.p !== "cardio" && x.p !== "mobility";
     function activityTradeoffs(cfg,candidates,scheduled = candidates) {
       const notes = [];
@@ -826,7 +826,12 @@ window.RWPremium = (() => {
         return {ex:x.n,exId:x.id,kind:"cardio",sets:easy ? 4 : phase ? 7 : 6,reps:`${work} s brisk`,rest,
           load:"Brisk effort you can repeat",note:x.n.includes("bodyweight") ? "Alternate a march in place, step jacks, and side steps with a reach. Take the easy recovery between work intervals." : "Ease in before your first brisk interval and recover at an easy pace between rounds."};
       }
-      if (x.p === "cardio") return {ex:x.n, exId:x.id, kind:"cardio", sets:1, reps:`${Math.min(18, Math.max(6, Math.floor(+cfg.minutes / 3)))} min`, rest:0, load:"Steady effort", note:""};
+      if (x.p === "cardio") {
+        const conservative=foundational(cfg)||cfg.recovery==="limited";
+        const endurance=cfg.goal==="conditioning";
+        const minutes=endurance ? Math.min(conservative?20:45,Math.max(6,Math.floor(Number(cfg.minutes)*0.6))) : Math.min(18,Math.max(6,Math.floor(Number(cfg.minutes)/3)));
+        return {ex:x.n,exId:x.id,kind:"cardio",sets:1,reps:`${minutes} min`,rest:0,load:conservative?"Easy to moderate conversational effort":"Steady effort",note:"Keep the effort sustainable; adjust duration to current capacity."};
+      }
       if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"8–10", rest:40, load:"Controlled range", note:""};
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
       const advanced = ["advanced","competitive","professional"].includes(cfg.experience);
@@ -869,7 +874,7 @@ window.RWPremium = (() => {
     }
     let offlineVariation = 0;
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
-      const split = cfg.split === "auto" ? (+cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
+      const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
       const full = cfg.goal === "conditioning" ? [5,0,2,1,3,4] : index % 2 ? [3,2,1,0,4,5] : [0,1,2,3,4,5];
       const roles = split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
@@ -879,7 +884,7 @@ window.RWPremium = (() => {
         ? candidates.filter(isResistance) : [];
       const pool = favorites.length && cfg.goal !== "powerlifting" ? favorites : candidates;
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
-      const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" ? activeModes[index % activeModes.length] : undefined;
+      const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
       const add = exercise => {
         if (!exercise || day.items.some(item=>item.exId===exercise.id)) return;
@@ -900,9 +905,9 @@ window.RWPremium = (() => {
       }
       for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id));
+        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && estMinutes({items:[...day.items,movementFor(x,cfg,phase)]})<=Number(cfg.minutes));
         if (!choices.length) continue;
-        const exercise = (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
+        const exercise = (role===5 && cfg.goal==="conditioning" && (foundational(cfg)||cfg.recovery==="limited") && choices.find(x=>!timedIntervals(x))) || (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
           choices.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choices[(index+variation)%choices.length];
         add(exercise);
         if (day.items.length === 6) break;
@@ -1013,8 +1018,7 @@ window.RWPremium = (() => {
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
       auditGeneratedPlan(blocks,cfg,candidates,phases);
-      const planned = new Set(blocks.flatMap(block=>block.days.flatMap(day=>day.items.map(item=>item.exId))));
-      const tradeoffs = activityTradeoffs(cfg,candidates,candidates.filter(x=>planned.has(x.id)));
+      const tradeoffs = [...new Set(blocks.flatMap(block=>{const ids=new Set(block.days.flatMap(day=>day.items.map(item=>item.exId)));return activityTradeoffs(cfg,candidates,candidates.filter(x=>ids.has(x.id)));}))];
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
