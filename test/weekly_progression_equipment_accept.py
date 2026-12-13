@@ -71,6 +71,13 @@ async def verify(browser):
     await page.reload()
     await expect(review).to_contain_text("No new load changes suggested")
     await expect(proposal).to_have_count(0)
+    await page.evaluate("""async()=>{
+        const state=await RWDB.get('kv','state');
+        await RWDB.put('kv','state',{...state,profile:{...state.profile,avoid:'',equipment:['db','bn']}});
+    }""")
+    await page.reload()
+    await expect(review).to_contain_text("No new load changes suggested")
+    await expect(proposal).to_have_count(0)
     assert await page.evaluate("async()=> (await RWDB.all('sessions')).length") == 2
     await context.close()
 
