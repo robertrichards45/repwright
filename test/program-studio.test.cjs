@@ -1,0 +1,102 @@
+const assert=require("node:assert/strict");
+const test=require("node:test");
+const studio=require("../public/program-studio");
+const progression=require("../public/progression");
+
+const move=(id,extra={})=>({ex:id,exId:id,kind:"main",sets:3,reps:"6-8",rest:120,...extra});
+const workout=(dow,items,name="Training")=>({dow,name,items});
+const plan=(days,weeksTotal=4)=>({id:"plan",weeksTotal,blocks:[{name:"Build",weeks:[1,2,3,4].slice(0,weeksTotal),days}]});
+const dayAt=(plan,week,dow)=>studio.schedule(plan).find(row=>row[0]===week)?.[1].days.find(day=>day.dow===dow);
+const rebuildOptions={
+  eligible:(week,dow)=>week!==1||dow!==1,
+  isLocked:(_program,week,dow,index=null)=>(week===2&&dow===1&&index===null)||(week===2&&dow===5&&index===2),
+  fits:()=>true,duration:day=>day.items.length*10,limit:40
+};
+
+test("regeneration preserves past and locked workouts and retains exact duplicate and grouped exercise targets",()=>{
+  const main=move("bench",{sets:4}), paired=move("row",{group:"pair"}), locked=move("bench",{sets:2,group:"pair"});
+  const current=plan([workout(1,[main]),workout(5,[main,paired,locked,move("curl")])]);
+  const candidate=plan([workout(1,[move("squat")],"Lower"),workout(5,[move("hinge"),move("bench"),move("press")],"Full body")]);
+  const result=studio.rebuild(current,candidate,rebuildOptions);
+  const next={...current,blocks:result.blocks};
+  assert.deepEqual(dayAt(next,1,1),dayAt(current,1,1));
+  assert.deepEqual(dayAt(next,2,1),dayAt(current,2,1));
+  assert.deepEqual(dayAt(next,2,5).items,[main,paired,locked,move("hinge")]);
+  assert.deepEqual(dayAt(next,3,1),dayAt(candidate,3,1));
+  assert.equal(result.lockedDays,1);
+  assert.equal(result.lockedRows,3);
+  assert.equal(result.held,1);
+  assert.equal(current.blocks[0].days[1].items.length,4);
+});
+
+test("regeneration reports missing scheduled weekdays and refuses invented or out-of-fit workouts",()=>{
+  const current=plan([workout(1,[move("bench")])]);
+  assert.throws(()=>studio.rebuild(current,plan([workout(5,[move("squat")])]),{...rebuildOptions,eligible:()=>true}),/missing/);
+  assert.throws(()=>studio.rebuild(current,plan([workout(1,[move("squat")])]),{...rebuildOptions,fits:()=>false}),/restrictions/);
+  const result=studio.rebuild(current,plan([workout(1,[move("squat")])]),{...rebuildOptions,eligible:()=>true,isLocked:()=>true,fits:()=>false});
+  assert.equal(result.warnings.length,4);
+  assert.equal(result.details.length,0);
+});
+
+const now=Date.parse("2026-12-13T15:00:00Z");
+const bench=move("bench",{load:"135 lb"});
+const makeLog=(offset,{rpe=7,unit="lb",weight=135,tempo,feedback}={})=>{
+  const start=now-offset*86400000;
+  return {id:`log-${offset}`,programId:"plan",start,readiness:tempo,
+    exercises:[{exId:"bench",kind:"strength",target:{sets:3,reps:"6-8"},feedback,
+      sets:Array.from({length:3},()=>({done:true,t:"n",r:8,w:weight,u:unit,rpe}))}]};
+};
+const opts={
+  now,eligible:week=>week>1,isLocked:(_p,week)=>week===2,fits:()=>true,ordinary:()=>true,basisFor:()=>"",
+  evidence:progression.weeklyEvidence,concern:()=>false,propose:last=>({weight:last.weight+5,unit:last.unit}),withinLimit:()=>true
+};
+
+test("adaptation increases future matched sessions only after two verified sets of evidence",()=>{
+  const program=plan([workout(1,[bench])]), logs=[makeLog(1),makeLog(5)];
+  assert.equal(studio.hasReviewEvidence(program,logs,now),true);
+  const result=studio.adapt(program,logs,opts);
+  assert.equal(result.details.length,2);
+  assert.deepEqual(result.details.map(row=>row.week),[3,4]);
+  const next={...program,blocks:result.blocks};
+  assert.equal(dayAt(next,2,1).items[0].load,"135 lb");
+  assert.equal(dayAt(next,3,1).items[0].load,"140 lb");
+  assert.equal(dayAt(next,3,1).items[0].setTargets.rows[0].w,"140");
+  assert.equal(studio.adapt({...next,revisions:[{label:studio.ADAPT_LABEL,at:now}]},logs,opts).details.length,0);
+  assert.equal(studio.hasReviewEvidence({...next,revisions:[{label:studio.ADAPT_LABEL,at:now}]},logs,now),false);
+  assert.equal(studio.adapt(program,logs,{...opts,withinLimit:()=>false}).details.length,0);
+  assert.equal(studio.adapt(program,[makeLog(1),makeLog(5,{weight:140})],opts).details.length,0);
+});
+
+test("repeated hard comparable work reduces only the next eligible session and pain holds recommendations",()=>{
+  const program=plan([workout(1,[bench])]), logs=[makeLog(1,{rpe:9}),makeLog(4,{rpe:9})];
+  const result=studio.adapt(program,logs,opts);
+  assert.equal(result.details.length,1);
+  assert.equal(dayAt({...program,blocks:result.blocks},3,1).items[0].sets,2);
+  assert.equal(dayAt({...program,blocks:result.blocks},4,1).items[0].sets,3);
+  assert.equal(studio.adapt(program,[makeLog(1,{feedback:{effort:"pain"}}),makeLog(4,{rpe:9})],opts).details.length,0);
+  assert.equal(studio.adapt(program,[makeLog(1,{rpe:9}),makeLog(4,{rpe:7})],opts).details.length,0);
+});
+
+test("steady cardio adaptation uses measured time at comparable effort and respects the session cap",()=>{
+  const bike=move("bike",{kind:"cardio",sets:1,reps:"20 min",rest:0,load:"Conversational effort"});
+  const program=plan([workout(1,[bike])]);
+  const log=(days,effort="right",min=20)=>({id:`bike-${days}`,programId:program.id,start:now-days*86400000,
+    exercises:[{exId:"bike",kind:"cardio",target:{reps:"20 min"},feedback:{effort},sets:[{t:"n",done:true,min}]}]});
+  const limits={...opts,duration:day=>Number.parseInt(day.items[0].reps),timeLimit:22};
+  const comfortable=[log(2),log(5)];
+  const result=studio.adapt(program,comfortable,limits);
+  assert.equal(result.details.length,2);
+  assert.equal(dayAt({...program,blocks:result.blocks},3,1).items[0].reps,"22 min");
+  assert.equal(dayAt({...program,blocks:result.blocks},3,1).items[0].load,bike.load);
+  assert.equal(studio.adapt(program,comfortable,{...limits,timeLimit:21}).details.length,0);
+  assert.equal(studio.adapt(program,[log(2),log(5,"right",17)],limits).details.length,0);
+  assert.equal(studio.adapt(program,[log(2),log(5,"right",200)],limits).details.length,0);
+  assert.equal(studio.adapt(program,[log(2),log(5,"pain")],limits).details.length,0);
+  assert.equal(studio.adapt(program,[log(2,"hard"),log(5,"hard",18)],limits).details[0].after,"18 min");
+});
+
+test("the Coach intent opens a review and rejects unrelated or combined instructions",()=>{
+  assert.equal(studio.intent("Could you rebuild my whole plan without changing locked exercises?"),"rebuild");
+  assert.equal(studio.intent("Adjust my plan based on recent workouts."),"adapt");
+  assert.equal(studio.intent("Start my workout and rebuild my plan"),null);
+});

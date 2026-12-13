@@ -1,0 +1,150 @@
+"""Review, execute, and rebuild one saved program through the real phone-sized UI."""
+import asyncio
+import os
+from datetime import datetime, timezone
+
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+
+SEED = """async () => {
+  const state=window.__rw.state.S, id='studio-plan', now=Date.now();
+  const bench={exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:3,reps:'6-8',rest:120,load:'135 lb'};
+  const curl={exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'10-12',rest:60};
+  const days=[{name:'Bench day',dow:1,items:[bench,curl]}, {name:'Press practice',dow:5,items:[bench,curl]}];
+  const blocks=[{name:'Build',weeks:[1,2,3,4],days}];
+  await RWDB.put('programs',id,{id,name:'Studio fixture',weeksTotal:4,blocks,original:blocks,revisions:[],
+    planLocks:[{week:1,dow:5},{week:2,dow:5,exercise:bench.exId,occurrence:0}]});
+  const gear=['bb','db','bn','rk','bk'];
+  await RWDB.put('kv','state',{...state,activeProgramId:id,startDate:'2026-12-07',
+    settings:{...state.settings,units:'lb',readinessCheckIn:false,guideAutoStart:false},
+    profile:{...state.profile,age:35,goals:['strength'],experience:'intermediate',equipment:gear,sessionMin:50},
+    exSetup:{[bench.exId]:{step:5,stepUnit:'lb'}}});
+  for (const daysAgo of [1,4]){
+    const key='verified-'+daysAgo, start=now-daysAgo*86400000;
+    const sets=Array.from({length:3},(_,i)=>({id:key+i,t:'n',w:'135',u:'lb',r:'8',rpe:'7',done:true}));
+    await RWDB.put('sessions',key,{id:key,programId:id,start,end:start+1800000,name:'Bench evidence',setCount:3,prs:[],
+      exercises:[{uid:key+'-bench',exId:bench.exId,name:bench.ex,kind:'strength',target:{sets:3,reps:'6-8'},sets}]});
+  }
+}"""
+
+
+def day(plan, week, weekday):
+    block = next(block for block in plan["blocks"] if week in block["weeks"])
+    return next(item for item in block["days"] if item["dow"] == weekday)
+
+
+async def main():
+    async with async_playwright() as playwright:
+        engine = getattr(playwright, os.environ.get("REPWRIGHT_STUDIO_BROWSER", "chromium"))
+        browser = await engine.launch()
+        context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                            service_workers="block",timezone_id="America/New_York")
+        posts = []
+
+        async def route(handler):
+            url = handler.request.url
+            if url == BASE+"/api/health":
+                return await handler.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            if not url.startswith(BASE+"/"):
+                return await handler.abort()
+            if "/api/" in url:
+                if handler.request.method!="GET":
+                    posts.append(url)
+                return await handler.abort()
+            await handler.continue_()
+
+        await context.route("**/*",route)
+        page = await context.new_page()
+        await page.clock.set_fixed_time(datetime(2026,12,9,15,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#plan")
+        await page.wait_for_function("()=>!!window.__rw?.state.S")
+        await page.evaluate(SEED)
+        await page.reload()
+        plan = lambda: page.evaluate("()=>RWDB.get('programs','studio-plan')")
+        history = lambda: page.evaluate("()=>RWDB.all('sessions')")
+        before = await plan()
+        records = await history()
+        await page.goto(BASE+"/#today")
+        await expect(page.get_by_role("link",name="Review recent training",exact=True)).to_be_visible()
+        await page.goto(BASE+"/#plan")
+        studio = page.get_by_role("heading",name="Plan studio",exact=True)
+        await page.get_by_role("link",name="Open plan studio").click()
+        await expect(studio).to_be_visible()
+        await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[{id:'garage',label:'Garage',equipment:['bb','bn','rk'],
+          loadLimits:[{exerciseId:'barbell-bench-press',basis:'',weight:62,unit:'kg'}]}])""")
+        await page.get_by_role("button",name="Review my progress",exact=True).click()
+        await expect(page.get_by_text("No changes to apply.",exact=False)).to_be_visible()
+        await page.evaluate("()=>RWDB.put('kv','gymProfiles',[])")
+        await page.get_by_role("button",name="Review my progress",exact=True).click()
+        apply = page.get_by_role("button",name="Apply reviewed changes",exact=True)
+        await expect(apply).to_be_visible()
+        await expect(page.locator(".studio-change").first).to_contain_text("140 lb")
+        assert await plan() == before
+
+        # A second writer can lock the target after preview. The old preview
+        # cannot bypass that lock or silently update any of its other targets.
+        await page.evaluate("""async()=>{
+          const current=await RWDB.get('programs','studio-plan');
+          await RWDB.setProgramOccurrenceLock(current.id,JSON.stringify(current),2,1,null,true);
+        }""")
+        await apply.click()
+        await expect(page.get_by_text("The saved training evidence, equipment or schedule changed.",exact=False)).to_be_visible()
+        locked = await plan()
+        assert locked["blocks"] == before["blocks"]
+
+        await page.goto(BASE+"/#coach")
+        await page.reload()
+        composer = page.locator("#coachIn")
+        await composer.fill("Adjust my plan based on my recent workouts")
+        await composer.press("Enter")
+        await expect(studio).to_be_visible()
+        await expect(apply).to_be_visible()
+        await apply.click()
+        await expect(page.get_by_text("Coach changes saved to your upcoming workouts.",exact=True)).to_be_visible()
+        changed = await plan()
+        assert changed["revisions"][0]["label"] == "Coach: adapt future workouts"
+        assert day(changed,2,1) == day(locked,2,1)
+        assert day(changed,2,5) == day(locked,2,5)
+        assert day(changed,3,1)["items"][0]["setTargets"]["rows"][0]["w"] == "140"
+        assert await history() == records
+
+        await page.get_by_role("tab",name="Wk 3",exact=True).click()
+        await page.locator('[data-act="startDay"][data-wk="3"][data-dow="1"]').click()
+        await page.wait_for_url("**/#train")
+        active = await page.evaluate("()=>RWDB.get('kv','active')")
+        assert active["exercises"][0]["sets"][0]["w"] == "140"
+
+        await page.goto(BASE+"/#planstudio")
+        await page.get_by_role("link",name="Rebuild upcoming workouts",exact=True).click()
+        await expect(page.get_by_role("heading",name="Rebuild your program",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Build offline",exact=True).click()
+        await expect(page.get_by_role("heading",name="Review your plan",exact=True)).to_be_visible()
+        await page.get_by_role("button",name="Compare with active plan",exact=True).click()
+        await expect(page.get_by_role("heading",name="Rebuild review")).to_be_visible()
+        await expect(page.get_by_text("Locked workouts kept",exact=True)).to_be_visible()
+        assert await plan() == changed
+        assert await page.evaluate("()=>document.documentElement.scrollWidth<=innerWidth")
+        if os.environ.get("REPWRIGHT_STUDIO_SCREENSHOT"):
+            await expect(page.locator(".toast")).to_have_count(0,timeout=9000)
+            await page.evaluate("window.scrollTo(0,0)")
+            await page.screenshot(path=os.environ["REPWRIGHT_STUDIO_SCREENSHOT"])
+        await page.get_by_role("button",name="Save rebuilt plan",exact=True).click()
+        await expect(page.get_by_text("Rebuilt plan saved.",exact=False)).to_be_visible()
+        rebuilt = await plan()
+        assert rebuilt["planLocks"] == changed["planLocks"]
+        assert rebuilt["original"] == before["original"]
+        assert day(rebuilt,1,1) == day(before,1,1)
+        assert day(rebuilt,1,5) == day(before,1,5)
+        assert day(rebuilt,2,1) == day(changed,2,1)
+        assert day(rebuilt,2,5)["items"][0] == day(changed,2,5)["items"][0]
+        assert day(rebuilt,3,1) == day(changed,3,1)
+        assert rebuilt["revisions"][0]["blocks"] == changed["blocks"]
+        assert await history() == records
+        assert await page.evaluate("()=>RWDB.get('kv','active')") == active
+        assert not posts, posts
+        await browser.close()
+    print("PASS Plan studio: evidence, stale locks, real workout targets, protected rebuild, history and revisions")
+
+
+asyncio.run(main())
