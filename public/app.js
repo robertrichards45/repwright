@@ -3212,9 +3212,16 @@ function quickLog(ei, si) {
   if (!set || set.done || exercise.skipped || exercise.kind !== "strength") return;
   const prior = previousWorkingSet(exercise, si);
   const units = S.settings.units;
-  const load = set.w !== "" ? set : prior;
-  const weight = load ? (!load.u || load.u === units ? load.w : fmtW(load.w, load.u)) : "";
-  const reps = set.r || (set.t === "n" ? prior?.r || firstNum(exercise.target?.reps) || "" : "");
+  const asCurrentUnit = row => !row?.u || row.u === units ? row?.w ?? "" : fmtW(row.w, row.u);
+  const priorWeight = prior && hasEnteredLoad(prior.row) && comparablePreviousLoad(exercise,prior.exercise)
+    && /^(?:lb|kg)$/.test(prior.row.u) ? asCurrentUnit(prior.row) : "";
+  const usablePriorWeight = priorWeight !== "" && Number.isFinite(Number(priorWeight))
+    && Number(priorWeight) >= 0 && Number(priorWeight) <= 2000
+    && !RWGuided.exceedsEquipmentLoadLimit(exercise,prior.row.w,prior.row.u)
+    && !RWGuided.exceedsEquipmentLoadLimit(exercise,priorWeight,units);
+  const weight = hasEnteredLoad(set) ? asCurrentUnit(set) : usablePriorWeight ? priorWeight : "";
+  const priorReps = /^[1-9]\d{0,2}$/.test(String(prior?.row.r ?? "")) ? prior.row.r : "";
+  const reps = set.r || (set.t === "n" ? priorReps || firstNum(exercise.target?.reps) || "" : "");
   const dialog = sheet(`<h3>${esc(exercise.name)} · Set ${esc(setLabelSeq(exercise)[si])}</h3>
     <form class="stack" id="quickSet">
       <div class="grid2"><label class="f">Load (${units})<input name="weight" type="number" min="0" max="2000" step="any" inputmode="decimal" value="${esc(weight)}" placeholder="Bodyweight"></label>
