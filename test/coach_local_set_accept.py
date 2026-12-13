@@ -1930,6 +1930,25 @@ async def spoken_last_set_receipt(browser,mode):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
 
     before=await read()
+    if mode=="reload-capture":
+        stale=await wake()
+        await expect(status).to_contain_text("Listening for one command")
+        await page.reload()
+        await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+        assert await count()==0 and await read()==before
+        await page.clock.run_for(250)
+        await page.evaluate("()=>sameWords.length=0")
+        fresh=await wake()
+        await reply(stale,"Mute my mic")
+        await expect(status).to_contain_text("Listening for one command",timeout=1500)
+        assert fresh!=stale and len(fresh)<=100 and await read()==before
+        assert not await page.evaluate("()=>window.__rw.state.S.settings.coachMicMuted")
+        await reply(fresh,"Did you save my weight and reps for my last set?")
+        await expect(status).to_contain_text("Barbell bench press, set 1, 8 reps, 135 pounds")
+        assert await count()==1 and await read()==before and not posts and not errors,(posts,errors)
+        await ctx.close()
+        print("PASS Guided ignores a previous-document transcript and answers only the fresh capture")
+        return
     if mode=="changed":
         await page.evaluate("""async()=>{const saved=await RWDB.get('kv','active');saved.exercises[0].sets[0].w='145';
           await RWDB.put('kv','active',saved);}""")
@@ -5588,6 +5607,7 @@ async def main():
             await spoken_future_cardio_split(browser,mode)
         for mode in ("set","feedback","missing","sided","empty","tied","custom","optout","changed"):
             await spoken_last_set_receipt(browser,mode)
+        await spoken_last_set_receipt(browser,"reload-capture")
         for mode in ("saved","rest","short-rest","optout","no-voice","unarmed","peer-off","changed","hidden","pending","duplicate",
                      "paused-rest","active-interval","near-interval","paused-interval","legacy-clock","changed-interval",
                      "interval-cutoff","peer-off-after"):

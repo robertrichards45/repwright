@@ -53,6 +53,9 @@ window.RWGuidedSession = (() => {
     const resting=()=>state().restPaused||state().restEnd>0;
     let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
     let session = null, request = null, audio = null, listenId = 0, listenTimer, prompted = null;
+    // The iPhone bridge echoes the ID. Do not reuse the same ID after
+    // a WebView reload, even when the athlete resumes the same workout.
+    const captureDocument = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
     let nativeRoutineCueUntil = 0, finishedRoutineSay = null;
     const {remainingWorkRequested,currentLiftCountRequested,readRemainingWork,remainingAudioWindow}=api;
     let typedPortionLease=null, routeEpoch=0, privateReviewEpoch=0, remainingPeerEpoch=0, remainingVoice=null;
@@ -2471,7 +2474,7 @@ window.RWGuidedSession = (() => {
       if(prompt)delete prompt.finalWakeRecovery;
       prompt?.controller.abort();
       silence();
-      const id = ++listenId;
+      const id = ++listenId, nativeId = `guided:${captureDocument}:${id}`;
       const path=window.location?.hash;
       // The installed bridge already has a non-voice-processing A2DP
       // capture path. A short prompted effort answer must not switch the
@@ -2485,7 +2488,7 @@ window.RWGuidedSession = (() => {
       delete session.interruptedRecoveryBpm;
       const recoveryBpmRetry=!prompt&&deliberateScopedReview&&source===null&&interruptedBpm?.valid()?interruptedBpm:null;
       if(mixHeartRate)prompt.mixedBpmCapture=id;
-      session.listening = {id, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort,recoveryBpmRetry};
+      session.listening = {id, nativeId, path, target:targetKey(currentSet()), prompt, explicitFeedback:explicitFeedback === true, automaticEffort, manualCheckIn:source===manualPortionTap,mixEffort,recoveryBpmRetry};
       if(preserveWakeMusic){
         session.listening.preserveWakeMusic=true;
         if(!prompt&&!wakeRetry&&!session.pending)session.listening.wakeFirstAt=Date.now();
@@ -2529,7 +2532,7 @@ window.RWGuidedSession = (() => {
       // This does not confer wake authority, extend a mic, or retry it.
       const workoutMusicMix=path==="#train"&&window.RW_NATIVE?.platform==="ios"&&
         (api.workoutMusicOwnsPlayback?.()===true||api.workoutAppleMusicConfirmed?.()===true);
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
+      native({type:"guidedListen",id:nativeId,...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
@@ -2712,9 +2715,20 @@ window.RWGuidedSession = (() => {
       },700);
       return true;
     }
+    // The existing iPhone shell reports fixed, user-facing causes for a
+    // failed wake command. Preserve those only for the current capture;
+    // routine silence and unknown notices keep the generic retry hint.
+    const nativeWakeFailureNotices = new Set([
+      "Allow microphone and speech recognition access, or type your check-in.",
+      "On-device dictation is unavailable. Type your check-in.",
+      "On-device dictation could not start. Type your check-in.",
+      "The microphone is busy. Try again when ready.",
+      "I couldn’t separate that command from the background. Try again or type it.",
+      "Voice check-in was interrupted. Try again or type it.",
+    ]);
     const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
     window.addEventListener("rw-guided-result", event => {
-      if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
+      if (!enabled() || !session.listening || session.listening.nativeId !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
       clearTimeout(listenTimer);
       const {id:recognizedCapture, target, prompt, explicitFeedback, automaticEffort, automaticRir, foodTap, manualCheckIn, scopedReviewOrigin, authoredPhaseStep, browserGpsAction, deliberateNativeReview, preserveWakeMusic, wakeFirstAt, mixEffort, recoveryBpmRetry, interruptedSetReview: repeatOwner} = session.listening;
@@ -2899,7 +2913,7 @@ window.RWGuidedSession = (() => {
         // RW-09.03: silence (no words) is not a set change; say so plainly and send nothing anywhere.
         if(!text&&keepFinalFeedbackAfterMiss(prompt,notice))return;
         status(preserveWakeMusic&&!text?
-          "That command ended. Say your wake phrase again or tap Voice check-in.":
+          (nativeWakeFailureNotices.has(notice) ? notice : "That command ended. Say your wake phrase again or tap Voice check-in."):
           notice || (!text ? "I didn’t hear anything. Mic off — check in again or type it."
           : "The next set changed. Check in again."));
         if (prompt?.followUp || prompt?.type === "confirmation") endPrompt(prompt);

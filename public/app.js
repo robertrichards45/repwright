@@ -9410,6 +9410,7 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="";
+const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
@@ -9491,7 +9492,7 @@ function stopDeviceMicCheck(message=""){
 }
 function startDeviceMicCheck(){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck)return;
-  const id=deviceMicCheck="help-"+(++deviceMicCheckId);
+  const id=deviceMicCheck=`help:${deviceMicDocument}:${++deviceMicCheckId}`;
   deviceMicStatus="Listening. Say “Coach check” once.";
   const output=$("#deviceMicStatus"),button=$('[data-act="deviceMicCheck"]');
   if(output)output.textContent=deviceMicStatus;
