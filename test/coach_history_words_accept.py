@@ -104,7 +104,7 @@ async def main():
 
         # A whole exercise logged by mistake
         EXIDS = "async () => (await RWDB.get('sessions','y')).exercises.map(e => e.exId)"
-        r = await say("remove bench from yesterday's workout", "yesterday's workout took 45 minutes")
+        r = await say("remove bench from yesterday's workout")
         await expect(r).to_contain_text("I’ll remove it from the record")
         check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "nothing removed before yes")
         r = await say("yes")
