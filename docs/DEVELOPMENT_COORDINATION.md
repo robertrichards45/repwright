@@ -106,3 +106,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Open working-set wake · 2026-12-13 UTC
 - Dot owns wake routing for an ordinary open lifting set in an opted-in, foreground Guided workout with spoken cues off, in `public/app.js` and `public/guided-session.js`, with the exact set and voice-confirmation fixture in `test/coach_local_schedule_accept.py`. The deliberate wake stays on the on-device mixing route without relying on detection of the music player; active phases, cardio, rest, spoken Guided mode, and general Talk to Coach retain their existing routing. No new microphone permission, onset, audio processor, or provider path. Physical iPhone/third-party audio behavior remains a separate check.
+
+### Spoken-set diagnostic · 2026-12-13 UTC
+- Dot owns Help's one-shot test of a sample spoken set and immediate cancel in `public/app.js` and `test/device_readiness_accept.py`. Use the existing mixing-compatible iPhone microphone and read-only local command decoder. Do not start, simulate a save into, or modify a real workout. No transcript display or retention, no automatic wake, no scoring of external playback, and no AI provider calls. This is not a full workout sandbox or a physical-device pass.
