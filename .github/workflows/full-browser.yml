@@ -119,6 +119,7 @@ jobs:
             test/coach_intensity_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
+            test/coach_history_words_accept.py \
             test/coach_scoped_prescription_accept.py \
             test/coach_change_accept.py \
             test/diagnostics_accept.py \
