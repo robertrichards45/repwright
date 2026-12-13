@@ -136,3 +136,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Recall recorded work before an equipment skip · 2026-12-13 UTC
 - Dot owns the read-only Coach history lookup and the real Train → History → next workout regression. Allow a timestamped, unique saved working row from an exercise whose unfinished portion was skipped as equipment busy. A skipped draft, malformed row or other skip reason doesn't supply a result. Keep load suggestions, autofill, timer behavior, and persisted history unchanged.
+
+### Natural last-set save checks · 2026-12-13 UTC
+- Dot owns exact natural questions about the most recently saved set in the existing Coach read-only dispatcher (`public/app.js`, `test/coach_set_feedback_status_accept.py`). “Did you log my weight for that set?”, “What weight did I just log?”, and “How many reps did I just log?” read the same durable record already verified by Coach. No pending edit is confirmed, no new exercise or history scope is inferred, and no provider or native audio behavior is changed.

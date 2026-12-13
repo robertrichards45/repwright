@@ -143,6 +143,9 @@ async def main():
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
         await ask("Did you save my weight and reps for my last set?", "8 reps, 135 lb")
+        await ask("Did you log my weight for that set?", "8 reps, 135 lb")
+        await ask("What weight did I just log?", "8 reps, 135 lb")
+        await ask("How many reps did I just log?", "8 reps, 135 lb")
         await ask("Did you save my last exercise feedback?", "No exercise feedback is saved for Barbell bench press")
         await ask("Did you save how that set felt?", "No feedback is saved for Barbell bench press, set 2")
         await ask("Did you save how that exercise felt?", "No exercise feedback is saved for Barbell bench press")
@@ -173,6 +176,11 @@ async def main():
         await page.evaluate("""() => { const {id} = __feedbackNative.findLast(m=>m.type==='guidedListen');
           dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did Coach save my last set feedback?'}})); }""")
         await expect(page.locator("#guidedStatus")).to_contain_text("No feedback is saved for Barbell bench press, set 2")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.evaluate("""() => { const {id} = __feedbackNative.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you log my weight for that set?'}})); }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2: 8 reps, 135 lb")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==baseline
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await page.locator("#liveCoachText").fill("Last set feedback from my last workout")
         await page.locator("#liveCoachSend").click()
