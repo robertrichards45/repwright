@@ -833,6 +833,10 @@ window.RWGuidedSession = (() => {
       if (!prompted) return;
       prompted.controller.abort();
       prompted = null;
+      if(session?.promptedSetReceipt){
+        delete session.promptedSetReceipt;
+        document.getElementById("guidedPromptedSetReceipt")?.remove();
+      }
       if (session?.listening?.prompt) {
         clearTimeout(listenTimer);
         session.listening = null;
@@ -2135,11 +2139,46 @@ window.RWGuidedSession = (() => {
       const message=`Logged ${exerciseName}, set ${setLabel}: ${reps} reps at ${weight}. Effort: ${band}. Reps in reserve: ${rir}.`;
       return `<p id="guidedCompletedSetReceipt" role="status" aria-label="Saved set receipt" class="small" style="margin:0">${esc(message)}</p>`;
     }
+    function promptedSetReceiptMarkup(){
+      const receipt=session?.promptedSetReceipt;
+      if(!receipt)return "";
+      const {workout,exercise,set,at,load,reps,unit,label,name,basis}=receipt;
+      if(!currentPrompt()||prompted.type!=="effort"||prompted.set!==set||prompted.exercise!==exercise||
+         state().ACTIVE!==workout||window.location?.hash!=="#train"||
+         set.done!==true||set.at!==at||set.w!==load||set.r!==reps||set.u!==unit||
+         exercise.name!==name||exercise.loadBasis!==basis||
+         lastLoggedSet(workout)?.set!==set){
+        delete session.promptedSetReceipt;
+        return "";
+      }
+      const weight=load===""?"bodyweight":`${load} ${unit}${basis==="each"?" each":basis==="total"?" total":""}`;
+      return `<p id="guidedPromptedSetReceipt" class="small" style="margin:0">${esc(`Set saved: ${name}, set ${label}, ${reps} reps at ${weight}.`)}</p>`;
+    }
+    async function showSavedSetAlongsidePrompt(workout,next,values){
+      const scope=session, question=prompted, {e:exercise,ei,si}=next, set=exercise.sets[si];
+      const visible=()=>scope===session&&window.location?.hash==="#train"&&!document.hidden&&
+        currentPrompt(question)&&question.type==="effort"&&question.exercise===exercise&&question.set===set&&
+        state().ACTIVE===workout&&lastLoggedSet(workout)?.set===set;
+      if(!visible()||exercise.kind!=="strength"||exercise.assisted||exercise.timed||exercise.sides||exercise.group||
+         set.t!=="n"||!Number.isFinite(set.at))return;
+      const at=set.at;
+      let saved;
+      try{saved=await window.RWDB?.get("kv","active");}catch{return;}
+      if(!visible()||set.at!==at||saved?.id!==workout.id||saved?.start!==workout.start)return;
+      const lift=saved.exercises?.[ei],row=lift?.sets?.[si];
+      if(lift?.uid!==exercise.uid||lift.name!==exercise.name||lift.loadBasis!==exercise.loadBasis||
+         row?.id!==set.id||row.done!==true||row.at!==at||
+         row.r!==values.r||row.w!==values.w||row.u!==values.u||
+         set.r!==row.r||set.w!==row.w||set.u!==row.u)return;
+      scope.promptedSetReceipt={workout,exercise,set,at,load:row.w,reps:row.r,unit:row.u,
+        label:setNumber(exercise,si),name:exercise.name,basis:exercise.loadBasis};
+      render();
+    }
     function controls() {
       if (!enabled()) return offersManualResume(state().ACTIVE)
         ? '<div class="row wrap"><button class="btn sm pri" data-act="guideResume">Resume Guided Coach</button><button class="btn sm" data-act="guideStart">Guided Coach</button></div>'
         : '<button class="btn sm pri" data-act="guideStart">Guided Coach</button>';
-      return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>${completeSetReceiptMarkup()}${window.RW_NATIVE?.coachWake&&state().S.settings.coachWakeEnabled===true&&!micMuted()&&!session.quiet?
+      return `<div class="card stack"><b>Guided Coach</b><p id="guidedStatus" role="status" style="margin:0">${esc(session.status)}</p>${completeSetReceiptMarkup()}${promptedSetReceiptMarkup()}${window.RW_NATIVE?.coachWake&&state().S.settings.coachWakeEnabled===true&&!micMuted()&&!session.quiet?
         '<p class="small mute" style="margin:0">Say your wake phrase for another check-in while BeyondRep is open. You don’t need to stop your music.</p>':""}
         <div class="row">${canListen() && !micMuted() ? '<button class="btn sm pri" data-act="guideListen">Voice check-in</button>' : ''}
         <button class="btn sm" data-act="liveCoach">Talk to Coach</button>
@@ -3539,10 +3578,10 @@ window.RWGuidedSession = (() => {
         }
         if(!currentPrompt())return announceSetReceipt("Set and feedback saved. I couldn’t identify a next station I can move. Check Train; the order hasn’t changed.",{feedbackSaved:true});
       }
-      if(currentPrompt())return;
+      if(currentPrompt())return showSavedSetAlongsidePrompt(ACTIVE,n,old.values);
       const rest = state().restEnd;
-      const receipt=Object.hasOwn(result,"rirSaved")?`Set, effort and ${result.rirSaved} reps in reserve saved. `:result.feedbackSaved?"Set and feedback saved. ":"";
-      const text = rest ? `${receipt||"Got it. "}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : (receipt||"Logged. ") + describeStep(currentSet());
+      const receipt=Object.hasOwn(result,"rirSaved")?`Set, effort and ${result.rirSaved} reps in reserve saved. `:result.feedbackSaved?"Set and feedback saved. ":"Set saved. ";
+      const text = rest ? `${receipt}Take ${Math.max(1, Math.round((rest - Date.now()) / 1000))} seconds to catch your breath.` : receipt + describeStep(currentSet());
       if (!rest && currentSet()?.e.kind === "cardio") session.cardioAt = Date.now() + cardioGap();
       if(pairedSpeech&&!rest&&!result.feedbackSaved&&n.e.group&&restPhoneReadbackEnabled())
         return announcePairedNext(scope,ACTIVE,n,text,pairedProof);
