@@ -12,8 +12,9 @@ SEED = """async () => {
       sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:String(reps), rpe:'8', done:true}))}]});
   const bench = [[25, 185], [18, 185], [11, 195], [4, 200]];
   for (const [d, w] of bench) await RWDB.put('sessions', 'b' + d, lift('b' + d, d, 'barbell-bench-press', 'Barbell bench press', w, 8));
-  // Not evidence of bench work: a completion-only record keeping the planned exercise, and one with no finished sets.
-  await RWDB.put('sessions', 'bc8', {...lift('bc8', 8, 'barbell-bench-press', 'Barbell bench press', 205, 8), completionOnly:true,
+  // Not evidence of bench work: a completion-only record keeping the planned exercise (from another plan, so it doesn't
+  // interrupt the squat plateau review), and a session with no finished sets.
+  await RWDB.put('sessions', 'bc8', {...lift('bc8', 8, 'barbell-bench-press', 'Barbell bench press', 205, 8), completionOnly:true, programId:'another-plan',
     exercises:[{uid:'ubc8', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:3, reps:'8'}, sets:[]}]});
   const undone = lift('bu27', 27, 'barbell-bench-press', 'Barbell bench press', 205, 8);
   undone.exercises[0].sets.forEach(z => { z.done = false; });
