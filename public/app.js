@@ -6198,11 +6198,22 @@ async function dispatchGuidedAction(action) {
       : [await RWDB.get("kv","active").catch(()=>null),null];
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(snapshot)!==expected)
       return {ok:false,message:"I couldn’t verify the active workout. Check Train before continuing."};
-    if(ordinaryNext?.e.group&&!next)
+    const named=history&&typeof action.exercise==="string"&&action.exercise.length<=100;
+    if(!named&&ordinaryNext?.e.group&&!next)
       return {ok:false,message:"I couldn’t verify the next set in this superset. Check the exact row in Train."};
     if(history){
-      const ordered=sessions.filter(s=>Number.isFinite(s?.start)).sort((a,b)=>b.start-a.start);
-      return guidedHistory(next,ordered,workout);
+      let target=next;
+      if(named){
+        const exact=RWCoachActions.normalize;
+        const key=exact(action.exercise.trim().replace(/^the /i,""));
+        const matches=key?workout.exercises.filter(e=>e?.exId&&[e.name,EXI.get(e.exId)?.n]
+          .some(label=>typeof label==="string"&&exact(label)===key)):[];
+        if(matches.length!==1)return {ok:false,message:"I couldn’t verify which exercise you meant. Say the exact exercise name shown in Train."};
+        target={e:matches[0]};
+      }
+      const ordered=(sessions??[]).filter(s=>Number.isFinite(s?.start)).sort((a,b)=>b.start-a.start);
+      const result=guidedHistory(target,ordered,workout);
+      return named&&!result.ok?{...result,message:"I couldn’t find a previous logged set for that exercise."}:result;
     }
     const paused=pausedLiftingRestMs(snapshot);
     return {ok:true,name:workout.name,exercise:next?.e.name,set:next?setLabelSeq(next.e)[next.si]:null,
@@ -13076,7 +13087,9 @@ function coachLocalRead(command,result) {
   }
   if (!result.ok) return result.message||"I couldn’t find a previous logged set for the next exercise.";
   const details = [
-    result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kg" : "lb"}`,
+    result.r && `${result.r} reps`, result.w !== "" && result.w != null && ["lb","kg"].includes(result.u) &&
+      (result.loadBasis==="unknown"?"the load entry mode wasn’t saved":`${result.w} ${result.u}${result.assisted?" assistance":
+        result.loadBasis==="each"?" per dumbbell":result.loadBasis==="total"?" total":""}`),
     result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
   ].filter(Boolean).join(", ");
   return `On ${result.date}, a logged set for ${result.name} was ${details}.`;

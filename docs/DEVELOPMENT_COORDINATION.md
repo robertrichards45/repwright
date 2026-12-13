@@ -115,3 +115,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Quick Log previous working set · 2026-12-13 UTC
 - Dot owns the Quick Log form defaults only in `public/app.js` and the existing dumbbell acceptance fixture. Preserve the reference to the exact previous working row when prefilling reps and compatible weights. An unknown or different weight convention, or a weight over the current equipment limit, cannot supply the weight. Opening or cancelling cannot save a set. This does not change workout-history selection, longer-term progression recommendations, or hands-free voice paths.
+
+### Named exercise history during Guided Coach · 2026-12-13 UTC
+- Dot owns exact named exercise history readback during a current workout in the existing Guided parser and read-only dispatcher (`public/guided-coach.js`, `public/guided-session.js`, `public/app.js`, `test/guided-coach.test.cjs`, `test/dispatcher_accept.py`). Named results use existing opt-in on-device readback, otherwise written only. Resolve against the verified active workout only. Keep the existing next-exercise question and require exact unambiguous names for a named question; do not alter any set, timer, recommendation, or workout. No paid provider or physical iPhone claim.

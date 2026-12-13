@@ -85,6 +85,10 @@ test("literal check-ins recognize a finished set without treating gym chatter as
   assert.deepEqual(RWGuided.parse("Hey Coach, give me another thirty seconds."),{type:"extend_rest_timer",seconds:30});
   assert.deepEqual(RWGuided.parse("Start rest for one minute"),{type:"start_rest_timer",seconds:60});
   assert.equal(RWGuided.parse("What did I lift last time?").type,"get_exercise_history");
+  for(const phrase of ["What did I lift last time on dumbbell bench press?",
+    "How much did I lift on dumbbell bench press last time?"])
+    assert.deepEqual(RWGuided.parse(phrase),{type:"get_exercise_history",exercise:"dumbbell bench press"});
+
   assert.equal(RWGuided.parse("I told him to skip this exercise").type,"question");
   assert.equal(RWGuided.parse("Add another set").type,"add_set");
   assert.equal(RWGuided.parse("finish workout").type,"finish_workout");

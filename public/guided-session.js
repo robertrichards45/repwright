@@ -5009,16 +5009,17 @@ window.RWGuidedSession = (() => {
       }
       if (command.type === "get_current_workout" || command.type === "get_exercise_history") {
         const scope=session, target=workoutTarget?.(ACTIVE);
+        const readHistory = command.type==="get_exercise_history"&&command.exercise ? sayPrivateRest : reply;
         const result = await dispatchAction(command);
         if(!available()||session!==scope)return;
         if(state().ACTIVE!==ACTIVE||workoutTarget?.(state().ACTIVE)!==target)
-          return reply("The workout changed. Ask again for the current saved workout.",true);
+          return readHistory("The workout changed. Ask again for the current saved workout.");
         if (command.type === "get_current_workout" && result.ok) {
           const rest=result.restSeconds?(result.restPaused?
             ` Rest is paused with ${result.restSeconds} seconds left.`:` Rest has ${result.restSeconds} seconds left.`):"";
           return reply(`You’re doing ${result.name}. ${describeStep(currentSet())}${rest}`,true);
         }
-        if (!result.ok) return reply(result.message||(command.type==="get_current_workout"?
+        if (!result.ok) return readHistory(result.message||(command.type==="get_current_workout"?
           "I couldn’t verify the active workout. Check Train before continuing.":"I couldn’t find a previous logged set for this exercise."),true);
         const amount = result.w !== "" && result.w != null && ["lb","kg"].includes(result.u)
           ? result.assisted ? `${result.w} ${result.u==="kg"?"kilograms":"pounds"} of assistance`
@@ -5029,7 +5030,7 @@ window.RWGuidedSession = (() => {
           result.r && `${result.r} reps`, amount,
           result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
         ].filter(Boolean).join(", ");
-        return reply(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`,true);
+        return readHistory(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`);
       }
       if(command.type==="invalid_update_set_pair")return say("Give both exact values, like 8 reps at 135 pounds. Nothing changed.",true,false,true);
       if(command.type==="update_set_pair"){

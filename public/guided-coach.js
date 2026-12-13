@@ -488,6 +488,10 @@
     if (/^(?:nevermind|no|nope|nah|don't|do not|no thanks|leave it)$/.test(text)) return {type:"cancel", casual:true};
     if (/^(?:what(?:'s| is) my workout|what am i doing|where am i in my workout)$/.test(text)) return {type:"get_current_workout"};
     if (/^(?:what did i (?:lift|do) last time|show (?:my )?exercise history|last time)$/.test(text)) return {type:"get_exercise_history"};
+    const namedHistory=/^what did i (?:lift|do) last time (?:on|for) (.{1,100})$/.exec(text)
+      || /^(?:what|how much) did i (?:lift|do) (?:on|for) (.{1,100}) last time$/.exec(text);
+    if(namedHistory)return {type:"get_exercise_history",exercise:namedHistory[1]};
+
     if (/^(?:skip (?:this|the) exercise|skip this one)$/.test(text)) return {type:"skip_exercise"};
     if (/^(?:undo|undo my last set|undo (?:the )?last set)$/.test(text)) return {type:"undo_last_set"};
     if (/^(?:i'm finished|i am finished|i'm done|finish (?:(?:my|the) )?workout)$/.test(text)) return {type:"finish_workout"};
