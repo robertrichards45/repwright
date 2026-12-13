@@ -193,6 +193,10 @@ test("moves a past workout to another day, asking first", () => {
   assert.deepEqual(parse("change the date of yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
   assert.deepEqual(parse("that workout was 3 days ago, not yesterday"), {daysAgo:1, moveTo:{daysAgo:3}});
   assert.equal(parse("move my workout to monday"), null);
+  assert.deepEqual(parse("move monday's workout to yesterday"), {weekday:1, moveTo:{daysAgo:1}});
+  assert.deepEqual(parse("move my workout from monday to yesterday"), {weekday:1, moveTo:{daysAgo:1}});
+  const dated = C.shiftSessionTime({start:0, dateOnly:true, recordedDate:"2026-12-31", exercises:[]}, 2 * DAY + 3600e3);
+  assert.equal(dated.recordedDate, "2027-01-02");
   const plan = C.planHistoryCorrection(SESSIONS, parse("yesterday's workout was actually on sunday"), LIB, NOW).proposal;
   assert.deepEqual([plan.op, plan.delta], ["history_move", -DAY]);
   assert.match(plan.confirm, /I’ll move it to .* at the same time of day/);

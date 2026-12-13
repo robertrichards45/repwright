@@ -187,8 +187,12 @@
       const [whole, target, ago, weekday, not] = move;
       const moveTo = weekday && !/\b(?:today|yesterday|ago|morning)\b/.test(target) ? {weekday:DAYS.findIndex(d => d.startsWith(weekday))}
         : /\byesterday\b/.test(target) ? {daysAgo:1} : /\b(?:today|morning)\b/.test(target) ? {daysAgo:0} : {daysAgo:num(ago)};
-      if (moveTo.weekday >= 0 || Number.isInteger(moveTo.daysAgo) && moveTo.daysAgo >= 0)
-        return {...dayIn(not || t.slice(0, move.index + whole.lastIndexOf(target))), moveTo};
+      if (moveTo.weekday >= 0 || Number.isInteger(moveTo.daysAgo) && moveTo.daysAgo >= 0) {
+        const words = not || t.slice(0, move.index + whole.lastIndexOf(target));
+        // "Move Monday's workout to yesterday", "move my workout from Monday to yesterday": a bare weekday names the source here.
+        const bare = /\b(sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?\b/.exec(words), from = dayIn(words);
+        return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), moveTo};
+      }
     }
     // "Yesterday I did hammer curls, not barbell curls", "change yesterday's bench to incline bench press",
     // "the curls I logged yesterday were hammer curls": the wrong exercise was logged.
@@ -296,6 +300,9 @@
     const next = walk(session);
     next.start = session.start + delta;
     if (Number.isFinite(session.end)) next.end = session.end + delta;
+    // A workout entered by date only shows and counts by the calendar date it was entered with.
+    const entered = session.dateOnly === true && /^(\d{4})-(\d{2})-(\d{2})$/.exec(session.recordedDate || "");
+    if (entered) next.recordedDate = new Date(Date.UTC(+entered[1], entered[2] - 1, +entered[3] + Math.round(delta / 86400000))).toISOString().slice(0, 10);
     return next;
   }
   const sidedHistoryRefusal=()=>({
