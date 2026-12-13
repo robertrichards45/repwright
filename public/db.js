@@ -548,6 +548,21 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    readActiveProgramReview: async ()=>{
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(["kv","programs"],"readonly");
+        const state=transaction.objectStore("kv").get("state");
+        let program=null;
+        state.onsuccess=()=>{
+          if(typeof state.result?.activeProgramId!=="string")return;
+          const saved=transaction.objectStore("programs").get(state.result.activeProgramId);
+          saved.onsuccess=()=>{program=saved.result||null;};
+        };
+        transaction.oncomplete=()=>resolve({state:state.result,program});
+        transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("The active program could not be read."));
+      });
+    },
     readCoachProgressionEvidence: async ()=>{
       const db=await open();
       const transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
@@ -985,13 +1000,15 @@ window.RWDB = (() => {
         const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
         const kv = transaction.objectStore("kv");
         const state = kv.get("state");
+        const active = kv.get("active");
+        const gyms = kv.get("gymProfiles");
         const program = transaction.objectStore("programs").get(programId);
         const history = transaction.objectStore("sessions").getAll();
         let result;
         history.onsuccess = () => {
           try {
             const sessions = history.result.sort((a,b) => b.start - a.start);
-            const changes = decide(state.result,program.result,sessions);
+            const changes = decide(state.result,program.result,sessions,active.result,gyms.result);
             if (changes) kv.put({...state.result,...changes},"state");
             result = {changes,sessions,state:state.result,program:program.result};
           } catch (error) { reject(error); transaction.abort(); }

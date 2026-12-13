@@ -11,7 +11,7 @@
 
 ## Rule review and customer explanations
 
-The in-app Scientific Program Review and new generated-plan previews use the curated reference registry at version `2026-12-13.1`. Generated plans store the reference edition and use validated structured prescriptions. A separate discovery section lists PubMed results. The current sources cover general adult resistance training, public-health activity guidance, concurrent strength and endurance, and youth educational context. Qualified professional approval of individual prescription rules remains open.
+The in-app Scientific Program Review and new generated-plan previews use the curated reference registry at version `2026-12-13.1`. Generated plans store the reference edition and use validated structured prescriptions. The prescription model receives a maintained evidence set. The PubMed discovery results travel separately to the reading section. The current sources cover general adult resistance training, public-health activity guidance, concurrent strength and endurance, and youth educational context. Qualified professional approval of individual prescription rules remains open.
 
 The existing PubMed lookup caches discovery results. Give each shipping programming rule a version, an intended outcome, population criteria, primary source identifiers, an evidence grade, known limits, reviewer approval, and regression cases. Keep discovery, editorial review, and published programming rules as separate states. Require independent human approval and passing tests before a rule revision changes a customer program.
 

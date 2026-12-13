@@ -449,7 +449,7 @@ window.RWPremium = (() => {
       return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Program review</h1>${goLink("plan","View plan")}</div><p class="mute">${esc(p.name)} · ${sessions.length} logged program sessions</p></header><div class="card stack"><h2>Progress evidence</h2><label class="f">Measure success by<select id="rwReviewMetric">${Object.entries(metricLabels).map(([k,v]) => option(k,v,metric)).join("")}</select></label>
         <p class="small mute">Performance compares the first two weeks with the latest two available non-overlapping weeks. Extra workouts outside this program are excluded.</p></div>
         <div class="card list">${outcomes.join("") || "<h3>Not enough comparable evidence</h3><p class='small mute'>Keep logging repeat sessions or measurements for your chosen goal.</p>"}</div>
-        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview(p)}</div>`;
+        <div class="card review-next"><h3>Next step</h3><p>${guidance}</p><div class="row">${goLink("plan", "Review program")}${goLink("photos", "Compare photos")}</div></div>${weeklyCoachReview()}</div>`;
     };
     VIEWS.review.after = () => { const input = $("#rwReviewMetric"); if (input) input.onchange = async e => {
       reviewMetric = e.target.value; state().S.reviewMetric = reviewMetric; await saveState(); render();
@@ -648,7 +648,7 @@ window.RWPremium = (() => {
     }
     function evidenceReview(plan) {
       const science=window.RWProgramEvidence, profile=state().S.profile;
-      const context={age:profile.age,specialized:!!RW.automaticProgramScope(profile,plan.preferences?.scope)};
+      const context={age:profile.age,specialized:!!RW.automaticProgramScope(profile,plan.preferences?.scope,plan.preferences)};
       const reviewed=new Map();
       for(const block of plan.blocks){
         const result=science.review(plan,block.weeks[0],item=>science.classify(item,exOf(item?.exId||item?.ex)),context);
@@ -1046,6 +1046,8 @@ window.RWPremium = (() => {
       const originalInputs = JSON.stringify(builder);
       const originalProfile = JSON.stringify(state().S.profile);
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
+      const scope = RW.automaticProgramScope(profile,cfg.scope,cfg);
+      if (scope) throw new Error(scope);
       checkGeneratedIntake(cfg,profile);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
       if (cfg.eventDate && (!dateValid(cfg.eventDate) || cfg.eventDate < ymd())) throw new Error("Enter an upcoming event date or leave it blank.");
@@ -2159,7 +2161,7 @@ window.RWPremium = (() => {
       try{localStorage.setItem(musicSourceKey,value);invalidateAppleMusicMix();}
       catch{input.value=defaultMusicSource();toast("The default music source couldn’t be saved on this device.");}
     });
-    let appleMusicSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0, applePlaybackFollowup=null;
+    let appleMusicSequence=0, appleTimerSequence=0, appleMusicSelected=false, appleMusicMixProof=null, appleMusicMixEpoch=0, applePlaybackFollowup=null;
     function clearApplePlaybackFollowup(){clearTimeout(applePlaybackFollowup);applePlaybackFollowup=null;}
     function invalidateAppleMusicMix(){appleMusicMixEpoch++;appleMusicMixProof=null;clearApplePlaybackFollowup();}
     function appleMusicAvailable(){return window.RW_NATIVE?.appleMusic===true&&!!window.ReactNativeWebView;}
@@ -2168,6 +2170,53 @@ window.RWPremium = (() => {
       return !!proof&&age>=0&&age<60000&&route()==="train"&&!document.hidden&&
         proof.source===defaultMusicSource()&&proof.source!=="files"&&
         appleMusicAvailable()&&proof.bridge===window.ReactNativeWebView;
+    }
+    function staleAppleTimerObservation(){
+      const proof=appleMusicMixProof, workout=state().ACTIVE;
+      return proof&&Date.now()-proof.at>=60000&&workout?.guidanceOff===true&&
+        proof.workout===workout.id&&proof.start===workout.start&&route()==="train"&&!document.hidden&&
+        proof.source===defaultMusicSource()&&proof.source!=="files"&&appleMusicAvailable()&&
+        proof.bridge===window.ReactNativeWebView ? proof : null;
+    }
+    function protectAppleMusicAtTimerFallback(signal,stillOwned){
+      const proof=staleAppleTimerObservation();
+      if(!proof||signal?.aborted||stillOwned?.()===false)return Promise.resolve(false);
+      const id="timer-music-"+Date.now()+"-"+(++appleTimerSequence), sequence=appleMusicSequence, fileEpoch=musicEpoch;
+      const owns=()=>!signal?.aborted&&stillOwned?.()!==false&&
+        staleAppleTimerObservation()===proof&&appleMusicSequence===sequence&&musicEpoch===fileEpoch;
+      return new Promise(resolve=>{
+        let settled=false,timer;
+        function finish(protect){
+          if(settled)return;settled=true;
+          clearTimeout(timer);window.removeEventListener("rw-apple-music",receive);
+          signal?.removeEventListener("abort",cancel);
+          resolve(protect);
+        }
+        function cancel(){finish(false);}
+        function receive(event){
+          const result=event.detail;
+          if(result?.id!==id)return;
+          // A newer foreground request may now own playback. This probe
+          // cannot invalidate it or authorize the timer's second player.
+          if(!owns())return finish(true);
+          if(result.ok===true&&result.state==="playing"){
+            appleMusicMixProof={...proof,at:Date.now()};
+            return finish(true);
+          }
+          if(result.ok===true&&["paused","stopped"].includes(result.state)){
+            appleMusicMixProof=null;
+            return finish(false);
+          }
+          finish(true);
+        }
+        window.addEventListener("rw-apple-music",receive);
+        signal?.addEventListener("abort",cancel,{once:true});
+        // Status is a permission-checked, read-only system snapshot. Do
+        // not announce readiness, request permission or retry playback.
+        timer=setTimeout(()=>finish(true),350);
+        try{proof.bridge.postMessage(JSON.stringify({type:"appleMusic",id,action:"status"}));}
+        catch{finish(true);}
+      });
     }
     document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateAppleMusicMix();});
     window.addEventListener("hashchange",invalidateAppleMusicMix);
@@ -2192,7 +2241,7 @@ window.RWPremium = (() => {
           const sameMusicRequest=()=>source!=="files"&&currentMusicRequest();
           if(result?.ok===true&&sameMusicRequest()&&!signal?.aborted){
             if(result.state==="playing"&&!["authorize","pause","stop"].includes(action))
-              appleMusicMixProof={bridge,source,at:Date.now()};
+              appleMusicMixProof={bridge,source,at:Date.now(),workout:state().ACTIVE?.id,start:state().ACTIVE?.start};
             // Native Play/Resume can acknowledge before audio is actually
             // playing. Check exactly once, after the accepted foreground
             // action. Do not retry Play or infer playback from its reply.
@@ -2549,8 +2598,6 @@ window.RWPremium = (() => {
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
-          const scope=RW.automaticProgramScope(state().S.profile,$("#rwBuildScope")?.value);
-          if(scope)return toast(scope);
           button.disabled = true;
           try { await generatePlan(action === "buildAI"); }
           finally { button.disabled = false; }
@@ -2607,7 +2654,8 @@ window.RWPremium = (() => {
       return sameTrack()?sameTrack:null;
     };
     return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
-      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,refreshPhotoJournal};
+      optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,
+      staleAppleTimerObservation,protectAppleMusicAtTimerFallback,refreshPhotoJournal};
   }
   return {install};
 })();
