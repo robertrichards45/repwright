@@ -137,6 +137,16 @@ test("a workout moved later gives the workouts it now follows their own records"
   assert.deepStrictEqual(Object.fromEntries(back.map(row=>[row.id,row]))[between.id].prs,[]);
 });
 
+test("changing a logged exercise rebuilds records for the old and the new exercise",()=>{
+  const benchBefore=sess(4,ex([set(100,8)]),{source:"repwright",prs:[]});
+  const benchAfter=sess(1,ex([set(110,8)]),{source:"repwright",prs:[]});
+  const mixedUp=sess(3,ex([set(120,8)]),{source:"repwright",prs:[]});
+  const changed={...mixedUp,exercises:[ex([set(120,8)],{exId:"incline"})]};
+  const rows=Object.fromEntries(R.movedHistory([benchBefore,mixedUp,benchAfter],changed,"lb",mixedUp.start,[["bench",""]]).map(row=>[row.id,row]));
+  assert.ok(rows[benchAfter.id].prs.some(r=>r.type==="load"&&/110 lb/.test(r.text)));
+  assert.ok(rows[mixedUp.id]);
+});
+
 test("single-side dumbbell rows count once across strength volume paths", () => {
   const source = require("node:fs").readFileSync(require.resolve("../public/app.js"), "utf8");
   const helper = source.split("\n").find(line => line.startsWith("const handsFor ="));

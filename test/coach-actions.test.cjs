@@ -212,6 +212,23 @@ test("moves a past workout to another day, asking first", () => {
   assert.equal(s.exercises[0].sets[0].at, SESSIONS[0].start + 60e3);
 });
 
+test("changes the exercise logged in a past workout, asking first", () => {
+  const parse = C.parseHistoryCorrection;
+  for (const q of ["yesterday I did incline bench press, not bench press", "change yesterday's bench to incline bench press",
+    "the bench I logged yesterday was incline bench press", "replace bench with incline bench press in yesterday's workout"])
+    assert.deepEqual([parse(q).replaceWith, parse(q).daysAgo], ["incline bench press", 1], q);
+  assert.equal(parse("change yesterday's bench to 215").replaceWith, undefined);
+  assert.equal(parse("change yesterday's bench set 2 to 7 reps").replaceWith, undefined);
+  const plan = C.planHistoryCorrection(SESSIONS, parse("change yesterday's bench to incline bench press"), LIB, NOW).proposal;
+  assert.deepEqual([plan.op, plan.fromId, plan.toId, plan.exerciseIndex], ["history_replace_exercise", "barbell-bench-press", "incline-barbell-bench-press", 0]);
+  assert.match(plan.confirm, /3 logged sets\. I’ll change it to Incline Barbell Bench Press and keep the weights and reps as logged/i);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("change yesterday's bench to barbell bench press"), LIB, NOW).invalid, /already shows/);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("change yesterday's squats to leg press"), LIB, NOW).invalid, /couldn’t find/);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("change yesterday's bench to treadmill run"), LIB, NOW).invalid, /Open that workout in History/);
+  const sided = JSON.parse(JSON.stringify(SESSIONS)); sided[0].exercises[0].sides = true;
+  assert.match(C.planHistoryCorrection(sided, parse("change yesterday's bench to incline bench press"), LIB, NOW).invalid, /side-by-side/);
+});
+
 test("won't shorten a past workout's time to before its last logged set", () => {
   const timed = JSON.parse(JSON.stringify(SESSIONS)); timed[0].exercises[0].sets[2].at = timed[0].start + 50 * 60e3;
   assert.match(C.planHistoryCorrection(timed, C.parseHistoryCorrection("yesterday's workout took 45 minutes"), LIB, NOW).invalid,

@@ -194,6 +194,20 @@
         return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), moveTo};
       }
     }
+    // "Yesterday I did hammer curls, not barbell curls", "change yesterday's bench to incline bench press",
+    // "the curls I logged yesterday were hammer curls": the wrong exercise was logged.
+    const NAME = String.raw`([a-z][a-z' -]*?)`, A = String.raw`(?:the |a |an |my )?`;
+    const swap = (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:replace|swap|switch|change) ${A}${NAME} (?:with|for|to) ${A}${NAME} (?:in|on|from) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))$`).exec(t))
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:did|used|was doing) ${A}${NAME},? not ${A}${NAME}(?: ${WHEN})?$`).exec(t))?.reverse()
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:change|swap|replace|switch) (?:my |the )?(?:${WHEN}'s )?${NAME}(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session)))?(?: ${WHEN})? (?:to|with|for) ${A}${NAME}$`).exec(t))
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^${A}${NAME} i (?:logged|did|recorded)(?: ${WHEN})? (?:was|were) (?:actually |really )?${A}${NAME}$`).exec(t));
+    if (swap) {
+      const tidy = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
+      const [from, to] = swap.map(tidy);
+      const notAName = new RegExp(String.raw`\b(?:workout|session|it|that|this|date|day|time|set|sets|reps?|weight|${WHEN})\b`);
+      if (from && to && from !== to && !notAName.test(from) && !notAName.test(to))
+        return {...dayIn(t), replaceFrom:from, replaceWith:to};
+    }
     const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
@@ -349,6 +363,33 @@
         confirm:`I found ${when} ${name}. It shows ${before == null ? "no recorded time" : show(before)}. I’ll change it to ${show(minutes)}. Is that right?`}};
     }
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
+    if (request.replaceWith) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      const from = matchExercise(request.replaceFrom, library, context);
+      const found = from ? pool.flatMap(session => session.exercises.flatMap((exercise, ei) =>
+        !exercise.skipped && exercise.exId === from.id ? [{session, exercise, ei}] : [])) : [];
+      if (!found.length) return stop(`I couldn’t find ${from ? from.n : request.replaceFrom} in that workout.`);
+      if (found.length > 1) return stop(`More than one logged ${found[0].exercise.name} matches that day. Open the workout in History to change the right one.`);
+      const {session, exercise, ei} = found[0];
+      const to = matchExercise(request.replaceWith, library);
+      if (!to) return stop(`I couldn’t match “${request.replaceWith}” to an exercise.`);
+      if (to.id === exercise.exId) return stop(`That workout already shows ${to.n}.`);
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");
+      if (exercise.kind !== "strength" || to.p === "cardio") return stop(`Open that workout in History to change ${exercise.name}.`);
+      if (exercise.sides || exercise.timed || exercise.assisted || exercise.group)
+        return stop(`${exercise.name} has side-by-side, timed, assisted or grouped sets, so open the workout in History to change it.`);
+      if (session.exercises.some(e => e.exId === to.id)) return stop(`That workout already has ${to.n}. Open it in History to combine them.`);
+      const date = new Date(session.start);
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      const count = workingSets(exercise).length;
+      return {proposal:{kind:"history", op:"history_replace_exercise", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei,
+        fromId:exercise.exId, toId:to.id, toName:to.n, exerciseName:exercise.name,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+        title:`Change ${exercise.name} to ${to.n} in ${when} workout`,
+        rows:[{label:"Exercise", before:exercise.name, after:to.n}],
+        reason:"The weights and reps stay as logged. Records for both exercises are recalculated; your plan stays the same.", major:false,
+        confirm:`I found ${exercise.name} in ${when} workout with ${count} logged set${count === 1 ? "" : "s"}. I’ll change it to ${to.n} and keep the weights and reps as logged. Is that right?`}};
+    }
     const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
     if(request.exercise&&!want)return {invalid:"I couldn’t match the exercise you named. Open History and choose the exact exercise and set. No set was changed.",historyCorrectionNoWrite:true};
     const matches = [];
