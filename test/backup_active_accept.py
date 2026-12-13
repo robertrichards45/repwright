@@ -68,7 +68,7 @@ async def most_recent_backup_selection(browser, errors):
         }""")
         assert await page.evaluate("() => window.__checkedBackupIds") == ["newer-workout"], "An older file was processed after a newer selection."
         await page.locator("#restoreConfirm").click()
-        await page.wait_for_function("async () => !!(await RWDB.get('sessions','newer-workout'))")
+        await expect(page.get_by_text("Backup restored.",exact=True)).to_be_visible()
         assert await page.evaluate("() => RWDB.keys('sessions')") == ["newer-workout"]
     finally:
         await page.context.close()
