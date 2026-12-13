@@ -484,6 +484,7 @@ window.RWPremium = (() => {
     }
 
     let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null,draftPhaseValues={};
+    let generatedDraftGuard=null;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
@@ -881,6 +882,7 @@ window.RWPremium = (() => {
       const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
       const add = exercise => {
+        if (!exercise || day.items.some(item=>item.exId===exercise.id)) return;
         const item = movementFor(exercise,cfg,phase);
         if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) day.items.push(item);
       };
@@ -892,7 +894,7 @@ window.RWPremium = (() => {
         day.name = `${RW.ACTIVITY_TYPES[emphasis]} ${index+1}`;
       }
       if (supplemental.length) {
-        const optional = supplemental.find(x=>roles.some(role=>patternsByRole[role].includes(x.p)) &&
+        const optional = supplemental.find(x=>!day.items.some(item=>item.exId===x.id) && roles.some(role=>patternsByRole[role].includes(x.p)) &&
           estMinutes({items:[...day.items,movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (optional) add(optional);
       }
@@ -934,12 +936,44 @@ window.RWPremium = (() => {
         return {name:String(block.name || `Phase ${phase+1}`).slice(0,60),note:String(block.note || "").slice(0,450),weeks:phases[phase],days};
       });
     }
+    // Shared generated-plan contract: reject malformed scheduling and incomplete phases
+    // before publishing a preview. These are product constraints, not medical thresholds.
+    function auditGeneratedPlan(blocks,cfg,candidates,phases) {
+      const fail = ()=>{throw new Error("A phase failed the independent schedule, eligibility or session-time check. Review your settings and rebuild.");};
+      const eligible = new Set(candidates.map(x=>x.id));
+      if (!Array.isArray(blocks) || blocks.length!==phases.length) fail();
+      for (let i=0;i<blocks.length;i++) {
+        const block=blocks[i];
+        if (JSON.stringify(block.weeks)!==JSON.stringify(phases[i]) ||
+            !Array.isArray(block.days) || block.days.length!==cfg.weekdays.length) fail();
+        for (let j=0;j<block.days.length;j++) {
+          const day=block.days[j];
+          if (day.dow!==cfg.weekdays[j] || !Array.isArray(day.items) || !day.items.length ||
+              day.items.some(item=>!eligible.has(item.exId) || !Number.isInteger(item.sets) || item.sets<1 ||
+                !Number.isInteger(item.rest) || item.rest<0) ||
+              new Set(day.items.map(item=>item.exId)).size!==day.items.length) fail();
+          const duration=estMinutes(day);
+          if (!Number.isFinite(duration) || duration>Number(cfg.minutes)) fail();
+        }
+      }
+    }
+    function checkGeneratedIntake(cfg,profile) {
+      if (profile.age!=="" && profile.age!=null && Number(profile.age)>0 && Number(profile.age)<18)
+        throw new Error("Automatic program design currently supports adults only. A qualified youth fitness professional should guide programming for minors.");
+      if (!Number.isInteger(Number(cfg.days)) || Number(cfg.days)<1 || Number(cfg.days)>6 ||
+          !Number.isInteger(Number(cfg.minutes)) || Number(cfg.minutes)<15 || Number(cfg.minutes)>120 ||
+          Number(cfg.minutes)%5!==0 || ![4,6,8,12].includes(Number(cfg.weeks)) ||
+          !Array.isArray(cfg.weekdays) || cfg.weekdays.length!==Number(cfg.days) ||
+          new Set(cfg.weekdays).size!==cfg.weekdays.length ||
+          cfg.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6))
+        throw new Error("Choose a supported program length, session duration and distinct training days.");
+    }
     async function generatePlan(useAI) {
       builder = readBuilder();
       const originalInputs = JSON.stringify(builder);
       const originalProfile = JSON.stringify(state().S.profile);
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
-      if (cfg.weekdays.length !== Number(cfg.days)) throw new Error(`Choose exactly ${cfg.days} weekdays.`);
+      checkGeneratedIntake(cfg,profile);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
       if (cfg.eventDate && (!dateValid(cfg.eventDate) || cfg.eventDate < ymd())) throw new Error("Enter an upcoming event date or leave it blank.");
       if (cfg.recentSets !== "" && (!Number.isInteger(+cfg.recentSets) || +cfg.recentSets < 0 || +cfg.recentSets > 40)) throw new Error("Enter 0 to 40 recent working sets or leave that field blank.");
@@ -978,21 +1012,14 @@ window.RWPremium = (() => {
           days:cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,i,variation))}));
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
-      // Audit every phase, not just the first. This is a deterministic check, not clinical approval.
-      for (const block of blocks) {
-        for (const day of block.days) {
-          if (!day.items.length || day.items.some(item=>!candidates.some(x=>x.id===item.exId)) ||
-              new Set(day.items.map(item=>item.exId)).size!==day.items.length || estMinutes(day)>Number(cfg.minutes)) {
-            throw new Error("A phase failed the independent eligibility or session-time check. Review your settings and rebuild.");
-          }
-        }
-      }
+      auditGeneratedPlan(blocks,cfg,candidates,phases);
       const planned = new Set(blocks.flatMap(block=>block.days.flatMap(day=>day.items.map(item=>item.exId))));
       const tradeoffs = activityTradeoffs(cfg,candidates,candidates.filter(x=>planned.has(x.id)));
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",
         desc:[`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,cfg.rationale,cfg.benchmark ? "Measure progress: " + cfg.benchmark : ""].filter(Boolean).join(". "),
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,preferenceSummary,tradeoffs};
+      generatedDraftGuard={id:planDraft.id,profile:originalProfile,inputs:originalInputs};
       render();
       focusPanelHeading("rwBuildPreview");
     }
@@ -2446,6 +2473,9 @@ window.RWPremium = (() => {
           if (!planDraft) return;
           const draft = planDraft;
           const {S, PROGS, ACTIVE} = state();
+          if (generatedDraftGuard?.id===draft.id && (JSON.stringify(S.profile)!==generatedDraftGuard.profile || JSON.stringify(readBuilder())!==generatedDraftGuard.inputs)) {
+            clearBuilderPreview(); render(); throw new Error("Your profile or planning choices changed. Rebuild before saving.");
+          }
           const targets=window.RWWorkoutPhases?.readTargets(draftPhaseValues);
           const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
