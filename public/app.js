@@ -13472,7 +13472,7 @@ function coachProgramEvidence(question) {
     const blocks=Array.isArray(program.blocks)?program.blocks.filter(block=>block?.weeks?.includes(week)):[];
     if(blocks.length!==1||!Array.isArray(blocks[0].days))return {text:"I couldn’t verify an exact scheduled week for this plan."};
     const classify=item=>science.classify(item,exOf(item?.exId||item?.ex));
-    const specialized=!!RW.automaticProgramScope(state.profile,program.preferences?.scope);
+    const specialized=!!RW.automaticProgramScope(state.profile,program.preferences?.scope,program.preferences);
     const result=science.review(program,week,classify,{age:state.profile?.age,specialized});
     const link={id:program.id,week};
     if(request.topic==="frequency"){
