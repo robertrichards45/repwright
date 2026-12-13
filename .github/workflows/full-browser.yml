@@ -94,6 +94,7 @@ jobs:
             test/private_feedback_csv_accept.py \
             test/progression_validation_accept.py \
             test/records_accept.py \
+            test/program_lifecycle_accept.py \
             test/schedule_accept.py \
             test/session_adjust_accept.py \
             test/set_types_accept.py \
