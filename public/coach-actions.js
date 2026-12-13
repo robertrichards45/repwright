@@ -2668,13 +2668,18 @@
     const down = judged.filter(r => r.trend === "lower" && r.stall !== "review").map(r => r.name);
     const harder = judged.filter(r => r.trend === "harder" && r.stall !== "review").map(r => r.name);
     const signs = stalled.length + down.length + harder.length;
+    // A mixed trend has no clear direction: it is neither a reason to deload nor reassurance.
+    const mixed = judged.filter(r => r.trend === "mixed" && r.stall !== "review").map(r => r.name), steady = judged.length - signs - mixed.length;
+    const cap = x => x.charAt(0).toUpperCase() + x.slice(1);
+    const unclear = mixed.length ? ` ${cap(list(mixed))} ${mixed.length === 1 ? "has" : "have"} no clear direction yet.` : "";
     const parts = [stalled.length && `${list(stalled)} ${stalled.length === 1 ? "looks" : "look"} stalled`,
       down.length && `${list(down)} ${down.length === 1 ? "has" : "have"} come down`,
       harder.length && `${list(harder)} ${harder.length === 1 ? "is" : "are"} feeling harder at the same weight`].filter(Boolean).join("; ");
     const note = " This reads only your logged sets, not how you feel.";
-    if (signs >= 2) return `A deload week looks reasonable: ${parts}. You can say “make next week a deload”.${note}`;
-    if (signs === 1) return `Only one lift points that way: ${parts}. That alone isn’t a strong case for a whole deload week, so holding or lightening just that lift may be enough. If you also feel run down, you can say “make next week a deload”.${note}`;
-    return `Nothing in your logs points to a deload right now. ${judged.length} lift${judged.length === 1 ? " is" : "s are"} going up or holding steady.${note}`;
+    if (signs >= 2) return `A deload week looks reasonable: ${parts}. You can say “make next week a deload”.${unclear}${note}`;
+    if (signs === 1) return `Only one lift points that way: ${parts}. That alone isn’t a strong case for a whole deload week, so holding or lightening just that lift may be enough. If you also feel run down, you can say “make next week a deload”.${unclear}${note}`;
+    return (steady ? `Nothing in your logs points to a deload right now. ${steady} lift${steady === 1 ? " is" : "s are"} going up or holding steady.`
+      : "Nothing in your logs clearly points to a deload, but I can’t call any lift steady either.") + unclear + note;
   }
   // Plain words for a strength trend (RWProgression.strengthTrend) and, for a plateau question, its stall review.
   function describeProgress(name, trend, stall, {fmtDate = d => new Date(d).toDateString(), seen = 0} = {}) {

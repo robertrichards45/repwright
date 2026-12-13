@@ -2299,6 +2299,9 @@ test("should I deload reads every lift and never calls one stalled lift a whole-
   assert.equal(p("make next week a deload"), null);
   assert.match(d([{name:"bench", trend:"insufficient", stall:"insufficient"}]), /can’t tell yet/);
   assert.match(d([{name:"bench", trend:"higher"}, {name:"squat", trend:"steady", stall:"changed"}]), /Nothing in your logs points to a deload right now. 2 lifts are/);
+  const mixed = d([{name:"bench", trend:"higher"}, {name:"row", trend:"mixed"}]);
+  assert.match(mixed, /1 lift is going up or holding steady\. Row has no clear direction yet\./, "a mixed trend is not counted as steady");
+  assert.match(d([{name:"row", trend:"mixed"}]), /can’t call any lift steady either\. Row has no clear direction yet/);
   const one = d([{name:"bench", trend:"higher"}, {name:"back squat", trend:"steady", stall:"review"}]);
   assert.match(one, /Only one lift points that way: back squat looks stalled/);
   assert.match(one, /isn’t a strong case/);
