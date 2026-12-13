@@ -29,14 +29,14 @@
   }
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
   const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
-    workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)[.!]?$","i");
+    workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|per dumbbell))?[.!]?$","i");
   function parseExactUnnumberedWakeSet(raw) {
     if(typeof raw!=="string"||raw.length>120||/[?\r\n]/.test(raw))return null;
     const match=exactUnnumberedWakeSet.exec(raw.trim().toLowerCase());
     if(!match)return null;
     const reps=readWorkoutNumber(match[1]),load=readWorkoutNumber(match[2]);
     return Number.isInteger(reps)&&reps>=1&&reps<=100&&Number.isFinite(load)&&load>0&&load<=2000?
-      {type:"set",reps,load,unit:/^k/.test(match[3])?"kg":"lb",bodyweight:false}:null;
+      {type:"set",reps,load,unit:/^k/.test(match[3])?"kg":"lb",bodyweight:false,...(match[4]?{basis:"each"}:{})}:null;
   }
   const spokenLoadWithUnits = new RegExp("^(?:(?:correct|change|update) (?:my |the )?(?:last set|last weight|weight)(?: weight)? to|make (?:that|it)|that was|it was) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
 
