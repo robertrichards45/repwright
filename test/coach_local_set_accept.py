@@ -2266,7 +2266,7 @@ async def wake_ordinary_set_receipt(browser,mode):
             "natural-spoken":"I did eight reps at one hundred and thirty-five pounds",
             "natural-question":"8 reps at 135 pounds?","natural-same":"8 reps at the same weight",
             "natural-compound":"8 reps at 135 pounds and it was hard","natural-previous":"I did 8 reps at 135 pounds last week",
-            "natural-legacy-got":"I got 8 reps at 135 pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
+            "natural-got":"I got 8 reps at 135 pounds","natural-with":"I got eight reps with one hundred and thirty-five pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
                 mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
     if mode.startswith("reuse-"):
         phrase={"reuse-invalid":"Same weight",
@@ -5617,7 +5617,7 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
                      "natural-question","natural-same","natural-compound","natural-previous",
-                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-legacy-got","natural-legacy-bodyweight"):
+                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("cached-wake-hit","cached-wake-miss","cached-wake-stale","cached-wake-revoke-during","cached-wake-revoke-before","cached-wake-delayed"):
             await wake_ordinary_set_receipt(browser,mode)
