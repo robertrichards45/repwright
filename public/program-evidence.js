@@ -23,11 +23,17 @@
       population:"Youth athletic development and its coaching context."
     }),
   });
-  function review(program, week, classify, {age, specialized=false}={}){
+  function classify(item,exercise){
+    if(!item||["warmup","mobility","test"].includes(item.kind))return "";
+    if(exercise?.p==="cardio"||item.kind==="cardio")return "aerobic";
+    if(!exercise?.custom&&exercise?.p&&exercise.p!=="mobility")return "resistance";
+    return "";
+  }
+  function review(program, week, classifyExercise, {age, specialized=false}={}){
     const blocks=Array.isArray(program?.blocks)?program.blocks:[];
     const matches=blocks.filter(block=>Array.isArray(block?.weeks)&&block.weeks.includes(week));
     const days=matches.length===1&&Array.isArray(matches[0].days)?matches[0].days:null;
-    const sessions=days?.map(day=>new Set((Array.isArray(day?.items)?day.items:[]).map(classify)))||[];
+    const sessions=days?.map(day=>new Set((Array.isArray(day?.items)?day.items:[]).map(classifyExercise)))||[];
     const resistance=sessions.filter(types=>types.has("resistance")).length;
     const aerobic=sessions.filter(types=>types.has("aerobic")).length;
     const findings=[];
@@ -54,5 +60,5 @@
       "The WHO guidance describes how aerobic, muscle-strengthening and other activity recommendations vary with age and circumstances.");
     return {version,scheduled:days?.length??null,resistance,aerobic,findings};
   }
-  root.RWProgramEvidence=Object.freeze({review});
+  root.RWProgramEvidence=Object.freeze({version,classify,review});
 })(window);
