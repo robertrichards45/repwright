@@ -194,6 +194,7 @@
         return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), moveTo};
       }
     }
+<<<<<<< HEAD
     // "Yesterday I did hammer curls, not barbell curls", "change yesterday's bench to incline bench press",
     // "the curls I logged yesterday were hammer curls": the wrong exercise was logged.
     const NAME = String.raw`([a-z][a-z' -]*?)`, A = String.raw`(?:the |a |an |my )?`;
@@ -208,6 +209,8 @@
       if (from && to && from !== to && !notAName.test(from) && !notAName.test(to))
         return {...dayIn(t), replaceFrom:from, replaceWith:to};
     }
+=======
+>>>>>>> origin/main
     const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;

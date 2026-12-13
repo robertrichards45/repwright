@@ -1,7 +1,11 @@
 """Historical corrections: Coach understands everyday ways of fixing a logged workout ("yesterday's bench was 215 not
 205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
 from yesterday", "remove bench from yesterday's workout", "yesterday's workout took 45 minutes",
+<<<<<<< HEAD
 "yesterday's workout was actually 6 days ago", "change yesterday's bench to incline bench press"). It restates the
+=======
+"yesterday's workout was actually 6 days ago"). It restates the
+>>>>>>> origin/main
 record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
 every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
 consent, all non-loopback traffic blocked."""
@@ -152,6 +156,7 @@ async def main():
         await expect(r).to_contain_text("I’ll move it to")
         r = await say("no")
         check(await page.evaluate(START) == before, "no leaves the date alone")
+<<<<<<< HEAD
         # The wrong exercise was logged
         r = await say("change yesterday's bench to incline bench press")
         await expect(r).to_contain_text("keep the weights and reps as logged")
@@ -166,6 +171,8 @@ async def main():
         r = await say("change yesterday's bench to dumbbell bench press")
         await expect(r).to_contain_text("record weight differently")
         check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "a barbell weight isn't relabeled as dumbbells")
+=======
+>>>>>>> origin/main
         check(await page.evaluate(OLD) == older, "the older workout was never touched")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")

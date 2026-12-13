@@ -137,15 +137,24 @@
     });
   }
 
+<<<<<<< HEAD
   // A workout moved to another date (or with an exercise changed, named in alsoRebuild): records for each of its
   // exercises are recalculated from the earlier of the two dates on, so workouts it now comes before or after get
   // the right records. Returns the rows that changed.
   function movedHistory(sessions, moved, units, oldStart, alsoRebuild = []) {
+=======
+  // A workout moved to another date: records for each of its exercises are recalculated from the earlier of the
+  // two dates on, so workouts it now comes before or after get the right records. Returns the rows that changed.
+  function movedHistory(sessions, moved, units, oldStart) {
+>>>>>>> origin/main
     const from = Math.min(oldStart, moved.start) - 1;
     let rows = sessions.map(row => row.id === moved.id ? moved : row);
     const pairs = new Map();
     for (const e of moved.exercises || []) if (e?.exId) pairs.set(`${e.exId}\u0000${basisOf(e)}`, [e.exId, basisOf(e)]);
+<<<<<<< HEAD
     for (const [exId, basis] of alsoRebuild) pairs.set(`${exId}\u0000${basis || ""}`, [exId, basis || ""]);
+=======
+>>>>>>> origin/main
     for (const [exId, basis] of pairs.values()) {
       const changed = new Map(correctedHistory(rows, rows.find(row => row.id === moved.id), exId, units, basis, from).map(row => [row.id, row]));
       rows = rows.map(row => changed.get(row.id) || row);

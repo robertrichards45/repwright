@@ -212,6 +212,7 @@ test("moves a past workout to another day, asking first", () => {
   assert.equal(s.exercises[0].sets[0].at, SESSIONS[0].start + 60e3);
 });
 
+<<<<<<< HEAD
 test("changes the exercise logged in a past workout, asking first", () => {
   const parse = C.parseHistoryCorrection;
   for (const q of ["yesterday I did incline bench press, not bench press", "change yesterday's bench to incline bench press",
@@ -229,6 +230,8 @@ test("changes the exercise logged in a past workout, asking first", () => {
   assert.match(C.planHistoryCorrection(sided, parse("change yesterday's bench to incline bench press"), LIB, NOW).invalid, /side-by-side/);
 });
 
+=======
+>>>>>>> origin/main
 test("won't shorten a past workout's time to before its last logged set", () => {
   const timed = JSON.parse(JSON.stringify(SESSIONS)); timed[0].exercises[0].sets[2].at = timed[0].start + 50 * 60e3;
   assert.match(C.planHistoryCorrection(timed, C.parseHistoryCorrection("yesterday's workout took 45 minutes"), LIB, NOW).invalid,
