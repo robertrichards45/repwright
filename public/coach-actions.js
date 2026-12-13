@@ -1026,8 +1026,10 @@
     const t = listWords(text);
     if (!t || ADVICE.test(t) || /\b(?:and then|also|instead|rather| or |if|maybe|swap|replace|every (?:set|exercise|lift))\b/.test(t) || String(text).includes("?")) return null;
     let tail = null, day = null, body = t, m;
-    const occurrence = / (?:the )?next time(?: only)?$/.exec(body);
+    const occurrence = / (?:the )?next (?:time|occurrence)(?: only)?$/.exec(body);
     if (occurrence) body = body.slice(0,occurrence.index);
+    const basis = occurrence && / (per hand|per dumbbell|each|total)$/.exec(body);
+    if(basis)body=body.slice(0,basis.index);
     const s = / (this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body)
@@ -1057,13 +1059,15 @@
     const exercise = listName(String(name).replace(/ (?:working )?(?:weight|load)$/, ""));
     if (!exercise) return null;
     if (changes.load) changes.load = changes.load.replace(/^rpe ?/, "RPE ").replace(/ ?%$/, "%").replace(/(\d) ?(lb|kg)$/, "$1 $2");
-    const invalid = (changes.sets != null && !(Number.isInteger(changes.sets) && changes.sets >= 1 && changes.sets <= 10))
+    const numericLoad=/^\d+(?:\.\d+)? (?:lb|kg)$/.test(changes.load);
+    const invalidWeight=!!(basis&&!numericLoad||occurrence&&numericLoad&&!(parseFloat(changes.load)>0&&parseFloat(changes.load)<=2000));
+    const invalid = invalidWeight || (changes.sets != null && !(Number.isInteger(changes.sets) && changes.sets >= 1 && changes.sets <= 10))
       || (changes.rest != null && !(Number.isFinite(changes.rest) && changes.rest >= 0 && changes.rest <= 600))
       || (changes.reps != null && !(/^\d{1,3}(?:-\d{1,3})?$/.test(changes.reps)
         && changes.reps.split("-").every(r => Number(r) >= 1 && Number(r) <= 100)
         && Number(changes.reps.split("-")[0]) <= Number(changes.reps.split("-").at(-1))));
     const scope = occurrence ? "occurrence" : tail ? "week" : day.scope;
-    return {exercise, changes, dow:day ? day.dow : null, scope, ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
+    return {exercise, changes, dow:day ? day.dow : null, scope, ...(basis?{loadBasis:basis[1]==="total"?"total":"each"}:{}), ...(day?.next ? {next:true} : {}), ...(tail === "next week" ? {nextWeek:true} : {}), ...(invalid ? {invalid:true} : {})};
   }
   function parseExerciseListChange(text) {
     if (typeof text !== "string" || text.length > 200 || /[\r\n]/.test(text)) return null;
