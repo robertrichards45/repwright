@@ -78,6 +78,16 @@ async def main():
         assert "Unapproved citation" not in await page.locator("#chat").inner_text()
         assert requests == [], requests
         assert await page.evaluate("()=>Promise.all([RWDB.all('programs'),RWDB.all('sessions')])") == before
+        await page.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state');
+          const program=await RWDB.get('programs','reviewed');
+          await RWDB.put('kv','state',{...state,profile:{...state.profile,age:35}});
+          await RWDB.put('programs','reviewed',{...program,preferences:{...program.preferences,
+            history:'I recently had surgery and want to get back into training.'}});
+        }""")
+        specialized = await ask("Explain my training frequency", "No approved explanation for your profile")
+        assert "ACSM resistance training" not in await specialized.inner_text()
+        assert requests == [], requests
         await browser.close()
     print("PASS scientific Coach answers use saved prescriptions and reviewed sources")
 
