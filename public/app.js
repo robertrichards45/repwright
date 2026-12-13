@@ -16531,6 +16531,8 @@ async function coachChangeTurn(q, stage = "all") {
     await coachPost(q,"Give one exact equipment limit in pounds or kilograms. Choose this workout only, or name one saved gym for future workouts only. Nothing changed.",{movementNoWriteAt:Date.now()});
     return true;
   }
+  const deload=C.parseDeload(q);
+  if(deload){await coachDeload(q,deload);return true;}
   const dayMove=C.parseDayMove(q)||C.parseDayCopy(q);
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const setTarget=C.parseSetTargetChange(q);
@@ -17105,6 +17107,24 @@ async function coachExerciseOrder(q,request){
 // "Copy my Monday workout to Saturday" uses the same path with copy set: Monday stays as it is,
 // so only the new day has to be free, unstarted and still ahead.
 
+// "Make next week a deload", "deload week 6": one lighter week through the review card and undo. Workouts
+// already done or running in that week stay as they are; the weeks around it don't change.
+async function coachDeload(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const now=curWeek(),total=p.weeksTotal||99;
+  const week=request.week==="this"?now:request.week==="next"?now+1:request.week;
+  if(request.week==="next"&&week>total)return coachPost(q,`This is the last week of your program, so there’s no next week to lighten. Say “make this week a deload” instead. Nothing changed.`);
+  const skip=[...new Set([...SESS.filter(s=>s.programId===p.id&&s.wk===week).map(s=>s.dow),
+    ...(ACTIVE&&ACTIVE.programId===p.id&&ACTIVE.wk===week?[ACTIVE.dow]:[])])];
+  const plan=RWCoachActions.planDeload(p,{week,currentWeek:now,skip,units:S.settings.units},coachKnownExercises());
+  const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
+  return offerProgramPlan(q,plan,{title:`Make week ${week} a deload week`,label:`Week ${week} only`,major:false,
+    reason:`Working sets drop by about 40% and planned weights by about 10%. Warm-ups and cardio stay as planned, and the weeks around it don’t change.${skip.length?" Workouts you’ve already done or started that week stay as they are.":""}`,
+    confirm:`Make week ${week} a deload week, with lighter work in ${plan.count||0} ${plan.count===1?"workout":"workouts"}. Should I save it? Earlier versions stay in Edit history.`,
+    revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
+    revalidateFailure:"Your workouts changed since I made this. Ask me again. Nothing changed."});
+}
 async function coachDayMove(q,request){
   const p=prog();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
