@@ -92,7 +92,7 @@ const saveState = (strict = false) => {
 const saveProgram = (p, strict = false) => {
   const reviewProgram=p.preferences?saved=>{
     const profile=saved?.profile||S.profile;
-    const scope=p.source==="Manually built"?"":RW.automaticProgramScope(profile,p.preferences.scope);
+    const scope=p.source==="Manually built"?"":RW.automaticProgramScope(profile,p.preferences.scope,p.preferences);
     if(scope)throw Error(scope);
     const rules=trainingProfile(p,profile);
     for(const block of p.blocks)for(const day of block.days)for(const item of day.items){
@@ -1512,7 +1512,7 @@ VIEWS.programscience = () => {
   const science=window.RWProgramEvidence;
   const classify=item=>science.classify(item,exOf(item?.exId||item?.ex));
   const review=science.review(program,week,classify,{
-    age:S.profile?.age,specialized:!!RW.automaticProgramScope?.(S.profile)
+    age:S.profile?.age,specialized:!!RW.automaticProgramScope?.(S.profile,program.preferences?.scope,program.preferences)
   });
   const stat=(label,value)=>`<div class="fp-tile"><b>${value}</b><span>${label}</span></div>`;
   return `<div class="stack program-review"><header class="card planning-hero"><div class="row between"><h1>Scientific program review</h1><a class="btn sm" href="#plan">Back to plan</a></div>

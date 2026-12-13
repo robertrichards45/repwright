@@ -648,7 +648,7 @@ window.RWPremium = (() => {
     }
     function evidenceReview(plan) {
       const science=window.RWProgramEvidence, profile=state().S.profile;
-      const context={age:profile.age,specialized:!!RW.automaticProgramScope(profile,plan.preferences?.scope)};
+      const context={age:profile.age,specialized:!!RW.automaticProgramScope(profile,plan.preferences?.scope,plan.preferences)};
       const reviewed=new Map();
       for(const block of plan.blocks){
         const result=science.review(plan,block.weeks[0],item=>science.classify(item,exOf(item?.exId||item?.ex)),context);
@@ -1046,6 +1046,8 @@ window.RWPremium = (() => {
       const originalInputs = JSON.stringify(builder);
       const originalProfile = JSON.stringify(state().S.profile);
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
+      const scope = RW.automaticProgramScope(profile,cfg.scope,cfg);
+      if (scope) throw new Error(scope);
       checkGeneratedIntake(cfg,profile);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
       if (cfg.eventDate && (!dateValid(cfg.eventDate) || cfg.eventDate < ymd())) throw new Error("Enter an upcoming event date or leave it blank.");
@@ -2549,8 +2551,6 @@ window.RWPremium = (() => {
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
-          const scope=RW.automaticProgramScope(state().S.profile,$("#rwBuildScope")?.value);
-          if(scope)return toast(scope);
           button.disabled = true;
           try { await generatePlan(action === "buildAI"); }
           finally { button.disabled = false; }
