@@ -2582,6 +2582,119 @@
     return {key,value,unit};
   }
 
+  // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": edits to a food
+  // already in today's or yesterday's diary. Workout words ("set", "exercise") never land here.
+  const FOOD_FRACTIONS = [[/^half(?: of)?$|^a half(?: of)?$/, 0.5], [/^(?:a|one) third(?: of)?$/, 1 / 3], [/^two thirds(?: of)?$/, 2 / 3],
+    [/^(?:a|one) quarter(?: of)?$|^a fourth(?: of)?$/, 0.25], [/^three quarters(?: of)?$/, 0.75], [/^(?:double|twice|two)(?: of)?$/, 2]];
+  function parseFoodLogEdit(text) {
+    const t = normalize(String(text || "")).replace(/[.!]+$/, "");
+    if (!t || /\?$/.test(String(text || "").trim()) || ADVICE.test(t)) return null;
+    if (/\b(?:sets?|reps?|exercises?|workouts?|sessions?|lifts?|cardio|program|plan|weight|pounds|lbs?|kg)\b/.test(t)) return null;
+    // A bare "that" or "it" points at food only after "ate" or "had"; "remove it" alone may mean an exercise.
+    const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|my last (?:entry|meal|snack|food))$/;
+    const target = phrase => {
+      const p = phrase.trim();
+      if (LAST.test(p)) return {last:true};
+      const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
+      if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
+      // "two saved portions of oatmeal for lunch" logs new portions; it never edits the entry it came from.
+      if (/\b(?:saved|portions?|servings?)\b|\bfor (?:breakfast|lunch|dinner|a snack|snack)\b/.test(m[1])) return null;
+      return {name:m[1], day:m[2] || "today"};
+    };
+    let m;
+    if ((m = /^(?:i )?(?:only |actually |really )?(?:ate|had|finished|eaten) (half|a half|a third|one third|two thirds|a quarter|one quarter|a fourth|three quarters|double|twice|two) (?:of )?(.+?)(?: (?:not|instead of) (?:all of it|the whole thing|the whole portion|one))?$/.exec(t))) {
+      const frac = FOOD_FRACTIONS.find(([re]) => re.test(m[1]));
+      const tgt = /^(?:it|that|this|those|them)$/.test(m[2]) ? {last:true} : target(m[2]);
+      return frac && tgt ? {action:"scale", factor:frac[1], target:tgt} : null;
+    }
+    if ((m = /^(?:please )?(?:remove|delete|take off|take out|erase|get rid of) (.+?)(?: (?:from|off) (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(t))) {
+      const said = m[1];
+      // A named food needs a food word somewhere so "remove bench" stays a workout edit.
+      const tgt = target(said);
+      if (!tgt) return null;
+      // Without a food word the name must match a diary entry before Coach treats it as food ("remove bench" stays a workout edit).
+      const loose = !tgt.last && !/\b(?:logged|ate|had|log|diary|journal|food|meal|snack|breakfast|lunch|dinner)\b/.test(t);
+      return {action:"remove", target:tgt, ...(loose ? {loose:true} : {})};
+    }
+    if ((m = /^(?:please )?(?:move|change|switch|put|log) (.+?) (?:to|for|under|on) (yesterday|today)(?: instead)?$/.exec(t))) {
+      const tgt = target(m[1]);
+      if (!tgt) return null;
+      if (tgt.last) return m[2] === "yesterday" ? {action:"move", toDay:"yesterday", target:tgt} : null;
+      if (tgt.day === m[2]) return null;
+      const loose = !/\b(?:logged|ate|had|food|meal|snack|breakfast|lunch|dinner)\b/.test(t);
+      return {action:"move", toDay:m[2], target:tgt, ...(loose ? {loose:true} : {})};
+    }
+    // "change that serving to eight ounces", "make the chicken 200 grams", "that was actually 6 oz": a new portion size.
+    const AMOUNT = "(\\d{1,4}(?:\\.\\d{1,2})?|[a-z]+) (oz|ounces?|g|grams?)";
+    const amountOf = (n, u) => { const v = /^\d/.test(n) ? Number(n) : NUM[n]; return Number.isFinite(v) && v > 0 ? {value:v, unit:/^o/.test(u) ? "oz" : "g"} : null; };
+    const SERVING = /^(?:that|it|this|that serving|this serving|the serving|my serving|that portion|the portion|that serving size|the serving size|my last entry)$/;
+    if ((m = new RegExp(`^(?:please )?(?:change|make|set|update|correct|fix) (.+?) (?:to |be )?${AMOUNT}(?: instead)?$`).exec(t)) ||
+        (m = new RegExp(`^(.+?) (?:was|is|were) (?:actually |really |only )?${AMOUNT}(?: not .+)?$`).exec(t))) {
+      const amount = amountOf(m[2], m[3]);
+      const said = m[1].replace(/^(?:the size of |the portion of |the serving of )/, "");
+      // Daily targets ("change my protein target to 180 grams") belong to the nutrition targets, not a diary entry.
+      if (/\b(?:target|goal|daily|intake|macros?|limit)\b/.test(said) || /^(?:my |the )?(?:protein|calories|carbs|fat|fiber|sugar)$/.test(said)) return null;
+      const tgt = SERVING.test(said) ? {last:true} : target(said.replace(/ (?:serving|portion)(?: size)?$/, ""));
+      return amount && tgt ? {action:"amount", amount, target:tgt} : null;
+    }
+    if ((m = /^i (?:actually )?(?:ate|had) (?:that|it|this) yesterday$/.exec(t)))
+      return {action:"move", toDay:"yesterday", target:{last:true}};
+    return null;
+  }
+  // Which diary entry the words point to: the last one logged that day, or the one whose name matches.
+  function findFoodEntry(entries, target, nameOf = e => e.name, strict = false) {
+    const list = (Array.isArray(entries) ? entries : []).filter(e => e && typeof e.id === "string");
+    if (!list.length) return {missing:true};
+    if (target.last) return {entry:list[list.length - 1]};
+    const want = normalize(target.name).replace(/s$/, "");
+    const hits = list.filter(e => { const n = normalize(nameOf(e) || ""); return n === normalize(target.name) || n.includes(want) || (!strict && want.includes(n) && n.length > 2); });
+    if (!hits.length) return {missing:true};
+    if (hits.length > 1) return {ambiguous:hits.length};
+    return {entry:hits[0]};
+  }
+  // The same entry eating a fraction (or a multiple) of what was logged. Unknown values stay unknown.
+  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat"]) {
+    const next = {...entry};
+    let scaled = 0;
+    for (const key of fields) {
+      const v = entry[key];
+      if (v == null || (typeof v === "string" && !v.trim())) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) return null;
+      const amount = Math.round(n * factor * 1000) / 1000;
+      if (amount > (key === "cal" ? 20000 : 2500)) return null;
+      next[key] = amount; scaled++;
+    }
+    if (!scaled) return null;
+    if (entry.coachIntake && Number.isFinite(entry.coachIntake.quantity))
+      next.coachIntake = {...entry.coachIntake, quantity:Math.round(entry.coachIntake.quantity * factor * 1000) / 1000};
+    next.portionFactor = Math.round((Number.isFinite(entry.portionFactor) ? entry.portionFactor : 1) * factor * 1000) / 1000;
+    return next;
+  }
+
+  // The amount written in a diary entry's name, as estimates save it: "Chicken breast (6 oz)", "Rice 200 g".
+  const OZ_G = 28.3495;
+  function foodAmount(name) {
+    const all = [...String(name || "").matchAll(/(\d{1,4}(?:\.\d{1,2})?)\s?(oz|ounces?|g|grams?)\b/gi)];
+    if (all.length !== 1) return null;
+    const [text, n, u] = all[0];
+    return {value:Number(n), unit:/^o/i.test(u) ? "oz" : "g", text, index:all[0].index};
+  }
+  // The same entry at a new portion size: values scale by the ratio of the two amounts and the name shows the new amount.
+  function resizeFoodEntry(entry, amount) {
+    const had = foodAmount(entry?.name);
+    if (!had) return {unknown:true};
+    const grams = a => a.unit === "oz" ? a.value * OZ_G : a.value;
+    const factor = grams(amount) / grams(had);
+    if (!(factor > 0) || factor > 20) return null;
+    if (Math.abs(factor - 1) < 0.005) return {same:true, had};
+    const next = scaleFoodEntry(entry, factor);
+    if (!next) return null;
+    const label = `${Math.round(amount.value * 100) / 100} ${amount.unit}`;
+    next.name = entry.name.slice(0, had.index) + label + entry.name.slice(had.index + had.text.length);
+    return {next, had, factor};
+  }
+
   // Nutrition targets the app supports: daily calories, daily protein, foods to avoid.
   function parseNutrition(text, exclusions = []) {
     const t = normalize(text);
@@ -2855,6 +2968,11 @@
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
+  api.parseFoodLogEdit = parseFoodLogEdit;
+  api.findFoodEntry = findFoodEntry;
+  api.scaleFoodEntry = scaleFoodEntry;
+  api.foodAmount = foodAmount;
+  api.resizeFoodEntry = resizeFoodEntry;
   api.parseEquipmentChange = parseEquipmentChange;
   api.planEquipmentChange = planEquipmentChange;
   api.parseProfileChange = parseProfileChange;

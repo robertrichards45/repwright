@@ -2169,6 +2169,40 @@ test("saved equipment changes when the person says they got or lost gear, never 
   assert.match(C.planEquipmentChange(["db"], {remove:["bb"]}, labels).invalid, /doesn’t list Barbell/);
 });
 
+test("food diary edits: a portion of what was logged, removing it, or moving it to another day", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I only ate half of that"), {action:"scale", factor:0.5, target:{last:true}});
+  assert.deepEqual(p("I ate two thirds of the oatmeal").target, {name:"oatmeal", day:"today"});
+  assert.deepEqual(p("Remove the snack I just logged"), {action:"remove", target:{last:true}});
+  assert.deepEqual(p("Move that meal to yesterday"), {action:"move", toDay:"yesterday", target:{last:true}});
+  assert.deepEqual(p("I ate that yesterday"), {action:"move", toDay:"yesterday", target:{last:true}});
+  assert.equal(p("move the protein bar to yesterday").loose, true);
+  assert.equal(p("remove bench").loose, true);
+  for (const t of ["remove it", "move that to yesterday", "delete the last set I logged", "remove bench from yesterday's workout",
+    "should I eat half of that?", "I ate half of my workout", "I ate two saved portions of Oatmeal for lunch today",
+    "I ate half a saved portion of oatmeal", "I had two servings of rice"]) assert.equal(p(t), null, t);
+  const day = [{id:"a", name:"Oatmeal"}, {id:"b", name:"Protein bar"}, {id:"c", name:"Protein shake"}];
+  assert.equal(C.findFoodEntry(day, {last:true}).entry.id, "c");
+  assert.equal(C.findFoodEntry(day, {name:"oatmeal"}).entry.id, "a");
+  assert.equal(C.findFoodEntry(day, {name:"protein"}).ambiguous, 2);
+  assert.ok(C.findFoodEntry(day, {name:"bench"}, e => e.name, true).missing);
+  assert.ok(C.findFoodEntry([], {last:true}).missing);
+  const bar = {id:"b", name:"Protein bar", src:"manual", cal:210, protein:20, carbs:"", fat:7, coachIntake:{version:1, quantity:2}};
+  const half = C.scaleFoodEntry(bar, 0.5);
+  assert.deepEqual([half.cal, half.protein, half.carbs, half.fat, half.coachIntake.quantity, half.portionFactor], [105, 10, "", 3.5, 1, 0.5]);
+  assert.equal(C.scaleFoodEntry({id:"x", name:"Water"}, 0.5), null);
+  assert.equal(C.scaleFoodEntry({id:"x", cal:15000}, 2), null);
+  assert.deepEqual(p("Change that serving to eight ounces"), {action:"amount", amount:{value:8, unit:"oz"}, target:{last:true}});
+  assert.deepEqual(p("the rice was 150 g"), {action:"amount", amount:{value:150, unit:"g"}, target:{name:"rice", day:"today"}});
+  for (const t of ["change my protein target to 180 grams", "change my protein to 180 grams", "make that 8 reps", "make that 100 lbs"])
+    assert.equal(p(t), null, t);
+  const chicken = C.resizeFoodEntry({id:"k", name:"Chicken breast (6 oz)", cal:270, protein:51, fat:6}, {value:8, unit:"oz"});
+  assert.deepEqual([chicken.next.name, chicken.next.cal, chicken.next.protein, chicken.next.fat], ["Chicken breast (8 oz)", 360, 68, 8]);
+  assert.ok(C.resizeFoodEntry({id:"o", name:"Oatmeal", cal:300}, {value:8, unit:"oz"}).unknown);
+  assert.ok(C.resizeFoodEntry({id:"r", name:"Rice (200 g)", cal:260}, {value:200, unit:"g"}).same);
+  assert.equal(Math.round(C.resizeFoodEntry({id:"r", name:"Rice (200 g)", cal:260}, {value:7, unit:"oz"}).next.cal), 258);
+});
+
 test("goals, movement limits and exercises to avoid change in the profile, never for one workout", () => {
   const P = q => C.parseProfileChange(q, LIB);
   assert.deepEqual(P("my main goal is fat loss now"), {goal:"fatloss"});

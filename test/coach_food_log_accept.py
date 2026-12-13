@@ -1,0 +1,116 @@
+"""Nutrition diary editing by Coach: "change the chicken breast to 8 ounces" resizes an entry with a recorded amount, "I only ate half of that" halves the last food logged today, "remove the snack I just
+logged" removes it, and "move that meal to yesterday" moves it to yesterday's diary. Each shows the change first, saves only
+on yes, "no" saves nothing and "undo that" puts the entry back. Synthetic records, no AI consent, all non-loopback traffic
+blocked."""
+import asyncio, os, sys
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
+DAYS = """const key = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);"""
+SEED = """async () => { %s
+  const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
+  Object.assign(st, {imported:true, welcomeDismissed:true});
+  Object.assign(st.settings, {units:'lb', nutritionOn:true, aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
+  await RWDB.put('kv','state', st);
+  await RWDB.put('meals', key(now), [{id:'f1', name:'Oatmeal', src:'manual', cal:300, protein:10, carbs:54, fat:6},
+    {id:'f2', name:'Protein bar', src:'manual', cal:210, protein:20, carbs:22, fat:7}]);
+  await RWDB.put('meals', key(y), [{id:'k1', name:'Chicken breast (6 oz)', src:'estimate', cal:270, protein:51, fat:6}]);
+}""" % DAYS
+DIARY = """async () => { %s
+  const pick = list => (list || []).map(e => [e.id, e.cal]);
+  return {today:pick(await RWDB.get('meals', key(now))), yesterday:pick(await RWDB.get('meals', key(y)))}; }""" % DAYS
+
+class Fail(Exception): pass
+def check(cond, label):
+    if not cond: raise Fail(label)
+    print("  ok", label)
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block")
+        blocked = []
+        async def loopback(r):
+            if not r.request.url.startswith(BASE + "/"):
+                blocked.append(r.request.url); return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True, "ai":False, "passcode":False})
+            return await r.continue_()
+        await ctx.route("**/*", loopback)
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE + "/#today")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.evaluate(SEED); await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.goto(BASE + "/#coach")
+        field = page.locator("#coachIn")
+        answers = page.locator("#chat .msg.a")
+        async def say(text):
+            i = await answers.count()
+            await field.fill(text); await field.press("Enter")
+            await expect(answers.nth(i)).to_be_visible()
+            return answers.nth(i)
+        Y = [["k1", 270]]
+        original = {"today":[["f1", 300], ["f2", 210]], "yesterday":Y}
+
+        r = await say("I only ate half of that")
+        await expect(r).to_contain_text("Protein bar")
+        await expect(r).to_contain_text("105 calories")
+        check(await page.evaluate(DIARY) == original, "nothing saves before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Protein bar is now 105 calories")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 105]], "yesterday":Y}, "the protein bar is half the portion")
+        r = await say("undo that")
+        await expect(r).to_contain_text("back to what you logged")
+        check(await page.evaluate(DIARY) == original, "undo restored the full portion")
+
+        r = await say("I ate half of the oatmeal")
+        await expect(r).to_contain_text("150 calories")
+        r = await say("no")
+        await expect(r).to_contain_text("didn’t change anything")
+        check(await page.evaluate(DIARY) == original, "no saves nothing")
+
+        r = await say("Remove the snack I just logged")
+        await expect(r).to_contain_text("remove it")
+        r = await say("yes")
+        await expect(r).to_contain_text("Removed Protein bar")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":Y}, "the protein bar is gone from today")
+        r = await say("undo that")
+        await expect(r).to_contain_text("The diary entry is back")
+        check(await page.evaluate(DIARY) == original, "undo put the protein bar back in its place")
+
+        r = await say("Move that meal to yesterday")
+        await expect(r).to_contain_text("move it to yesterday’s diary")
+        r = await say("yes")
+        await expect(r).to_contain_text("Moved Protein bar to yesterday’s diary")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300]], "yesterday":Y + [["f2", 210]]}, "the protein bar moved to yesterday")
+        r = await say("undo that")
+        await expect(r).to_contain_text("original day")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 300], ["f2", 210]], "yesterday":Y}, "undo moved it back to today")
+
+        r = await say("change the chicken breast from yesterday to 8 ounces")
+        await expect(r).to_contain_text("At 8 oz it would be 360 calories")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Chicken breast (8 oz) is now 360 calories")
+        check((await page.evaluate(DIARY))["yesterday"] == [["k1", 360]], "yesterday's chicken is now 8 oz")
+        r = await say("undo that")
+        await expect(r).to_contain_text("back to what you logged")
+        r = await say("change the oatmeal to 8 ounces")
+        await expect(r).to_contain_text("doesn’t say how much you logged")
+        check(await page.evaluate(DIARY) == original, "a food with no recorded amount changes nothing")
+
+        r = await say("remove the pizza from my food log")
+        await expect(r).to_contain_text("couldn’t find")
+        check(await page.evaluate(DIARY) == original, "a food that isn't logged changes nothing")
+        check(not errors, f"no page errors {errors}")
+        check(not blocked, f"no network outside the app {blocked}")
+        await ctx.close(); await browser.close()
+    print("coach_food_log_accept: PASS")
+
+try:
+    asyncio.run(main())
+except Fail as e:
+    print("FAIL", e); sys.exit(1)
