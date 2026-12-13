@@ -16612,6 +16612,9 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
+  // Removing a set from a past workout changes the record, not the program's set targets.
+  const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  if(pastRemoval&&pastRemoval.remove){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
