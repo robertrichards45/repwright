@@ -121,3 +121,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Natural measured set wording after Hey Coach · 2026-12-13 UTC
 - Dot owns the report decoder in `public/guided-coach.js` and existing parser and iPhone-bridge workout fixtures. "I got eight reps with 135 pounds" uses the same strict ordinary-strength review as "I did eight reps at 135 pounds." It still requires measured reps and weight with an explicit unit, the exact fresh workout/set, and separate confirmation. Questions, additional actions, bodyweight, and ambiguous weight conventions don't gain hands-free authority. No new capture/audio or paid provider path.
+
+### Spoken Guided cues and deliberate working-set wake · 2026-12-13 UTC
+- Dot owns the existing wake route for an exact open ordinary strength set in `public/app.js` and `public/guided-session.js`, including the installed-bridge fixture in `test/coach_local_schedule_accept.py`. An intentional wake with workout cues on should use the same local, mixing-compatible set review as cues off without depending on a recognized music source. Require a fresh confirmation, preserve the next set and exact rest ownership, and leave the explicit Talk to Coach button, phases, cardio, rest, native bridge, and voice settings unchanged. Physical microphone and audio continuity are separate.

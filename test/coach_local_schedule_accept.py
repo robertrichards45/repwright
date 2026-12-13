@@ -687,7 +687,7 @@ async def resume_saved_workout_readback(browser):
     assert not requests and not errors,(requests,errors)
     await ctx.close()
 
-async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False):
+async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False, spoken=False):
     """Physical-style installed wake restores only a previously opted-in, exact Train workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     outside=[]
@@ -710,19 +710,19 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async spoken=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine='device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,
         guideEffort:false,guideConfirmationMic:false,guideQuiet:false,aiConsent:false,readinessCheckIn:false,sound:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'manual-coach-wake',name:'Exact reopened workout',start:n-10000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
           target:{sets:2,reps:'8',rest:60},sets:[{id:'bench-a',t:'n',done:false},{id:'bench-b',t:'n',done:false}]}]});
-    }""")
+    }""",spoken)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideSpoken").set_checked(spoken)
     await page.locator("#guideEffort").uncheck()
     await page.get_by_role("button",name="Start guided workout").click()
     end=page.get_by_role("button",name="End guidance",exact=True)
@@ -787,11 +787,13 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
               const {id}=reopenedWakePackets.findLast(m=>m.type==='guidedListen');
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
             }""",words)
-        await speak("First set done: 8 reps at 135 pounds")
+        await speak("I got eight reps with 135 pounds" if spoken else "First set done: 8 reps at 135 pounds")
         await expect(page.locator("#guidedStatus")).to_contain_text("135")
         assert before==await saved()
         await wake(epoch)
         await page.wait_for_function("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').length===2")
+        assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').every(m=>m.source==='wake')")
+        assert before==await saved()
         await speak("confirm")
         await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
         after=await saved()
@@ -808,7 +810,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')")
     assert not outside and not errors,(outside,errors)
     await ctx.close()
-    print("PASS installed wake on the open set without observed music" if keep_open else "PASS installed wake after manual Guided reload",invalid)
+    print("PASS installed wake on the open set without observed music" if keep_open else "PASS installed wake after manual Guided reload",invalid,"spoken" if spoken else "written")
 
 
 async def main():
@@ -1295,6 +1297,7 @@ async def main():
         for reopen in (None,"muted","navigated","replaced"):
             await wake_after_reopening_manual_guidance(browser,reopen)
         await wake_after_reopening_manual_guidance(browser,keep_open=True)
+        await wake_after_reopening_manual_guidance(browser,keep_open=True,spoken=True)
         await browser.close()
     print("PASS Chromium: exact local saved-resume, next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
