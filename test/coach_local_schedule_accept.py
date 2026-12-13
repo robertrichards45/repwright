@@ -687,6 +687,120 @@ async def resume_saved_workout_readback(browser):
     assert not requests and not errors,(requests,errors)
     await ctx.close()
 
+async def wake_after_reopening_manual_guidance(browser, invalid=None):
+    """Physical-style installed wake restores only a previously opted-in, exact Train workout."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
+    outside=[]
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            outside.append((r.request.method,r.request.url));return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.reopenedWakePackets=[];
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true,appleMusic:true};
+      window.ReactNativeWebView={postMessage:raw=>{
+        const packet=JSON.parse(raw);reopenedWakePackets.push(packet);
+        if(packet.type==='appleMusic'&&packet.action==='status')queueMicrotask(()=>dispatchEvent(
+          new CustomEvent('rw-apple-music',{detail:{id:packet.id,ok:true,state:'playing',title:'Continuing music'}})));
+      }};""")
+    page=await ctx.new_page()
+    errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const s=window.__rw.state.S,n=Date.now();
+      s.voiceEngine='device';
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:false,
+        guideEffort:false,guideConfirmationMic:false,guideQuiet:false,aiConsent:false,readinessCheckIn:false,sound:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'manual-coach-wake',name:'Exact reopened workout',start:n-10000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:2,reps:'8',rest:60},sets:[{id:'bench-a',t:'n',done:false},{id:'bench-b',t:'n',done:false}]}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideEffort").uncheck()
+    await page.get_by_role("button",name="Start guided workout").click()
+    end=page.get_by_role("button",name="End guidance",exact=True)
+    resume=page.get_by_role("button",name="Resume Guided Coach",exact=True)
+    await expect(end).to_be_visible()
+    await page.reload()
+    await expect(resume).to_be_visible()
+    await expect(end).to_have_count(0)
+    saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+    before=await saved()
+    await page.get_by_role("button",name="Workout music",exact=True).click()
+    panel=page.get_by_role("dialog",name="Workout music",exact=True)
+    await panel.get_by_role("button",name="Now playing",exact=True).click()
+    await expect(panel.locator("#rwAppleStatus")).to_have_text("Playing: Continuing music")
+    await panel.get_by_role("button",name="Done",exact=True).click()
+    assert not await page.evaluate("()=>reopenedWakePackets.some(x=>x.type==='guidedListen')")
+    await page.wait_for_function("()=>reopenedWakePackets.some(m=>m.type==='coachWakePoll')")
+    if invalid:
+        await page.evaluate("""()=>{
+          const read=RWDB.get;
+          RWDB.get=async(store,key)=>{
+            const exact=await read(store,key);
+            if(store!=='kv'||key!=='active')return exact;
+            RWDB.get=read;
+            return new Promise(complete=>{window.resolveReopenedWorkout=(mismatch=false)=>complete(mismatch?{...exact,start:exact.start+1}:exact);});
+          };
+        }""")
+    async def wake(previous=-1):
+        await page.wait_for_function("previous=>reopenedWakePackets.some(m=>m.type==='coachWakePoll'&&m.epoch>previous)",arg=previous)
+        return await page.evaluate("""()=>{
+          const {name,epoch}=reopenedWakePackets.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));return epoch;
+        }""")
+    epoch=await wake()
+    if invalid:
+        await page.wait_for_function("()=>typeof window.resolveReopenedWorkout==='function'",timeout=4000)
+        if invalid=="muted":
+            await page.evaluate("()=>{window.__rw.state.S.settings.coachMicMuted=true;resolveReopenedWorkout();}")
+        elif invalid=="navigated":
+            await page.evaluate("()=>{location.hash='today';resolveReopenedWorkout();}")
+            await expect(page).to_have_url(BASE+"/#today")
+        else:
+            await page.evaluate("()=>resolveReopenedWorkout(true)")
+            await expect(page.locator(".toast")).to_contain_text("Couldn’t verify the active workout for Guided Coach.")
+            await expect(resume).to_be_visible()
+        await page.wait_for_timeout(550)
+        assert not await page.evaluate("()=>reopenedWakePackets.some(x=>x.type==='guidedListen')")
+        await expect(page.locator("#liveCoachAudio")).to_have_count(0)
+        assert before==await saved()
+    else:
+        await expect(end).to_be_visible(timeout=4000)
+        await page.wait_for_function("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').length===1")
+        assert await page.evaluate("()=>reopenedWakePackets.findLast(m=>m.type==='guidedListen').source")=="wake"
+        await expect(page.locator("#liveCoachAudio")).to_have_count(0)
+        assert before==await saved()
+        async def speak(words):
+            await page.evaluate("""text=>{
+              const {id}=reopenedWakePackets.findLast(m=>m.type==='guidedListen');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+            }""",words)
+        await speak("First set done: 8 reps at 135 pounds")
+        await expect(page.locator("#guidedStatus")).to_contain_text("135")
+        assert before==await saved()
+        await wake(epoch)
+        await page.wait_for_function("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').length===2")
+        await speak("confirm")
+        await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
+        after=await saved()
+        assert after[0]["id"]==before[0]["id"] and after[0]["start"]==before[0]["start"]
+        first,second=after[0]["exercises"][0]["sets"]
+        assert first["id"]=="bench-a" and (first["w"],first["r"],first["u"])==("135","8","lb")
+        assert second==before[0]["exercises"][0]["sets"][1] and after[1:]==before[1:]
+        assert after[0]["restSource"]["set"]=="bench-a"
+    assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')")
+    assert not outside and not errors,(outside,errors)
+    await ctx.close()
+    print("PASS installed wake after manual Guided reload",invalid)
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1168,6 +1282,8 @@ async def main():
             await local_profile_context(browser,mode)
         await next_saved_movement_readback(browser)
         await resume_saved_workout_readback(browser)
+        for reopen in (None,"muted","navigated","replaced"):
+            await wake_after_reopening_manual_guidance(browser,reopen)
         await browser.close()
     print("PASS Chromium: exact local saved-resume, next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 
