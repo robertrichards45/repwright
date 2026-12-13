@@ -548,6 +548,21 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    readActiveProgramReview: async ()=>{
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(["kv","programs"],"readonly");
+        const state=transaction.objectStore("kv").get("state");
+        let program=null;
+        state.onsuccess=()=>{
+          if(typeof state.result?.activeProgramId!=="string")return;
+          const saved=transaction.objectStore("programs").get(state.result.activeProgramId);
+          saved.onsuccess=()=>{program=saved.result||null;};
+        };
+        transaction.oncomplete=()=>resolve({state:state.result,program});
+        transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("The active program could not be read."));
+      });
+    },
     readCoachProgressionEvidence: async ()=>{
       const db=await open();
       const transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");

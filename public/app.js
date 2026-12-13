@@ -12393,6 +12393,13 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return move?prepareWakeMoveToday(move,current,visible):
           {text:"Give one date for today’s workout only. Nothing was moved.",quiet:true};
       }
+      const scienceAnswer=coachProgramEvidence(words);
+      if(scienceAnswer){
+        releaseGuidance.revokeUnrelatedReview?.();
+        scopedReadOnlyAt=Date.now();
+        const answer=await scienceAnswer;
+        return signal.aborted?null:{text:answer.text,quiet:true};
+      }
       const swap=await talkSwap(words,()=>!signal.aborted);
       if(swap){releaseGuidance.revokeUnrelatedReview?.();return swap;}
       const resume=coachResumeActiveWorkout(words,()=>!signal.aborted);
@@ -12663,7 +12670,7 @@ VIEWS.coach = () => {
   <section class="card coach-conversation" aria-labelledby="coachConversationTitle">
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
-  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
+  <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
   <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
@@ -13452,6 +13459,45 @@ function coachLocalTransitionPreview(question){
     return `${name}: estimated ${item.load} ${item.unit}${item.loadBasis==="each"?" per hand":""} for ${item.sets} sets of ${item.reps}, based on ${evidence}. ${item.notes.length?item.notes.join("; ")+". ":""}Confirm available weights and calibrate on the first set.`;
   });
   return [`Goal-change preview for ${next.day.name}, up to six planned exercises. Your goal and plan are unchanged.`,...lines].join(" ");
+}
+function coachProgramEvidence(question) {
+  const science=window.RWProgramEvidence, request=science?.question(question);
+  if(!request)return null;
+  return RWDB.readActiveProgramReview().then(({program,state})=>{
+    if(!program||program.archivedAt)return {text:"Activate a saved program before asking about its scientific foundation."};
+    const week=Math.min(program.weeksTotal,Math.max(1,programWeekAt(trainingDate(new Date(),state),state.startDate)));
+    const blocks=Array.isArray(program.blocks)?program.blocks.filter(block=>block?.weeks?.includes(week)):[];
+    if(blocks.length!==1||!Array.isArray(blocks[0].days))return {text:"I couldn’t verify an exact scheduled week for this plan."};
+    const classify=item=>science.classify(item,exOf(item?.exId||item?.ex));
+    const specialized=!!RW.automaticProgramScope(state.profile,program.preferences?.scope);
+    const result=science.review(program,week,classify,{age:state.profile?.age,specialized});
+    const link={id:program.id,week};
+    if(request.topic==="frequency"){
+      const scheduled=result.scheduled, strengthDays=result.resistance;
+      const fact=`Week ${week} has ${scheduled} workout${scheduled===1?"":"s"}, with ${strengthDays} resistance-training day${strengthDays===1?"":"s"}.`;
+      return {text:`${fact} ${science.explain(result,request,null,false,!specialized)}`,link};
+    }
+    const entries=blocks[0].days.flatMap(day=>(day.items||[]).filter(item=>item&&item.kind!=="warmup")
+      .map(item=>({dow:day.dow,item,exercise:exOf(item.exId||item.ex)})));
+    const ids=[...new Set(entries.map(row=>row.exercise.id))];
+    const selected=RWCoachActions.matchExercise(request.exercise,coachKnownExercises(),ids);
+    const matches=entries.filter(row=>row.exercise.id===selected?.id&&(request.dow===null||row.dow===request.dow));
+    if(!matches.length)return {text:"I couldn’t verify that exercise in the requested part of your saved program."};
+    if(matches.length>1){
+      const options=[...new Set(matches.map(row=>science.dayNames[row.dow]))];
+      return {text:`Which workout do you mean? ${selected.n} appears ${options.length>1?`on ${options.join(" and ")}`:`more than once on ${options[0]}`}.`};
+    }
+    const {item,dow,exercise}=matches[0], day=science.dayNames[dow];
+    const values={rest:Number.isInteger(item.rest)&&item.rest>0?`${item.rest} seconds of rest`:"",
+      reps:typeof item.reps==="string"&&/^\s*\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*$/.test(item.reps)?`${item.reps.trim().replace(/\s*[-–]\s*/g,"–")} repetitions`:"",
+      sets:Number.isInteger(item.sets)&&item.sets>0?`${item.sets} planned set${item.sets===1?"":"s"}`:""};
+    const hasSetDetail=Array.isArray(item.setTargets)&&item.setTargets.length>0;
+    const fact=request.topic==="exercise"?`${exercise.n} is in your ${day} workout in week ${week}.`:
+      hasSetDetail?`${exercise.n} on ${day} has individual set targets. Open the workout to see them.`:
+      values[request.topic]?`${exercise.n} on ${day} is scheduled for ${values[request.topic]} in week ${week}.`:
+      `I couldn’t verify a single ${request.topic} target for ${exercise.n} on ${day}.`;
+    return {text:`${fact} ${science.explain(result,request,item,classify(item)==="resistance",!specialized)}`,link};
+  }).catch(()=>({text:"I couldn’t read the saved program. Try again from Plans."}));
 }
 function coachLocalReference(question) {
   if(question.length>100)return null;
@@ -19521,6 +19567,18 @@ async function ask(q,{typedHere=false}={}) {
     }
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     if(RWGuided.isUnscopedPresentPain?.(q)){await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});return;}
+    const scienceAnswer=coachProgramEvidence(q);
+    if(scienceAnswer){
+      coachBusy=true;coachChangeQuestion=null;
+      try{
+        const {text,link}=await scienceAnswer;
+        if(route()==="coach")await coachPost(q,text,{programScience:link,movementNoWriteAt:Date.now()});
+      }finally{
+        coachBusy=false;
+        if(route()==="coach")render();
+      }
+      return;
+    }
     const resume=coachResumeActiveWorkout(q,()=>route()==="coach");
     if(resume){
       const result=await resume;
