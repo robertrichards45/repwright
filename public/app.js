@@ -21791,10 +21791,13 @@ function openCoachAfterWake(){
     stopCoachWakeBridge();
     if(hadBrowserWake)browserWakeLease(true);
     browserWakeRetryAt=Date.now()+3000;
-    setTimeout(()=>{
+    setTimeout(async()=>{
       try{
         if(valid()){
-          if(backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train"&&guide.enabled()){
+          const nativeTrain=backend==="native"&&window.RW_NATIVE?.platform==="ios"&&route()==="train";
+          if(nativeTrain&&!guide.enabled()&&await guide.resumeFromNativeWake?.(valid))return;
+          if(!valid())return;
+          if(nativeTrain&&guide.enabled()){
             // Keep a fresh wake on its exact missed workout check-in
             // rather than opening a general conversation or provider lease.
             if(guide.listenFromNativeWorkoutRecovery?.())return;

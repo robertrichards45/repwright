@@ -100,3 +100,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Installed iPhone music and microphone check · 2026-12-13 UTC
 - Dot owns the optional Help diagnostic in `public/app.js` and `test/device_readiness_accept.py`. Reuse native Guided dictation's music-compatible one-shot route only after a deliberate tap, outside a workout and with the mic enabled. Confirm only the local fixed phrase; the user listens for continuity independently. Neither microphone test arms the separate workout alarm engine. Do not start Coach, change songs, invoke a provider, store transcripts, or change workout records. This is not a wake, locked-screen, or workout-logging test.
+
+### Native wake after reopening an enabled workout · 2026-12-13 UTC
+- Dot owns native wake dispatch in `public/app.js`, exact manual Guided resume in `public/guided-session.js` and its existing schedule/workout fixture. A fresh Hey Coach on reopened Train can restore a manually enabled, still-identical workout and take one local, music-compatible command. Do not restore a different workout, start audio on page load, warm cloud cues or open general Live Coach when a claimed recovery goes stale. No native changes; synthetic wake/recognizer fixture only.
