@@ -249,7 +249,7 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
     addEventListener:(k,fn)=>(k==="rw-apple-music"?listeners:persistent).set(k,fn),
     removeEventListener:(k,fn)=>{if(listeners.get(k)===fn)listeners.delete(k);}};
   const document={hidden:false,addEventListener:(k,fn)=>documentListeners.set(k,fn)};
-  const h=runInNewContext(code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed})',{
+  const h=runInNewContext('let musicEpoch=0;'+code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed,fileChanged:()=>{musicEpoch++;}})',{
     window,document,route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
     setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
@@ -273,6 +273,12 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   assert.deepEqual([...persistent.keys()],["hashchange","pagehide","storage"]);
   assert.deepEqual([...documentListeners.keys()],["visibilitychange"]);
   const response=()=>listeners.get("rw-apple-music")({detail:{id:messages.at(-1).id,ok:true,state:"playing"}});
+  const older=h.request("resume");
+  h.fileChanged();
+  response();
+  assert.equal((await older).reason,"changed");
+  assert.equal(h.confirmed(),false);
+  assert.equal(timers.size,0);
   let check=h.request("status");
   response();await check;
   assert.equal(h.confirmed(),true);
