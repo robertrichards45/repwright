@@ -95,6 +95,9 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 ### Late workout music replies · 2026-12-13 UTC
 - Dot owns the native Apple Music reply guard in `public/premium.js` and the local-file handoff regression in `test/workout_music_accept.py`. A reply to an older Apple Music request cannot pause a file selected or started afterward. Preserve current-source commands and the read-only Now playing check. No native, provider, workout-data, or peer plan/Coach changes. Browser bridge proof only; the earlier iPhone audio report still needs device verification.
 
+### Coach-off timer and aged Apple Music status · 2026-12-13 UTC
+- Dot owns the elapsed playback-proof guard in `public/premium.js`, the timer fallback boundary in `public/app.js`, and `test/workout_music_accept.py`. In a foreground workout explicitly set to Coach Off, use the armed oscillator first; if an observed Apple Music track's snapshot ages out, require a bounded read-only status refresh before opening a second player. Paused/stopped status permits the timer sound; playing or indeterminate status protects music and preserves the existing haptic/text alert. No automatic playback, native build, microphone, timer write, or AI calls. This does not change the phase-timer lane or prove iPhone audio routing.
+
 ### Pre-workout local music recovery · 2026-12-13 UTC
 - Dot owns the local-file pause handler in `public/premium.js` and the Today-to-Train fixture in `test/workout_music_accept.py`. If a file started before a workout is unexpectedly paused after Train starts, bind the same-track recovery to that workout. Deliberate pauses and playback already owned by a different workout remain ineligible. Recovery still requires a tap and never starts an audio session automatically. No Apple Music, Coach, native bridge, or workout data changes; physical-device behavior is separate.
 
@@ -121,3 +124,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Natural measured set wording after Hey Coach · 2026-12-13 UTC
 - Dot owns the report decoder in `public/guided-coach.js` and existing parser and iPhone-bridge workout fixtures. "I got eight reps with 135 pounds" uses the same strict ordinary-strength review as "I did eight reps at 135 pounds." It still requires measured reps and weight with an explicit unit, the exact fresh workout/set, and separate confirmation. Questions, additional actions, bodyweight, and ambiguous weight conventions don't gain hands-free authority. No new capture/audio or paid provider path.
+
+### Verified work after a partial exercise skip · 2026-12-13 UTC
+- Dot owns the narrow recorded-work gate in `public/workout-phases.js` and the phase unit and Train-to-History browser fixtures. Skipping remaining sets cannot uncount a saved, non-excluded working set or block cool-down; skipping a wholly unperformed exercise or a cardio draft still earns no working credit. Expired phase timer integrity and workout storage are otherwise unchanged.

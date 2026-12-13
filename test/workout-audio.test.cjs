@@ -44,8 +44,8 @@ test('cancelling or losing completion ends exactly once rather than leaving the 
   }
 });
 const mediaSource=app.slice(app.indexOf('function protectWorkoutMusicFromTimerMedia('),app.indexOf('let timerAudioVisit='));
-function mediaFixture({ios=false,playing=false}={}){
-  const players=[];
+function mediaFixture({ios=false,playing=false,stale=false}={}){
+  const players=[], refreshes=[];
   const document=Object.assign(new EventTarget(),{hidden:false});
   const Audio=class extends EventTarget {
     constructor(url){super();this.src=url;players.push(this);}
@@ -54,10 +54,12 @@ function mediaFixture({ios=false,playing=false}={}){
   };
   const play=runInNewContext(mediaSource+'\nplayTimerMedia', {
     document,window:{Audio,...(ios?{RW_NATIVE:{platform:"ios"}}:{})},
-    premiumBridge:{workoutMusicObservedPlaying:()=>playing},S:{settings:{sound:true}},localTimerWave:()=>null,
+    premiumBridge:{workoutMusicObservedPlaying:()=>playing,staleAppleTimerObservation:()=>stale,
+      protectAppleMusicAtTimerFallback:()=>new Promise(resolve=>refreshes.push(resolve))},
+    S:{settings:{sound:true}},localTimerWave:()=>null,
     URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){},
   });
-  return {play,players};
+  return {play,players,refreshes};
 }
 test('a timer-check chime never replaces an actual workout alarm, but an alarm can replace the check', async()=>{
   const f=mediaFixture();
@@ -89,6 +91,27 @@ test('verified foreground iPhone music prevents an exclusive fallback without cr
   assert.equal(notPlaying.players.length,1);
   notPlaying.players[0].started();
   assert.equal(await alarm,true);
+});
+
+test("aged Apple Music never restarts a superseded timer or delays a short tick",async()=>{
+  const f=mediaFixture({ios:true,stale:true});
+  assert.equal(await f.play(660,undefined,false,undefined,true),"musicProtected");
+  assert.equal(f.refreshes.length,0);
+  let current=true;
+  const previous=f.play(880,undefined,false,()=>current);
+  assert.equal(f.refreshes.length,1);
+  assert.equal(f.players.length,0);
+  current=false;
+  f.refreshes[0](false);
+  assert.equal(await previous,false);
+  assert.equal(f.players.length,0);
+  const valid=f.play(880);
+  f.refreshes[1](false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.refreshes.length,2,"one playback refresh per alarm");
+  assert.equal(f.players.length,1);
+  f.players[0].started();
+  assert.equal(await valid,true);
 });
 
 const alarmSource=app.slice(app.indexOf("function protectWorkoutMusicFromTimerMedia("),app.indexOf("function restBelongsToSet("));
@@ -251,6 +274,7 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   const document={hidden:false,addEventListener:(k,fn)=>documentListeners.set(k,fn)};
   const h=runInNewContext('let musicEpoch=0;'+code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed,fileChanged:()=>{musicEpoch++;}})',{
     window,document,route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
+    state:()=>({ACTIVE:{id:"fixture",start:1000,guidanceOff:true}}),
     setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
   const pending=h.request('search',{kind:'playlist',term:'Workout'});

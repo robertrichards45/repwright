@@ -5223,15 +5223,24 @@ function protectWorkoutMusicFromTimerMedia(){
   return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
 }
 let timerMedia=null;
-function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete) {
+function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete,onMediaStart,appleStatusChecked=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
     return Promise.resolve(false);
   if(protectWorkoutMusicFromTimerMedia())return Promise.resolve("musicProtected");
+  // Don't compete with a previously observed Apple Music track merely
+  // because its snapshot aged out. Short ticks cannot wait; on expiry
+  // prefer the armed oscillator, then bound a read-only refresh before media.
+  if(!diagnostic&&!appleStatusChecked&&window.RW_NATIVE?.platform==="ios"&&premiumBridge?.staleAppleTimerObservation?.()){
+    if(shortTick)return Promise.resolve("musicProtected");
+    return premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned).then(protectedMusic=>
+      protectedMusic?"musicProtected":playTimerMedia(frequency,signal,diagnostic,stillOwned,shortTick,onComplete,onMediaStart,true));
+  }
   // The abortable Help check must never steal the fallback player from
   // an actual workout timer. A real alarm can replace a diagnostic instead.
   // An optional short tick must not interrupt an existing alarm.
   if (timerMedia && (shortTick || diagnostic && !timerMedia.diagnostic))return Promise.resolve("busy");
   timerMedia?.dispose(!diagnostic && timerMedia.diagnostic ? "busy" : false);
+  onMediaStart?.();
   return new Promise(resolve=>{
     let player,url,deadline,disposed=false;
     const visibility=()=>{if(document.hidden)dispose();};
@@ -5297,8 +5306,7 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
   if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
-  onMediaStart?.();
-  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete);
+  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart);
   if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";

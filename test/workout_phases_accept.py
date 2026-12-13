@@ -2,6 +2,36 @@
 import asyncio,os
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def saved_set_survives_partial_exercise_skip(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    page=await ctx.new_page(); await page.clock.install(); await page.goto(BASE)
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.locator('[data-in=w][data-ei="0"][data-si="0"]').fill("135")
+    await page.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    await page.get_by_role("button",name="Equipment busy",exact=True).click()
+    await page.get_by_role("button",name="Skip it today",exact=True).click()
+    workout=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert workout["exercises"][0]["sets"][0]["done"] and workout["exercises"][0]["skipped"]=="busy"
+    await page.clock.fast_forward(max(0,workout.get("restEnd",0)-await page.evaluate("()=>Date.now()"))+1000)
+    gates=await page.evaluate("()=>['warmup','cooldown'].map(p=>RWWorkoutPhases.canChange(window.__rw.state.ACTIVE,p))")
+    assert gates==[False,True],gates
+    section=page.get_by_role("region",name="Workout preparation and recovery")
+    await section.locator("#phaseMinutes_cooldown").fill("3")
+    await section.get_by_role("button",name="Log cool-down",exact=True).click()
+    await expect(section).to_contain_text("Cool-down: 3 min")
+    await page.locator("[data-act=finishW]").first.click()
+    await expect(page.locator("#sheet")).to_contain_text("Workout complete")
+    sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
+    assert len(sessions)==1 and sessions[0]["setCount"]==1 and sessions[0]["prePost"]["cooldown"]["minutes"]==3,sessions
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -204,6 +234,7 @@ async def main():
         await g.get_by_role("button",name="Log cool-down",exact=True).click()
         await expect(g).to_contain_text("Cool-down: 5 min")
         assert not errors,errors
+        await saved_set_survives_partial_exercise_skip(browser)
         await browser.close()
     print("PASS real app: warm-up/cool-down offline, rejected save, undo, reload, workout history, working-set volume unchanged")
 asyncio.run(main())
