@@ -2598,16 +2598,61 @@
         (m = new RegExp(`^how (?:am i|have i been) (?:progressing|doing|improving) (?:on|with|at|in) ${ex}$`).exec(t)) ||
         (m = new RegExp(`^(?:am i|have i been) getting stronger (?:on|at|in|with) ${ex}$`).exec(t)) ||
         (m = new RegExp(`^(?:is|are) ${ex} (?:going up|improving|getting better|getting heavier)$`).exec(t)) ||
-        (m = new RegExp(`^(?:what(?:s| is) my|show me my|tell me about my) (.+?) (?:progress|trend|progression)$`).exec(t)))
+        (m = new RegExp(`^(?:what(?:'?s| is) my|show me my|tell me about my) (.+?) (?:progress|trend|progression)$`).exec(t)))
       return /^(?:workouts?|workout today|session|it|that|this|things|everything)$/.test(m[1]) ? null
         : /^(?:training|my training|consistency)$/.test(m[1]) ? {kind:"consistency"} : {kind:"trend", exercise:m[1]};
     if ((m = new RegExp(`^how (?:often|many times|frequently) (?:do|did|have) i (?:do|done|train(?:ed)?|hit|did|perform(?:ed)?|work(?:ed)?) ${ex}(?: (?:a|per|each|every) week| (?:this|last|past) (?:week|month)| lately| recently)?$`).exec(t)))
       return /^(?:out|workouts?|training)$/.test(m[1]) ? {kind:"consistency"} : {kind:"frequency", exercise:m[1]};
     if ((m = /^how (?:often|many times|frequently) (?:do|did|have) i (squat|bench|deadlift|row|curl|lunge|press|run|bike|cycle|swim|walk|hike)(?:ed|ped)?(?: (?:a|per|each|every) week| (?:this|last|past) (?:week|month)| lately| recently)?$/.exec(t)))
       return {kind:"frequency", exercise:{bike:"bike", cycle:"bike"}[m[1]] || m[1]};
+    // Weekly volume: "how many sets did I do for chest this week?", "what's my training volume?", "how much volume for legs last week?"
+    const when = "(?: (this week|this past week|in the last (?:7|seven) days|last week|the week before|a week|per week|weekly|lately|recently))?";
+    if ((m = new RegExp(`^how many (?:working |hard )?sets (?:did i do|have i done|have i been doing|am i doing|do i do)(?: (?:for|on|of|per) ${ex})?${when}$`).exec(t)) && (m[2] || m[1] && /\b(?:week|weekly)\b/.test(m[1])))
+      return volumeAsk(m[1], m[2]);
+    if ((m = new RegExp(`^how many (?:working |hard )?sets of ${ex} (?:did i do|have i done|have i been doing|am i doing|do i do)${when}$`).exec(t)) && m[2])
+      return volumeAsk(m[1], m[2]);
+    if ((m = new RegExp(`^(?:what(?:'?s| is| was)|how(?:'?s| is)|show me|tell me) (?:my |the )?(?:weekly |training |workout |total )*volume(?: (?:for|on|of) ${ex})?${when}$`).exec(t)) ||
+        (m = new RegExp(`^how much (?:training |total )?volume (?:did i do|have i done|am i doing|do i do)(?: (?:for|on|of) ${ex})?${when}$`).exec(t)))
+      return volumeAsk(m[1], m[2]);
     if (/^(?:how consistent (?:have i been|am i)(?: lately| recently| this month)?|am i (?:training|working out|being) consistent(?:ly)?|how many workouts (?:did i do|have i done|have i had)(?: this week| this month| last week| lately| recently)?|how often (?:do|have) i (?:work(?:ed)? out|train(?:ed)?|lift(?:ed)?)(?: lately| recently| a week| per week)?)$/.test(t))
       return {kind:"consistency"};
     return null;
+  }
+  function volumeAsk(target, when) {
+    let t = String(target || "").replace(/ (?:this|last|per|a) week$| weekly$/, "").trim();
+    if (/^(?:it|that|this|everything|all|total|workouts?|training|in total|overall)$/.test(t)) t = "";
+    return {kind:"volume", target:t || null, week:/^(?:last week|the week before)$/.test(when || "") ? "last" : "this"};
+  }
+  // Volume is counted in finished working sets by each exercise's main muscle, never by adding pounds, because per-hand
+  // dumbbell, combined barbell, machine and bodyweight loads cannot be added into one honest number.
+  const VOLUME_GROUPS = {chest:["chest"], pecs:["chest"], back:["back","lats","traps","rear delts"], "upper back":["back","traps","rear delts"],
+    lats:["lats"], traps:["traps"], shoulders:["shoulders","rear delts"], delts:["shoulders","rear delts"], "rear delts":["rear delts"],
+    quads:["quads"], quadriceps:["quads"], hamstrings:["hamstrings"], glutes:["glutes"], calves:["calves"], biceps:["biceps"],
+    triceps:["triceps"], forearms:["forearms"], core:["core","obliques"], abs:["core","obliques"], obliques:["obliques"],
+    adductors:["adductors"], abductors:["abductors"], legs:["quads","hamstrings","glutes","calves","adductors","abductors"],
+    "lower body":["quads","hamstrings","glutes","calves","adductors","abductors"], arms:["biceps","triceps","forearms"],
+    "upper body":["chest","back","lats","traps","shoulders","rear delts","biceps","triceps","forearms"]};
+  const VOLUME_ALIAS = {pec:"pecs", pectorals:"chest", shoulder:"shoulders", delt:"delts", quad:"quads", hamstring:"hamstrings", hammies:"hamstrings",
+    glute:"glutes", calf:"calves", bicep:"biceps", tricep:"triceps", forearm:"forearms", ab:"abs", leg:"legs", arm:"arms", lat:"lats", trap:"traps"};
+  function volumeGroup(target) {
+    let k = normalize(target).replace(/^(?:my|the) /, "").replace(/ (?:muscles?|work|training|day)$/, "");
+    k = VOLUME_ALIAS[k] || k;
+    return VOLUME_GROUPS[k] ? {label:k, muscles:VOLUME_GROUPS[k]} : null;
+  }
+  function countWorkingSets(sessions, {from, to, include = () => true}) {
+    let sets = 0;
+    const days = new Set(), byKey = new Map();
+    for (const s of sessions || []) {
+      if (!s || s.completionOnly || !Number.isFinite(s.start) || s.start < from || s.start >= to) continue;
+      for (const e of s.exercises || []) {
+        if (!e || e.skipped || !include(e)) continue;
+        const n = (e.sets || []).filter(z => z && z.done === true && z.t !== "w").length;
+        if (!n) continue;
+        sets += n; days.add(new Date(s.start).toDateString());
+        byKey.set(e.exId, (byKey.get(e.exId) || 0) + n);
+      }
+    }
+    return {sets, days:days.size, byKey};
   }
   // Plain words for a strength trend (RWProgression.strengthTrend) and, for a plateau question, its stall review.
   function describeProgress(name, trend, stall, {fmtDate = d => new Date(d).toDateString(), seen = 0} = {}) {
@@ -3038,6 +3083,8 @@
   api.scaleFoodEntry = scaleFoodEntry;
   api.parseProgressQuestion = parseProgressQuestion;
   api.describeProgress = describeProgress;
+  api.volumeGroup = volumeGroup;
+  api.countWorkingSets = countWorkingSets;
   api.foodAmount = foodAmount;
   api.resizeFoodEntry = resizeFoodEntry;
   api.parseEquipmentChange = parseEquipmentChange;

@@ -19890,6 +19890,7 @@ function coachLocalProgress(question){
   const worked=e=>e&&e.exId&&!e.skipped&&(e.sets||[]).some(z=>z&&z.done===true&&z.t!=="w");
   const logged=done.filter(s=>!s.completionOnly);
   const seenIds=[...new Set(logged.filter(s=>s.start>=now-84*DAYMS).flatMap(s=>(s.exercises||[]).filter(worked).map(e=>e.exId)))];
+  if(ask.kind==="volume")return coachLocalVolume(ask,logged,seenIds,now);
   const ex=C.matchExercise(ask.exercise,EX,seenIds);
   if(!ex)return `I couldn’t match “${ask.exercise}” to an exercise. Try its full name, like “bench press”.`;
   const name=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
@@ -19905,6 +19906,39 @@ function coachLocalProgress(question){
   if(kindOf(ex)==="cardio")return `${name} isn’t tracked by weight, so I can’t show a strength trend for it. Open Progress to see its history.`;
   const trend=P.strengthTrend(SESS,ex.id,now), stall=ask.kind==="stall"?P.strengthStallReview?.(SESS,ex.id,now)??null:null;
   return C.describeProgress(name,trend,stall,{fmtDate,seen:inDays(84)});
+}
+// Weekly volume in finished working sets, by each exercise's main muscle or for one exercise. Pounds are never added up,
+// because per-hand dumbbell, combined barbell, machine and bodyweight loads don't add into one honest number.
+function coachLocalVolume(ask,logged,seenIds,now){
+  const C=window.RWCoachActions, DAYMS=864e5;
+  const to=ask.week==="last"?now-7*DAYMS:now+1, from=to-7*DAYMS, base=from-28*DAYMS;
+  const muscleOf=id=>EXI.get(id)?.m||"";
+  const strength=e=>e.kind!=="cardio"&&muscleOf(e.exId)!=="cardio"&&EXI.get(e.exId)?.p!=="cardio";
+  let include=strength, label="strength work", ex=null;
+  if(ask.target){
+    const group=C.volumeGroup(ask.target);
+    if(group){include=e=>strength(e)&&group.muscles.includes(muscleOf(e.exId));label=group.label;}
+    else{
+      ex=C.matchExercise(ask.target,EX,seenIds);
+      if(!ex)return `I couldn’t match “${ask.target}” to a muscle group or an exercise. Try “chest”, “legs” or an exercise name.`;
+      if(kindOf(ex)==="cardio")return `${ex.n} isn’t counted in sets. Open Progress to see its history.`;
+      include=e=>e.exId===ex.id;label=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
+    }
+  }
+  const now7=C.countWorkingSets(logged,{from,to,include}), before=C.countWorkingSets(logged,{from:base,to:from,include});
+  const span=ask.week==="last"?`From ${fmtDate(from)} to ${fmtDate(to-1)}`:"In the last 7 days";
+  const avg=Math.round(before.sets/4*10)/10;
+  const n=now7.sets, setWord=k=>`${k} working set${k===1?"":"s"}`;
+  if(!n&&!before.sets)return `I don’t see any finished working sets for ${label} in the last 5 weeks of saved workouts.`;
+  let text=`${span} you did ${setWord(n)} ${ex?"of":"for"} ${label}`+(n?` on ${now7.days} day${now7.days===1?"":"s"}`:"")+
+    `. In the 4 weeks before that you averaged about ${avg} a week.`;
+  if(!ex&&!ask.target&&n){
+    const byMuscle=new Map();
+    for(const [id,k] of now7.byKey){const m=muscleOf(id)||"other";byMuscle.set(m,(byMuscle.get(m)||0)+k);}
+    const top=[...byMuscle].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([m,k])=>`${m} ${k}`);
+    text+=` Most sets went to ${top.join(", ")}.`;
+  }
+  return text+" I count finished sets, not pounds, so per-hand dumbbell, barbell and machine loads aren’t mixed.";
 }
 function coachLocalSavedWarmup(question){
   if(!window.RWWorkoutPhases) return null;

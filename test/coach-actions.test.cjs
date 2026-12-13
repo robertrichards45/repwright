@@ -2260,3 +2260,32 @@ test("questions about logged progress are read-only and explain thin or mixed ev
   assert.match(C.describeProgress("back squat", {status:"higher", unit:"kg", reps:5, logs}, {status:"changed"}, {fmtDate:fmt}), /^No plateau/);
   assert.match(C.describeProgress("back squat", {status:"insufficient"}, {status:"gaps"}), /gaps of more than three weeks/);
 });
+
+test("weekly volume questions count finished working sets, never pounds", () => {
+  const {parseProgressQuestion:p, volumeGroup, countWorkingSets} = C;
+  assert.deepEqual(p("How many sets did I do for chest this week?"), {kind:"volume", target:"chest", week:"this"});
+  assert.deepEqual(p("what's my weekly volume"), {kind:"volume", target:null, week:"this"});
+  assert.deepEqual(p("What’s my bench progress?"), {kind:"trend", exercise:"bench"});
+  assert.deepEqual(p("what was my training volume for legs last week?"), {kind:"volume", target:"legs", week:"last"});
+  assert.deepEqual(p("how many sets of bench did I do this week"), {kind:"volume", target:"bench", week:"this"});
+  // Without a week, "how many sets did I do" stays with today's workout recap, and changes never parse as questions.
+  assert.equal(p("how many sets did I do"), null);
+  assert.equal(p("how many sets did I do for chest"), null);
+  assert.equal(p("change my volume for chest"), null);
+  assert.deepEqual(volumeGroup("my pecs").muscles, ["chest"]);
+  assert.deepEqual(volumeGroup("quad").muscles, ["quads"]);
+  assert.equal(volumeGroup("bench"), null);
+  const day = 864e5, now = 100 * day;
+  const set = (done, t = "n") => ({done, t, w:"100", r:"8", u:"lb"});
+  const sessions = [
+    {start:now - 1 * day, exercises:[{exId:"a", sets:[set(true), set(true), set(true, "w"), set(false)]}, {exId:"b", skipped:true, sets:[set(true)]}]},
+    {start:now - 2 * day, completionOnly:true, exercises:[{exId:"a", sets:[set(true)]}]},
+    {start:now - 3 * day, exercises:[{exId:"b", sets:[set(true)]}, {exId:"a", sets:[]}]},
+    {start:now - 9 * day, exercises:[{exId:"a", sets:[set(true)]}]}
+  ];
+  const week = countWorkingSets(sessions, {from:now - 7 * day, to:now + 1});
+  assert.equal(week.sets, 3, "warm-ups, unfinished sets, skipped exercises and completion-only records are left out");
+  assert.equal(week.days, 2);
+  assert.deepEqual([...week.byKey], [["a", 2], ["b", 1]]);
+  assert.equal(countWorkingSets(sessions, {from:now - 7 * day, to:now + 1, include:e => e.exId === "a"}).sets, 2);
+});
