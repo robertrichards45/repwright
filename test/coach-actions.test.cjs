@@ -2199,4 +2199,9 @@ test("goals, movement limits and exercises to avoid change in the profile, never
   assert.match(avoid.say, /leaves out 7 exercises/);
   assert.match(C.planProfileChange({avoid:"Burpee"}, {avoidExercises:[{name:"burpee", count:1}]}, labels).invalid, /already avoids/);
   assert.equal(C.planProfileChange({avoid:"Burpee, lunge"}, {allowExercises:[{name:"burpee", count:1}]}, labels).next, "lunge");
+  assert.deepEqual(P("my goal is general health and fitness"), {goal:"general"});
+  assert.equal(C.planProfileChange({avoid:"Reverse lunge"}, {avoidExercises:[{name:"lunge", count:7}]}, labels).next, "Reverse lunge, lunge",
+    "one avoided variant doesn't cover the whole family");
+  assert.equal(C.planProfileChange({avoid:"Reverse lunge"}, {allowExercises:[{name:"lunge", count:7}]}, labels).next, "");
+  assert.match(C.planProfileChange({avoid:"lunge"}, {allowExercises:[{name:"reverse lunge", count:1}]}, labels).invalid, /every exercise with “lunge”/);
 });

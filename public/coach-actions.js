@@ -2718,6 +2718,9 @@
   const PERMANENT = /\b(?:anymore|any more|again|ever|from now on|going forward|in my (?:plans?|program|workouts))\b/;
   const listItems = s => s.split(/,? and |, | or /).map(w => w.replace(/^(?:a|an|the|my|any|more)\s+/, "").replace(/\s+(?:too|as well|please)$/, "").trim()).filter(Boolean);
   const mapAll = (s, table) => {
+    // A whole name with "and" in it ("general health and fitness") is one item before "and" splits a list.
+    const whole = s.replace(/^(?:a|an|the|my)\s+/, "").trim(), one = table.find(([re]) => re.test(whole));
+    if (one) return [one[1]];
     const keys = [];
     for (const w of listItems(s)) { const hit = table.find(([re]) => re.test(w)); if (!hit) return null; if (!keys.includes(hit[1])) keys.push(hit[1]); }
     return keys.length ? keys : null;
@@ -2800,10 +2803,12 @@
       return {field:"limits", next, rows:[{label:"Movement limits", before:names(limits, labels.limits) || "none", after:names(next, labels.limits) || "none"}],
         say:fresh.length ? `I’ll add ${names(fresh, labels.limits).toLowerCase()} to the movement limits in your profile.` : `I’ll remove ${names(gone, labels.limits).toLowerCase()} from the movement limits in your profile.`};
     }
-    const same = (term, x) => { const a = normalize(term), b = normalize(x.name); return a === b || b.includes(a) || a.includes(b); };
+    // An avoid term leaves out every name that contains it, so "lunge" covers "reverse lunge" but not the other way round.
+    const covers = (term, x) => normalize(x.name).includes(normalize(term));
+    const coveredBy = (term, x) => normalize(term).includes(normalize(x.name));
     const leaves = list => { const n = list.reduce((sum, x) => sum + (x.count || 1), 0); return n > 1 ? ` That leaves out ${n} exercises from the library.` : ""; };
     if (request.avoidExercises) {
-      const fresh = request.avoidExercises.filter(x => !avoid.some(term => same(term, x)));
+      const fresh = request.avoidExercises.filter(x => !avoid.some(term => covers(term, x)));
       if (!fresh.length) return {invalid:`Your profile already avoids ${request.avoidExercises.map(x => x.name).join(", ")}. Nothing changed.`};
       const next = [...avoid, ...fresh.map(x => x.name)];
       if (next.join(", ").length > 220) return {invalid:"Your list of exercises to avoid is full. Remove one in your fitness profile first."};
@@ -2811,8 +2816,12 @@
         say:`I’ll add ${fresh.map(x => x.name).join(", ")} to the exercises your plans avoid.${leaves(fresh)}`};
     }
     if (request.allowExercises) {
-      const gone = avoid.filter(term => request.allowExercises.some(x => same(term, x)));
-      if (!gone.length) return {invalid:`Your profile doesn’t avoid ${request.allowExercises.map(x => x.name).join(", ")}. Nothing changed.`};
+      const gone = avoid.filter(term => request.allowExercises.some(x => coveredBy(term, x)));
+      if (!gone.length) {
+        const broader = avoid.find(term => request.allowExercises.some(x => covers(term, x)));
+        if (broader) return {invalid:`Your profile avoids every exercise with “${broader}” in its name, which includes ${request.allowExercises.map(x => x.name).join(", ")}. To allow them again, take “${broader}” off the list. Nothing changed.`};
+        return {invalid:`Your profile doesn’t avoid ${request.allowExercises.map(x => x.name).join(", ")}. Nothing changed.`};
+      }
       const next = avoid.filter(term => !gone.includes(term));
       return {field:"avoid", next:next.join(", "), rows:[{label:"Exercises to avoid", before:avoid.join(", "), after:next.join(", ") || "none"}],
         say:`I’ll take ${gone.join(", ")} off the exercises your plans avoid.`};
