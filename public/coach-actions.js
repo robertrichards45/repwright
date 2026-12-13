@@ -1068,6 +1068,54 @@
     }
     return {next:{...clone(program), blocks:finish(split)}, rows, count, weeks:[a, b], deloads};
   }
+  // "Make Friday a rest day", "drop my Friday workout from my plan", "take Fridays off from now on", "skip Friday
+  // this week". The planned workout on that weekday is removed in the weeks asked for; scope is null when unsaid.
+  function parseDayRemove(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    let tail = null, m;
+    const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week only|next week)$/.exec(t);
+    let body = s ? t.slice(0, s.index) : t;
+    if (s) tail = s[1];
+    const WD = "(?:every |each |this |next )?(?:sun|mon|tues|wednes|thurs|fri|satur)day(?:s|'s)?";
+    const thing = "(?: (?:workouts?|sessions?|training|lifts?|day))";
+    const own = "(?:my |the |our )?";
+    const where = "(?: (?:from|in|out of) (?:my |the |our )?(?:plan|program|schedule|week))?";
+    if (!((m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}(${WD})${thing}?${where}$`).exec(body)) ||
+          (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+          (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
+          (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
+          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) return null;
+    const d = listDayRef(m[1]);
+    if (!d || typeof d.dow !== "number") return null;
+    const every = d.scope === "program" || /s$/.test(m[1]) && !/'s$/.test(m[1]), dated = d.scope === "date";
+    const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
+    return {dow:d.dow, remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(d.next ? {nextDay:true} : {})} : {})};
+  }
+  // Removes the planned workout on one weekday in each week of the scope. Completed weeks are never touched; the
+  // caller leaves out a week already started. A program keeps at least one workout a week.
+  function planDayRemove(program, {dow, scope = "program", currentWeek, week = currentWeek}) {
+    if (!Number.isInteger(dow) || dow < 0 || dow > 6) return {invalid:"Which day should be a rest day?"};
+    const day = DAYS[dow].replace(/^./, c => c.toUpperCase());
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed.", reason:"noweeks"};
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    let count = 0, last = false;
+    for (const block of blocks.filter(x => x._target)) {
+      const i = block.days.findIndex(d => d.dow === dow);
+      if (i < 0) continue;
+      if (block.days.length === 1) { last = true; continue; }
+      const [gone] = block.days.splice(i, 1);
+      count++;
+      if (rows.length < 6) {
+        const weeks = `week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+        rows.push({label:`${day} · ${weeks}`, before:gone.name, after:"Rest day"});
+      }
+    }
+    if (!count) return last ? {invalid:`${day} is the only workout in those weeks, so I left it in. Nothing changed.`, reason:"last"}
+      : {invalid:`${day} is already a rest day in that part of your plan. Nothing changed.`, reason:"missing"};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
   // "Replace Saturday with Monday's workout", "make Saturday the same as Monday", "do my Monday workout on Saturday
   // instead". The workout on the second day is replaced by a copy of the first; a free day just gets the copy.
   function parseDayReplace(t) {
@@ -2377,7 +2425,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDayRemove, planDayRemove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
