@@ -75,6 +75,10 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
         return {saved:true};
       },
       async get(store, key) { return structuredClone(saved.get(`${store}/${key}`)); },
+      async readActiveAndSessions() {
+        return [structuredClone(saved.get("kv/active")),
+          [...saved].filter(([key])=>key.startsWith("sessions/")).map(([,session])=>structuredClone(session))];
+      },
       async saveWorkoutReview(id, expected, review) {
         const key = "sessions/" + id;
         const latest = saved.get(key);
@@ -107,6 +111,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
   screenshot(file) { return readWorkoutScreenshot(file); },
   screenshotBatch:readScreenshotBatch,
   remember(sessions) { SESS = sessions; },
+  saveHistory(session) { return RWDB.put("sessions",session.id,session); },
   schedule(plan, sessions, startDate) { PROGS = {[plan.id]:plan}; S.activeProgramId = plan.id; S.startDate = startDate; SESS = sessions; },
   shareData(plan, session) { PROGS = { [plan.id]:plan }; S.activeProgramId = plan.id; SESS = [session]; },
   heartRate(bpm, si = 0) { ACTIVE.exercises[0].sets[si].hr = bpm; },
@@ -831,9 +836,9 @@ test("skipping an exercise retains earlier sets and history queries use recorded
   ex.sets[0].done = true;
   ex.sets[0].min = "2";
   await app.persist();
-  app.remember([{start:Date.now(),exercises:[{exId:ex.exId,name:ex.name,kind:ex.kind,sets:[
+  await app.saveHistory({id:"prior-bike",start:app.active().start-60000,exercises:[{exId:ex.exId,name:ex.name,kind:ex.kind,sets:[
     {done:true,t:"w",min:"1"},{done:true,t:"n",min:"4",hr:"142"}
-  ]}]}]);
+  ]}]});
   const history = await app.dispatchGuidedAction({type:"get_exercise_history"});
   assert.equal(history.min,"4");
   assert.equal(history.hr,"142");

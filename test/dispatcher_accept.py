@@ -176,6 +176,92 @@ async def main():
         r = await d({"type": "finish_workout", "target": k["workout"]})
         assert r["ok"] is False and await page.evaluate("async () => (await RWDB.all('sessions')).length") == 1
         checked.append("finish_workout")
+        history_ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        history_page = await history_ctx.new_page()
+        history_page.set_default_timeout(8000)
+        outside = []
+        async def history_route(route):
+            request = route.request
+            if request.url.startswith(BASE + "/") and request.method == "GET":
+                await route.continue_()
+            else:
+                outside.append(request.method)
+                await route.abort()
+        await history_ctx.route("**/*", history_route)
+        await history_ctx.add_init_script("""window.historyBridge=[];
+          window.RW_NATIVE={platform:"ios",guidedCoach:true};
+          window.ReactNativeWebView={postMessage:raw=>historyBridge.push(JSON.parse(raw))};
+        """)
+        await history_page.goto(BASE)
+        await history_page.get_by_role("button",name="Start blank workout",exact=True).click()
+        await history_page.get_by_role("button",name="Add exercise",exact=True).click()
+        await history_page.locator("#pickSafe").uncheck()
+        await history_page.locator("#pickQ").fill("Barbell bench press")
+        await history_page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+        # A newer visit with only a warm-up and an exercise rating must not
+        # hide older actuals. The same exercise can also appear twice in a
+        # session, with only the second occurrence having a working set.
+        await history_page.evaluate("""async unit => {
+          const t=Date.now(), day=86400000, exId="barbell-bench-press";
+          const set=(id,w,r,type="n",extra={})=>({id,t:type,done:true,w,r,u:unit,...extra});
+          const row=(uid,sets)=>({uid,exId,name:"Barbell bench press",kind:"strength",sets});
+          const put=(id,start,exercises)=>RWDB.put("sessions",id,{id,start,end:start+900000,name:"History fixture",exercises});
+          await put("future",t+day,[row("future",[set("future-set","250","1")])]);
+          await put("prior-warmup",t-day,[row("warmup",[set("warm","65","10","w")])]);
+          await put("prior-empty",t-2*day,[{...row("feedback",[]),feedback:{effort:"moderate"}}]);
+          await put("prior-actual",t-3*day,[
+            row("empty",[]), row("actual",[
+              set("excluded","900","5","n",{excludeFromWorkout:true}),
+              set("actual-set","125","8")
+            ])
+          ]);
+          await put("older-actual",t-4*day,[row("older",[set("older-set","100","6")])]);
+        }""", units)
+        await history_page.reload()
+        prior = history_page.locator('[data-act="copyPrev"][data-ei="0"][data-si="0"]')
+        assert await prior.is_enabled() and "125×8" in await prior.inner_text(), await prior.inner_text()
+        history = await history_page.evaluate(D,{"type":"get_exercise_history"})
+        assert history["ok"] and (history["w"], history["r"], history["u"]) == ("125","8",units), history
+
+        # The readback must re-read disk instead of quoting a stale copy when
+        # a correction lands before this Train screen refreshes.
+        await history_page.evaluate("""async () => {
+          const row=await RWDB.get("sessions","prior-actual");
+          row.exercises[1].sets[1].w="130";
+          await RWDB.put("sessions",row.id,row);
+        }""")
+        before_history = await history_page.evaluate("async () => JSON.stringify(await RWDB.all('sessions'))")
+        before_workout = await history_page.evaluate(STORED)
+        history = await history_page.evaluate(D,{"type":"get_exercise_history"})
+        assert history["ok"] and (history["w"], history["r"]) == ("130","8"), history
+        assert await history_page.evaluate("async () => JSON.stringify(await RWDB.all('sessions'))") == before_history
+        assert await history_page.evaluate(STORED) == before_workout
+
+        await history_page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await history_page.locator("#guideSpoken").uncheck()
+        await history_page.locator("#guideEffort").uncheck()
+        await history_page.locator("#guideStart").click()
+        await history_page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await history_page.evaluate("""() => {
+          const capture=historyBridge.findLast(m=>m.type==="guidedListen");
+          if(!capture) throw Error("No native check-in was requested");
+          dispatchEvent(new CustomEvent("rw-guided-result",{detail:{
+            id:capture.id,text:"What did I lift last time?"
+          }}));
+        }""")
+        await history_page.locator("#guidedStatus").filter(has_text="8 reps, 130").wait_for(state="visible")
+        assert not outside, outside
+
+        # A different saved active session must not return the old exercise.
+        await history_page.evaluate("""async () => {
+          const active=await RWDB.get("kv","active");
+          await RWDB.put("kv","active",{...active,id:"different-workout"});
+        }""")
+        stale = await history_page.evaluate(D,{"type":"get_exercise_history"})
+        assert not stale["ok"] and "couldn’t verify" in stale["message"], stale
+        await history_ctx.close()
+        checked.append("previous exercise actuals in Train and Coach readback from disk")
+
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         assert not errors, errors
         await browser.close()

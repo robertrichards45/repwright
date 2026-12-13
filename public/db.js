@@ -662,6 +662,27 @@ window.RWDB = (() => {
       }
       await req(store.put(next,id));return true;
     },emptyActiveLease!==undefined?"kv":undefined),
+    changeEmptyExerciseLoadBasis: (expected,exerciseId,initialState,lease) => tx("kv","readwrite",async store=>{
+      const [active,persisted]=await Promise.all([req(store.get("active")),req(store.get("state"))]);
+      const state=persisted??initialState;
+      if(!active||!state||JSON.stringify(active)!==expected||
+         typeof exerciseId!=="string"||!exerciseId||typeof lease!=="function"||!lease())
+        return {ok:false,reason:"changed"};
+      const exercises=Array.isArray(active.exercises)?active.exercises.filter(e=>e.uid===exerciseId):[];
+      const row=exercises.length===1?exercises[0]:null;
+      if(!row||typeof row.exId!=="string"||!row.exId||!["each","total"].includes(row.loadBasis)||
+         !Array.isArray(row.sets))return {ok:false,reason:"changed"};
+      // A workout-level basis applies to every row, including draft, warm-up
+      // and completed sets. Never relabel any of those by changing this switch.
+      if(row.sets.some(set=>!set||set.w!=null&&String(set.w).trim()!==""))
+        return {ok:false,reason:"weight"};
+      if(row.workoutLoadLimit)return {ok:false,reason:"limit"};
+      const basis=row.loadBasis==="each"?"total":"each";
+      row.loadBasis=basis;
+      const loadBasis={...state.loadBasis,[row.exId]:basis};
+      await Promise.all([req(store.put(active,"active")),req(store.put({...state,loadBasis},"state"))]);
+      return {ok:true,basis,loadBasis};
+    }),
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
     guardsRestFeedbackShortcutPolicy: true,
@@ -1012,6 +1033,8 @@ window.RWDB = (() => {
       });
     },
     del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    readActiveAndSessions: () => tx("kv","readonly",(kv,sessions)=>
+      Promise.all([req(kv.get("active")),req(sessions.getAll())]),"sessions"),
     keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),
     all: (store) => tx(store, "readonly", async s => { const keys = await req(s.getAllKeys()); const vals = await req(s.getAll()); return keys.map((k, i) => [k, vals[i]]); }),
     clear: (store) => tx(store, "readwrite", s => { s.clear(); }),

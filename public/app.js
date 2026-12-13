@@ -1731,7 +1731,18 @@ VIEWS.revisions = () => {
 
 /* ================= TRAIN / LOGGER ================= */
 let restEnd = 0, restFor = "", tick = null, restCompletion = null, restControlWrite = false;
-function prevSetsFor(exId) { for (const s of SESS) { const e = s.exercises.find(x => x.exId === exId && !x.skipped); if (e) return {s, e, sets:e.sets.filter(z => z.t !== "w" && z.done)}; } return null; }
+function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE) {
+  for (const s of sessions) {
+    if (!Number.isFinite(s?.start) || (active && (s.id === active.id || s.start >= active.start)) || !Array.isArray(s.exercises)) continue;
+    for (const e of s.exercises) {
+      if (e?.exId !== exId || e.skipped || !Array.isArray(e.sets)) continue;
+      const sets=e.sets.filter(z=>z?.done===true && z.t!=="w" && !z.excludeFromWorkout && accepts(z));
+      if (sets.length) return {s,e,sets};
+    }
+  }
+  return null;
+}
+function prevSetsFor(exId) { return previousExerciseActuals(exId,SESS); }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
   for (const s of SESS) if (s.start < before) for (const e of s.exercises) if (e.exId === exId && !e.timed && !e.assisted) for (const z of e.sets) if (z.done && z.t !== "w" && z.w && z.r) { const v = e1rm(toLb(+z.w, z.u), +z.r); if (v > best.e1) best = {e1:v, w:+z.w, u:z.u, r:+z.r, date:s.start, sid:s.id}; }
@@ -1745,6 +1756,56 @@ function defaultLoadBasis(x) {
   return "each";
 }
 function loadBasisFor(x) { return S.loadBasis?.[x.id] || defaultLoadBasis(x); }
+// A missing convention on an older two-dumbbell entry is not proof it
+// used today's preference. Unambiguous single loads can still be compared.
+function recordedLoadBasis(exercise){
+  if (exercise.loadBasis==="each"||exercise.loadBasis==="total") return exercise.loadBasis;
+  if (exercise.loadBasis==null||exercise.loadBasis==="")
+    return defaultLoadBasis(exOf(exercise.exId))||S.loadBasis?.[exercise.exId]?"unknown":null;
+  return "unknown";
+}
+const comparablePreviousLoad=(current,prior)=>{
+  const basis=recordedLoadBasis(prior);
+  return basis!=="unknown"&&basis===recordedLoadBasis(current)&&!!current.assisted===!!prior.assisted;
+};
+const previousLoadLabel=exercise=>({
+  each:" each",total:" total",unknown:" (entry mode unknown)"
+})[recordedLoadBasis(exercise)]||"";
+const hasEnteredLoad=row=>row?.w!=null&&String(row.w).trim()!=="";
+
+async function changeActiveLoadBasis(workout,exercise){
+  if(!workout||!exercise||!["each","total"].includes(exercise.loadBasis))return;
+  if(guidedWrite||workoutPhaseWrite||equipmentTodayWrite||finishingWorkout)
+    return toast("Finish the current workout update before changing how weight is entered.");
+  guidedWrite=true;
+  try {
+    await waitForLocalActiveWrites();
+    const before=guidedWorkoutKey(workout);
+    const current=()=>route()==="train"&&!document.hidden&&ACTIVE===workout&&
+      workout.exercises.includes(exercise)&&guidedWorkoutKey(workout)===before;
+    if(!current())return;
+    const result=await RWDB.changeEmptyExerciseLoadBasis(before,exercise.uid,JSON.parse(JSON.stringify(S)),current);
+    if(!result.ok){
+      if(result.reason==="weight"){
+        return toast("Choose per dumbbell or total before entering a weight. Existing weights didn’t change.");
+      }
+      if(result.reason==="limit")return toast("Clear this exercise’s equipment limit before changing how weight is entered.");
+      queueOtherWindowRefresh();
+      return toast("The workout changed. Check Train before switching how weight is entered.");
+    }
+    S.loadBasis=result.loadBasis;
+    if(current()){
+      exercise.loadBasis=result.basis;
+      render();
+    }else{
+      if(ACTIVE===workout)activeSyncBase??=before;
+      queueOtherWindowRefresh();
+    }
+    toast(result.basis==="each"?"Weight is per dumbbell":"Weight is the total of both dumbbells");
+  }catch{
+    toast("Couldn’t change how weight is entered. No weights were changed.");
+  }finally{guidedWrite=false;}
+}
 // Owner decision (Dec 6, 2026): a logged dumbbell weight is per hand, and volume counts both hands.
 // An explicit left/right row already represents one limb; bilateral per-hand rows represent two.
 const handsFor = (e, z) => z?.side === "L" || z?.side === "R" ? 1 : (e.loadBasis || (e.loadBasis === undefined ? loadBasisFor(exOf(e.exId)) : null)) === "each" ? 2 : 1;
@@ -3098,12 +3159,14 @@ function refreshSavedHistory(sessions) {
 function previousWorkingSet(e, si) {
   if (e.sets[si].t !== "n") return null;
   const ordinal = e.sets.slice(0, si).filter(set => set.t === "n").length;
-  return prevSetsFor(e.exId)?.sets.filter(set => set.t === "n")[ordinal] || null;
+  const previous=prevSetsFor(e.exId),row=previous?.sets.filter(set => set.t === "n")[ordinal];
+  return row?{row,exercise:previous.e}:null;
 }
 function nextSetBar({e, ei, si}) {
   const prior = previousWorkingSet(e, si);
-  const previous = prior && e.kind === "strength" && prior.r
-    ? `Last: ${prior.w !== "" ? fmtW(prior.w, prior.u) + " " + S.settings.units + " × " : ""}${prior.r}`
+  const previous = prior && e.kind === "strength" && prior.row.r
+    ? `Last: ${hasEnteredLoad(prior.row) ? fmtW(prior.row.w, prior.row.u) + " " + S.settings.units +
+      (prior.exercise.assisted?" assistance":previousLoadLabel(prior.exercise)) + " × " : ""}${prior.row.r}`
     : "";
   const interval = cardioTiming(e);
   const action = interval ? "startIntervals" : e.kind === "strength" ? "quickLog" : "jumpSet";
@@ -3424,11 +3487,12 @@ function exCard(e, ei) {
     ${e.sets.map((z, si) => { const lab = labs[si]; const p0 = z.t !== "w" && pv ? pv.sets[(++n) - 1] : null;
       const holdsSeconds=builtInTimedHold(e,z);
       const legacyHold=holdsSeconds&&z.done&&!measuredTimedHold(e,z);
-      const pvTxt = holdsSeconds?(measuredTimedHold(e,p0)?`${p0.sec}s`:"—"):p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
+      const copyAllowed=!!p0&&!holdsSeconds&&(!hasEnteredLoad(p0)||comparablePreviousLoad(e,pv.e));
+      const pvTxt = holdsSeconds?(measuredTimedHold(e,p0)?`${p0.sec}s`:"—"):p0 ? (e.kind === "cardio" ? `${p0.min || ""}m ${p0.dist || ""}` : `${fmtW(p0.w, p0.u) ? (pv.e.assisted ? "−" : "") + fmtW(p0.w, p0.u) + previousLoadLabel(pv.e) + "×" : ""}${e.timed ? (p0.sec ? p0.sec + "s" : "—") : p0.r}`) : "—";
       const fill = planned && !z.done && si < Number(e.target?.sets);
-      const ph = holdsSeconds?["",""]:e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [p0 ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
+      const ph = holdsSeconds?["",""]:e.kind === "cardio" ? ["min", e.distanceUnit || "distance"] : [copyAllowed ? fmtW(p0.w, p0.u) : "", e.timed ? (p0?.sec || "30") : p0 ? p0.r : (tgtReps ? tgtReps[0] : "")];
       return `<tr class="${z.done ? "done" : ""} ${z.t === "w" ? "warm" : ""}"><td><button class="typ ${z.t}${z.side ? " side" : ""}" data-act="setType" data-ei="${ei}" data-si="${si}" aria-label="Set ${lab}${z.t === "a" ? " (AMRAP)" : ""}${z.side ? `, ${z.side === "L" ? "left" : "right"} side` : ""}, tap to change type">${lab}</button></td>
-      <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${p0&&!holdsSeconds ? "" : "disabled"} aria-label="${holdsSeconds?"Previous recorded hold":"Copy previous"} ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
+      <td><button class="pv" data-act="copyPrev" data-ei="${ei}" data-si="${si}" ${copyAllowed ? "" : "disabled"} aria-label="${holdsSeconds?"Previous recorded hold":copyAllowed?"Copy previous":"Previous recorded set"} ${esc(pvTxt)}">${esc(pvTxt)}</button></td>
       <td><input inputmode="decimal" type="text" value="${esc(planned ? (z.min || (fill ? planned.min : "")) : fmtW(z.w, z.u))}" placeholder="${esc(ph[0])}" data-in="${e.kind === "cardio" ? "min" : "w"}" data-ei="${ei}" data-si="${si}" aria-label="${cols[0]} set ${lab}"></td>
       <td>${legacyHold?`<span class="small mute">${esc(timedHoldLogLabel(e,z))}</span>`:
       `<input inputmode="${e.kind === "strength" || holdsSeconds ? "numeric" : "text"}" type="text" value="${esc(planned ? (z.dist || "") : e.timed || holdsSeconds ? (z.sec ?? "") : z.r)}" placeholder="${esc(ph[1])}" data-in="${e.kind === "cardio" ? "dist" : e.timed || holdsSeconds ? "sec" : "r"}" data-ei="${ei}" data-si="${si}" aria-label="${holdsSeconds?"Actual seconds":cols[1]} set ${lab}" ${holdsSeconds&&z.done?"readonly":""}>`}</td>
@@ -5423,16 +5487,15 @@ function guidedSetKey(workout, next) {
 const guidedWorkoutKey = workout => workout ? JSON.stringify(workout) : null;
 const guidedNumber = (value, min, max) => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value) && +value >= min && +value <= max;
 let guidedWrite = false;
-function guidedHistory(next) {
+function guidedHistory(next,sessions,workout) {
   if (!next) return {ok:false, reason:"no_exercise"};
-  for (const session of SESS) {
-    const exercise = session.exercises.find(e => e.exId === next.e.exId && !e.skipped);
-    const set = exercise?.sets.find(z => z.done && z.t !== "w" &&
-      (evidentNumber(z.r) || evidentNumber(z.min) || evidentNumber(z.hr)));
-    if (set) return {ok:true, date:fmtDate(session.start), name:exercise.name,
-      kind:exercise.kind, w:set.w, u:set.u, r:set.r, min:set.min, hr:set.hr};
-  }
-  return {ok:false, reason:"no_history"};
+  const history=previousExerciseActuals(next.e.exId,sessions,
+    z=>evidentNumber(z.r)||evidentNumber(z.min)||evidentNumber(z.hr),workout);
+  if (!history) return {ok:false, reason:"no_history"};
+  const {s:session,e:exercise,sets:[set]}=history;
+  return {ok:true,date:fmtDate(session.start),name:exercise.name,
+    kind:exercise.kind,w:set.w,u:set.u,r:set.r,min:set.min,hr:set.hr,
+    loadBasis:recordedLoadBasis(exercise),assisted:exercise.assisted===true};
 }
 const evidentNumber = value => Number.isFinite(Number(value)) && Number(value) > 0;
 function lastLoggedSet(workout) {
@@ -6089,12 +6152,18 @@ async function dispatchGuidedAction(action) {
     return saveWorkoutPhase(action.phase,changes,mode,action.minutes,action.target);
   }
   if (["get_current_workout","get_exercise_history"].includes(action.type)) {
-    const expected=guidedWorkoutKey(workout), snapshot=await RWDB.get("kv","active").catch(()=>null);
+    const history=action.type==="get_exercise_history", expected=guidedWorkoutKey(workout);
+    const [snapshot,sessions]=history
+      ? await RWDB.readActiveAndSessions().catch(()=>[null,null])
+      : [await RWDB.get("kv","active").catch(()=>null),null];
     if(ACTIVE!==workout||guidedWorkoutKey(workout)!==expected||guidedWorkoutKey(snapshot)!==expected)
       return {ok:false,message:"I couldn’t verify the active workout. Check Train before continuing."};
     if(ordinaryNext?.e.group&&!next)
       return {ok:false,message:"I couldn’t verify the next set in this superset. Check the exact row in Train."};
-    if(action.type==="get_exercise_history")return guidedHistory(next);
+    if(history){
+      const ordered=sessions.filter(s=>Number.isFinite(s?.start)).sort((a,b)=>b.start-a.start);
+      return guidedHistory(next,ordered,workout);
+    }
     const paused=pausedLiftingRestMs(snapshot);
     return {ok:true,name:workout.name,exercise:next?.e.name,set:next?setLabelSeq(next.e)[next.si]:null,
       restPaused:paused>0,restSeconds:Math.max(0,Math.ceil((paused||((snapshot.restEnd||0)-Date.now()))/1000))};
@@ -20242,7 +20311,7 @@ document.addEventListener("click", async e => {
     case "pauseEnd": { const wk = +$("#retWk").value; const mon = mondayOf(new Date()); mon.setDate(mon.getDate() - (wk - 1) * 7); S.startDate = ymd(mon); S.pause = null; await saveState(); toast(`Resumed at week ${wk}`); go("today"); break; }
     case "shareMake": { const o = {prog:$("#shProg").checked, logs:$("#shLogs").checked, from:$("#shFrom").value, to:$("#shTo").value, notes:$("#shNotes").checked, limits:$("#shLimits").checked}; download(`training-share-${ymd()}.html`, shareHtml(o), "text/html"); break; }
     case "copy": { const t = $("#" + b.dataset.from); try { await navigator.clipboard.writeText(t.value); toast("Copied"); } catch { t.select(); toast("Selected — copy it"); } break; }
-    case "loadBasis": { const e2 = A?.exercises[ei]; if (!e2?.loadBasis) break; e2.loadBasis = e2.loadBasis === "each" ? "total" : "each"; S.loadBasis ||= {}; S.loadBasis[e2.exId] = e2.loadBasis; await saveActive(); await saveState(); render(); toast(e2.loadBasis === "each" ? "Weight is per dumbbell" : "Weight is the total of both dumbbells"); break; }
+    case "loadBasis": await changeActiveLoadBasis(A,A?.exercises[ei]); break;
     case "notToday": sheet(`<h3>Not today?</h3><p class="small mute">Your program and completed workouts don’t change.</p><div class="list">
       <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to another day</b><span class="small mute">Choose an open date in the next week</span></span></button>
       <button class="li" data-act="restToday"><span class="grow"><b>Rest day today</b><span class="small mute">Skip it without it counting as missed</span></span></button>
@@ -20338,7 +20407,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : z.t === "d" ? "a" : "n"; await saveActive(); render(); break; }
-    case "copyPrev": { const e2 = A.exercises[ei]; if(builtInTimedHold(e2,e2.sets[si]))break; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
+    case "copyPrev": { const e2 = A.exercises[ei]; if(builtInTimedHold(e2,e2.sets[si]))break; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0&&(!hasEnteredLoad(p0)||comparablePreviousLoad(e2,pv.e))) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
     case "reviewIncrease": {
       const program = prog();
       const change = program && weeklyProposals(program).find(x => x.id === b.dataset.ex);
@@ -21487,8 +21556,12 @@ const guide = RWGuidedSession.install({
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
     if (e.sets[si].t !== "n") return null;
+    // Do not broaden inferred loads when the Previous display can find older actuals.
+    const recent=SESS.find(s=>s.exercises.some(x=>x.exId===e.exId&&!x.skipped));
+    const sameExercise=recent?.exercises.find(x=>x.exId===e.exId&&!x.skipped);
     const comparable = e.sets.slice(0,si).findLast(z => z.done && z.t === "n")
-      || prevSetsFor(e.exId)?.sets.filter(z => z.t === "n")[e.sets.slice(0,si).filter(z => z.t === "n").length];
+      || (sameExercise&&comparablePreviousLoad(e,sameExercise)
+        ? sameExercise.sets.filter(z => z.t === "n" && z.done)[e.sets.slice(0,si).filter(z => z.t === "n").length] : null);
     return comparable && comparable.u === unit && Number(comparable.w) > 0 ? Number(comparable.w) : null;
   },
   dispatchAction:dispatchGuidedAction, stepFor, adjustForTime:minutes => { if (!ACTIVE || ACTIVE.interval || ACTIVE.outdoorRun) return false; showProposal(proposeShort(minutes)); return true; }, actionTarget:guidedSetKey, workoutTarget:guidedWorkoutKey, previewOccupiedNextStation, supportsIncrease:supportsGuidedIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip,
