@@ -274,9 +274,45 @@ async def bounded_wake_observation(browser):
     assert not denied,denied
     await ctx.close()
 
+async def iphone_timer_check_does_not_steal_music(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    rejected=[]
+    async def route_request(route):
+        request=route.request
+        if not request.url.startswith(BASE+"/") or request.method!="GET":
+            rejected.append((request.method,request.url))
+            return await route.abort()
+        if request.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False})
+        await route.continue_()
+    await ctx.route("**/*",route_request)
+    await ctx.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+      window.AudioContext=window.webkitAudioContext=undefined;
+      window.helpTimerPackets=[];window.helpTimerMediaStarts=0;
+      window.ReactNativeWebView={postMessage:s=>helpTimerPackets.push(JSON.parse(s))};
+      window.Audio=class extends EventTarget{
+        constructor(src){super();this.src=src;}
+        play(){if(this.src?.startsWith('blob:'))helpTimerMediaStarts++;return Promise.resolve();}
+        pause(){}
+      };
+    """)
+    page=await ctx.new_page()
+    await page.clock.install()
+    await page.goto(BASE+"/#help")
+    await page.evaluate("()=>window.__rw.state.S.settings.sound=true")
+    snapshot=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    await page.get_by_role("button",name="Start 10-second timer check").click()
+    await page.clock.fast_forward(10500)
+    await expect(page.locator("#deviceTimerStatus")).to_contain_text("Skipped the alternate chime to avoid interrupting music")
+    assert await page.evaluate("()=>helpTimerMediaStarts===0&&!helpTimerPackets.some(p=>['appleMusic','guidedListen'].includes(p.type))")
+    assert await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")==snapshot
+    assert not rejected,rejected
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await iphone_timer_check_does_not_steal_music(browser)
         normal = await browser.new_context(viewport={"width": 390, "height": 844})
         await normal.route("**/*", lambda r:r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         await normal.add_init_script("""window.timerDiagnosticTones=[]; const AC=window.AudioContext;

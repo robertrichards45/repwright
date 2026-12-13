@@ -5335,7 +5335,11 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
-  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  // Help has no current workout playback observation. On installed iPhone
+  // its test may use the armed tone, but must not take a second audio route
+  // when we cannot tell whether the listener has external music playing.
+  if((diagnostic&&route()==="help"&&window.RW_NATIVE?.platform==="ios")||
+     protectWorkoutMusicFromTimerMedia())return "musicProtected";
   const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart);
   if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
@@ -9696,9 +9700,10 @@ function tickDeviceTimerCheck(){
         disabled:"Timer chimes are turned off in Settings → Logger.",
         hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
         unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer.",
-        busy:"A workout alarm took priority. Try the check again after the alarm finishes."
+        busy:"A workout alarm took priority. Try the check again after the alarm finishes.",
+        musicProtected:"Skipped the alternate chime to avoid interrupting music. With music off, try Play a short audio test."
       }[outcome];
-      deviceTimerMessage=resultPrefix+" "+detail;
+      deviceTimerMessage=resultPrefix+" "+(detail??"BeyondRep couldn’t verify that the chime started.");
       drawDeviceTimerCheck();
     });
     return;
