@@ -116,6 +116,7 @@ jobs:
             test/coach_move_day_accept.py \
             test/coach_copy_day_accept.py \
             test/coach_deload_accept.py \
+            test/coach_intensity_accept.py \
             test/coach_scoped_prescription_accept.py \
             test/coach_change_accept.py \
             test/diagnostics_accept.py \

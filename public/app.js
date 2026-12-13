@@ -16546,6 +16546,8 @@ async function coachChangeTurn(q, stage = "all") {
   }
   const deload=C.parseDeload(q);
   if(deload){await coachDeload(q,deload);return true;}
+  const intensity=C.parseIntensity(q);
+  if(intensity){await coachIntensity(q,intensity);return true;}
   const dayMove=C.parseDayMove(q)||C.parseDayCopy(q);
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const setTarget=C.parseSetTargetChange(q);
@@ -16793,6 +16795,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
   if (asked.kind === "dayMove") return coachDayMove(q, {...asked.request, scope});
+  if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
@@ -17135,6 +17138,29 @@ async function coachDeload(q,request){
   return offerProgramPlan(q,plan,{title:`Make week ${week} a deload week`,label:`Week ${week} only`,major:false,
     reason:`Working sets drop by about 40% and planned weights by about 10%. Warm-ups and cardio stay as planned, and the weeks around it don’t change.${skip.length?" Workouts you’ve already done or started that week stay as they are.":""}`,
     confirm:`Make week ${week} a deload week, with lighter work in ${plan.count||0} ${plan.count===1?"workout":"workouts"}. Should I save it? Earlier versions stay in Edit history.`,
+    revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
+    revalidateFailure:"Your workouts changed since I made this. Ask me again. Nothing changed."});
+}
+async function coachIntensity(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const {direction}=request,word=direction==="harder"?"harder":"easier";
+  if(!request.scope)return coachAsk(q,`Should I make the rest of this phase ${word}, or the rest of the program?`,
+    {kind:"intensity",request},[["phase","Rest of this phase"],["program","Rest of the program"]]);
+  const now=curWeek(),total=p.weeksTotal||99;
+  const week=request.week==="next"?now+1:now;
+  if(request.scope==="week"&&week>total)return coachPost(q,`This is the last week of your program, so there’s no next week to change. Say “make this week ${word}” instead. Nothing changed.`);
+  const skip={};
+  for(const s of SESS)if(s.programId===p.id&&s.wk>=now)(skip[s.wk]=skip[s.wk]||[]).push(s.dow);
+  if(ACTIVE&&ACTIVE.programId===p.id)(skip[ACTIVE.wk]=skip[ACTIVE.wk]||[]).push(ACTIVE.dow);
+  const plan=RWCoachActions.planIntensity(p,{direction,scope:request.scope,currentWeek:now,week,skip,units:S.settings.units},coachKnownExercises());
+  const [a,b]=plan.weeks||[week,week],span=a===b?`week ${a}`:`weeks ${a} to ${b}`;
+  const what=request.scope==="week"?(request.week==="next"?"next week":"this week"):request.scope==="phase"?"the rest of this phase":"the rest of your program";
+  const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
+  const notes=[skip[now]?.length?"Workouts you’ve already done or started stay as they are.":"",plan.deloads?"Deload weeks stay light.":""].filter(Boolean).join(" ");
+  return offerProgramPlan(q,plan,{title:`Make ${what} ${word}`,label:a===b?`Week ${a} only`:`Weeks ${a}–${b}`,major:false,
+    reason:`${direction==="harder"?"Each lift and accessory gets one more working set, up to 6.":"Each lift and accessory loses one working set, and main lifts keep at least 2."} Weights, reps, warm-ups and cardio stay as planned.${notes?" "+notes:""}`,
+    confirm:`Make ${span} ${word}, in ${plan.count||0} ${plan.count===1?"workout":"workouts"}. Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your workouts changed since I made this. Ask me again. Nothing changed."});
 }
