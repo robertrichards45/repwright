@@ -309,3 +309,21 @@ test('offline recovery phases cover every week and reduce work without replacing
   assert.equal(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).sets,3);
   assert.match(reduce({kind:'cardio',sets:6,reps:'30 s brisk'}).reps,/easy/);
 });
+
+
+test('program performance comparisons require comparable setups and identify effort uncertainty', () => {
+  const source=readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function sessionWorkingSets(');
+  const end=source.indexOf('    const round = value =>',start);
+  assert.ok(start>=0 && end>start);
+  const compare=vm.runInNewContext(source.slice(start,end)+'\n;compareLifts',{finite:(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max});
+  const session=(start,w,rpe=7)=>({start,gymProfileId:'home',equipmentToday:{available:['bb','bn']},exercises:[{exId:'bench',name:'Bench',kind:'strength',loadBasis:'total',sets:[{done:true,t:'n',r:8,w,u:'lb',rpe}]}]});
+  const a=session(100,100), b=session(200,110);
+  assert.equal(compare([a],[b])[0].comparableEffort,true);
+  assert.equal(compare([a],[session(200,110,10)])[0].comparableEffort,false);
+  assert.equal(compare([a],[{...b,gymProfileId:'other'}]).length,0);
+  assert.equal(compare([a],[{...b,completionOnly:true}]).length,0);
+  assert.equal(compare([a],[{...b,readiness:{applied:true,level:'ease'}}]).length,0);
+  assert.equal(compare([a],[{...b,exercises:[{...b.exercises[0],feedback:{effort:'pain'}}]}]).length,0);
+  assert.equal(compare([b],[a]).length,0);
+});
