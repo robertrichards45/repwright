@@ -2641,6 +2641,60 @@
     return rows.length ? {next, rows} : {invalid:"Nothing to change."};
   }
 
+  // Everyday names for the fitness profile's equipment keys (RW.EQUIP).
+  const EQUIPMENT_WORDS = [
+    [/^(?:olympic )?barbells?$/, "bb"], [/^(?:power |squat )?(?:rack|cage)s?$|^squat stands?$/, "rk"],
+    [/^(?:adjustable |weight |workout |flat |incline )?bench(?:es)?$/, "bn"], [/^(?:adjustable )?dumbbells?$|^(?:a )?(?:set of )?dumbbells$/, "db"],
+    [/^cables?(?: machine| tower| station)?$|^functional trainer$/, "cb"], [/^leg press(?: machine)?$|^hack squat(?: machine)?$/, "lp"],
+    [/^smith machine$/, "sm"], [/^kettlebells?$/, "kb"], [/^(?:resistance |exercise )?bands?$/, "bd"],
+    [/^(?:pull[ -]?up|chin[ -]?up|doorway pull[ -]?up) bar$/, "pb"], [/^dip (?:station|bars?|stand)$/, "dp"],
+    [/^(?:ez|e z|curl)(?: curl)? bar$/, "ez"], [/^(?:trap|hex) bar$/, "tb"], [/^landmine(?: attachment)?$/, "lm"], [/^(?:push |prowler )?sled$/, "sl"],
+    [/^med(?:icine)? ball$/, "mb"], [/^belt squat(?: machine)?$/, "bs"], [/^(?:exercise |spin |stationary |indoor )bike$|^peloton$/, "bk"],
+    [/^elliptical(?: machine)?$/, "el"], [/^(?:rower|rowing machine|concept 2|concept2)$/, "rw"], [/^treadmill$/, "tm"],
+    [/^(?:road |outdoor |mountain )?(?:bicycle|bike)$/, "cy"], [/^(?:air|assault|echo) bike$/, "ab"], [/^ski ?erg$/, "sk"],
+    [/^(?:stair (?:climber|stepper|master)|stairmaster)$/, "st"], [/^(?:trx|suspension trainer|suspension straps)$/, "tr"], [/^battle ropes?$/, "br"]
+  ];
+  // "I just bought a pull-up bar", "I don't have a barbell anymore", "add kettlebells to my equipment": the saved
+  // equipment list changes. Today's gym ("I only have dumbbells today") is a different, one-workout question.
+  function parseEquipmentChange(text) {
+    // normalize() drops commas, so a list ("a barbell, dumbbells and a bench") keeps its separators as " and ".
+    const t = normalize(String(text || "").replace(/\s*,\s*(?:and\s+)?/g, " and "));
+    if (ADVICE.test(t) || /\b(?:today|tonight|this (?:workout|session|morning)|right now|here|at the (?:gym|hotel)|instead|what|can i)\b/.test(t)) return null;
+    const add = /^(?:i (?:just )?(?:got|bought|purchased|picked up|now have)|i have (?:a |an |some )?new|we (?:just )?(?:got|bought)) (.+?)(?: (?:at|for) (?:home|my (?:home|house|garage|basement|apartment)(?: gym)?))?$/.exec(t)
+      || /^(?:please )?(?:add) (.+?) to (?:my |the )?(?:home |saved )?(?:equipment|gear)(?: list)?$/.exec(t);
+    const remove = /^i (?:don't|do not|no longer) have (.+?)(?: anymore| any more)?$/.exec(t)
+      || /^(?:i (?:sold|got rid of|gave away|returned)|my) (.+?)(?: broke| is broken| are broken)?$/.exec(t)
+      || /^(?:please )?(?:remove|take|delete) (.+?) (?:from|off) (?:my |the )?(?:home |saved )?(?:equipment|gear)(?: list)?$/.exec(t);
+    const m = add || remove;
+    if (!m) return null;
+    if (remove === m && /^i (?:don't|do not) have/.test(t) && !/\b(?:anymore|any more)\b/.test(t)) return null;
+    if (remove === m && /^my /.test(t) && !/\b(?:broke|is broken|are broken)\b/.test(t)) return null;
+    const keys = [];
+    for (const raw of m[1].split(/,? and |, /)) {
+      const word = raw.replace(/^(?:a|an|some|my|the|any|new|a new|a pair of|a set of)\s+/, "").replace(/^(?:new|pair of|set of)\s+/, "").replace(/\s+(?:too|as well|now)$/, "").trim();
+      const hit = EQUIPMENT_WORDS.find(([re]) => re.test(word));
+      if (!hit) return null;
+      if (!keys.includes(hit[1])) keys.push(hit[1]);
+    }
+    return keys.length ? {[add === m ? "add" : "remove"]: keys} : null;
+  }
+  function planEquipmentChange(current, request, labels) {
+    const before = (Array.isArray(current) ? current : []).filter(k => typeof k === "string" && labels[k]);
+    const name = keys => keys.map(k => labels[k]).join(", ");
+    let after = before;
+    if (request.add) {
+      const fresh = request.add.filter(k => !before.includes(k));
+      if (!fresh.length) return {invalid:`Your fitness profile already lists ${name(request.add)}. Nothing changed.`};
+      after = [...before.filter(k => k !== "bw"), ...fresh];
+    } else {
+      const gone = request.remove.filter(k => before.includes(k));
+      if (!gone.length) return {invalid:`Your fitness profile doesn’t list ${name(request.remove)}. Nothing changed.`};
+      after = before.filter(k => !gone.includes(k));
+    }
+    return {next:after, rows:[{label:"Equipment", before:name(before) || "none saved", after:name(after) || "none"}],
+      changed:request.add ? request.add.filter(k => !before.includes(k)) : request.remove.filter(k => before.includes(k))};
+  }
+
   // "I'm at Big Gym today", "back at my home gym", "training at the hotel": which saved gym the person means.
   function parseGym(text, gyms) {
     const t = normalize(text);
@@ -2667,5 +2721,7 @@
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
+  api.parseEquipmentChange = parseEquipmentChange;
+  api.planEquipmentChange = planEquipmentChange;
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);

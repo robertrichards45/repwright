@@ -15277,6 +15277,15 @@ const COACH_UNDO = {
     S.profile = profile;
     return {ok:true, message:"Your previous nutrition targets are back."};
   },
+  async equipment(u) {
+    if (JSON.stringify(Array.isArray(S.profile.equipment) ? S.profile.equipment : []) !== u.after) return {ok:false, message:"Your saved equipment changed after that. Edit it in your fitness profile."};
+    const profile = {...S.profile, equipment:JSON.parse(u.before), profileUpdatedAt:Date.now()};
+    await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+    const stored = await RWDB.get("kv", "state");
+    if (JSON.stringify(stored?.profile?.equipment) !== u.before) return {ok:false, message:"I couldn’t confirm the undo saved."};
+    S.profile = profile;
+    return {ok:true, message:"Your previous equipment list is back."};
+  },
   async gym(u) {
     const raw = (await RWDB.get("kv", "gymProfiles")) ?? null;
     if (JSON.stringify(raw) !== u.after) return {ok:false, message:"Your saved gyms changed after that. Edit the limit in Settings → Gyms."};
@@ -16990,6 +16999,8 @@ async function coachChangeTurn(q, stage = "all") {
       return true;
     }
   }
+  const gear = C.parseEquipmentChange(q);
+  if (gear) { await coachEquipment(q, gear); return true; }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
   const bodyReading = C.parseBodyMeasurementReport(q);
@@ -18995,6 +19006,30 @@ async function coachBodyMeasurement(q, reading) {
       return {ok: true, message: `Saved: ${label.toLowerCase()} ${reading.value} ${unit} for ${fmtDate(date)}.`,
         undo: {type: "body", before: JSON.stringify(previous), after: JSON.stringify(next), profileWeightLb: previousWeight, weight}};
     }, `I’ll record your ${label.toLowerCase()} today as ${reading.value} ${unit}. Save it?`);
+}
+// "I just bought a pull-up bar", "my treadmill broke": the saved equipment in the fitness profile, after a yes.
+async function coachEquipment(q, request) {
+  const before = Array.isArray(S.profile.equipment) ? S.profile.equipment : [];
+  const labels = Object.fromEntries(Object.entries(RW.EQUIP).map(([k, v]) => [k, typeof v === "string" ? v : v?.n || v?.label || k]));
+  const plan = RWCoachActions.planEquipmentChange(before, request, labels);
+  if (plan.invalid) return coachPost(q, plan.invalid);
+  const expected = JSON.stringify(before), next = plan.next;
+  const ownGear = Array.isArray(prog()?.preferences?.gear);
+  const changed = plan.changed.map(k => labels[k]).join(", ");
+  return offerCoachChange(q, {title:"Update your saved equipment", rows:plan.rows, scopeLabel:"Fitness profile",
+    reason:ownGear ? "New plans and suggestions use this list. Your current plan keeps the equipment it was built with, and past workouts don’t change."
+      : "New plans, swaps and suggestions use this list. Past workouts don’t change.", major:false},
+    async () => {
+      if (JSON.stringify(Array.isArray(S.profile.equipment) ? S.profile.equipment : []) !== expected) return {ok:false, stale:true, message:"Your fitness profile changed. Ask me again."};
+      const profile = {...S.profile, equipment:next, profileUpdatedAt:Date.now()};
+      await RWDB.putStatePreservingBody({...S, profile}, {profileWeightEdited:false});
+      const stored = await RWDB.get("kv", "state");
+      if (JSON.stringify(stored?.profile?.equipment) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
+      S.profile = profile;
+      if (route() === "settings" || route() === "profile") render();
+      return {ok:true, message:`Saved: ${request.add ? `added ${changed} to` : `removed ${changed} from`} your equipment.`,
+        undo:{type:"equipment", before:expected, after:JSON.stringify(next)}};
+    }, `I’ll ${request.add ? `add ${changed} to` : `remove ${changed} from`} your saved equipment. Save it?`);
 }
 async function coachNutrition(q, request) {
   const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);

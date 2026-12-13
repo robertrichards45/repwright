@@ -2145,3 +2145,26 @@ test("a rest day takes one weekday's workout off the weeks asked for", () => {
   assert.equal(C.planDayRemove(p, {dow:6, scope:"phase", currentWeek:2}).reason, "missing");
   assert.equal(C.planDayRemove(p, {dow:1, scope:"week", currentWeek:6, week:6}).reason, "last", "the only workout stays");
 });
+
+test("saved equipment changes when the person says they got or lost gear, never for one workout", () => {
+  const P = C.parseEquipmentChange;
+  assert.deepEqual(P("I just bought a pull-up bar"), {add:["pb"]});
+  assert.deepEqual(P("I got a squat rack and a barbell for my garage"), {add:["rk", "bb"]});
+  assert.deepEqual(P("add kettlebells to my equipment"), {add:["kb"]});
+  assert.deepEqual(P("I don't have a barbell anymore"), {remove:["bb"]});
+  assert.deepEqual(P("my treadmill broke"), {remove:["tm"]});
+  assert.deepEqual(P("I sold my rowing machine"), {remove:["rw"]});
+  assert.deepEqual(P("remove the treadmill from my equipment"), {remove:["tm"]});
+  assert.deepEqual(P("I bought a barbell, dumbbells and a bench"), {add:["bb", "db", "bn"]});
+  assert.deepEqual(P("I bought a barbell, dumbbells, and a bench"), {add:["bb", "db", "bn"]});
+  assert.deepEqual(P("remove the treadmill, the rowing machine from my equipment"), {remove:["tm", "rw"]});
+  for (const q of ["I only have dumbbells today", "I got a new job", "what equipment do I need", "my bench",
+    "I don't have a barbell", "I got 8 hours of sleep", "I got a barbell here", "can i use a pull-up bar"]) assert.equal(P(q), null, q);
+  const labels = {bb:"Barbell", db:"Dumbbells", pb:"Pull-up bar", bw:"Bodyweight", tm:"Treadmill"};
+  const add = C.planEquipmentChange(["bw", "db"], {add:["pb"]}, labels);
+  assert.deepEqual(add.next, ["db", "pb"], "bodyweight-only no longer applies once gear is added");
+  assert.deepEqual(add.rows, [{label:"Equipment", before:"Bodyweight, Dumbbells", after:"Dumbbells, Pull-up bar"}]);
+  assert.deepEqual(C.planEquipmentChange(["db", "tm"], {remove:["tm"]}, labels).next, ["db"]);
+  assert.match(C.planEquipmentChange(["pb"], {add:["pb"]}, labels).invalid, /already lists Pull-up bar/);
+  assert.match(C.planEquipmentChange(["db"], {remove:["bb"]}, labels).invalid, /doesn’t list Barbell/);
+});
