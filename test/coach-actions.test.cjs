@@ -1836,3 +1836,48 @@ test("current lifting set count accepts one scoped read without parsing edits", 
     "How many sets are left on this exercise and pause my rest timer?","How many sets are left on this exercise tomorrow?"])
     assert.equal(read(words),false,words);
 });
+
+// -------- deload week (program modification) --------
+test("reads requests for a deload week", () => {
+  assert.deepEqual(C.parseDeload("make next week a deload"), {week:"next"});
+  assert.deepEqual(C.parseDeload("Make this week a deload week"), {week:"this"});
+  assert.deepEqual(C.parseDeload("deload week 6"), {week:6});
+  assert.deepEqual(C.parseDeload("I need a deload"), {week:"next"});
+  assert.deepEqual(C.parseDeload("give me a deload week in week 3"), {week:3});
+  assert.deepEqual(C.parseDeload("do a deload this week"), {week:"this"});
+  assert.deepEqual(C.parseDeload("turn week 4 into a deload"), {week:4});
+  for (const q of ["what's a deload?", "should I deload next week", "do I need a deload", "make next week harder", "deload week 99", "how often should I deload"])
+    assert.equal(C.parseDeload(q), null, q);
+});
+
+test("a deload lightens one week and leaves the rest of the plan alone", () => {
+  const p = program(), snapshot = JSON.stringify(p);
+  const r = C.planDeload(p, {week:3, currentWeek:2}, LIB);
+  assert.equal(JSON.stringify(p), snapshot);
+  const wk = w => r.next.blocks.find(b => b.weeks.includes(w));
+  assert.equal(wk(3).name, "Deload");
+  assert.deepEqual(wk(3).weeks, [3]);
+  const lower = wk(3).days.find(d => d.dow === 1).items;
+  assert.deepEqual(lower.map(i => [i.sets, i.load || ""]), [[2, "250 lb"], [2, "315 lb"], [2, ""]]);
+  assert.equal(wk(3).days.find(d => d.dow === 3).items[0].reps, "30 min", "cardio stays as planned");
+  assert.deepEqual(wk(2).days.find(d => d.dow === 1).items.map(i => i.sets), [3, 3, 4]);
+  assert.deepEqual(wk(4).days.find(d => d.dow === 1).items.map(i => i.sets), [3, 3, 4]);
+  assert.equal(r.count, 4);
+  assert.equal(C.planDeload(r.next, {week:3, currentWeek:2}, LIB).reason, "already");
+  assert.equal(C.planDeload(p, {week:1, currentWeek:2}, LIB).reason, "past");
+  assert.equal(C.planDeload(p, {week:9, currentWeek:2}, LIB).reason, "range");
+  const skip = C.planDeload(p, {week:2, currentWeek:2, skip:[1, 2]}, LIB);
+  assert.deepEqual(skip.next.blocks.find(b => b.weeks.includes(2)).days.find(d => d.dow === 1).items.map(i => i.sets), [3, 3, 4], "a done day stays");
+  assert.equal(C.planDeload(p, {week:2, currentWeek:2, skip:[1, 2, 4, 5]}, LIB).reason, "nothing");
+});
+
+test("a deload trims and lightens individual planned sets", () => {
+  const p = program();
+  const sq = p.blocks[0].days[0].items[0];
+  C.storeSetTargets(sq, [{t:"w", r:"5", w:"135", u:"lb"}, {t:"n", r:"5", w:"275", u:"lb"}, {t:"n", r:"5", w:"285", u:"lb"}, {t:"n", r:"3", w:"295", u:"lb"}]);
+  const r = C.planDeload(p, {week:2, currentWeek:1}, LIB);
+  const item = r.next.blocks.find(b => b.weeks.includes(2)).days[0].items[0];
+  assert.deepEqual(C.activeSetTargets(item).map(x => [x.t, x.w]), [["w", "120"], ["n", "250"], ["n", "255"]]);
+  const other = r.next.blocks.find(b => b.weeks.includes(3)).days[0].items[0];
+  assert.equal(C.activeSetTargets(other).length, 4, "other weeks keep their sets");
+});

@@ -902,6 +902,80 @@
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
     return {from:a.dow, to:b.dow, swap, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(a.next ? {nextDay:true} : {})} : {})};
   }
+  // "Make next week a deload", "deload week 6", "I need a deload this week". week is "next", "this" or a number;
+  // an unnamed week means next week.
+  function parseDeload(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || !/\bdeload/.test(t)) return null;
+    if (ADVICE.test(t) && !/^do (?:a |my )?deload/.test(t)) return null;
+    const W = "(next week|this week|week (\\d{1,2}))";
+    const D = "(?:a |my )?deload(?: week)?";
+    let m;
+    if (!((m = new RegExp(`^(?:make|turn|set) ${W} (?:into |as )?${D}$`).exec(t)) ||
+          (m = new RegExp(`^(?:deload|lighten up|go lighter) ${W}$`).exec(t)) ||
+          (m = new RegExp(`^(?:give me|schedule|plan|add|put in|i need|i want|i'd like|let's do|lets do|do|take|start) ${D}(?: (?:for |in |during )?${W})?$`).exec(t)))) return null;
+    const w = m[1] || null;
+    if (!w || w === "next week") return {week:"next"};
+    if (w === "this week") return {week:"this"};
+    const n = Number(m[2]);
+    return Number.isInteger(n) && n >= 1 && n <= 52 ? {week:n} : null;
+  }
+  // One lighter week: working sets drop by about 40% (main lifts keep at least 2) and planned weights by about
+  // 10% (RPE by 2, percentages by 10 points). Warm-ups, cardio and every other week stay as they are. Days the
+  // caller lists in skip (already done or running) are left alone.
+  function planDeload(program, {week, currentWeek, skip = [], units = "lb"}, library = []) {
+    const total = program.weeksTotal || Math.max(...program.blocks.flatMap(b => b.weeks));
+    if (!Number.isInteger(week) || week < 1 || week > total) return {invalid:`Your program has ${total} weeks. Name a week from ${Math.min(currentWeek, total)} to ${total}. Nothing changed.`, reason:"range"};
+    if (week < currentWeek) return {invalid:`Week ${week} has already passed. Nothing changed.`, reason:"past"};
+    const source = program.blocks.find(b => b.weeks.includes(week));
+    if (!source) return {invalid:`There’s no week ${week} in your plan. Nothing changed.`, reason:"range"};
+    if (/deload/i.test(source.name || "")) return {invalid:`Week ${week} is already a deload week. Nothing changed.`, reason:"already"};
+    const blocks = isolateWeeks(program, week, week), rows = [];
+    const block = blocks.find(b => b._target);
+    const lighter = load => {
+      const s = String(load ?? "").trim();
+      let m;
+      if ((m = /^(\d{1,4}(?:\.\d{1,2})?) ?(lb|kg)$/i.exec(s))) {
+        const step = m[2].toLowerCase() === "kg" ? 2.5 : 5, w = Number(m[1]), next = Math.round(w * 0.9 / step) * step;
+        return next > 0 && next < w ? `${Number(next.toFixed(2))} ${m[2].toLowerCase()}` : s;
+      }
+      if ((m = /^rpe ?(\d(?:\.5)?)$/i.exec(s))) return `RPE ${Math.max(5, Number(m[1]) - 2)}`;
+      if ((m = /^(\d{1,3}) ?%(.*)$/.exec(s))) return `${Math.max(30, Number(m[1]) - 10)}%${m[2]}`;
+      return s;
+    };
+    const fewer = (n, main) => Math.min(n, Math.max(main ? 2 : 1, Math.round(n * 0.6)));
+    let count = 0;
+    for (const day of block.days) {
+      if (skip.includes(day.dow)) continue;
+      let before = 0, after = 0, changed = false;
+      for (const item of day.items) {
+        if (item.kind === "warmup" || item.kind === "cardio" || library.find(x => x.id === item.exId)?.p === "cardio") continue;
+        const rowsNow = activeSetTargets(item, units);
+        const n = rowsNow ? rowsNow.filter(r => r.t === "n").length : Number(item.sets);
+        if (!Number.isInteger(n) || n < 1) continue;
+        const keep = fewer(n, item.kind === "main"), load = lighter(item.load);
+        before += n; after += keep;
+        if (keep === n && load === String(item.load ?? "").trim() && !rowsNow?.some(r => r.w)) continue;
+        if (rowsNow) {
+          let left = keep;
+          const next = rowsNow.filter(r => r.t === "w" || left-- > 0).map(r => r.w ? {...r, w:lighter(`${r.w} ${r.u}`).split(" ")[0]} : r);
+          if (item.load) item.load = load;
+          delete item.setTargets;
+          storeSetTargets(item, next, units);
+        } else {
+          item.sets = keep;
+          if (item.load) item.load = load;
+        }
+        changed = true;
+      }
+      if (!changed) continue;
+      count++;
+      if (rows.length < 7) rows.push({label:`${day.name} · week ${week}`, before:`${before} working sets`, after:`${after} working sets, about 10% lighter`});
+    }
+    if (!count) return {invalid:skip.length ? `Every workout left in week ${week} is already done or running. Nothing changed.` : `Week ${week} has no strength work to lighten. Nothing changed.`, reason:"nothing"};
+    block.name = "Deload";
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[week, week]};
+  }
   // "Copy my Monday workout to Saturday", "repeat Monday's workout on Saturday every week".
   // The copy goes on a day with no workout; scope is null when unsaid.
   function parseDayCopy(text) {
@@ -2185,7 +2259,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDeload, planDeload, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWCoachActions = api;
 })(typeof window === "undefined" ? globalThis : window);
