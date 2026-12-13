@@ -1,6 +1,6 @@
 """Historical corrections: Coach understands everyday ways of fixing a logged workout ("yesterday's bench was 215 not
 205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
-from yesterday"). It restates the
+from yesterday", "remove bench from yesterday's workout"). It restates the
 record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
 every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
 consent, all non-loopback traffic blocked."""
@@ -101,6 +101,26 @@ async def main():
         check(await page.evaluate(SETS) == original, "undo put the set back")
         vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
         check(vol == 205 * 24, f"volume back after undo {vol}")
+
+        # A whole exercise logged by mistake
+        EXIDS = "async () => (await RWDB.get('sessions','y')).exercises.map(e => e.exId)"
+        r = await say("remove bench from yesterday's workout")
+        await expect(r).to_contain_text("I’ll remove it from the record")
+        check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "nothing removed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Removed and saved")
+        check(await page.evaluate(EXIDS) == ["treadmill-run"], "only bench is gone from that workout")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 0, f"volume recalculated without bench {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await expect(r).to_contain_text("back in that workout")
+        check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"] and await page.evaluate(SETS) == original, "undo put bench and its sets back")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24, f"volume back after undo {vol}")
+        r = await say("remove the treadmill run from yesterday's workout")
+        await expect(r).to_contain_text("Open that workout in History")
+        check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "a cardio entry isn't removed from Coach")
         check(await page.evaluate(OLD) == older, "the older workout was never touched")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
