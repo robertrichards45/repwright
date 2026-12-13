@@ -138,6 +138,27 @@ test("corrects yesterday's second bench set: finds it, states the old and new va
   assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday on my second bench press set i did 205 lb for 8 reps"), LIB, NOW).invalid, /already shows/);
 });
 
+test("history corrections read everyday wordings and a weight for every set", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("I actually did 8 reps on my last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", reps:8});
+  assert.deepEqual(parse("set 2 of bench yesterday was 5 reps"), {daysAgo:1, set:2, exercise:"bench", reps:5});
+  assert.deepEqual(parse("change yesterday's bench set 3 to 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(parse("yesterday's bench was 215 not 205"), {daysAgo:1, exercise:"bench", weight:215, unit:null, was:205});
+  assert.deepEqual(parse("change my bench from yesterday to 215"), {daysAgo:1, exercise:"bench", weight:215, unit:null});
+  assert.equal(parse("I did 210 on bench yesterday").weight, 210);
+  assert.equal(parse("yesterday my treadmill run was 3.1 miles not 2.8").distance, 3.1, "cardio corrections are unchanged");
+  const all = C.planHistoryCorrection(SESSIONS, parse("yesterday's bench was 215 not 205"), LIB, NOW).proposal;
+  assert.equal(all.op, "history_strength_sets");
+  assert.deepEqual(all.setIndexes, [0, 1, 2]);
+  assert.deepEqual(all.rows.map(r => r.after), ["215 lb × 8", "215 lb × 8", "215 lb × 7"], "reps stay as logged");
+  assert.match(all.confirm, /All 3 sets were logged at 205 pounds/);
+  assert.ok(C.planHistoryCorrection(SESSIONS, parse("yesterday's bench was 215 not 200"), LIB, NOW).question, "a weight that doesn't match asks which set");
+  assert.equal(C.planHistoryCorrection(SESSIONS, parse("yesterday's bench set 2 was 215 not 205"), LIB, NOW).proposal.op, "history_strength");
+  const mixed = JSON.parse(JSON.stringify(SESSIONS)); mixed[0].exercises[0].sets[2].w = "195";
+  assert.ok(C.planHistoryCorrection(mixed, parse("change yesterday's bench to 215"), LIB, NOW).question, "different weights per set ask which set");
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("change yesterday's bench to 205"), LIB, NOW).invalid, /already shows 205/);
+});
+
 test("corrects cardio readings and saves feedback against the right exercise", () => {
   const run = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run was 3.1 miles not 2.8"), LIB, NOW).proposal;
   assert.equal(run.op, "history_cardio");
