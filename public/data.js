@@ -382,7 +382,7 @@ RW.FOODS = [
   ["Potato, baked (medium)",160,4,37,0],["Sweet potato (medium)",115,2,27,0],["Pasta, cooked (1 cup)",220,8,43,1],
   ["Bread, whole wheat (1 slice)",80,4,14,1],["Bagel (plain)",270,10,53,2],["Tortilla, flour (large)",210,6,36,5],
   ["Banana (medium)",105,1,27,0],["Apple (medium)",95,0,25,0],["Blueberries (1 cup)",85,1,21,0],
-  ["Broccoli (1 cup)",55,4,11,1],["Mixed salad (2 cups, no dressing)",20,1,4,0],["Avocado (half)",120,1,6,11],
+  ["Broccoli, cooked (1 cup)",55,4,11,1],["Mixed salad (2 cups, no dressing)",20,1,4,0],["Avocado (half)",120,1,6,11],
   ["Peanut butter (2 tbsp)",190,7,7,16],["Almonds (1 oz)",165,6,6,14],["Olive oil (1 tbsp)",120,0,0,14],
   ["Cheddar cheese (1 oz)",115,7,0,9],["Milk 2% (1 cup)",122,8,12,5],["Protein bar (typical)",210,20,22,7],
   ["Cheeseburger (fast food)",300,15,33,12],["Pizza, pepperoni (1 slice)",310,13,35,13],["French fries (medium)",365,4,48,17],

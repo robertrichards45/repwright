@@ -30,6 +30,12 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 
 Log routine user-reported problems for QA. Critical or directly in-scope regressions can be repaired in the current batch. A checklist item is not complete merely because code merged; note the proof and any remaining release or device gate.
 
+## Grok · nutrition integrity · 2026-12-13
+
+- **Scope (batch 1, branch `grok/nutrition-integrity-batch-1`):** `barcode.js` (server-side Open Food Facts normalization and lookup), `public/data.js` (quick-add food list), `test/nutrition-review.test.cjs`, and this entry. No other agent's open PR touches these files.
+- **Not editing while open PRs hold them:** `public/app.js`, `public/premium.js` (barcode review sheet), `public/coach-actions.js` (Coach food-entry resize/scale), `public/db.js` (food import/append), `public/sw.js`, `package.json`. Nutrition defects found there are recorded in the batch-1 PR as deferred, with reproductions, for the owning agent or a later Grok batch after those PRs land.
+- Synthetic Open Food Facts payloads and mocked requests only; no paid AI calls, no production data. Node unit tests only for this batch; no browser or physical-device claim.
+
 ## QA handoff · 2026-12-11
 
 See the [QA release register](QA_RELEASE_REGISTER.md#latest-handoff--2026-12-11) for completed repairs, Windows delivery evidence, unresolved risks, and the prioritized next assignments. The next QA pass starts with end-to-end hands-free Coach acceptance and checks current ownership before editing Guided, voice or music. The public record should keep native-device findings separate from mocked and browser results.
@@ -145,3 +151,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Safe installed iPhone Help timer check · 2026-12-13 UTC
 - Dot owns the Help-only fallback and actual timer-check fixture (`public/app.js`, `test/device_readiness_accept.py`). Keep a usable armed local tone. When unavailable in the installed iPhone app, tell the user the alternate chime was skipped rather than opening a second media player over music that Help cannot observe. No Apple Music command, provider, native change, or active-workout timer change.
+
+### Verify phase timer completion by voice · 2026-12-13 UTC
+- Dot owns the read-only named warm-up/cool-down completion question and existing Coach clock fixture (`public/guided-coach.js`, `public/app.js`, `test/coach_local_read_accept.py`, `test/guided-coach.test.cjs`). Never turn a clock reaching zero into logged activity. A verified explicit answer may use the existing opted-in local voice after the finish cue's window. Timer scheduling, notification/audio ownership, and phase writes remain unchanged.
