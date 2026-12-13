@@ -812,8 +812,8 @@ window.RWPremium = (() => {
       if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"8–10", rest:40, load:"Controlled range", note:""};
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
       const advanced = ["advanced","competitive","professional"].includes(cfg.experience);
-      const heavy = !novice && ["strength","powerlifting"].includes(cfg.goal) && ["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"].includes(x.p);
-      const volume = advanced && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
+      const heavy = !novice && !limited && ["strength","powerlifting"].includes(cfg.goal) && ["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"].includes(x.p);
+      const volume = advanced && !limited && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
       const sets = novice || limited || +cfg.minutes < 35 ? 2 : volume && phase ? 4 : 3;
       const reps = heavy ? phase && advanced ? "3–5" : "5–8" : volume && phase ? "10–15" : "8–12";
       return {ex:x.n, exId:x.id, kind:"strength", sets, reps, rest:heavy ? 150 : 90,
@@ -824,7 +824,7 @@ window.RWPremium = (() => {
       const integer = (value,min,max) => Number.isInteger(value) && value >= min && value <= max;
       if (timedIntervals(x)) {
         const easy = foundational(cfg) || cfg.recovery === "limited";
-        if (![entry.sets,entry.workSeconds,entry.restSeconds].some(value=>value != null)) return item;
+        // Require explicit interval targets in AI drafts; never silently substitute a different prescription.
         if (!integer(entry.sets,2,easy ? 6 : 12) || !integer(entry.workSeconds,10,easy ? 30 : 60) || !integer(entry.restSeconds,easy ? 30 : 20,180)) {
           throw new Error("An interval target was outside the program limits. Regenerate the draft.");
         }
@@ -936,7 +936,8 @@ window.RWPremium = (() => {
       let blocks, research;
       if (useAI) {
         const groups = candidates.reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
-        const shortlist = Object.values(groups).flatMap(group=>group.slice(0,7));
+        // Preserve movement diversity while exposing more eligible alternatives to the planner.
+        const shortlist = Object.values(groups).flatMap(group=>group.slice(0,14));
         const keys = new Map(shortlist.map(x=>[x.id,x]));
         const planInput = {goal:metricLabels[cfg.goal],secondaryGoals:(profile.goals || []).slice(1),experience:RW.TRAINING_LEVELS[cfg.experience],
           outcome:cfg.outcome,preferredExercises:cfg.prefer,sex:cfg.trainingSex || undefined,sexSpecificContext:cfg.sexNotes,
