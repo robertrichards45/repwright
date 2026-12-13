@@ -46,3 +46,17 @@ test("a 5,000-session history is evaluated quickly and uses the two most recent 
   P.strengthTrend(history, "bench", NOW);
   assert.ok(Number(process.hrtime.bigint() - t1) / 1e6 < 500);
 });
+
+
+test("unfinished working sets cannot be hidden by completed sets",()=>{
+  assert.strictEqual(P.suggest([session(2,[...good(),set({done:false})]),session(5,good())],"bench",target,"p",NOW),null);
+  assert.strictEqual(P.suggest([session(2,good()),session(5,good())],"bench",{sets:3,reps:"0-8"},"p",NOW),null);
+  assert.strictEqual(P.suggest([session(2,[set({r:999}),set(),set()]),session(5,good())],"bench",target,"p",NOW),null);
+  assert.ok(P.suggest([session(2,[set({t:"w",done:false}),...good()]),session(5,good())],"bench",target,"p",NOW));
+});
+test("malformed history inputs fail closed",()=>{
+  assert.strictEqual(P.weeklyEvidence(null,"bench",target,"p",NOW),null);
+  assert.strictEqual(P.weeklyEvidence([null],"bench",target,"p",NOW),null);
+  assert.strictEqual(P.strengthTrend([null],"bench",NOW).status,"insufficient");
+  assert.strictEqual(P.strengthStallReview(null,"bench",NOW).status,"insufficient");
+});
