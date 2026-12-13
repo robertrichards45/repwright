@@ -19859,11 +19859,14 @@ function coachLocalProgress(question){
     return `You trained on ${week} day${week===1?"":"s"} in the last 7 days and ${month} in the last 4 weeks, about ${avg} a week. You worked out in ${active} of the last 8 weeks.`+
       (target>=1&&target<=7?` Your profile plans ${target} a week.`:"");
   }
-  const seenIds=[...new Set(done.filter(s=>s.start>=now-84*DAYMS).flatMap(s=>(s.exercises||[]).map(e=>e.exId)).filter(Boolean))];
+  // Only exercises with logged work count as trained: a completion-only record or an exercise kept with no done sets is not evidence.
+  const worked=e=>e&&e.exId&&!e.skipped&&(e.sets||[]).some(z=>z&&z.done===true&&z.t!=="w");
+  const logged=done.filter(s=>!s.completionOnly);
+  const seenIds=[...new Set(logged.filter(s=>s.start>=now-84*DAYMS).flatMap(s=>(s.exercises||[]).filter(worked).map(e=>e.exId)))];
   const ex=C.matchExercise(ask.exercise,EX,seenIds);
   if(!ex)return `I couldn’t match “${ask.exercise}” to an exercise. Try its full name, like “bench press”.`;
   const name=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
-  const withIt=done.filter(s=>(s.exercises||[]).some(e=>e.exId===ex.id&&!e.skipped));
+  const withIt=logged.filter(s=>(s.exercises||[]).some(e=>worked(e)&&e.exId===ex.id));
   const inDays=from=>new Set(withIt.filter(s=>s.start>=now-from*DAYMS).map(s=>dayKey(s.start))).size;
   if(ask.kind==="frequency"){
     const four=inDays(28), twelve=inDays(84);

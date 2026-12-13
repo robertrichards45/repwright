@@ -2627,7 +2627,7 @@
       case "mixed": text = `No clear direction yet for ${n}. Your last four comparable sessions at ${trend.reps} reps were ${logs.map(w).join(", ")}${span}.`; break;
       case "easier": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, and it has felt easier lately. You may be ready to add weight.`; break;
       case "harder": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, and it has felt harder lately. Recovery may be worth a look before adding weight.`; break;
-      case "steady": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, with the same effort each time.`; break;
+      case "steady": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}, with no clear change in how hard it felt.`; break;
       case "effort_unknown": text = `Your ${n} has held at ${w(logs[0])} for ${trend.reps} reps across four sessions${span}. Logging how hard sets feel (RPE) would show whether it’s getting easier.`; break;
       default: text = why[trend?.status] || why.insufficient;
     }

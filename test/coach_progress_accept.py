@@ -12,6 +12,12 @@ SEED = """async () => {
       sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:String(reps), rpe:'8', done:true}))}]});
   const bench = [[25, 185], [18, 185], [11, 195], [4, 200]];
   for (const [d, w] of bench) await RWDB.put('sessions', 'b' + d, lift('b' + d, d, 'barbell-bench-press', 'Barbell bench press', w, 8));
+  // Not evidence of bench work: a completion-only record keeping the planned exercise, and one with no finished sets.
+  await RWDB.put('sessions', 'bc8', {...lift('bc8', 8, 'barbell-bench-press', 'Barbell bench press', 205, 8), completionOnly:true,
+    exercises:[{uid:'ubc8', exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:3, reps:'8'}, sets:[]}]});
+  const undone = lift('bu27', 27, 'barbell-bench-press', 'Barbell bench press', 205, 8);
+  undone.exercises[0].sets.forEach(z => { z.done = false; });
+  await RWDB.put('sessions', 'bu27', undone);
   for (const d of [2, 9, 16, 23, 30, 37]) await RWDB.put('sessions', 's' + d, lift('s' + d, d, 'back-squat', 'Back squat', 225, 5));
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   Object.assign(st, {imported:true, welcomeDismissed:true});
@@ -62,6 +68,7 @@ async def main():
         await expect(r).to_contain_text("make next week a deload")
         r = await say("how often do I bench")
         await expect(r).to_contain_text("on 4 days in the last 4 weeks")
+        await expect(r).not_to_contain_text("5 days")
         r = await say("how consistent have I been?")
         await expect(r).to_contain_text("2 days in the last 7 days")
         await expect(r).to_contain_text("Your profile plans 3 a week")
