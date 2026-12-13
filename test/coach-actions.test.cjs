@@ -2291,3 +2291,19 @@ test("weekly volume questions count finished working sets, never pounds", () => 
   const sided = [{start:now - day, exercises:[{exId:"c", sets:[{...set(true), side:"L"}, {...set(true), side:"R"}, {...set(true), side:"L"}, {...set(true), side:"R"}]}]}];
   assert.equal(countWorkingSets(sided, {from:now - 7 * day, to:now + 1}).sets, 2, "a left and right pair is one set");
 });
+
+test("should I deload reads every lift and never calls one stalled lift a whole-week deload", () => {
+  const {parseProgressQuestion:p, describeDeload:d} = C;
+  for (const q of ["Should I deload?", "do I need a deload week", "is it time for a deload", "am I due for a deload"])
+    assert.deepEqual(p(q), {kind:"deload"}, q);
+  assert.equal(p("make next week a deload"), null);
+  assert.match(d([{name:"bench", trend:"insufficient", stall:"insufficient"}]), /can’t tell yet/);
+  assert.match(d([{name:"bench", trend:"higher"}, {name:"squat", trend:"steady", stall:"changed"}]), /Nothing in your logs points to a deload right now. 2 lifts are/);
+  const one = d([{name:"bench", trend:"higher"}, {name:"back squat", trend:"steady", stall:"review"}]);
+  assert.match(one, /Only one lift points that way: back squat looks stalled/);
+  assert.match(one, /isn’t a strong case/);
+  const two = d([{name:"back squat", trend:"steady", stall:"review"}, {name:"bench", trend:"lower"}]);
+  assert.match(two, /A deload week looks reasonable: back squat looks stalled; bench has come down/);
+  assert.match(two, /make next week a deload/);
+  assert.match(two, /only your logged sets/);
+});

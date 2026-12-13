@@ -2605,6 +2605,8 @@
       return /^(?:out|workouts?|training)$/.test(m[1]) ? {kind:"consistency"} : {kind:"frequency", exercise:m[1]};
     if ((m = /^how (?:often|many times|frequently) (?:do|did|have) i (squat|bench|deadlift|row|curl|lunge|press|run|bike|cycle|swim|walk|hike)(?:ed|ped)?(?: (?:a|per|each|every) week| (?:this|last|past) (?:week|month)| lately| recently)?$/.exec(t)))
       return {kind:"frequency", exercise:{bike:"bike", cycle:"bike"}[m[1]] || m[1]};
+    if (/^(?:should i (?:take a |do a |have a )?deload(?: (?:week|now|soon|next week))?|do i need (?:a |to )?deload(?: week)?|(?:is it|is now a good) time (?:for a |to )?deload|am i due (?:for )?a deload|would a deload (?:help|be a good idea))$/.test(t))
+      return {kind:"deload"};
     // Weekly volume: "how many sets did I do for chest this week?", "what's my training volume?", "how much volume for legs last week?"
     const when = "(?: (this week|this past week|in the last (?:7|seven) days|last week|the week before|a week|per week|weekly|lately|recently))?";
     if ((m = new RegExp(`^how many (?:working |hard )?sets (?:did i do|have i done|have i been doing|am i doing|do i do)(?: (?:for|on|of|per) ${ex})?${when}$`).exec(t)) && (m[2] || m[1] && /\b(?:week|weekly)\b/.test(m[1])))
@@ -2654,6 +2656,25 @@
       }
     }
     return {sets, days:days.size, byKey};
+  }
+  // "Should I deload?" from every lift with logged work: rows are {name, trend, stall} statuses from RWProgression.
+  // Only logged sets are read, so the answer says so; one stalled lift alone is not a case for a whole deload week.
+  function describeDeload(rows) {
+    const list = names => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+    const readable = ["higher", "lower", "mixed", "steady", "easier", "harder", "effort_unknown"];
+    const judged = (rows || []).filter(r => readable.includes(r.trend) || r.stall === "review");
+    if (!judged.length) return "I can’t tell yet. None of your lifts has enough comparable sessions to read a trend: I need four sessions over at least three weeks at the same reps and setup. How you’re sleeping and recovering matters more until then.";
+    const stalled = judged.filter(r => r.stall === "review").map(r => r.name);
+    const down = judged.filter(r => r.trend === "lower" && r.stall !== "review").map(r => r.name);
+    const harder = judged.filter(r => r.trend === "harder" && r.stall !== "review").map(r => r.name);
+    const signs = stalled.length + down.length + harder.length;
+    const parts = [stalled.length && `${list(stalled)} ${stalled.length === 1 ? "looks" : "look"} stalled`,
+      down.length && `${list(down)} ${down.length === 1 ? "has" : "have"} come down`,
+      harder.length && `${list(harder)} ${harder.length === 1 ? "is" : "are"} feeling harder at the same weight`].filter(Boolean).join("; ");
+    const note = " This reads only your logged sets, not how you feel.";
+    if (signs >= 2) return `A deload week looks reasonable: ${parts}. You can say “make next week a deload”.${note}`;
+    if (signs === 1) return `Only one lift points that way: ${parts}. That alone isn’t a strong case for a whole deload week, so holding or lightening just that lift may be enough. If you also feel run down, you can say “make next week a deload”.${note}`;
+    return `Nothing in your logs points to a deload right now. ${judged.length} lift${judged.length === 1 ? " is" : "s are"} going up or holding steady.${note}`;
   }
   // Plain words for a strength trend (RWProgression.strengthTrend) and, for a plateau question, its stall review.
   function describeProgress(name, trend, stall, {fmtDate = d => new Date(d).toDateString(), seen = 0} = {}) {
@@ -3085,6 +3106,7 @@
   api.parseProgressQuestion = parseProgressQuestion;
   api.describeProgress = describeProgress;
   api.volumeGroup = volumeGroup;
+  api.describeDeload = describeDeload;
   api.countWorkingSets = countWorkingSets;
   api.foodAmount = foodAmount;
   api.resizeFoodEntry = resizeFoodEntry;
