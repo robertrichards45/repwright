@@ -190,12 +190,13 @@ window.RWDB = (() => {
     scheduleStamp,workoutDayStart,workoutDate,workoutBoundary,
     compareAndStartScheduledWorkout: async (guard,draft,stillCurrent) => {
       const no=reason=>({saved:false,reason});
-      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,dayStart="00:00"}=guard||{};
+      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,dayStart="00:00",expectedGymProfiles}=guard||{};
       if(typeof programId!=="string"||!programId||typeof programExpected!=="string"||!programExpected||
         typeof scheduleExpected!=="string"||!scheduleExpected||typeof localDay!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(localDay)||
         !Number.isFinite(validUntil)||!Number.isSafeInteger(wk)||wk<1||!Number.isInteger(dow)||dow<0||dow>6||
         !draft||typeof draft.id!=="string"||!draft.id||draft.programId!==programId||draft.wk!==wk||draft.dow!==dow||
-        !Array.isArray(draft.exercises)||typeof stillCurrent!=="function")return no("invalid");
+        !Array.isArray(draft.exercises)||typeof stillCurrent!=="function"||
+        (expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string"))return no("invalid");
       let workout;
       try{workout=structuredClone(draft);}catch{return no("invalid");}
       const currentTime=()=>{
@@ -210,6 +211,7 @@ window.RWDB = (() => {
         const transaction=db.transaction(["kv","programs","sessions"],"readwrite");
         const kv=transaction.objectStore("kv");
         const active=kv.get("active"), settings=kv.get("state"), program=transaction.objectStore("programs").get(programId);
+        const gyms=expectedGymProfiles===undefined?null:kv.get("gymProfiles");
         const history=transaction.objectStore("sessions").getAll();
         let result=no("changed");
         transaction.oncomplete=()=>{if(result.saved)announce("kv");resolve(result);};
@@ -217,6 +219,7 @@ window.RWDB = (() => {
         history.onsuccess=()=>{
           try{
             if(active.result!=null){result=no("active");return;}
+            if(gyms&&JSON.stringify(gyms.result??null)!==expectedGymProfiles){result=no("equipment");return;}
             const state=settings.result, plan=program.result;
             if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||workoutDayStart(state)!==dayStart||
                plan?.id!==programId||JSON.stringify(plan)!==programExpected)return;
