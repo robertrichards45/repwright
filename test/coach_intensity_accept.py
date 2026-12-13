@@ -72,7 +72,7 @@ async def main():
         await r.locator('[data-act="coachChoice"]', has_text="Rest of this phase").click()
         card = answers.nth(i)
         await expect(card).to_contain_text("Make the rest of this phase harder")
-        await expect(card).to_contain_text("4 working sets")
+        await expect(card).to_contain_text("8 working sets")
         check(await page.evaluate(BLOCKS) == original, "nothing saves before Save")
         await card.locator('[data-act="coachChangeConfirm"]').click()
         await expect(answers.last).to_contain_text("Saved to your plan")
