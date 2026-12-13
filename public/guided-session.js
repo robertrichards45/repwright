@@ -2482,15 +2482,23 @@ window.RWGuidedSession = (() => {
       if(source===manualPortionTap&&typeof savedPortionTurn==="function"&&!prompt&&!session.pending&&!session.localTurn&&
          path==="#train"&&!document.querySelector("#sheet"))
         session.listening.foodTap={scope:session,workout:state().ACTIVE,path,started:Date.now()};
-      status(prompt?.type === "heartRate" ? "Listening for your BPM…" : prompt?.type === "confirmation" ? "Listening for confirm or cancel…"
-        : prompt ? "Listening for your feedback…" : "Listening for one command…");
+      const listeningLine=prompt?.type === "heartRate" ? "Listening for your BPM…" : prompt?.type === "confirmation" ? "Listening for confirm or cancel…"
+        : prompt ? "Listening for your feedback…" : "Listening for one command…";
+      // Native readiness is optional. A fresh nonce distinguishes this page's
+      // request even if a prior page used the same numeric ID before reload.
+      const readyToken=window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.guidedCaptureReady===true
+        ? window.crypto?.randomUUID?.() : null;
+      if(readyToken) session.listening.readiness={token:readyToken,line:listeningLine,
+        visit:routeEpoch,waiting:"Opening the microphone…"};
+      status(session.listening.readiness?.waiting??listeningLine);
       // The installed iPhone bridge accepts string request IDs. Keep
       // the numeric local epoch for existing review/lease comparisons.
       // Known playback uses the existing stereo-compatible capture route.
       // This does not confer wake authority, extend a mic, or retry it.
       const workoutMusicMix=path==="#train"&&window.RW_NATIVE?.platform==="ios"&&
         (api.workoutMusicOwnsPlayback?.()===true||api.workoutAppleMusicConfirmed?.()===true);
-      native({type:"guidedListen",id:String(id),...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
+      native({type:"guidedListen",id:String(id),...(readyToken?{readyToken}:{}),
+        ...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
@@ -2674,6 +2682,17 @@ window.RWGuidedSession = (() => {
       return true;
     }
     const exactMicOptOut=text=>/^(?:mute (?:coach|(?:(?:my|the) )?mic(?:rophone)?)|stop listening)[.!?]*$/i.test(text);
+    window.addEventListener("rw-guided-capture-ready", event => {
+      const capture=session?.listening, ack=capture?.readiness;
+      if(!ack||!enabled()||document.hidden||micMuted()||ack.visit!==routeEpoch||
+         capture.path!==window.location?.hash||String(capture.id)!==event.detail?.id||
+         ack.token!==event.detail?.token||session.status!==ack.waiting)return;
+      if(capture.prompt&&!currentPrompt(capture.prompt))return;
+      // This only reports that recognition started. No sound, new capture,
+      // time extension, saved data, or permission to confirm a workout.
+      delete capture.readiness;
+      status(ack.line);
+    });
     window.addEventListener("rw-guided-result", event => {
       if (!enabled() || !session.listening || String(session.listening.id) !== event.detail?.id) return;
       if(document.hidden||session.listening.path!==window.location?.hash){endNavigatedListen();return;}
