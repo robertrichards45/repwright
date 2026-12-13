@@ -1403,6 +1403,25 @@ VIEWS.planimport.after=()=>{
     };
   };
 };
+function workoutPlanLocks(program,day,week){
+  if(program.blocks.filter(block=>block.weeks.includes(week)).length!==1)return "";
+  const controls=[];
+  const control=(label,index=null)=>{
+    const locked=RWDB.isProgramOccurrenceLocked(program,week,day.dow,index);
+    const action=locked?"Unlock":"Lock";
+    const kind=index===null?"workout":"exercise";
+    controls.push({locked,html:`<button class="btn sm${locked?" pri":" ghost"}" data-act="setPlanLock" data-wk="${week}"
+      data-dow="${day.dow}" ${index===null?"":`data-index="${index}"`} data-locked="${!locked}" aria-label="${action} ${kind} ${esc(label)}">${action} ${esc(label)}</button>`});
+  };
+  control(day.name);
+  day.items.forEach((item,index)=>{
+    if(item.kind!=="warmup"&&(item.exId||item.ex))control(item.ex||exOf(item.exId).n,index);
+  });
+  const count=controls.filter(item=>item.locked).length;
+  return `<details class="card stack" ${count?"open":""}><summary>Plan locks${count?` · ${count} locked`:""}</summary>
+    <p class="small mute">Locks apply to Week ${week}. A workout lock protects the entire session. An exercise lock keeps that exercise and its targets on this day. You can still start and log the workout.</p>
+    <div class="row wrap">${controls.map(item=>item.html).join("")}</div></details>`;
+}
 VIEWS.plan = () => {
   const p = prog(), library = Object.values(PROGS);
   const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
@@ -1443,6 +1462,7 @@ VIEWS.plan = () => {
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
         ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
+        ${workoutPlanLocks(p,d,wk)}
         <div class="list plan-exercises">${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
@@ -1674,6 +1694,8 @@ async function persistDayEdit(copy=false) {
     snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${onlyWeek ? " · week "+wk : ""}`);
     editBlock().days[index]=draft;
   }
+  const lockConflict=RWDB.programLockConflict(p,next);
+  if(lockConflict)return toast(lockConflict);
   planEditSaving=true;
   try{
     if(!await RWDB.compareAndPutProgram(p.id,edit.expectedProgram,next))
@@ -1708,6 +1730,8 @@ function reviewPlanRestore(index=null) {
     const next=JSON.parse(expected);
     snapshot(next,index===null?"restore of the original":"restore of an earlier version");
     next.blocks=blocks;
+    const lockConflict=RWDB.programLockConflict(p,next);
+    if(lockConflict)return toast(lockConflict);
     const button=event.currentTarget;
     button.disabled=true;planEditSaving=true;
     try{
@@ -7988,6 +8012,8 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
       }
     }
     if(!edits)return toast("No matching planned exercises were changed.");
+    const lockConflict=RWDB.programLockConflict(current,next);
+    if(lockConflict)return toast(lockConflict);
     apply.disabled=true;planEditSaving=true;
     try{
       if(!await RWDB.compareAndPutProgram(A.programId,expectedSwapPlan,next)){
@@ -15041,6 +15067,8 @@ async function coachProgramWrite(programId, expected, blocks, label, scheduleGua
   const next = JSON.parse(expected);
   snapshot(next, label);
   next.blocks = JSON.parse(JSON.stringify(blocks));
+  const lockConflict=RWDB.programLockConflict(current,next);
+  if(lockConflict)return {ok:false,message:lockConflict};
   planEditSaving = true;
   try {
     if(scheduleGuard&&!RWDB.compareAndPutScheduledProgram)
@@ -20842,8 +20870,50 @@ document.addEventListener("click", async e => {
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
     case "welcomeDismiss": S.welcomeDismissed = true; await saveState(); render(); break;
     case "tour": showTour(0); break;
-    case "doImport": { AMBIG.forEach(q => { const r = $(`input[name=amb_${q.k}]:checked`); if (r) impChoices[q.k] = r.value; }); const p = buildMyProgram(impChoices); PROGS[p.id] = p; S.imported = true; const mon = mondayOf(new Date()); if (impChoices.start === "next") mon.setDate(mon.getDate() + 7); await saveProgram(p); await activateProgram(p.id, ymd(mon)); await saveState(); toast("Plan imported"); go("today"); break; }
+    case "doImport": {
+      for(const question of AMBIG){
+        const answer=$(`input[name=amb_${question.k}]:checked`);
+        if(answer)impChoices[question.k]=answer.value;
+      }
+      const program=buildMyProgram(impChoices);
+      b.disabled=true;
+      try{
+        // A new starter import is a separate plan when the original is already saved.
+        if(await RWDB.get("programs",program.id))program.id=uid();
+        await RWDB.createSavedPlan(program);
+      }catch{
+        toast("Couldn’t save the starter plan. Try again.");
+        if(b.isConnected)b.disabled=false;
+        break;
+      }
+      PROGS[program.id]=program;
+      const monday=mondayOf(new Date());
+      if(impChoices.start==="next")monday.setDate(monday.getDate()+7);
+      try{await activateProgram(program.id,ymd(monday));}
+      catch{go("plan");toast("Starter plan saved. You can activate it under Saved plans.");break;}
+      S.imported=true;
+      await saveState();
+      toast("Plan imported");
+      go("today");
+      break;
+    }
     case "planWeek": planWeek = +b.dataset.wk; render(); break;
+    case "setPlanLock": {
+      const program=prog();
+      if(!program||route()!=="plan")break;
+      const expected=JSON.stringify(program),week=Number(b.dataset.wk),day=Number(b.dataset.dow);
+      const index=b.dataset.index===undefined?null:Number(b.dataset.index),locked=b.dataset.locked==="true";
+      b.disabled=true;
+      try{
+        const updated=await RWDB.setProgramOccurrenceLock(program.id,expected,week,day,index,locked);
+        if(!updated)return toast("Your plan changed. Reload it before changing the lock.");
+        PROGS[program.id]=updated;
+        if(route()==="plan")render();
+        toast(`${index===null?"Workout":"Exercise"} ${locked?"locked":"unlocked"} for Week ${week}.`);
+      }catch{toast("Couldn’t save that plan lock. Try again.");}
+      finally{if(b.isConnected)b.disabled=false;}
+      break;
+    }
     case "switchPlan": {
       const plan = PROGS[b.dataset.id];
       if (!plan || plan.id === S.activeProgramId) break;
