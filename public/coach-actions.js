@@ -219,7 +219,11 @@
     }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
-    return measurements||out.feedback?out:null;
+    // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
+    if (!measurements && !out.feedback && out.set && out.exercise &&
+        (/^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off)\b/.test(t) || /\bi (?:didn't|did not|never) (?:do|finish|complete)\b/.test(t)))
+      out.remove = true;
+    return measurements||out.feedback||out.remove?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -300,6 +304,18 @@
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    if (request.remove) {
+      if (sparse) return {invalid:"I couldn’t verify that exact recorded set. Open the workout in History and choose its saved row. No set was changed.", historyCorrectionNoWrite:true};
+      const target = sets[request.set === -1 ? sets.length - 1 : request.set - 1];
+      if (!target) return {question:`${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set should I remove?`};
+      if (sets.length === 1) return {invalid:`That’s the only logged set of ${exercise.name}, so I kept it. Correct its weight or reps instead. No set was changed.`};
+      const n = request.set === -1 ? sets.length : request.set, set = target.set;
+      const shown = set.t === "n" ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      return {proposal:{...base, op:"history_remove_set", setIndex:target.index, title:`Remove set ${n} from ${when} ${exercise.name}`,
+        rows:[{label:`Set ${n}`, before:shown, after:"removed"}],
+        reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. Set ${n} shows ${shown.replace(" × ", " for ")} reps. I’ll remove that set from the record, and your other ${sets.length - 1 === 1 ? "set stays" : sets.length - 1 + " sets stay"}. Is that right?`}};
+    }
     // "Yesterday's bench was 215, not 205": every working set had the same weight, so the new weight is for all of them.
     const first = sets[0]?.set;
     if (request.set == null && !sparse && !cardioAsk && sets.length > 1 && Number.isFinite(request.weight) && !Number.isInteger(request.reps)

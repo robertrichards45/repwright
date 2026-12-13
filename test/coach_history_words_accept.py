@@ -1,5 +1,6 @@
 """Historical corrections: Coach understands everyday ways of fixing a logged workout ("yesterday's bench was 215 not
-205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps"). It restates the
+205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
+from yesterday"). It restates the
 record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
 every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
 consent, all non-loopback traffic blocked."""
@@ -86,6 +87,20 @@ async def main():
         r = await say("no")
         await expect(r).to_contain_text("didn’t change anything")
         check(await page.evaluate(SETS) == original, "no saves nothing")
+        # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
+        r = await say("delete the last set of bench from yesterday")
+        await expect(r).to_contain_text("I’ll remove that set")
+        check(await page.evaluate(SETS) == original, "nothing removed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Removed and saved")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "8"]], "only the last set is gone")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 16, f"volume recalculated {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put the set back")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24, f"volume back after undo {vol}")
         check(await page.evaluate(OLD) == older, "the older workout was never touched")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
