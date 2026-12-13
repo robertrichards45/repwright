@@ -221,3 +221,25 @@ test('program builder keeps offline limited-recovery prescriptions conservative 
   assert.throws(()=>validatePrescription(cardio,cfg,{}),/interval target/);
   assert.equal(validatePrescription(cardio,cfg,{sets:4,workSeconds:20,restSeconds:60}).sets,4);
 });
+
+
+test('phase evidence separates steady cardio, interval work and primary strength volume', () => {
+  const source = readFileSync(require.resolve('../public/premium.js'),'utf8');
+  const start=source.indexOf('    function phaseEvidence(');
+  const end=source.indexOf('    function evidenceReview(',start);
+  assert.ok(start>=0 && end>start);
+  const review=vm.runInNewContext(source.slice(start,end)+'\n;phaseEvidence',{exOf:()=>({m:'chest'})});
+  const block={days:[{items:[{kind:'strength',exId:'bench',sets:3},{kind:'cardio',sets:1,reps:'20 min'},{kind:'cardio',sets:6,reps:'30 s brisk',rest:60}]}]};
+  const result=review(block,{goal:'conditioning'});
+  assert.equal(result.steadyMinutes,20);
+  assert.equal(result.intervalWorkSeconds,180);
+  assert.equal(result.strengthDays,1);
+  assert.equal(result.totals.get('chest'),3);
+  assert.ok(result.points.some(p=>p.includes('150')));
+  assert.ok(!result.points.some(p=>p.includes('Fewer than two')));
+  const growth=review(block,{goal:'muscle'});
+  assert.ok(growth.points.some(p=>p.includes('10 primary')));
+  const later=review({days:[{items:[]}]},{goal:'conditioning'});
+  assert.equal(later.steadyMinutes,0);
+  assert.ok(later.points.some(p=>p.includes('No quantifiable')));
+});
