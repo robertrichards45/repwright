@@ -118,3 +118,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Named exercise history during Guided Coach · 2026-12-13 UTC
 - Dot owns exact named exercise history readback during a current workout in the existing Guided parser and read-only dispatcher (`public/guided-coach.js`, `public/guided-session.js`, `public/app.js`, `test/guided-coach.test.cjs`, `test/dispatcher_accept.py`). Named results use existing opt-in on-device readback, otherwise written only. Resolve against the verified active workout only. Keep the existing next-exercise question and require exact unambiguous names for a named question; do not alter any set, timer, recommendation, or workout. No paid provider or physical iPhone claim.
+
+### Natural measured set wording after Hey Coach · 2026-12-13 UTC
+- Dot owns the report decoder in `public/guided-coach.js` and existing parser and iPhone-bridge workout fixtures. "I got eight reps with 135 pounds" uses the same strict ordinary-strength review as "I did eight reps at 135 pounds." It still requires measured reps and weight with an explicit unit, the exact fresh workout/set, and separate confirmation. Questions, additional actions, bodyweight, and ambiguous weight conventions don't gain hands-free authority. No new capture/audio or paid provider path.

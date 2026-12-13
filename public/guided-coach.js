@@ -28,7 +28,7 @@
     return parts.length === 2 && tens >= 2 && ones >= 1 && ones <= 9 ? hundreds + tens * 10 + ones : NaN;
   }
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
-  const exactUnnumberedWakeSet=new RegExp("^(?:i did )?("+workoutNumber+") reps? at ("+
+  const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
     workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)[.!]?$","i");
   function parseExactUnnumberedWakeSet(raw) {
     if(typeof raw!=="string"||raw.length>120||/[?\r\n]/.test(raw))return null;
