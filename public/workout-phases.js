@@ -146,11 +146,11 @@
     const match=pattern.exec(value.trim());
     return !!match&&Number.isFinite(Number(match[1]))&&Number(match[1])>0;
   };
-  const recorded=(e,z)=>!!z&&z.t!=='w'&&!z.excludeFromWorkout&&(z.done===true||(e.kind==='cardio'&&(positiveMeasurement(z.min)||positiveMeasurement(z.hr)||positiveMeasurement(z.dist,true))));
-  function hasWork(workout){return (workout?.exercises||[]).some(e=>(e.sets||[]).some(z=>z.t!=='w'&&recorded(e,z)));}
+  const recorded=(e,z)=>!!e&&!!z&&!e.skipped&&z.t!=='w'&&!z.excludeFromWorkout&&(z.done===true||(e.kind==='cardio'&&(positiveMeasurement(z.min)||positiveMeasurement(z.hr)||positiveMeasurement(z.dist,true))));
+  function hasWork(workout){return (Array.isArray(workout?.exercises)?workout.exercises:[]).some(e=>e&&Array.isArray(e.sets)&&e.sets.some(z=>recorded(e,z)));}
   function safety(workout){
     if(workout?.readiness?.level==='urgent')return 'Stop exercising and seek appropriate urgent medical care. A cool-down is not treatment.';
-    if((workout?.exercises||[]).some(e=>e.skipped==='pain'||e.feedback?.effort==='pain'||(e.sets||[]).some(z=>z.feedback?.effort==='pain')))return 'Do not push through pain. Stop the painful movement and seek appropriate assessment if symptoms persist or are concerning.';
+    if((Array.isArray(workout?.exercises)?workout.exercises:[]).some(e=>e&&(e.skipped==='pain'||e.feedback?.effort==='pain'||(Array.isArray(e.sets)?e.sets:[]).some(z=>z?.feedback?.effort==='pain'))))return 'Do not push through pain. Stop the painful movement and seek appropriate assessment if symptoms persist or are concerning.';
     return null;
   }
   let catalog, movementNames;
@@ -350,7 +350,7 @@
     return {version:1,phase:t.phase,target:t.target,elapsed:t.elapsed,status:t.status,startedAt:t.status==='running'?t.startedAt:null};
   }
   function timerView(workout,now=Date.now()){
-    const t=timer(workout);if(!t)return null;
+    const t=timer(workout);if(!t||!Number.isFinite(now)||now<0)return null;
     const elapsed=Math.min(t.target,t.elapsed+(t.status==='running'?Math.max(0,Math.floor((now-t.startedAt)/1000)):0));
     return {...t,elapsed,left:t.target-elapsed};
   }
@@ -367,7 +367,7 @@
     }
     if(!t||t.phase!==phase)throw Error('No matching timer');
     const {left,...base}=t;
-    if(action==='pause'&&t.status==='running')return {...base,status:'paused',startedAt:null};
+    if(action==='pause'&&t.status==='running'&&t.left>0)return {...base,status:'paused',startedAt:null};
     if(action==='resume'&&t.status==='paused'&&t.left>0)return {...base,status:'running',startedAt:now};
     if(action==='review'&&['running','paused'].includes(t.status))return {...base,status:'review',startedAt:null};
     throw Error('Invalid timer action');
