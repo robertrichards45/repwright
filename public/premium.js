@@ -616,7 +616,7 @@ window.RWPremium = (() => {
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
         ${planDraft ? `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(planDraft.source)}</p></header><label class="f">Plan name<input id="rwPlanName" maxlength="100" value="${esc(planDraft.name)}"></label><p>${esc(planDraft.desc)}</p>${planDraft.preferenceSummary ? `<p class="small mute">${esc(planDraft.preferenceSummary)}</p>` : ""}
-        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
+        ${planDraft.tradeoffs?.length ? `<div class="card stack"><h4>How this fits your goal</h4>${planDraft.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>` : ""}${planDraft.blocks.map((block,index) => `<details ${index === 0 ? "open" : ""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary><p class="small mute">${esc(block.note)}</p>${block.days.map(d => `<div class="list"><b>${weekdays[d.dow]} · ${esc(d.name)} · about ${estMinutes(d)} min</b>${d.items.map(i => `<div class="li row between"><span>${esc(i.ex)}<span class="small mute">${esc(i.load)}${i.rest ? ` · ${i.rest}s rest` : ""}</span></span><b>${i.sets} × ${esc(i.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}${evidenceReview(planDraft)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}<p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p><footer class="row">${btn("savePlanLater","Save for later")}${btn("applyPlan","Save & start plan")}</footer></section>` : ""}</div>`;
     };
     // Count prescribed work, not observed fitness or medical clearance.
     function phaseEvidence(block, preferences) {
@@ -749,6 +749,28 @@ window.RWPremium = (() => {
       }
       $("#rwBuildPreview")?.closest(".builder-preview")?.remove();
     }
+    function builderTimeBudget(draft, targets) {
+      let longest = {minutes:0,day:null};
+      for (const block of draft.blocks) {
+        for (const day of block.days) {
+          const minutes = estMinutes(targets ? {...day,phaseTargets:targets} : day);
+          if (minutes > longest.minutes) longest = {minutes,day};
+        }
+      }
+      return longest;
+    }
+    function builderTimeBudgetText() {
+      try {
+        const targets = window.RWWorkoutPhases?.readTargets(draftPhaseValues);
+        const {minutes} = builderTimeBudget(planDraft,targets);
+        const phaseMinutes = (targets?.warmup || 0) + (targets?.cooldown || 0);
+        const limit = Number(planDraft.preferences.minutes);
+        const estimate = `Longest workout is about ${minutes} min against your ${limit}-minute limit`;
+        return `${estimate}${phaseMinutes ? `, with ${phaseMinutes} min for phase targets` : ""}.${minutes > limit ? " Shorten the timers or rebuild with more time." : ""}`;
+      } catch (error) {
+        return error.message;
+      }
+    }
     function focusPanelHeading(id) {
       const heading = document.getElementById(id);
       heading?.focus({preventScroll:true});
@@ -764,7 +786,11 @@ window.RWPremium = (() => {
       });
       for (const input of $$("#view input, #view select")) input.addEventListener("input", () => {
         if(input.id==="rwPlanName"||input.id==="rwBuildGymChoice")return;
-        if(input.dataset.rwPhaseContext==="builder"){draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;return;}
+        if(input.dataset.rwPhaseContext==="builder"){
+          draftPhaseValues[input.dataset.rwPhaseTarget]=input.value;
+          $("#rwBuilderTimeBudget").textContent=builderTimeBudgetText();
+          return;
+        }
         draftPhaseValues={};
         builder = readBuilder(input.id === "rwBuildDays");
         clearBuilderPreview();
@@ -2538,6 +2564,10 @@ window.RWPremium = (() => {
             clearBuilderPreview(); render(); throw new Error("Your profile or planning choices changed. Rebuild before saving.");
           }
           const targets=window.RWWorkoutPhases?.readTargets(draftPhaseValues);
+          if (targets) {
+            const {minutes,day}=builderTimeBudget(draft,targets), limit=Number(draft.preferences.minutes);
+            if (minutes>limit) throw new Error(`${weekdays[day.dow]} · ${day.name} now takes about ${minutes} minutes and exceeds your ${limit}-minute session limit. Shorten the timers or rebuild with more time.`);
+          }
           const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
           planDraft = null;

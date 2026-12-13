@@ -606,7 +606,10 @@ function estMinutes(day) {
     lastRest = (i.rest || 90) / 60;
     return a + SETUP_MINUTES + sets * (WORK_MINUTES + lastRest);
   }, 0);
-  return Math.round(total - lastRest);
+  const targets = window.RWWorkoutPhases?.scheduledTargets(day);
+  const listedWarmup = day.items.some(item => item.kind === "warmup") ? 10 : 0;
+  const phaseMinutes = Math.max(0,(targets?.warmup || 0) - listedWarmup) + (targets?.cooldown || 0);
+  return Math.round(total - lastRest + phaseMinutes);
 }
 
 /* ---- Import "My Program" (from our agreed plan), with ambiguities shown before applying ---- */
