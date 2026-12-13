@@ -223,7 +223,13 @@
     if (!measurements && !out.feedback && out.set && out.exercise &&
         (/^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off)\b/.test(t) || /\bi (?:didn't|did not|never) (?:do|finish|complete)\b/.test(t)))
       out.remove = true;
-    return measurements||out.feedback||out.remove?out:null;
+    // "Remove curls from yesterday's workout", "delete yesterday's curls", "I didn't do face pulls yesterday": a whole logged exercise.
+    if (!measurements && !out.feedback && !out.set && !setWord) {
+      const verb = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off) (?:my |the |${WHEN}'s )?(?!(?:it|that|this|workout|session|set|sets)\b)([a-z][a-z' -]*?)(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous|past) (?:workout|session))| ${WHEN})?$`).exec(t)
+        || new RegExp(String.raw`^i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
+      if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
+    }
+    return measurements||out.feedback||out.remove||out.removeExercise?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -255,6 +261,25 @@
     for (const session of pool) for (const [ei, exercise] of session.exercises.entries()) {
       if (exercise.skipped) continue;
       if (want ? exercise.exId === want.id : true) matches.push({session, exercise, ei});
+    }
+    if (request.removeExercise) {
+      if (!matches.length) return {question: want ? `I couldn’t find ${want.n} in that workout. Which exercise was it?` : "Which exercise should I remove?"};
+      if (matches.length > 1) return {invalid:`More than one logged ${matches[0].exercise.name} matches that day. Open the workout in History and remove the right one. No exercise was removed.`, historyCorrectionNoWrite:true};
+      const {session, exercise, ei} = matches[0];
+      const stop = text => ({invalid:`${text} No exercise was removed.`, historyCorrectionNoWrite:true});
+      if (exercise.kind !== "strength") return stop(`Open that workout in History to remove ${exercise.name}.`);
+      if (session.exercises.length < 2) return stop(`${exercise.name} is the only exercise in that workout, so I kept it. Delete the whole workout in History instead.`);
+      if (exercise.feedback?.effort === "pain" || (exercise.sets || []).some(z => z?.feedback?.effort === "pain"))
+        return stop(`${exercise.name} has pain feedback saved, so I kept it. Open the workout in History if you still want to remove it.`);
+      const n = workingSets(exercise).length, others = session.exercises.length - 1, date = new Date(session.start);
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      const logged = `${n} logged ${n === 1 ? "set" : "sets"}`;
+      return {proposal:{kind:"history", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei, exerciseId:exercise.exId,
+        exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+        op:"history_remove_exercise", title:`Remove ${exercise.name} from ${when} workout`,
+        rows:[{label:exercise.name, before:logged, after:"removed"}],
+        reason:"Volume and personal records are recalculated. The other exercises and your plan don’t change.", major:false,
+        confirm:`I found ${exercise.name} in ${when} workout with ${logged}. I’ll remove it from the record, and the other ${others === 1 ? "exercise stays" : others + " exercises stay"}. Is that right?`}};
     }
     const cardioAsk = Number.isFinite(request.distance) || Number.isFinite(request.heartRate);
     const relevant = cardioAsk ? matches.filter(m => m.exercise.kind === "cardio") : matches.filter(m => request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) ? true : m.exercise.kind === "strength");
