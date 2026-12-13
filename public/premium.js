@@ -920,6 +920,7 @@ window.RWPremium = (() => {
     async function generatePlan(useAI) {
       builder = readBuilder();
       const originalInputs = JSON.stringify(builder);
+      const originalProfile = JSON.stringify(state().S.profile);
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
       if (cfg.weekdays.length !== Number(cfg.days)) throw new Error(`Choose exactly ${cfg.days} weekdays.`);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
@@ -959,8 +960,17 @@ window.RWPremium = (() => {
           note:i===0 ? "Establish repeatable sets and record effort." : "Progress where the last phase was repeatable. Hold or reduce effort when recovery is limited.",
           days:cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,i,variation))}));
       }
-      if (route() !== "build" || state().S.profile !== profile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
-      const planned = new Set(blocks[0].days.flatMap(day=>day.items.map(item=>item.exId)));
+      if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile || JSON.stringify(readBuilder()) !== originalInputs) throw new Error("Your preferences changed. Build again to use the latest settings.");
+      // Audit every phase, not just the first. This is a deterministic check, not clinical approval.
+      for (const block of blocks) {
+        for (const day of block.days) {
+          if (!day.items.length || day.items.some(item=>!candidates.some(x=>x.id===item.exId)) ||
+              new Set(day.items.map(item=>item.exId)).size!==day.items.length || estMinutes(day)>Number(cfg.minutes)) {
+            throw new Error("A phase failed the independent eligibility or session-time check. Review your settings and rebuild.");
+          }
+        }
+      }
+      const planned = new Set(blocks.flatMap(block=>block.days.flatMap(day=>day.items.map(item=>item.exId))));
       const tradeoffs = activityTradeoffs(cfg,candidates,candidates.filter(x=>planned.has(x.id)));
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",
