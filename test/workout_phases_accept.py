@@ -30,6 +30,28 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await expect(page.locator("#sheet")).to_contain_text("Workout complete")
     sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
     assert len(sessions)==1 and sessions[0]["setCount"]==1 and sessions[0]["prePost"]["cooldown"]["minutes"]==3,sessions
+    previous=sessions[0]["exercises"][0]
+    assert previous["skipped"]=="busy" and len(previous["sets"])==1
+    await page.locator("#sheet").get_by_role("button",name="Done",exact=True).click()
+    await page.goto(BASE)
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    # A more recent wholly skipped or unverified entry must not hide it.
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active'), start=w.start-100;
+      await RWDB.put('sessions','unverified-skip',{id:'unverified-skip',start,end:start+50,exercises:[
+        {uid:'history-skip',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',skipped:'busy',
+         sets:[{id:'skip-no-time',t:'n',done:true,r:'10',w:'900',u:'lb'},
+               {id:'skip-draft',t:'n',done:false,r:'10',w:'800',u:'lb',at:start+20}]}]});
+    }""")
+    saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await saved()
+    previous=await page.evaluate("(a) => window.__rw.dispatch(a)",{"type":"get_exercise_history","exercise":"Barbell bench press"})
+    assert previous["ok"] and (previous["w"],previous["r"],previous["u"])==("135","8","lb"),previous
+    assert await saved()==before
     await ctx.close()
 
 async def main():

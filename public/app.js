@@ -1804,12 +1804,18 @@ VIEWS.revisions = () => {
 
 /* ================= TRAIN / LOGGER ================= */
 let restEnd = 0, restFor = "", tick = null, restCompletion = null, restControlWrite = false;
-function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE) {
+function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE, allowBusyRecorded=false) {
   for (const s of sessions) {
     if (!Number.isFinite(s?.start) || (active && (s.id === active.id || s.start >= active.start)) || !Array.isArray(s.exercises)) continue;
     for (const e of s.exercises) {
-      if (e?.exId !== exId || e.skipped || !Array.isArray(e.sets)) continue;
-      const sets=e.sets.filter(z=>z?.done===true && z.t!=="w" && !z.excludeFromWorkout && accepts(z));
+      if (e?.exId !== exId || !Array.isArray(e.sets)) continue;
+      const busy=allowBusyRecorded&&e.skipped==="busy"&&Number.isFinite(s.end)&&s.end>=s.start;
+      if(e.skipped&&!busy)continue;
+      // Only read back confirmed work from before a skipped remainder.
+      // This does not loosen the lookup used to suggest or copy loads.
+      const sets=e.sets.filter(z=>z?.done===true && z.t!=="w" && !z.excludeFromWorkout && accepts(z)&&
+        (!busy||typeof z.id==="string"&&z.id&&e.sets.filter(row=>row?.id===z.id).length===1&&
+          Number.isFinite(z.at)&&z.at>=s.start&&z.at<=s.end));
       if (sets.length) return {s,e,sets};
     }
   }
@@ -5629,7 +5635,7 @@ let guidedWrite = false;
 function guidedHistory(next,sessions,workout) {
   if (!next) return {ok:false, reason:"no_exercise"};
   const history=previousExerciseActuals(next.e.exId,sessions,
-    z=>evidentNumber(z.r)||evidentNumber(z.min)||evidentNumber(z.hr),workout);
+    z=>evidentNumber(z.r)||evidentNumber(z.min)||evidentNumber(z.hr),workout,true);
   if (!history) return {ok:false, reason:"no_history"};
   const {s:session,e:exercise,sets:[set]}=history;
   return {ok:true,date:fmtDate(session.start),name:exercise.name,
