@@ -14960,6 +14960,21 @@ async function coachHistorySetsWrite(sessionId, ei, changes, expected) {
 // records of the exercise that changed. Used to remove a logged set, and to put it back on undo.
 // Removing or restoring a whole logged strength exercise: the session is rewritten as given, volume and the
 // exercise's records across later sessions are recalculated, and the stored exercise list is verified.
+// A past workout's recorded time only: nothing else in the session or any other session changes.
+async function coachHistoryTimeWrite(sessionId, expected, nextSession) {
+  const session = SESS.find(s => s.id === sessionId);
+  if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
+  const {end:_old, ...rest} = session, {end:_new, ...nextRest} = nextSession || {};
+  if (nextSession?.id !== sessionId || JSON.stringify(rest) !== JSON.stringify(nextRest) || (nextSession.end != null && !(nextSession.end > nextSession.start)))
+    return {ok:false, stale:true, message:"That workout can’t be changed from Coach. Open it in History."};
+  const result = await RWDB.correctCompletedSet(sessionId, expected, () => [nextSession]);
+  if (!result.saved) { otherWindowChanged = true; return {ok:false, stale:true, message:"That workout changed in another window. Ask me again."}; }
+  const index = SESS.findIndex(row => row.id === sessionId);
+  if (index >= 0 && JSON.stringify(SESS[index]) === expected) SESS[index] = nextSession; else queueOtherWindowRefresh();
+  const stored = await RWDB.get("sessions", sessionId);
+  if (JSON.stringify(stored) !== JSON.stringify(nextSession)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+  return {ok:true, stored};
+}
 async function coachHistoryExerciseWrite(sessionId, exId, basis, expected, nextSession) {
   const session = SESS.find(s => s.id === sessionId);
   if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
@@ -15071,6 +15086,13 @@ const COACH_UNDO = {
     const original = JSON.parse(u.before);
     const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
     return r.ok ? {ok:true, message:"The set is back in your history."} : r;
+  },
+  async history_duration(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const r = await coachHistoryTimeWrite(u.sessionId, u.after, JSON.parse(u.before));
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:"That workout’s time is back to what it was."} : r;
   },
   async history_exercise_removed(u) {
     const session = SESS.find(s => s.id === u.sessionId);
@@ -16653,9 +16675,9 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
-  // Removing a set from a past workout changes the record, not the program's set targets.
+  // Removing a set or exercise from a past workout, or fixing its time, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.remove||pastRemoval.removeExercise)){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.remove||pastRemoval.removeExercise||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17036,6 +17058,14 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Removed and saved: ${P.rows[0].label.toLowerCase()} of ${P.exerciseName} is gone from that workout. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_set_removed", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_duration") return offerCoachChange(q, P, async () => {
+    const original = JSON.parse(P.expected), next = {...original, end:original.start + P.minutes * 60000};
+    const r = await coachHistoryTimeWrite(P.sessionId, P.expected, next);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Changed and saved: that workout’s time is now ${P.rows[0].after}. Sets, volume and records didn’t change.`,
+      undo:{type:"history_duration", sessionId:P.sessionId, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_remove_exercise") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), removed = draft.exercises?.[P.exerciseIndex];
