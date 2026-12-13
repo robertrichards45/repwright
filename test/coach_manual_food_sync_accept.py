@@ -84,17 +84,33 @@ async def main():
         await expect(r).to_contain_text("changed after that")
         check(await fuel.evaluate(TODAY) == [["Turkey sandwich", 250, 15]], "Coach's undo never overwrites the later manual correction")
 
+        # A change from the other window never erases a meal description typed here and not yet saved; the journal
+        # catches up once the description is cleared.
+        await show_fuel()
+        await fuel.locator("#mealText").fill("2 eggs and toast")
+        await coach.evaluate("""async () => { const d = new Date();
+          const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          await RWDB.put('meals', key, [...(await RWDB.get('meals', key)), {id:'apple', name:'Apple', cal:95, src:'manual'}]); }""")
+        await fuel.bring_to_front()
+        await fuel.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        await fuel.wait_for_timeout(300)
+        await expect(fuel.locator("#mealText")).to_have_value("2 eggs and toast")
+        await expect(fuel.get_by_role("button", name="Edit Apple", exact=True)).to_have_count(0)
+        await fuel.locator("#mealText").fill("")
+        await fuel.evaluate("() => { document.activeElement?.blur(); window.dispatchEvent(new Event('focus')); }")
+        await expect(fuel.get_by_role("button", name="Edit Apple", exact=True)).to_be_visible()
+
         # A Coach proposal whose food is deleted in the other window before the yes saves nothing.
         r = await say("remove the turkey sandwich from my food log")
         await expect(r).to_contain_text("remove it")
         await show_fuel()
         await fuel.locator("[data-act=delFood]").first.click()
         await expect(fuel.get_by_role("button", name="Edit Turkey sandwich", exact=True)).to_have_count(0)
-        check(await fuel.evaluate(TODAY) == [], "the food was deleted on the Nutrition screen")
+        check(await fuel.evaluate(TODAY) == [["Apple", 95, None]], "the food was deleted on the Nutrition screen")
         r = await say("yes")
         await expect(r).to_contain_text("Nothing was saved because the records changed")
         await expect(answers.last).to_contain_text("couldn’t find")
-        check(await fuel.evaluate(TODAY) == [], "the stale Coach proposal changed nothing")
+        check(await fuel.evaluate(TODAY) == [["Apple", 95, None]], "the stale Coach proposal changed nothing")
 
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")

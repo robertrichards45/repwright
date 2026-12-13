@@ -10978,14 +10978,17 @@ function foodLogSummary(items) {
   return totals;
 }
 // Coach in another window or tab can change the diary. Reread the shown day when Nutrition opens or this window comes back,
-// so the journal never shows a stale list (every write already checks the expected row). An open sheet or draft is left alone.
+// so the journal never shows a stale list (every write already checks the expected row). An open sheet or draft, or text
+// typed on the screen and not yet saved (such as a meal description), is left alone; the refresh waits for the next chance.
 let fuelRefreshRun=0;
+const fuelTypingPending=()=>[...document.querySelectorAll("#view input,#view textarea")].some(el=>
+  el===document.activeElement||(el.type!=="checkbox"&&el.type!=="radio"&&el.type!=="file"&&el.value!==el.defaultValue));
 async function refreshFuelDay(){
-  if(!appLoaded||route()!=="fuel"||!S.settings.nutritionOn||document.hidden||foodDraft||$("#sheet"))return;
+  if(!appLoaded||route()!=="fuel"||!S.settings.nutritionOn||document.hidden||foodDraft||$("#sheet")||fuelTypingPending())return;
   const day=fuelDate, run=++fuelRefreshRun;
   let stored;
   try{stored=await RWDB.get("meals",day);}catch{return;}
-  if(run!==fuelRefreshRun||route()!=="fuel"||fuelDate!==day||foodDraft||$("#sheet"))return;
+  if(run!==fuelRefreshRun||route()!=="fuel"||fuelDate!==day||foodDraft||$("#sheet")||fuelTypingPending())return;
   const next=Array.isArray(stored)?stored:[];
   if(JSON.stringify(next)===JSON.stringify(FOOD[day]||[]))return;
   FOOD[day]=next;
