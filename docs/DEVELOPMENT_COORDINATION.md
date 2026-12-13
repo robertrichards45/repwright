@@ -30,6 +30,12 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 
 Log routine user-reported problems for QA. Critical or directly in-scope regressions can be repaired in the current batch. A checklist item is not complete merely because code merged; note the proof and any remaining release or device gate.
 
+## Grok · nutrition integrity · 2026-12-13
+
+- **Scope (batch 1, branch `grok/nutrition-integrity-batch-1`):** `barcode.js` (server-side Open Food Facts normalization and lookup), `public/data.js` (quick-add food list), `test/nutrition-review.test.cjs`, and this entry. No other agent's open PR touches these files.
+- **Not editing while open PRs hold them:** `public/app.js`, `public/premium.js` (barcode review sheet), `public/coach-actions.js` (Coach food-entry resize/scale), `public/db.js` (food import/append), `public/sw.js`, `package.json`. Nutrition defects found there are recorded in the batch-1 PR as deferred, with reproductions, for the owning agent or a later Grok batch after those PRs land.
+- Synthetic Open Food Facts payloads and mocked requests only; no paid AI calls, no production data. Node unit tests only for this batch; no browser or physical-device claim.
+
 ## QA handoff · 2026-12-11
 
 See the [QA release register](QA_RELEASE_REGISTER.md#latest-handoff--2026-12-11) for completed repairs, Windows delivery evidence, unresolved risks, and the prioritized next assignments. The next QA pass starts with end-to-end hands-free Coach acceptance and checks current ownership before editing Guided, voice or music. The public record should keep native-device findings separate from mocked and browser results.
