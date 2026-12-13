@@ -163,13 +163,29 @@ test("history corrections can remove one logged set but never a lift's only set"
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("delete the last set of bench from yesterday"), {daysAgo:1, set:-1, exercise:"bench", remove:true});
   assert.equal(parse("I didn't do the third set of bench yesterday").remove, true);
-  assert.equal(parse("remove bench from yesterday"), null, "a whole exercise is not a set");
+  assert.equal(parse("remove bench from yesterday").remove, undefined, "a whole exercise is not a set");
   const plan = C.planHistoryCorrection(SESSIONS, parse("remove set 2 of bench from yesterday"), LIB, NOW).proposal;
   assert.deepEqual([plan.op, plan.setIndex, plan.rows[0].before], ["history_remove_set", 1, "205 lb × 8"]);
   assert.match(plan.confirm, /your other 2 sets stay/);
   const one = JSON.parse(JSON.stringify(SESSIONS)); one[0].exercises[0].sets.splice(1);
   assert.match(C.planHistoryCorrection(one, parse("delete the last set of bench from yesterday"), LIB, NOW).invalid, /only logged set/);
   assert.ok(C.planHistoryCorrection(SESSIONS, parse("remove set 5 of bench from yesterday"), LIB, NOW).question);
+});
+
+test("removes a whole logged strength exercise from a past workout, asking first", () => {
+  const parse = C.parseHistoryCorrection;
+  for (const q of ["remove bench from yesterday's workout", "delete yesterday's bench", "I didn't do bench yesterday"])
+    assert.deepEqual([parse(q).removeExercise, parse(q).exercise], [true, "bench"], q);
+  assert.equal(parse("remove it from yesterday"), null);
+  const plan = C.planHistoryCorrection(SESSIONS, parse("remove bench from yesterday's workout"), LIB, NOW).proposal;
+  assert.equal(plan.op, "history_remove_exercise");
+  assert.equal(plan.exerciseId, "barbell-bench-press");
+  assert.match(plan.confirm, /3 logged sets.*the other exercise stays/);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("remove the treadmill run from yesterday's workout"), LIB, NOW).invalid, /Open that workout in History/);
+  const alone = JSON.parse(JSON.stringify(SESSIONS)); alone[0].exercises.splice(1);
+  assert.match(C.planHistoryCorrection(alone, parse("remove bench from yesterday's workout"), LIB, NOW).invalid, /only exercise/);
+  const hurt = JSON.parse(JSON.stringify(SESSIONS)); hurt[0].exercises[0].feedback = {effort:"pain"};
+  assert.match(C.planHistoryCorrection(hurt, parse("remove bench from yesterday's workout"), LIB, NOW).invalid, /pain feedback/);
 });
 
 test("corrects cardio readings and saves feedback against the right exercise", () => {
