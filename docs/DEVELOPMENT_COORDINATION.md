@@ -139,3 +139,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Natural last-set save checks · 2026-12-13 UTC
 - Dot owns exact natural questions about the most recently saved set in the existing Coach read-only dispatcher (`public/app.js`, `test/coach_set_feedback_status_accept.py`). “Did you log my weight for that set?”, “What weight did I just log?”, and “How many reps did I just log?” read the same durable record already verified by Coach. No pending edit is confirmed, no new exercise or history scope is inferred, and no provider or native audio behavior is changed.
+
+### Previous partial strength work in Train · 2026-12-13 UTC
+- Dot owns the read-only Train display for the latest ordinary strength set verified from a workout partly skipped for equipment, with a repeat-workout regression (`public/app.js`, `test/workout_phases_accept.py`). The reference does not suggest, copy, or log a load, and omits any weight whose recorded convention is not known. Coach progression and equipment-cap changes remain independent.
