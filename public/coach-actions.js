@@ -173,20 +173,35 @@
     const day = /\b(?:on|last) (sun|mon|tues|wednes|thurs|fri|satur)day\b/.exec(t);
     if (day && out.daysAgo == null) out.weekday = DAYS.findIndex(d => d.startsWith(day[1]));
     if (out.daysAgo == null && out.weekday == null) out.last = true;
-    const setWord = /\b(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) (.+?) set\b/.exec(t)
-      || /\bset (\d+) (?:of|on) (?:my |the )?(.+?)(?:,| i | was | should|$)/.exec(t);
-    if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = setWord[2].replace(/^(?:my|the) /, ""); }
+    // Words that name the day, never part of an exercise name ("set 2 of bench yesterday").
+    const WHEN = String.raw`(?:yesterday|today|earlier today|this morning|last (?:workout|session|time)|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
+    const setWord = new RegExp(String.raw`\b(${ORDS}) set (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+      || new RegExp(String.raw`\b(${ORDS}) ([a-z][a-z' -]*?) set\b`).exec(t)
+      || new RegExp(String.raw`\bset (\d+) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`\b(?:${WHEN}'s |my |the )([a-z][a-z' -]*?) set (\d+)\b`).exec(t));
+    const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
+    if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
     else {
-      const on = /\b(?:on|for) (?:my |the )?([a-z][a-z' -]+?)(?:,| i | was | should| yesterday| today|$)/.exec(t);
-      if (on) out.exercise = on[1];
+      const on = new RegExp(String.raw`\b(?:on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
+        // "Yesterday's bench was 215", "change Monday's squats to 225"
+        || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
+        || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t);
+      if (on && !/^(?:it|that|this|workout|set)$/.test(clean(on[1]))) out.exercise = clean(on[1]);
     }
     const lift = /\b(\d+(?:\.\d+)?) ?(lb|kg)? (?:for|x) (\d+|[a-z]+)(?: reps?)?\b/.exec(t) || /\b(\d+|[a-z]+) reps? (?:at|with) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
     if (lift) {
       if (/reps? (?:at|with)/.test(lift[0])) { out.reps = num(lift[1]); out.weight = Number(lift[2]); out.unit = lift[3] || null; }
       else { out.weight = Number(lift[1]); out.unit = lift[2] || null; out.reps = num(lift[3]); }
     } else {
-      const w = /\b(?:did|was|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)\b/.exec(t); if (w) { out.weight = Number(w[1]); out.unit = w[2]; }
-      const r = /\b(?:did|got|was) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
+      const w = /\b(?:did|was|were|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)\b/.exec(t)
+        // A bare number is a weight only when the sentence says so: "was 215 not 205", "change … to 215", "did 210 on bench".
+        || /\b(?:was|were) (\d+(?:\.\d+)?) ?(lb|kg)? not \d/.exec(t)
+        || /\b(?:change|fix|correct|update|edit) .+? (?:from \d+(?:\.\d+)? ?(?:lb|kg)? )?to (\d+(?:\.\d+)?) ?(lb|kg)?$/.exec(t)
+        || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t);
+      if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) { out.weight = Number(w[1]); out.unit = w[2] || null; }
+      const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
     }
     const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);
     const dist = /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m)\b(?! ?(?:in|per))/.exec(t);
@@ -204,7 +219,11 @@
     }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
-    return measurements||out.feedback?out:null;
+    // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
+    if (!measurements && !out.feedback && out.set && out.exercise &&
+        (/^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off)\b/.test(t) || /\bi (?:didn't|did not|never) (?:do|finish|complete)\b/.test(t)))
+      out.remove = true;
+    return measurements||out.feedback||out.remove?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -285,6 +304,34 @@
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    if (request.remove) {
+      if (sparse) return {invalid:"I couldn’t verify that exact recorded set. Open the workout in History and choose its saved row. No set was changed.", historyCorrectionNoWrite:true};
+      const target = sets[request.set === -1 ? sets.length - 1 : request.set - 1];
+      if (!target) return {question:`${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set should I remove?`};
+      if (sets.length === 1) return {invalid:`That’s the only logged set of ${exercise.name}, so I kept it. Correct its weight or reps instead. No set was changed.`};
+      const n = request.set === -1 ? sets.length : request.set, set = target.set;
+      const shown = set.t === "n" ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      return {proposal:{...base, op:"history_remove_set", setIndex:target.index, title:`Remove set ${n} from ${when} ${exercise.name}`,
+        rows:[{label:`Set ${n}`, before:shown, after:"removed"}],
+        reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. Set ${n} shows ${shown.replace(" × ", " for ")} reps. I’ll remove that set from the record, and your other ${sets.length - 1 === 1 ? "set stays" : sets.length - 1 + " sets stay"}. Is that right?`}};
+    }
+    // "Yesterday's bench was 215, not 205": every working set had the same weight, so the new weight is for all of them.
+    const first = sets[0]?.set;
+    if (request.set == null && !sparse && !cardioAsk && sets.length > 1 && Number.isFinite(request.weight) && !Number.isInteger(request.reps)
+        && sets.every(({set}) => set.t === "n" && set.u === first.u && Number(set.w) === Number(first.w))
+        && (request.was == null || request.was === Number(first.w))) {
+      const unit = request.unit || first.u || "lb", weight = request.weight;
+      if (!(weight > 0 && weight <= 2000)) return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+      if (unit !== first.u) return {question:`Those sets were logged in ${first.u}. Give the corrected weight in ${first.u}.`};
+      if (weight === Number(first.w)) return {invalid:`Every set already shows ${first.w} ${first.u}.`};
+      const label = `Sets 1–${sets.length}`, word = unit === "lb" ? "pounds" : "kilograms";
+      return {proposal:{...base, op:"history_strength_sets", setIndexes:sets.map(({index}) => index), weight, unit,
+        title:`Correct ${when} ${exercise.name}, all ${sets.length} sets`,
+        rows:sets.map(({set}, i) => ({label:`Set ${i + 1}`, before:`${set.w} ${set.u} × ${set.r}`, after:`${weight} ${unit} × ${set.r}`})),
+        reason:"Only the weight changes; your reps stay as logged. Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. All ${sets.length} sets were logged at ${first.w} ${word}. I’ll change them to ${weight} ${word} and keep the reps. Is that right?`, label}};
+    }
     const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
     if (index == null && !exactSparseTarget) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
     const target = exactSparseTarget || sets[index];

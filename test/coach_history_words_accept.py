@@ -1,0 +1,113 @@
+"""Historical corrections: Coach understands everyday ways of fixing a logged workout ("yesterday's bench was 215 not
+205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
+from yesterday"). It restates the
+record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
+every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
+consent, all non-loopback traffic blocked."""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright, expect
+
+BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
+SEED = """async () => {
+  const at = (daysAgo, h = 18) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const bench = (id, daysAgo, w) => ({id, source:'repwright', name:'Upper A', start:at(daysAgo), end:at(daysAgo) + 3600e3, volumeLb:w * 24, prs:[],
+    exercises:[{uid:'b' + id, exId:'barbell-bench-press', name:'Barbell bench press', kind:'strength', target:{sets:3, reps:'6-8'},
+      sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:'8', rpe:'7', done:true}))},
+      {uid:'c' + id, exId:'treadmill-run', name:'Treadmill run', kind:'cardio', target:{sets:1, reps:'20 min'}, sets:[{id:id + 'c', t:'n', min:'20', dist:'2.8 mi', done:true}]}]});
+  await RWDB.put('sessions', 'y', bench('y', 1, 205));
+  await RWDB.put('sessions', 'o', bench('o', 4, 200));
+  const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
+  Object.assign(st, {imported:true, welcomeDismissed:true});
+  Object.assign(st.settings, {units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
+  await RWDB.put('kv','state', st); }"""
+SETS = "async () => (await RWDB.get('sessions','y')).exercises[0].sets.map(s => [s.w, s.r])"
+OLD = "async () => JSON.stringify(await RWDB.get('sessions','o'))"
+
+class Fail(Exception): pass
+def check(cond, label):
+    if not cond: raise Fail(label)
+    print("  ok", label)
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block")
+        blocked = []
+        async def loopback(r):
+            if not r.request.url.startswith(BASE + "/"):
+                blocked.append(r.request.url); return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True, "ai":False, "passcode":False})
+            return await r.continue_()
+        await ctx.route("**/*", loopback)
+        page = await ctx.new_page(); page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE + "/#today")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await page.evaluate(SEED); await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        older = await page.evaluate(OLD)
+        await page.goto(BASE + "/#coach")
+        field = page.locator("#coachIn")
+        answers = page.locator("#chat .msg.a")
+        async def say(text):
+            i = await answers.count()
+            await field.fill(text); await field.press("Enter")
+            await expect(answers.nth(i)).to_be_visible()
+            return answers.nth(i)
+        original = [["205", "8"]] * 3
+
+        # Same weight on every set: the new weight is for all of them, and the reps stay
+        r = await say("yesterday's bench was 215 not 205")
+        await expect(r).to_contain_text("All 3 sets were logged at 205 pounds")
+        check(await page.evaluate(SETS) == original, "nothing saves before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Corrected and saved")
+        check(await page.evaluate(SETS) == [["215", "8"]] * 3, "all three sets now show 215 with the same reps")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 215 * 24, f"volume recalculated {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put 205 back on every set")
+
+        # One set named in everyday words
+        r = await say("I actually did 6 reps on my last set of bench yesterday")
+        await expect(r).to_contain_text("for set 3")
+        r = await say("yes")
+        await expect(r).to_contain_text("Corrected and saved")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "8"], ["205", "6"]], "only set 3 changed")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put set 3 back")
+
+        # Set number after the exercise, then no
+        r = await say("change yesterday's bench set 2 to 7 reps")
+        await expect(r).to_contain_text("for set 2")
+        r = await say("no")
+        await expect(r).to_contain_text("didn’t change anything")
+        check(await page.evaluate(SETS) == original, "no saves nothing")
+        # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
+        r = await say("delete the last set of bench from yesterday")
+        await expect(r).to_contain_text("I’ll remove that set")
+        check(await page.evaluate(SETS) == original, "nothing removed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Removed and saved")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "8"]], "only the last set is gone")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 16, f"volume recalculated {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put the set back")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24, f"volume back after undo {vol}")
+        check(await page.evaluate(OLD) == older, "the older workout was never touched")
+        check(not errors, f"no page errors {errors}")
+        check(not blocked, f"no network outside the app {blocked}")
+        await ctx.close(); await browser.close()
+    print("coach_history_words_accept: PASS")
+
+try:
+    asyncio.run(main())
+except Fail as e:
+    print("FAIL", e); sys.exit(1)
