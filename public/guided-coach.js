@@ -453,6 +453,9 @@
       || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
       || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))
       return {type:"get_rest_timer"};
+    const namedCountdown=source.length<=100&&!/[\r\n;]/.test(source)&&
+      /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)|what(?:'s| is) (?:left|remaining)) (?:on|in) (?:(?:the|my|this) )?(warm[ -]?up|cool[ -]?down|cardio)(?: timer| countdown)$/.exec(restQuestion);
+    if(namedCountdown)return {type:"get_workout_countdown",timerScope:namedCountdown[1].replace(/[ -]/g,"")};
     if(source.length<=100&&!/[\r\n;]/.test(source)&&
       /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)(?: (?:on|in) (?:this|the current|my) timer)?|what(?:'s| is) (?:left|remaining) (?:on|in) (?:this|the current|my) timer)$/.test(restQuestion))
       return {type:"get_workout_countdown"};

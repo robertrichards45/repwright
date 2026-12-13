@@ -130,3 +130,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Explicit per-dumbbell weight after a deliberate Coach wake · 2026-12-13 UTC
 - Dot owns the exact ordinary set report decoder and installed-bridge acceptance in `public/guided-coach.js`, `public/app.js` (keep the simple practice phrase unqualified), and the parser/voice fixtures. An explicit “each,” “per hand,” or “per dumbbell” must match the verified current exercise's per-hand convention; never infer it or convert it to total weight. Keep current next-set identity, explicit fresh confirmation, and write verification. No new native, audio, provider, or workout schema changes.
+
+### Named timer readback during a workout · 2026-12-13 UTC
+- Dot owns the read-only countdown question parser and existing timer read path in `public/guided-coach.js` and `public/app.js`, with current Coach readback browser fixtures. A named warm-up, cool-down or cardio timer resolves only its exact current clock, including a paused clock. Refuse ambiguous/stale state or a different active timer without guessing; preserve the current safe-to-speak window and leave timer controls and records unchanged. No new native or provider dependency.

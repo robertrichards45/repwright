@@ -1863,6 +1863,17 @@ test("exact spoken AMRAP accepts an optional ordinal but requires measured reps 
 });
 
 
+test("named workout countdown reads are scoped and never approve another action",()=>{
+  const G=require("../public/guided-coach.js");
+  for(const [text,timerScope] of [["How much time is left on my warm-up timer?","warmup"],
+    ["How long is left on the cool down timer?","cooldown"],["What’s remaining on this cardio countdown?","cardio"]]){
+    assert.deepEqual(G.parse(text),{type:"get_workout_countdown",timerScope});
+  }
+  for(const text of ["How much time is left on my warm-up timer; skip it",
+    "How much time is left on my cardio timer and stop it",
+    "How much time is left until my cardio timer tomorrow"])
+    assert.notEqual(G.parse(text).type,"get_workout_countdown");
+});
 test("exact unnumbered wake reports require actual reps, load and explicit unit",()=>{
   const G=require("../public/guided-coach.js");
   const expected={type:"set",reps:8,load:135,unit:"lb",bodyweight:false};
