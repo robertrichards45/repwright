@@ -27,10 +27,61 @@ async def restore(page, path):
     await page.locator("#restoreConfirm").click(); await page.wait_for_timeout(700)
     return preview
 
+async def most_recent_backup_selection(browser, errors):
+    page = await phone(browser, errors)
+    try:
+        await page.goto(BASE + "/#settings")
+        await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
+        await page.evaluate("""() => {
+          const read = File.prototype.text;
+          const verify = RWBackupIntegrity.verify;
+          window.__checkedBackupIds = [];
+          RWBackupIntegrity.verify = (backup, ...args) => {
+            window.__checkedBackupIds.push(backup.sessions[0].id);
+            return verify(backup, ...args);
+          };
+          File.prototype.text = async function() {
+            const data = await read.call(this);
+            const key = this.name.split('-')[0];
+            if (!['older','newer'].includes(key)) return data;
+            window.__heldBackups ??= {};
+            return new Promise(resolve => {
+              window.__heldBackups[key] = () => resolve(data);
+            });
+          };
+        }""")
+        def fixture(name, ids):
+            return {"name":name, "mimeType":"application/json", "buffer":json.dumps({
+                "app":"Repwright", "version":1, "programs":[],
+                "sessions":[{"id":id, "name":id, "start":1765195200000, "exercises":[]} for id in ids],
+            }).encode()}
+
+        restore_input = page.locator("#restore")
+        await restore_input.set_input_files(fixture("older-selection.json", ["older-first", "older-second"]))
+        await page.wait_for_function("() => !!window.__heldBackups?.older")
+        await restore_input.set_input_files(fixture("newer-selection.json", ["newer-workout"]))
+        await page.wait_for_function("() => !!window.__heldBackups?.newer")
+        # A routine Settings redraw can replace the input while the file is still being read.
+        await page.evaluate("() => { render(); window.__heldBackups.newer(); }")
+        await expect(page.locator("[aria-label='Backup restore counts']")).to_contain_text("Workouts: 1 to add")
+        await expect(page.get_by_role("dialog").get_by_text("newer-selection.json",exact=True)).to_be_visible()
+        await page.evaluate("""async () => {
+          window.__heldBackups.older();
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }""")
+        assert await page.evaluate("() => window.__checkedBackupIds") == ["newer-workout"], "An older file was processed after a newer selection."
+        await page.locator("#restoreConfirm").click()
+        await expect(page.get_by_text("Backup restored.",exact=True)).to_be_visible()
+        assert await page.evaluate("() => RWDB.keys('sessions')") == ["newer-workout"]
+    finally:
+        await page.context.close()
+
+
 async def main():
     errors = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await most_recent_backup_selection(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")
         await a.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
