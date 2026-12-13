@@ -4981,8 +4981,13 @@ window.RWGuidedSession = (() => {
         }
         if (!result.ok) return reply(result.message||(command.type==="get_current_workout"?
           "I couldn’t verify the active workout. Check Train before continuing.":"I couldn’t find a previous logged set for this exercise."),true);
+        const amount = result.w !== "" && result.w != null && ["lb","kg"].includes(result.u)
+          ? result.assisted ? `${result.w} ${result.u==="kg"?"kilograms":"pounds"} of assistance`
+          : result.loadBasis==="unknown" ? "the load entry mode wasn’t saved"
+          : `${result.w} ${result.u==="kg"?"kilograms":"pounds"}${result.loadBasis==="each"?" per dumbbell":result.loadBasis==="total"?" total":""}`
+          : "";
         const details = [
-          result.r && `${result.r} reps`, result.w !== "" && result.w != null && result.u && `${result.w} ${result.u === "kg" ? "kilograms" : "pounds"}`,
+          result.r && `${result.r} reps`, amount,
           result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
         ].filter(Boolean).join(", ");
         return reply(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`,true);
