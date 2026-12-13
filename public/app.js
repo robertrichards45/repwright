@@ -4759,7 +4759,7 @@ async function liftingRestReadback() {
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
 }
 const workoutTimerReadIntent=type=>type==="get_rest_timer"||type==="get_workout_countdown";
-async function activeWorkoutCountdown(){
+async function activeWorkoutCountdown(timerScope){
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   const unknown="I couldn’t verify one current workout countdown. Check Train for the timer you mean.";
   const text=message=>({message});
@@ -4782,6 +4782,12 @@ async function activeWorkoutCountdown(){
     // Leave the finish cue room rather than speaking an already aging short clock.
     return {message:detail,voiceSafe:paused||left>8000,stillCurrent:current};
   };
+  if(timerScope!==undefined){
+    const names={warmup:"warm-up",cooldown:"cool-down",cardio:"cardio"};
+    if(!Object.hasOwn(names,timerScope))return text(unknown);
+    const matches=timerScope==="cardio"?!!(saved.interval||saved.outdoorRun):saved.phaseTimer?.phase===timerScope;
+    if(!matches)return text(`There isn’t a current ${names[timerScope]} timer. Check Train before starting another timer.`);
+  }
   if(saved.outdoorRun)return text("The outdoor tracker counts time up, not down. Check the tracker in Train.");
   if(saved.phaseTimer){
     const t=window.RWWorkoutPhases?.timerView(saved,now);
@@ -6213,7 +6219,7 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="preview_numbered_timed_set"||action?.type==="log_timed_set")
     return dispatchNumberedTimedSet(workout,action);
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
-  if(action?.type==="get_workout_countdown")return {ok:true,...await activeWorkoutCountdown()};
+  if(action?.type==="get_workout_countdown")return {ok:true,...await activeWorkoutCountdown(action.timerScope)};
   if(action?.type==="workout_phase_receipt")return {ok:true,...await savedWorkoutPhaseReceipt(action.phase)};
   if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
     if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
@@ -17216,7 +17222,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(parsed.type==="get_rest_timer"&&!nextSetTargetRequest(q)){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   if(parsed.type==="get_workout_countdown"){
     retirePendingCoachRestReviews({includeIntervals:true});
-    const result=await activeWorkoutCountdown();
+    const result=await activeWorkoutCountdown(parsed.timerScope);
     await coachPost(q,result.message,{restNoWriteAt:Date.now()});
     return true;
   }

@@ -425,7 +425,7 @@ async def short_workout_clock(browser,mode="rest"):
       }
       if(mode==='steady')w.interval={clockId:'steady-fixture',steady:true,phase:'work',work:300,recovery:0,end:t+175000,
         sets:['spin-open'],index:0,exercise:spin.uid,exId:spin.exId};
-      if(mode==='phase')w.phaseTimer={version:1,phase:'warmup',target:300,elapsed:40,status:'paused',startedAt:null};
+      if(['phase','cooldown'].includes(mode))w.phaseTimer={version:1,phase:mode==='phase'?'warmup':'cooldown',target:300,elapsed:40,status:'paused',startedAt:null};
       await RWDB.put('kv','active',w);
     }""",mode)
     await page.reload()
@@ -439,6 +439,7 @@ async def short_workout_clock(browser,mode="rest"):
     texts={"rest":"Lifting rest","rest-paused":"Lifting rest is paused with 22 seconds",
       "interval":"Cardio recovery, round 1","cardio-paused":"Cardio recovery, round 1, is paused with 19 seconds",
       "steady":"Steady cardio","phase":"Warm-up timer is paused with 4 minutes and 20 seconds",
+      "cooldown":"Cool-down timer is paused with 4 minutes and 20 seconds",
       "conflict":"couldn’t verify one current workout countdown","stale":"couldn’t verify one current workout countdown",
       "idle":"No workout countdown is running"}
     review=page.locator('#chat [data-act="coachChangeConfirm"]')
@@ -450,6 +451,20 @@ async def short_workout_clock(browser,mode="rest"):
     await field.fill("How much time is left?")
     await field.press("Enter")
     await expect(page.locator("#chat .msg.a").last).to_contain_text(texts[mode],timeout=3500)
+    named={
+      "phase":("How much time is left on my warm-up timer?",texts[mode]),
+      "cooldown":("How much time is left on my cool-down timer?",texts[mode]),
+      "interval":("What’s remaining on my cardio countdown?",texts[mode]),
+      "cardio-paused":("How long is left on the cardio timer?",texts[mode]),
+      "steady":("How much time is left on the cardio timer?",texts[mode]),
+      "conflict":("How much time is left on the cardio timer?",texts[mode]),
+      "rest":("How much time is left on the cool-down timer?","There isn’t a current cool-down timer")
+    }.get(mode)
+    if named:
+        await field.fill(named[0])
+        await field.press("Enter")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text(named[1],timeout=3500)
+        assert await read()==before
     if mode in ("rest","interval"):
         await expect(review).to_have_count(0)
         await field.fill("yes")
@@ -480,6 +495,20 @@ async def short_workout_clock(browser,mode="rest"):
         await expect(page.locator("#guidedStatus")).to_contain_text("seconds remaining")
         assert await page.evaluate("()=>clockReadBridge.filter(x=>x.type==='guidedListen').length")==2
         assert await page.evaluate("()=>clockReadSpeech.length===0")
+        assert await read()==before
+    if mode in ("phase","cooldown"):
+        await page.goto(BASE+"/#train")
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        await page.evaluate("()=>{clockReadSpeech.length=0;dispatchEvent(new Event('rw-guided-wake'))}")
+        await page.wait_for_function("()=>clockReadBridge.filter(x=>x.type==='guidedListen').length===1")
+        await page.evaluate("""text=>{
+          const {id}=clockReadBridge.findLast(x=>x.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
+        }""",named[0])
+        await expect(page.locator("#guidedStatus")).to_contain_text(named[1])
+        await page.wait_for_function("line=>clockReadSpeech.some(s=>s.includes(line))",arg=named[1])
         assert await read()==before
     assert not outside and not errors,(outside,errors)
     await ctx.close()
@@ -765,7 +794,7 @@ async def main():
             await current_lift_sets_readback(browser,mode)
         for mode in ("expired","paused","saved","skipped","stale","malformed","none"):
             await phase_receipt_readback(browser,mode)
-        for mode in ("rest","rest-paused","interval","cardio-paused","steady","phase","conflict","stale","idle"):
+        for mode in ("rest","rest-paused","interval","cardio-paused","steady","phase","cooldown","conflict","stale","idle"):
             await short_workout_clock(browser,mode)
         for mode in ("steady","round","active","tie","stale","missing","history","history-no-active","history-tie",
                      "recover-saved","recover-draft","recover-stale-draft"):
