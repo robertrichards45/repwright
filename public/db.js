@@ -284,13 +284,15 @@ window.RWDB = (() => {
       });
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
-    put: (store,key,value) => tx(store,"readwrite",async records=>{
+    put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
       if(store==="programs"){
-        const conflict=programLockConflict(await req(records.get(key)),value);
+        const [current,saved]=await Promise.all([req(records.get(key)),reviewProgram?req(kv.get("state")):null]);
+        const conflict=programLockConflict(current,value);
         if(conflict)throw Error(conflict);
+        if(reviewProgram)reviewProgram(saved);
       }
       await req(records.put(value,key));
-    }),
+    },store==="programs"&&reviewProgram?"kv":undefined),
     isArchivedPlan,
     createSavedPlan: plan => tx("programs","readwrite",store=>req(store.add(plan,plan.id))),
     programLockConflict,

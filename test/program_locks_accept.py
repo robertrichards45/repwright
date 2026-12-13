@@ -20,7 +20,7 @@ async def main():
           const bench={exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',sets:3,reps:'8',rest:120};
           const curl={exId:'dumbbell-curl',ex:'Dumbbell curl',kind:'acc',sets:2,reps:'10',rest:60};
           const day={dow:1,name:'Press and curl',items:[bench,curl]};
-          const nextDay={dow:2,name:'Tuesday curl',items:[curl]};
+          const nextDay={dow:2,name:'Tuesday curl',items:[curl,{...curl,reps:'15'}]};
           const blocks=[{name:'Base',weeks:[1,2],days:[day,nextDay]}];
           await RWDB.put('programs','lock-plan',{id:'lock-plan',name:'Lock fixture',weeksTotal:2,blocks,original:blocks,revisions:[]});
           await RWDB.put('sessions','saved-history',{id:'saved-history',name:'Logged workout',programId:'lock-plan',
@@ -36,6 +36,10 @@ async def main():
         await page.get_by_role("button",name="Lock exercise Barbell bench press",exact=True).click()
         await expect(page.get_by_text("Exercise locked for Week 1.",exact=True)).to_be_visible()
         original_session=await page.evaluate("()=>RWDB.get('sessions','saved-history')")
+        tuesday=page.locator(".plan-session").filter(has=page.get_by_role("heading",name="Tuesday curl",exact=True))
+        await tuesday.get_by_text("Plan locks",exact=True).click()
+        await expect(tuesday.get_by_role("button",name="Lock exercise Dumbbell curl (1)",exact=True)).to_be_visible()
+        await expect(tuesday.get_by_role("button",name="Lock exercise Dumbbell curl (2)",exact=True)).to_be_visible()
 
         await page.goto(BASE+"/#edit/1:1:week")
         await page.locator('input[data-ed="0"][data-k="reps"]').fill("9")
@@ -83,7 +87,8 @@ async def main():
         await page.goto(BASE+"/#plan")
         await page.get_by_role("tab",name="Wk 2",exact=True).click()
         await card.get_by_role("button",name="Start",exact=True).click()
-        await expect(page.get_by_role("heading",name="Press and curl",exact=True)).to_be_visible()
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(page.locator('[data-act="finishW"]').first).to_be_visible()
         active=await page.evaluate("()=>RWDB.get('kv','active')")
         assert active and active["wk"]==2 and len(active["exercises"])==2,active
         await page.goto(BASE+"/#plan")

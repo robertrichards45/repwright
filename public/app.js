@@ -90,7 +90,19 @@ const saveState = (strict = false) => {
   return strict === true ? write : write.catch(warnSave);
 };
 const saveProgram = (p, strict = false) => {
-  const write = RWDB.put("programs", p.id, p);
+  const reviewProgram=p.preferences?saved=>{
+    const profile=saved?.profile||S.profile;
+    const scope=p.source==="Manually built"?"":RW.automaticProgramScope(profile,p.preferences.scope);
+    if(scope)throw Error(scope);
+    const rules=trainingProfile(p,profile);
+    for(const block of p.blocks)for(const day of block.days)for(const item of day.items){
+      if(item.kind==="warmup")continue;
+      const exercise=exOf(item.exId||item.ex);
+      if(exercise.custom||!allowed(exercise,rules))
+        throw Error(`${item.ex} conflicts with your current fitness profile or equipment. Rebuild the preview before saving.`);
+    }
+  }:undefined;
+  const write = RWDB.put("programs",p.id,p,{reviewProgram});
   return strict ? write : write.catch(warnSave);
 };
 const saveSession = s => RWDB.put("sessions", s.id, s).catch(warnSave);
@@ -1414,8 +1426,13 @@ function workoutPlanLocks(program,day,week){
       data-dow="${day.dow}" ${index===null?"":`data-index="${index}"`} data-locked="${!locked}" aria-label="${action} ${kind} ${esc(label)}">${action} ${esc(label)}</button>`});
   };
   control(day.name);
-  day.items.forEach((item,index)=>{
-    if(item.kind!=="warmup"&&(item.exId||item.ex))control(item.ex||exOf(item.exId).n,index);
+  const names=day.items.map(item=>item.kind==="warmup"?"":item.ex||exOf(item.exId).n);
+  const counted=new Map();
+  names.forEach((name,index)=>{
+    if(!name)return;
+    const sequence=(counted.get(name)||0)+1;
+    counted.set(name,sequence);
+    control(names.indexOf(name)===names.lastIndexOf(name)?name:`${name} (${sequence})`,index);
   });
   const count=controls.filter(item=>item.locked).length;
   return `<details class="card stack" ${count?"open":""}><summary>Plan locks${count?` · ${count} locked`:""}</summary>
