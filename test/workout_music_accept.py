@@ -1328,6 +1328,12 @@ async def late_apple_music_reply_keeps_new_file(browser):
     page.on("pageerror",lambda error:errors.append(str(error)))
     await page.goto(BASE+"/#today")
     await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    # Start can render Train before its queued IndexedDB write completes.
+    # Take the no-write baseline only once the synthetic workout is durable.
+    await page.wait_for_function("""async()=>{
+      const active=window.__rw?.state.ACTIVE, saved=await RWDB.get('kv','active');
+      return !!active?.id && saved?.id===active.id && saved.start===active.start;
+    }""")
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -1345,7 +1351,8 @@ async def late_apple_music_reply_keeps_new_file(browser):
     await expect(panel.locator("#rwAppleStatus")).to_contain_text("Music selection changed")
     await expect(panel.locator("#rwMusicStatus")).to_have_text("Playing: New choice.wav")
     assert await page.evaluate("()=>lateMusic.filter(m=>m.type==='appleMusic').map(m=>m.action)")==["resume"]
-    assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+    after=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert after==before,(before,after)
     assert not outside and not errors,(outside,errors)
     await ctx.close()
     print("PASS late Apple Music reply leaves the newer local file playing")
