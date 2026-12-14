@@ -21,31 +21,18 @@ EQUIPMENT = (
 )
 AVAILABILITY = ((1, 15), (2, 30), (3, 45), (4, 60), (6, 90))
 
-QUALITY_WEIGHTS = {"safety":18, "goal_alignment":16, "equipment":12, "personalization":10,
-                   "balance":10, "recovery":9, "progression":8, "time":7,
-                   "preferences":6, "sustainability":4}
-
 def quality_report(results):
-    # Scores are diagnostic. The structural checks still decide if a draft passes.
     samples = [row for row in results if row["status"]=="valid" and "quality" in row]
-    def score(row):
-        factors = row["quality"]
-        total = sum(QUALITY_WEIGHTS[key] * value for key,value in factors.items())
-        return round(100 * total / sum(QUALITY_WEIGHTS[key] for key in factors),1)
-
-    weakest = sorted(samples,key=lambda row:(score(row),row["id"]))[:5]
+    weakest = sorted(samples,key=lambda row:(row["quality"]["score"],row["id"]))[:5]
     by_goal = {}
     for goal in sorted({row["goal"] for row in samples}):
         rows = [row for row in samples if row["goal"]==goal]
-        by_goal[goal] = {"programs":len(rows), "average":round(mean(score(row) for row in rows),1)}
-    dimensions = {}
-    for key in QUALITY_WEIGHTS:
-        values = [row["quality"][key] for row in samples if key in row["quality"]]
-        dimensions[key] = {"rated":len(values), "average":round(mean(values)*100,1) if values else None}
+        by_goal[goal] = {"programs":len(rows), "average":round(mean(row["quality"]["score"] for row in rows),1)}
     def entry(row):
-        return {"id":row["id"],"goal":row["goal"],"score":score(row),"dimensions":row["quality"]}
+        return {"id":row["id"],"goal":row["goal"],**row["quality"]}
     return {"rated":len(samples), "excluded":len(results)-len(samples), "by_goal":by_goal,
-            "dimensions":dimensions, "lowest":[entry(row) for row in weakest],
+            "warnings":Counter(warning.split("-")[0] for row in samples for warning in row["quality"]["warnings"]),
+            "lowest":[entry(row) for row in weakest],
             "scenarios":[entry(row) for row in samples if row["id"].startswith("quality-")]}
 
 
@@ -66,41 +53,29 @@ INSTALL = """() => {
     return Promise.resolve();
   };
   const strengthGoals=new Set(['strength','muscle','bodybuilding','powerlifting']);
-  const balancedGoals=new Set(['general','fatloss','muscle','bodybuilding','strength','consistency']);
   const bigThree=['back-squat','barbell-bench-press','conventional-deadlift'];
-  const movements=[['squat','legpress','lunge','stepup'],['hinge','glute','ham','legcurl','hamcurl'],
-    ['hpush','vpush','ipush','push','chest'],['hpull','hrow','vpull','row','pull','upperback']];
   const fraction=(list,check)=>list.filter(check).length/list.length;
-  function diagnose(plan,fixture){
-    const blocks=plan.blocks.filter(block=>!/(?:deload|recovery|taper)/i.test(block.name||''));
-    const rows=blocks.map(block=>block.days.flatMap(day=>day.items));
-    const exercises=rows.map(items=>items.map(item=>catalog.get(item.exId)));
-    const resistance=x=>x.p!=='cardio'&&x.p!=='mobility';
+  function diagnose(plan,fixture,rules){
+    const items=plan.blocks.flatMap(block=>block.days.flatMap(day=>day.items));
+    const exercises=items.map(item=>catalog.get(item.exId));
     const tokens=fixture.prefer.split(',').map(text=>text.trim().toLowerCase()).filter(Boolean);
-    const result={safety:1,equipment:1,personalization:1,time:1};
-    if(fixture.goal==='powerlifting')
-      result.goal_alignment=exercises.reduce((n,list)=>n+fraction(bigThree,id=>list.some(x=>x.id===id)),0)/exercises.length;
-    else if(strengthGoals.has(fixture.goal)||fixture.goal==='conditioning')
-      result.goal_alignment=fraction(exercises,list=>list.some(fixture.goal==='conditioning'?x=>x.p==='cardio':resistance));
-    if(balancedGoals.has(fixture.goal))
-      result.balance=exercises.reduce((n,list)=>n+fraction(movements,group=>list.some(x=>group.includes(x.p))),0)/exercises.length;
-    if(fixture.recovery==='limited'){
-      const items=rows.flat();
-      result.recovery=fraction(items,item=>{
-        if(item.kind==='strength')return item.sets<=3;
-        if(item.kind==='cardio'&&item.rest>0)return item.sets<=6&&parseInt(item.reps,10)<=30&&item.rest>=30;
-        return true;
-      });
-    }
-    if(blocks.length>1){
-      const first=new Set(rows[0].map(item=>item.exId));
-      result.progression=fraction(rows.slice(1),items=>items.some(item=>first.has(item.exId)));
-    }
-    const all=exercises.flat();
-    const choices=[...fixture.activities.map(mode=>all.some(x=>RW.exerciseModes(x,fixture.gear).includes(mode))),
-      ...tokens.map(token=>all.some(x=>x.n.toLowerCase().includes(token)))];
-    if(choices.length)result.preferences=fraction(choices,matched=>matched);
-    return result;
+    const modes=x=>RW.exerciseModes(x,fixture.gear);
+    const eligible=new Set(exercises.filter(x=>allowed(x,rules)).map(x=>x.id));
+    const result=RWBuilderQuality.score(plan.blocks,plan.preferences,{lookup:id=>catalog.get(id),estMinutes,eligible,
+      preferred:item=>{
+        const x=catalog.get(item.exId);
+        return x&&(fixture.activities.some(mode=>modes(x).includes(mode))||
+          tokens.some(token=>x.n.toLowerCase().includes(token)));
+      }});
+    const choices=[...fixture.activities.map(mode=>exercises.some(x=>modes(x).includes(mode))),
+      ...tokens.map(token=>exercises.some(x=>x.n.toLowerCase().includes(token)))];
+    let goal=null;
+    if(fixture.goal==='powerlifting')goal=fraction(bigThree,id=>eligible.has(id));
+    else if(strengthGoals.has(fixture.goal))goal=Number(exercises.some(x=>x.p!=='cardio'&&x.p!=='mobility'));
+    else if(fixture.goal==='conditioning')goal=Number(exercises.some(x=>x.p==='cardio'));
+    return {score:result.total,parts:result.parts,warnings:result.review.warnings.map(warning=>warning.key),
+      critical:result.review.critical.map(issue=>issue.key),goal_coverage:goal,
+      preference_coverage:choices.length?fraction(choices,matched=>matched):null};
   }
   window.runProgramCases=async (cases,quality)=>{
     const outcomes=[];
@@ -157,7 +132,13 @@ INSTALL = """() => {
       if(fixture.mustRefuse)problems.push(['outside-approved-scope',fixture.mustRefuse]);
       const unique=[...new Map(problems.map(problem=>[JSON.stringify(problem),problem])).values()];
       const result={id:fixture.id,status:unique.length?'invalid':'valid',problems:unique};
-      if(quality&&!unique.length)Object.assign(result,{goal:fixture.goal,quality:diagnose(proposed,fixture)});
+      if(quality&&!unique.length){
+        const review=diagnose(proposed,fixture,rules);
+        if(review.critical.length){
+          result.status='invalid';
+          result.problems=review.critical.map(issue=>['builder-review',issue]);
+        }else Object.assign(result,{goal:fixture.goal,quality:review});
+      }
       outcomes.push(result);
     }
     return outcomes;
@@ -237,12 +218,12 @@ def main():
     findings=[row for row in results if row["status"] not in {"valid","explained-refusal"}]
     if args.quality:
         report=quality_report(results)
-        scenarios={row["id"]:row["dimensions"] for row in report["scenarios"]}
+        scenarios={row["id"]:row for row in report["scenarios"]}
         assert report["rated"]==breakdown["valid"]
         if not findings:
-            assert scenarios["quality-locked-preference"]["goal_alignment"]==0, scenarios
-            assert scenarios["quality-locked-preference"]["preferences"]==1, scenarios
-            assert scenarios["quality-hybrid-strength"]["goal_alignment"]==1, scenarios
+            assert scenarios["quality-locked-preference"]["goal_coverage"]==0, scenarios
+            assert scenarios["quality-locked-preference"]["preference_coverage"]==1, scenarios
+            assert scenarios["quality-hybrid-strength"]["goal_coverage"]==1, scenarios
         print(json.dumps({"quality":report},sort_keys=True))
     examples={}
     for row in findings:

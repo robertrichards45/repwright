@@ -69,6 +69,8 @@
     const t = normalize(text);
     if (/\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
+    // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
+    if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
     if (/\b(?:next|on) (?:sun|mon|tues|wednes|thurs|fri|satur)day\b|\bon the \d{1,2}(?:st|nd|rd|th)\b/.test(t)) return "date";
     if (/\b(?:this|next|one|that|for (?:the|a)) week\b|\bweek \d+\b|\bweek only\b/.test(t)) return "week";
@@ -257,9 +259,31 @@
     if (added) return {...dayIn(t), ...added};
     const unitFix = historyUnitFix(t, WHEN);
     if (unitFix) return {...dayIn(t), ...unitFix};
+    // "Yesterday I only did 3 sets of squats", "I did 3 sets of bench yesterday, not 4": extra sets were logged.
+    const CW = String.raw`(\d+|one|two|three|four|five|six|seven|eight|nine|ten)`;
+    const fewer = new RegExp(String.raw`^(?:${WHEN},? )?i (only |just )?did (only |just )?${CW} sets? of (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:on |from )?${WHEN})?(?:,? not ${CW}(?: sets?)?)?(?: ${WHEN})?$`).exec(t);
+    if (fewer && (fewer[1] || fewer[2] || fewer[5]) && !/\b(?:reps?|sets?|warm ?ups?)\b/.test(fewer[4])) {
+      const keep = num(fewer[3]), was = fewer[5] ? num(fewer[5]) : null;
+      if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
+    }
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
       return {...dayIn(t), deleteWorkout:true};
+    // "Rename yesterday's workout to Push day", "call Monday's workout leg day": only the workout's name changes.
+    const rename = new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|call|name|retitle|change the name of|change the title of) (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from |on )?${WHEN})?(?: to| as)? "?([^"]+?)"?$`).exec(t)
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:change|set|make) (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from |on )?${WHEN})?(?:'s)? (?:name|title) (?:to|as) "?([^"]+?)"?$`).exec(t);
+    if (rename) {
+      const name = rename[1].trim();
+      if (name && name.length <= 60 && /^[a-z0-9][a-z0-9 '&+./-]*$/.test(name) && !new RegExp(String.raw`^(?:${WHEN}|tomorrow|it|that|something else)$`).test(name)) {
+        const raw = String(text || "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/["“”]/g, "").replace(/[?!.]+\s*$/, "").trim();
+        const at = raw.toLowerCase().lastIndexOf(name);
+        const shown = at >= 0 && at + name.length === raw.length ? raw.slice(at) : name;
+        const words = t.slice(0, rename.index + rename[0].lastIndexOf(rename[1]));
+        // "Call Monday's workout leg day": a bare weekday names the workout here.
+        const bare = /\b(sun|mon|tues|wednes|thurs|fri|satur)day's\b/.exec(words), from = dayIn(words);
+        return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), renameTo:/[A-Z]/.test(shown) ? shown : shown[0].toUpperCase() + shown.slice(1)};
+      }
+    }
     // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.
     const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const move = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|change|shift|put|fix|correct|update)(?: the (?:date|day) (?:of|for|on))? (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from )?${WHEN})?(?:'s (?:date|day))? to (?:the )?${TARGET}()$`).exec(t)
@@ -397,6 +421,21 @@
     const candidates = sessionForDay(sessions, request, now);
     if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
     const pool = request.last ? candidates.slice(0, 1) : candidates;
+    if (request.renameTo) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to rename the right one.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it keeps that app’s name.");
+      const before = String(session.name || "Workout"), name = request.renameTo;
+      if (before.toLowerCase() === name.toLowerCase()) return stop(`That workout is already called “${before}”.`);
+      const date = new Date(session.start);
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      return {proposal:{kind:"history", op:"history_rename", sessionId:session.id, sessionStart:session.start, name, before,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${before} · ${date.toDateString()}`,
+        title:`Rename ${when} workout`, rows:[{label:"Name", before, after:name}],
+        reason:"Only the name changes. Sets, volume, records and your plan stay the same.", major:false,
+        confirm:`I found ${when} workout, called “${before}”. I’ll rename it “${name}” and leave everything else as logged. Is that right?`}};
+    }
     if (request.moveTo) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to move the right one.`);
@@ -635,6 +674,22 @@
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    if (Number.isInteger(request.keepSets)) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");
+      const n = sets.length, keep = request.keepSets;
+      if (request.wasSets != null && request.wasSets !== n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"} that day, not ${request.wasSets}. Tell me which set to remove.`);
+      if (keep === n) return stop(`${exercise.name} already shows ${n} logged ${n === 1 ? "set" : "sets"}.`);
+      if (keep > n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"}. To add the missing ones, tell me the reps and weight, like “add a set of 8 at 135 to ${when} ${exercise.name.toLowerCase()}”.`);
+      if (keep < 1) return stop(`To take ${exercise.name} out completely, say “remove ${exercise.name.toLowerCase()} from ${when} workout”.`);
+      const gone = sets.slice(keep), k = gone.length;
+      const show = set => set.t === "n" ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      return {proposal:{...base, op:"history_trim_sets", setIndexes:gone.map(({index}) => index), keep,
+        title:`Keep ${keep} ${keep === 1 ? "set" : "sets"} of ${when} ${exercise.name}`,
+        rows:gone.map(({set}, i) => ({label:`Set ${keep + i + 1}`, before:show(set), after:"removed"})),
+        reason:"Volume and personal records are recalculated. Your first sets and future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name} with ${n} logged sets. I’ll remove the last ${k === 1 ? "one" : k} (${gone.map(({set}) => show(set)).join(", ")}), so ${keep} ${keep === 1 ? "set stays" : "sets stay"}. Is that right?`}};
+    }
     if (request.remove) {
       if (sparse) return {invalid:"I couldn’t verify that exact recorded set. Open the workout in History and choose its saved row. No set was changed.", historyCorrectionNoWrite:true};
       const target = sets[request.set === -1 ? sets.length - 1 : request.set - 1];

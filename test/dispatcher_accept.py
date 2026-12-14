@@ -98,6 +98,34 @@ async def main():
         await unchanged_after({"type": "add_set", "target": k["workout"], "exercise": cur["exercise"], "set": cur["set"]}, "changed")
         checked.append("add_set")
 
+        # Don't guess which set to change when completed rows tie, or when
+        # one has no usable order. The low-level confirmation check also refuses.
+        for ambiguity in ("tie","unknown-time","duplicate-id"):
+            baseline=await page.evaluate("""async mode=>{
+              const w=window.__rw.state.ACTIVE, good=w.exercises[0].sets[0], other=w.exercises[1].sets[0];
+              const original=structuredClone(other);
+              Object.assign(other,{done:true,r:'5',w:'95',u:good.u,
+                at:mode==="tie"?good.at:good.at-1000});
+              if(mode==="unknown-time")delete other.at;
+              if(mode==="duplicate-id")other.id=good.id;
+              await RWDB.put("kv","active",w);
+              return original;
+            }""",ambiguity)
+            readback=await d({"type":"get_last_logged_set"})
+            assert readback["ok"] is False and readback["reason"]=="ambiguous", (ambiguity,readback)
+            k=await page.evaluate(KEYS); arbitrary=await page.evaluate(LAST)
+            await unchanged_after({"type":"undo_last_set","target":k["workout"],
+                "exercise":arbitrary["exercise"],"set":arbitrary["set"]},"changed")
+            await unchanged_after({"type":"update_set_load","target":k["workout"],
+                "exercise":arbitrary["exercise"],"set":arbitrary["set"],"value":"140","unit":units},"changed")
+            await page.evaluate("""async original=>{
+              const w=window.__rw.state.ACTIVE;
+              w.exercises[1].sets[0]=original;
+              await RWDB.put("kv","active",w);
+            }""",baseline)
+        unique=await d({"type":"get_last_logged_set"})
+        assert unique["ok"] and unique["set"]==(await page.evaluate(LAST))["set"],unique
+
         # undo_last_set then replay.
         k = await page.evaluate(KEYS); l = await page.evaluate(LAST)
         undo = {"type": "undo_last_set", "target": k["workout"], "exercise": l["exercise"], "set": l["set"]}

@@ -18,6 +18,7 @@ async def main():
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
 
         await p.goto(base + "#build")
+        await p.wait_for_selector("#rwBuildCustomize"); await p.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")  # Quick Build folds the full form
         sections = p.get_by_role("navigation", name="Builder sections")
         await sections.get_by_role("button", name="Equipment", exact=True).click()
         await expect(p.get_by_role("heading", name="Equipment", exact=True)).to_be_focused()

@@ -2453,3 +2453,39 @@ test("a past workout logged in the wrong unit keeps its numbers and changes only
   assert.match(plan("yesterday's bench was kg not lb for set 2").invalid, /one set or one side, open the workout in History\. Nothing changed\./);
   assert.equal(parse("yesterday's squats were kg not lb on the left").scoped, true);
 });
+
+test("extra logged sets are trimmed from the end of a past exercise only after review", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday I did 2 sets of bench not 3"), {daysAgo:1, exercise:"bench", keepSets:2, wasSets:3});
+  assert.deepEqual(parse("I only did 2 sets of bench yesterday"), {daysAgo:1, exercise:"bench", keepSets:2});
+  // A plain report isn't a correction.
+  assert.equal(parse("I did 3 sets of bench yesterday"), null);
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const trim = plan("I only did 2 sets of bench yesterday").proposal;
+  assert.equal(trim.op, "history_trim_sets");
+  assert.deepEqual([trim.sessionId, trim.keep, trim.setIndexes.length], ["y", 2, 1]);
+  assert.match(trim.confirm, /with 3 logged sets\. I’ll remove the last one \(205 lb × \d+\), so 2 sets stay/);
+  assert.match(plan("yesterday I did 2 sets of bench not 4").invalid, /shows 3 logged sets that day, not 4/);
+  assert.match(plan("I only did 3 sets of bench yesterday").invalid, /already shows 3 logged sets/);
+  assert.match(plan("I only did 4 sets of bench yesterday").invalid, /tell me the reps and weight/);
+});
+
+test("a past workout is renamed only after review, and a day name stays a date move", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
+  assert.deepEqual(parse("call yesterday's workout leg day"), {daysAgo:1, renameTo:"Leg day"});
+  assert.deepEqual(parse("change yesterday's workout name to Upper B"), {daysAgo:1, renameTo:"Upper B"});
+  assert.deepEqual(parse("move yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
+  assert.equal(parse("rename yesterday's workout to monday"), null);
+  // A bare weekday names the logged workout to rename; other requests about that day aren't history edits.
+  assert.deepEqual(parse("call Monday's workout leg day"), {weekday:1, renameTo:"Leg day"});
+  assert.deepEqual(parse("rename Monday's workout to Push Day"), {weekday:1, renameTo:"Push Day"});
+  assert.deepEqual(parse("change Monday's workout name to Push Day"), {weekday:1, renameTo:"Push Day"});
+  assert.equal(C.scopeOf("make Monday's workout harder"), null);
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const p = plan("rename yesterday's workout to Push Day").proposal;
+  assert.equal(p.op, "history_rename");
+  assert.deepEqual([p.sessionId, p.name], ["y", "Push Day"]);
+  assert.match(p.confirm, /^I found yesterday’s workout, called “.+”\. I’ll rename it “Push Day” and leave everything else as logged/);
+  assert.match(plan(`rename yesterday's workout to ${p.before}`).invalid, /already called/);
+});

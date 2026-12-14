@@ -266,6 +266,7 @@ async def main():
         await d.get_by_role("button",name="Cancel",exact=True).click()
         original=await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.get('kv','state'),RWDB.all('programs'),RWDB.get('kv','gymProfiles')])")
         await page.goto(BASE+"/#build")
+        await page.wait_for_selector("#rwBuildCustomize"); await page.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")  # Quick Build folds the full form
         await page.get_by_label("What do you want to accomplish?").fill("Keep my draft goal")
         await page.get_by_text("Use a saved gym preset",exact=True).click()
         picker=page.get_by_label("Gym preset for this draft")

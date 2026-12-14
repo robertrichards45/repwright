@@ -5926,6 +5926,19 @@ function newestUnambiguousCoachSet(workout,rows){
   const latest=lastLoggedSet(workout);
   return latest&&rows.filter(({set})=>set.at===latest.set.at).length===1?latest:null;
 }
+// A display can break a timestamp tie by position, but a request to
+// edit "the last set" must not write to an arbitrarily selected row.
+function guidedLastSetForEdit(workout) {
+  const rows=workout.exercises.flatMap((exercise,ei)=>exercise.sets.flatMap((set,si)=>
+    set.done===true?[{exercise,set,ei,si}]:[]));
+  if(!rows.length)return {ok:false,reason:"no_history"};
+  const latest=rows.every(({set})=>Number.isFinite(set.at))&&newestUnambiguousCoachSet(workout,rows);
+  if(!latest||!latest.set.id||!latest.exercise.uid||
+     workout.exercises.filter(e=>e.uid===latest.exercise.uid).length!==1||
+     workout.exercises.flatMap(e=>e.sets).filter(set=>set.id===latest.set.id).length!==1)
+    return {ok:false,reason:"ambiguous",message:"I couldn’t tell which set was last. Open the correct set in Train; nothing changed."};
+  return {ok:true,latest};
+}
 function exerciseReportedPain(exercise) {
   return exercise.feedback?.effort === "pain" || exercise.sets.some(z => z.feedback?.effort === "pain");
 }
@@ -6605,9 +6618,10 @@ async function dispatchGuidedAction(action) {
       restPaused:paused>0,restSeconds:Math.max(0,Math.ceil((paused||((snapshot.restEnd||0)-Date.now()))/1000))};
   }
   if (action.type === "get_last_logged_set") {
-    const last = lastLoggedSet(workout);
-    return last ? {ok:true, exercise:last.exercise.name, exerciseId:last.exercise.uid, set:last.set.id}
-      : {ok:false, reason:"no_history"};
+    const result=guidedLastSetForEdit(workout);
+    if(!result.ok)return result;
+    const last=result.latest;
+    return {ok:true, exercise:last.exercise.name, exerciseId:last.exercise.uid, set:last.set.id};
   }
   if (action.type === "suggest_exercise_substitution") {
     if (!next || workout.interval || workout.outdoorRun || workout.phaseTimer || exerciseReportedPain(next.e))
@@ -6754,7 +6768,7 @@ async function dispatchGuidedAction(action) {
       return {ok:true};
     }
     const now = Date.now();
-    const last = lastGuidedEdits.has(action.type) ? lastLoggedSet(workout) : null;
+    const last = lastGuidedEdits.has(action.type) ? guidedLastSetForEdit(workout).latest : null;
     const cancelRest = action.type === "undo_last_set" && last &&
       (pausedLiftingRestMs(workout)||restEnd>now&&workout.restEnd===restEnd)&&restBelongsToSet(workout,last.exercise,last.set);
     if (lastGuidedEdits.has(action.type)) {
@@ -15675,6 +15689,22 @@ async function coachHistoryTimeWrite(sessionId, expected, nextSession) {
   if (JSON.stringify(stored) !== JSON.stringify(nextSession)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
   return {ok:true, stored};
 }
+// A past workout's name only: nothing else in the session or any other session changes, so saved
+// Coach reviews and records stay as they were.
+async function coachHistoryNameWrite(sessionId, expected, nextSession) {
+  const session = SESS.find(s => s.id === sessionId);
+  if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
+  const {name:_old, ...rest} = session, {name:_new, ...nextRest} = nextSession || {};
+  if (nextSession?.id !== sessionId || JSON.stringify(rest) !== JSON.stringify(nextRest) || (nextSession.name != null && typeof nextSession.name !== "string"))
+    return {ok:false, stale:true, message:"That workout can’t be changed from Coach. Open it in History."};
+  const result = await RWDB.correctCompletedSet(sessionId, expected, () => [nextSession]);
+  if (!result.saved) { otherWindowChanged = true; return {ok:false, stale:true, message:"That workout changed in another window. Ask me again."}; }
+  const index = SESS.findIndex(row => row.id === sessionId);
+  if (index >= 0 && JSON.stringify(SESS[index]) === expected) SESS[index] = nextSession; else queueOtherWindowRefresh();
+  const stored = await RWDB.get("sessions", sessionId);
+  if (JSON.stringify(stored) !== JSON.stringify(nextSession)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+  return {ok:true, stored};
+}
 async function coachHistoryMoveWrite(sessionId, expected, nextSession, alsoRebuild = []) {
   const session = SESS.find(s => s.id === sessionId);
   if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
@@ -15816,6 +15846,23 @@ const COACH_UNDO = {
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
     const r = await coachHistorySetWrite(u.sessionId, u.ei, u.si, Number(u.before.w), Number(u.before.r), u.after);
     return r.ok ? {ok:true, message:`The set is back to ${u.before.w} × ${u.before.r}.`} : r;
+  },
+  async history_rename(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after || session.name !== u.name) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const draft = JSON.parse(u.after);
+    if (u.hadName) draft.name = u.before; else delete draft.name;
+    const r = await coachHistoryNameWrite(u.sessionId, u.after, draft);
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:`That workout is called “${u.before}” again.`} : r;
+  },
+  async history_sets_trimmed(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:u.count === 1 ? "That set is back in your history." : `Those ${u.count} sets are back in your history.`} : r;
   },
   async history_set_removed(u) {
     const session = SESS.find(s => s.id === u.sessionId);
@@ -17563,7 +17610,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.renameTo||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17939,6 +17986,29 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Corrected and saved: ${P.exerciseName} set ${P.rows[0].label.replace(/^Set /, "")} is now ${P.weight} ${P.unit} × ${P.reps}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength", sessionId:P.sessionId, ei:P.exerciseIndex, si:P.setIndex, before:r.before, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_rename") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected);
+    if (String(draft.name || "Workout") !== P.before) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    draft.name = P.name;
+    const r = await coachHistoryNameWrite(P.sessionId, P.expected, draft);
+    if (!r.ok) return r;
+    if (r.stored?.name !== P.name) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Renamed and saved: that workout is now called “${P.name}”. Sets, volume and records didn’t change.`,
+      undo:{type:"history_rename", sessionId:P.sessionId, name:P.name, before:P.before, hadName:Object.hasOwn(JSON.parse(P.expected), "name"), after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_trim_sets") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected), sets = draft.exercises?.[P.exerciseIndex]?.sets;
+    if (!sets || draft.exercises[P.exerciseIndex].exId !== P.exerciseId || P.setIndexes.some(si => !sets[si])) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    for (const si of [...P.setIndexes].sort((x, y) => y - x)) sets.splice(si, 1);
+    if (Number.isSafeInteger(draft.setCount)) draft.setCount = Math.max(0, draft.setCount - P.setIndexes.length);
+    const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    const k = P.setIndexes.length;
+    return {ok:true, message:`Removed and saved: ${P.exerciseName} now has ${P.keep} logged ${P.keep === 1 ? "set" : "sets"}. Volume and records were recalculated; your plan didn’t change.`,
+      undo:{type:"history_sets_trimmed", sessionId:P.sessionId, ei:P.exerciseIndex, count:k, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_remove_set") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), sets = draft.exercises?.[P.exerciseIndex]?.sets;
