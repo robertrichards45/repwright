@@ -2580,6 +2580,7 @@ test("every set of a past lift can be given in full, in order", () => {
   assert.match(plan("my bench sets yesterday were 205x8 215x6").invalid, /shows 3 logged sets .* and you gave 2/);
   assert.match(plan("yesterday i did bench at 205 for 8, 8 and 7").invalid, /already shows/);
   assert.match(plan("my bench sets yesterday were 90 kg x 8, 95 kg x 6, 100 kg x 4").question, /logged in lb/);
+  assert.equal(plan("add a note to bench yesterday: 205x8, 215x6, 225x4").proposal.op, "history_feedback");
 });
 
 test("a past working set can be marked as a drop set, and notes find the lift", () => {

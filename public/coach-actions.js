@@ -258,6 +258,8 @@
     return null;
   }
   function historySetList(t, WHEN) {
+    // A note keeps its own words, even when they list sets (“add a note to bench yesterday: 205x8 215x6”).
+    if (/\b(?:note|notes|feedback)\b/.test(t)) return null;
     const UNIT = String.raw`(?: ?(lb|kg|lbs|pounds|kilos))?`, unitOf = u => !u ? null : /^(?:lb|lbs|pounds)$/.test(u) ? "lb" : "kg";
     const PAIR = String.raw`(\d+(?:\.\d+)?)${UNIT} ?(?:x|×|for) ?(\d+)(?: reps?)?`;
     let list = null, unit = null, at = -1;
