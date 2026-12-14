@@ -40,11 +40,11 @@ test("regeneration reports missing scheduled weekdays and refuses invented or ou
 
 const now=Date.parse("2026-12-13T15:00:00Z");
 const bench=move("bench",{load:"135 lb"});
-const makeLog=(offset,{rpe=7,unit="lb",weight=135,tempo,feedback}={})=>{
+const makeLog=(offset,{rpe=7,unit="lb",weight=135,reps=8,tempo,feedback}={})=>{
   const start=now-offset*86400000;
   return {id:`log-${offset}`,programId:"plan",start,readiness:tempo,
     exercises:[{exId:"bench",kind:"strength",target:{sets:3,reps:"6-8"},feedback,
-      sets:Array.from({length:3},()=>({done:true,t:"n",r:8,w:weight,u:unit,rpe}))}]};
+      sets:Array.from({length:3},()=>({done:true,t:"n",r:reps,w:weight,u:unit,rpe}))}]};
 };
 const opts={
   now,eligible:week=>week>1,isLocked:(_p,week)=>week===2,fits:()=>true,ordinary:()=>true,basisFor:()=>"",
@@ -127,4 +127,55 @@ test("the Coach intent opens a review and rejects unrelated or combined instruct
   assert.equal(studio.intent("Could you rebuild my whole plan without changing locked exercises?"),"rebuild");
   assert.equal(studio.intent("Adjust my plan based on recent workouts."),"adapt");
   assert.equal(studio.intent("Start my workout and rebuild my plan"),null);
+});
+
+test("a known equipment ceiling can earn one more rep within the approved range",()=>{
+  const program=plan([workout(1,[bench])]);
+  const logs=[makeLog(1,{reps:7}),makeLog(5,{reps:6})];
+  const atCap={...opts,atEquipmentCeiling:(_item,last)=>last.weight===135};
+  const result=studio.adapt(program,logs,atCap);
+  const changed=dayAt({...program,blocks:result.blocks},3,1).items[0];
+  assert.equal(result.details.length,2);
+  assert.equal(result.details[0].after,"7 reps per set");
+  assert.equal(changed.load,"135 lb");
+  assert.equal(changed.reps,"6-8");
+  assert.deepEqual(changed.setTargets.rows.map(row=>row.r),["7","7","7"]);
+  assert.equal(studio.adapt(program,logs,opts).details.length,0);
+  assert.equal(studio.adapt(program,logs,{...atCap,withinLimit:()=>false}).details.length,0);
+  assert.equal(studio.adapt(program,[logs[0],makeLog(5,{reps:6,rpe:""})],atCap).details.length,0);
+  assert.equal(studio.adapt(program,[logs[0],makeLog(5,{reps:5})],atCap).details.length,0);
+  const later=now+14*86400000;
+  const revised={...program,blocks:result.blocks,revisions:[{label:studio.ADAPT_LABEL,at:now}]};
+  const fresh=logs.map((row,i)=>({...row,start:later-(i+1)*86400000,
+    exercises:row.exercises.map(ex=>({...ex,sets:ex.sets.map(set=>({...set,r:7}))}))}));
+  assert.equal(studio.adapt(revised,fresh,{...atCap,now:later}).details[0].after,"8 reps per set");
+  assert.equal(studio.adapt(revised,logs,atCap).details.length,0);
+});
+
+test("rebuild carries compatible approved strength and cardio targets on the same calendar slots",()=>{
+  const approved={...bench,load:"140 lb",studioLoad:true,studioBaseline:bench.load,setTargets:{
+    version:1,base:{exId:bench.exId,reps:bench.reps,load:"140 lb"},
+    rows:Array.from({length:3},()=>({t:"n",w:"140",u:"lb",r:"7"}))}};
+  const bike=move("bike",{kind:"cardio",sets:1,reps:"20 min",rest:0,load:"Steady"});
+  const approvedBike={...bike,reps:"22 min",studioCardioBase:20};
+  const current=plan([workout(1,[approved,approvedBike])]);
+  const draftBench={...bench,kind:"strength",rest:150};
+  const draft=plan([workout(1,[draftBench,bike,move("row")],"New split")]);
+  const rebuild={...rebuildOptions,eligible:()=>true,isLocked:()=>false,
+    withinLimit:()=>true,ordinary:()=>true,duration:day=>day.items.reduce((n,row)=>n+(row.kind==="cardio"?parseInt(row.reps,10):10),0),limit:42};
+  const items=(candidate,options=rebuild)=>dayAt({...current,blocks:studio.rebuild(current,candidate,options).blocks},1,1).items;
+  const [lift,cardio,row]=items(draft);
+  assert.deepEqual(lift,{...approved,kind:"strength",rest:150});
+  assert.deepEqual(cardio,approvedBike);
+  assert.equal(row.exId,"row");
+  assert.deepEqual(items(draft,{...rebuild,limit:40}),[lift,bike,row]);
+  assert.deepEqual(items(draft,{...rebuild,withinLimit:()=>false}),[draftBench,approvedBike,row]);
+  for(const replacement of [{...draftBench,reps:"4-6"},{...draftBench,sets:2},{...draftBench,load:"125 lb"},{...draftBench,group:"A"},{...draftBench,exId:"press"}]){
+    assert.deepEqual(items(plan([workout(1,[replacement,bike])]))[0],replacement);
+  }
+  const duplicate=plan([workout(1,[draftBench,draftBench])]);
+  assert.deepEqual(items(duplicate),[draftBench,draftBench]);
+  const interval={...bike,rest:60};
+  assert.deepEqual(items(plan([workout(1,[draftBench,interval])]))[1],interval);
+  assert.equal(dayAt(current,1,1).items[0].load,"140 lb");
 });

@@ -51,7 +51,7 @@
     return indexes;
   }
 
-  function rebuild(program,candidate,{eligible,isLocked,fits,duration,limit}){
+  function rebuild(program,candidate,{eligible,isLocked,fits,duration,limit,withinLimit,ordinary}){
     const design=new Map(schedule(candidate));
     const details=[];
     const warnings=[];
@@ -78,11 +78,19 @@
       }
       items.push(...additions);
       const preserved=new Set([...protectedIndexes].map(i=>day.items[i]));
-      const next={...day,items};
+      const next={...day,items:items.slice()};
       if(!protectedIndexes.size)next.name=template.name;
       // Preserve the scheduled phase timing and working slots. Trim new work
       // from the end when it cannot fit around protected exercise rows.
       if(candidate.phaseTargets)next.phaseTargets=candidate.phaseTargets;
+      for(const [index,draft] of items.entries()){
+        if(preserved.has(draft)||!draft.exId||items.filter(row=>row.exId===draft.exId).length!==1)continue;
+        const previous=day.items.filter(row=>row.exId===draft.exId);
+        if(previous.length!==1)continue;
+        const carried=carryTarget(previous[0],draft,{withinLimit,ordinary});
+        next.items[index]=carried;
+        if(draft.kind==="cardio"&&steadyMinutes(carried)>steadyMinutes(draft)&&duration(next)>limit)next.items[index]=draft;
+      }
       while(duration(next)>limit){
         const index=next.items.findLastIndex(item=>!preserved.has(item));
         if(index<0)throw Error(`Protected work in ${day.name} (Week ${week}) exceeds the selected time. Increase the time or review its locks.`);
@@ -90,7 +98,8 @@
       }
       if(!next.items.length)throw Error(`The new design leaves ${day.name} (Week ${week}) empty. Choose more time or different equipment.`);
       if(!fits(next))throw Error(`${day.name} (Week ${week}) includes a movement outside the saved gear or restrictions. Review the draft and locks.`);
-      if(!same(day,next))details.push({week,dow:day.dow,oldDay:day,newDay:next,protectedItems:preserved.size});
+      const carriedTargets=next.items.filter(row=>!preserved.has(row)&&!items.includes(row)).length;
+      if(!same(day,next))details.push({week,dow:day.dow,oldDay:day,newDay:next,protectedItems:preserved.size,carriedTargets});
       return next;
     });
     return {blocks,details,held,lockedDays,lockedRows,warnings};
@@ -100,6 +109,38 @@
   const explicitLoad=item=>/^(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)(?:\s+(each|total))?$/.exec(String(item.load||"").trim());
   const sameTarget=(target,item)=>!!range(target)&&!!range(item)&&
     range(target)[1]===range(item)[1]&&range(target)[2]===range(item)[2]&&Number(target.sets)===Number(item.sets);
+  // Keep targets only for the same exercise and prescription on that
+  // occurrence. Other authored fields such as rest follow the new design.
+  function carryTarget(previous,draft,{withinLimit,ordinary}){
+    if(previous.group||draft.group||draft.setTargets||Number(previous.sets)!==Number(draft.sets))return draft;
+    if(previous.kind==="cardio"||draft.kind==="cardio"){
+      const baseline=previous.studioCardioBase, minutes=steadyMinutes(previous);
+      if(previous.kind!=="cardio"||draft.kind!=="cardio"||draft.sets!==1||previous.rest||draft.rest||
+         previous.load!==draft.load||!Number.isInteger(baseline)||baseline<5||baseline>45||
+         !Number.isInteger(minutes)||minutes<1||minutes>45||steadyMinutes(draft)!==baseline)return draft;
+      return {...draft,reps:previous.reps,studioCardioBase:baseline};
+    }
+    const load=explicitLoad(previous), targets=previous.setTargets;
+    const sameLoad=(draft.load||"")===(previous.studioBaseline||"")||draft.load===previous.load;
+    if(previous.studioLoad!==true||!load||!sameTarget(previous,draft)||!sameLoad||!ordinary?.(draft)||
+       targets?.version!==1||targets.base?.exId!==previous.exId||targets.base?.reps!==previous.reps||
+       targets.base?.load!==previous.load||!Array.isArray(targets.rows)||targets.rows.length!==previous.sets)return draft;
+    const weight=Number(load[1]), unit=load[2], basis=load[3]||"";
+    const [,lower,upper]=range(draft).map(Number);
+    const rep=targets.rows[0]?.r;
+    if(!weight||!withinLimit?.(draft,{weight,unit},basis)||
+       (rep!==""&&(!/^\d{1,2}$/.test(rep)||Number(rep)<lower||Number(rep)>upper))||
+       targets.rows.some(row=>row?.t!=="n"||Number(row.w)!==weight||row.u!==unit||row.r!==rep))return draft;
+    return {...draft,load:previous.load,studioLoad:true,studioBaseline:previous.studioBaseline||"",
+      setTargets:{...targets,base:{...targets.base,reps:draft.reps}}};
+  }
+  function strengthTarget(item,weight,unit,basis,reps=""){
+    const load=loadText({weight,unit},basis);
+    return {...item,load,studioLoad:true,studioBaseline:item.studioLoad?item.studioBaseline||"":item.load||"",
+      setTargets:{version:1,base:{exId:item.exId,reps:item.reps,load},
+        rows:Array.from({length:item.sets},()=>({t:"n",w:String(weight),u:unit,r:reps}))}};
+  }
+  const loadText=({weight,unit},basis)=>`${weight} ${unit}${basis?" "+basis:""}`;
   const pain=feedback=>feedback?.effort==="pain"||feedback?.pain===true;
   function recentPair(sessions,programId,exerciseId,now){
     const log=sessions.filter(row=>row?.programId===programId&&!row.completionOnly&&Number.isFinite(row.start)&&row.start<=now&&
@@ -127,6 +168,8 @@
       if(!Number.isFinite(weight)||weight<=0||!["lb","kg"].includes(unit)||
         work.some(set=>Number(set.w)!==weight||set.u!==unit))return null;
       return {weight,unit,setup,week:row.wk,dow:row.dow,targetLoad:exercise.target.load,
+        lowestReps:Math.min(...work.map(set=>Number(set.r))),
+        comfortable:work.every(set=>Number(set.rpe)>=1&&Number(set.rpe)<=7),
         hard:exercise.feedback?.effort==="hard"||work.some(set=>set.feedback?.effort==="hard"||Number(set.rpe)>=9)||
           (row.readiness?.applied&&row.readiness.level!=="keep"),date:row.start};
     });
@@ -182,7 +225,7 @@
         "Two comparable steady workouts reached the planned time at a comfortable effort. Keep the intensity the same."};
   }
   function adapt(program,sessions,options){
-    const {eligible,isLocked,fits,ordinary,basisFor,evidence,concern,propose,withinLimit,duration,timeLimit,now}=options;
+    const {eligible,isLocked,fits,ordinary,basisFor,evidence,concern,propose,withinLimit,atEquipmentCeiling,duration,timeLimit,now}=options;
     const cutoff=(program.revisions||[]).find(rev=>rev.label===ADAPT_LABEL)?.at||0;
     const weeks=new Map(schedule(program));
     const adjustments=new Map(), details=[];
@@ -216,14 +259,22 @@
           next={...item,sets:item.sets-1};
           before=`${item.sets} sets`;after=`${next.sets} sets`;
           reason="Two comparable sessions were hard or needed reduced work. Try one fewer set in the next matching workout.";
-        }else if(!last.hard&&!previous.hard&&used<2&&evidence(sessions,item.exId,item,program.id,now)){
-          const target=propose(last,item);
-          if(!target||target.weight<=last.weight||target.unit!==last.unit||!withinLimit(item,target,basis))return item;
-          const text=`${target.weight} ${target.unit}${basis?" "+basis:""}`;
-          next={...item,load:text,studioLoad:true,studioBaseline:item.studioBaseline||(load?item.load:""),setTargets:{version:1,base:{exId:item.exId,reps:item.reps,load:text},
-            rows:Array.from({length:item.sets},()=>({t:"n",w:String(target.weight),u:target.unit,r:""}))}};
-          before=`${last.weight} ${last.unit}${basis?" "+basis:""}`;after=text;
-          reason="Two comparable sessions reached the top of the rep range at RPE 7 or lower.";
+        }else if(!last.hard&&!previous.hard&&used<2){
+          const [,lower,upper]=range(item).map(Number);
+          const floor=Math.min(last.lowestReps,previous.lowestReps);
+          const currentRep=Number(item.setTargets?.rows?.[0]?.r)||lower;
+          if(last.comfortable&&previous.comfortable&&floor>=Math.max(lower,currentRep)&&floor<upper&&
+             withinLimit(item,last,basis)&&atEquipmentCeiling?.(item,last,basis)){
+            next=strengthTarget(item,last.weight,last.unit,basis,String(floor+1));
+            before=`${currentRep} reps per set`;after=`${floor+1} reps per set`;
+            reason=`Two comparable sessions supported an extra rep at your saved equipment limit of ${loadText(last,basis)}.`;
+          }else if(evidence(sessions,item.exId,item,program.id,now)){
+            const target=propose(last,item);
+            if(!target||target.weight<=last.weight||target.unit!==last.unit||!withinLimit(item,target,basis))return item;
+            next=strengthTarget(item,target.weight,target.unit,basis);
+            before=loadText(last,basis);after=next.load;
+            reason="Two comparable sessions reached the top of the rep range at RPE 7 or lower.";
+          }
         }
         if(!next)return item;
         adjustments.set(item.exId,used+1);
