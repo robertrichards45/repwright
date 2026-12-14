@@ -2771,6 +2771,17 @@ window.RWGuidedSession = (() => {
         return;
       }
       if(!recoveryBpmRetry&&!text&&preserveWakeMusic&&!prompt&&retryBriefInitialWakeSilence(wakeFirstAt,recognizedCapture,scopedReviewOrigin,notice))return;
+      if(notice&&prompt?.type==="confirmation"&&prompt.standardSetVoice&&
+         (text||nativeWakeFailureNotices.has(notice))){
+        // An interrupted capture is never an approval, even if a bridge
+        // supplies partial words. Keep only an exact current review.
+        const repeatable=rememberInterruptedSetReview(prompt);
+        endPrompt(prompt,false);
+        const cause=nativeWakeFailureNotices.has(notice)?notice:"Voice check-in was interrupted.";
+        return status(cause+" Nothing was saved. "+(repeatable
+          ? "Start a fresh check-in and say “repeat the current review,” or use the review buttons."
+          : "Review the set in Train before confirming."),true);
+      }
       if(!text&&notice==="Voice check-in was interrupted. Try again or type it.")rememberInterruptedSetReview(prompt);
       if(!text&&["Mic off. Check in again when you’re ready.","I didn’t hear a clear command. Check in again or type it."].includes(notice)&&
          rememberInterruptedSetReview(prompt)){
