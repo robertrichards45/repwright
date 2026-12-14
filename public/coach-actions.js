@@ -109,7 +109,9 @@
   const ALIASES = [
     [/^(?:barbell |back )?squats?$/, "back-squat"], [/^barbell back squats?$/, "back-squat"],
     [/^(?:the )?leg press(?:es)?$/, "leg-press-standard-stance"], [/^(?:barbell )?bench(?: press(?:es)?)?$/, "barbell-bench-press"],
-    [/^(?:flat )?bench press(?:es)?$/, "barbell-bench-press"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
+    [/^(?:flat )?bench press(?:es)?$/, "barbell-bench-press"], [/^(?:chest |pec |dumbbell )?fl(?:y|ies|yes?)$/, "dumbbell-fly"],
+    [/^(?:walking )?lunges?$/, "dumbbell-walking-lunge"],
+    [/^(?:lying )?leg curls?$/, "lying-leg-curl-machine"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
     [/^(?:rdls?|romanian deadlifts?)$/, "romanian-deadlift-barbell"], [/^deadlifts?$/, "conventional-deadlift"],
     [/^(?:ohp|overhead press|military press|shoulder press)$/, "standing-overhead-press-barbell"],
     [/^pull ?ups?$/, "pull-up"], [/^chin ?ups?$/, "chin-up"], [/^(?:lat )?pull ?downs?$/, "lat-pulldown-wide-grip"],
@@ -139,7 +141,11 @@
       const have = tokens(x.n);
       const hits = want.filter(w => have.includes(w)).length;
       if (!hits) continue;
-      const score = hits / want.length + hits / have.length / 2 + (contextIds.has(x.id) ? 1 : 0) + (x.reference ? -0.2 : 0);
+      // "machine" is left out of the match but still counts toward the name's length, so a bare
+      // "lateral raises" lands on the plain dumbbell lift instead of the machine version.
+      const named = normalize(x.n).replace(/[^a-z0-9 ]/g, " ").split(" ").filter(w => w && !/^(?:the|my|a|an|of|on|with)$/.test(w)).length;
+      const machineFits = /\bmachine\b/.test(t) && /\bmachine\b/.test(normalize(x.n)) ? 0.05 : 0;
+      const score = hits / want.length + hits / Math.max(have.length, named) / 2 + machineFits + (contextIds.has(x.id) ? 1 : 0) + (x.reference ? -0.2 : 0);
       if (hits === want.length && score > bestScore) { best = x; bestScore = score; }
     }
     return best;
