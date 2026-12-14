@@ -154,7 +154,11 @@ async def main():
         changed = workout(after_workout,1,tomorrow_dow)
         assert changed["items"][0]==first["items"][0] and changed["items"]!=first["items"]
         assert changed["phaseTargets"]==first["phaseTargets"]
+        assert await page.evaluate("day=>RWCoachActions.estimateDayMinutes(day)",changed)<=30
         assert workout(after_workout,2,tomorrow_dow)==workout(after_section,2,tomorrow_dow)
+        await say("Can you fit tomorrow's whole workout into 15 minutes?")
+        await expect(page.locator("#chat .msg.a").last).to_contain_text("still takes about")
+        assert await get()==after_workout
         await say("Can you shorten tomorrow's cool-down a bit?")
         await expect(page.locator("#chat .msg.a").last).to_contain_text("How many minutes should the cool-down be?")
         await say("Three minutes")
@@ -207,6 +211,7 @@ async def main():
             assert actual["items"][0]==prior["items"][0]
             assert actual["items"]!=prior["items"]
             assert actual["phaseTargets"]==prior["phaseTargets"]
+            assert await page.evaluate("day=>RWCoachActions.estimateDayMinutes(day)",actual)<=30
         assert workout(after_batch,2,5)==workout(batch_sections,2,5)
         assert not any("/api/ai" in v for v in requests)
         assert not errors,errors

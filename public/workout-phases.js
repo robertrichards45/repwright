@@ -637,7 +637,7 @@
     if(!exercises.length)return '';
     const state={exercises,authoredWarmup:scheduledWarmup(day),phaseActivities:scheduledActivities(day),phaseRoutines:scheduledRoutines(day),phaseStepOrder:scheduledSequence(day)?day.phaseStepOrder:undefined};
     return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
-      <p class="small mute">For ${esc(day.name||'your next workout')}. These are optional suggestions, not logged activity or part of the workout estimate.</p>
+      <p class="small mute">For ${esc(day.name||'your next workout')}. Preview optional preparation and recovery. Saved phase times contribute to the workout estimate.</p>
       ${phases.map(phase=>{
         const info=plan(phase,category,state,limits,canUseActivity);
         const steps=`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;

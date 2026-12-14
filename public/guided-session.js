@@ -1425,7 +1425,7 @@ window.RWGuidedSession = (() => {
       try {
         result = await savePromptAnswer(target,value,set?{...options,verifyReviewedSet:true}:options);
       }
-      catch { result = {ok:false,reason:"storage"}; }
+      catch { result = {ok:false,reason:options?.spokenHeartRate===true?"unverified":"storage"}; }
       if(overallDraft&&pendingExerciseWrites.get(overallKey)===overallDraft){
         pendingExerciseWrites.delete(overallKey);
         if(!result.ok&&["storage","busy","unverified"].includes(result.reason)&&validPromptTarget(target)&&
@@ -1453,6 +1453,17 @@ window.RWGuidedSession = (() => {
         refreshSetFeedbackDrafts?.();
       }
       if (staged) syncSetFeedbackDrafts();
+      if(target.type==="heartRate"&&options?.spokenHeartRate===true&&result.reason==="unverified"){
+        const heartKey=heartRowKey(target.workout,target.exercise,target.set), origin=options.spokenHeartRateDraft;
+        const ownsDraft=!!origin&&pendingHeartRateDrafts.get(heartKey)===origin;
+        if(ownsDraft)dropHeartDraft(heartKey);
+        if((!origin||ownsDraft)&&prompted===target){
+          clearPrompt();
+          status("I couldn’t verify whether your heart rate saved. Check the round in Train before logging it again.",true);
+          render();
+        }
+        return false;
+      }
       if (retainFailedAnswer?.(result.reason)) return false;
       if (prompted !== target) return false;
       if(overallKey&&exerciseFeedbackDrafts.has(overallKey)){
@@ -1677,7 +1688,7 @@ window.RWGuidedSession = (() => {
         // result arrives. This private proof is not a workout receipt.
         saveHeartDrafts();
       }
-      const saved=await persistPromptAnswer(target,value,undefined,draft?reason=>
+      const saved=await persistPromptAnswer(target,value,nativeAnswer?{spokenHeartRate:true,spokenHeartRateDraft:draft}:undefined,draft?reason=>
         pendingHeartRateDrafts.get(key)===draft&&retainHeartDraft(draft,reason,target):undefined);
       if(!saved){
         if(draft&&pendingHeartRateDrafts.get(key)===draft){
