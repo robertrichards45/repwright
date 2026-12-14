@@ -2557,6 +2557,17 @@ test("working sets logged by mistake become warm-ups only from the start, keepin
   assert.match(plan("mark set 2 of bench as a warm up yesterday").question, /Were sets 1–2 of .* all warm-ups\?/);
 });
 
+test("other equipment for a past lift names one matching exercise, or nothing", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("yesterday's bench was with dumbbells"), {daysAgo:1, replaceFrom:"bench", equipment:"db"});
+  assert.deepEqual(parse("I used the smith machine for squats on Monday"), {weekday:1, replaceFrom:"squats", equipment:"sm"});
+  assert.deepEqual(parse("i did bench with dumbbells yesterday, not a barbell"), {daysAgo:1, replaceFrom:"bench", equipment:"db"});
+  assert.deepEqual([plan("yesterday's bench was with dumbbells").proposal.toId, plan("yesterday's bench was on the smith machine").proposal.toId],
+    ["dumbbell-bench-press", "smith-machine-bench-press"]);
+  assert.match(plan("yesterday's bench was with a barbell").invalid, /already logged as a barbell exercise/);
+  assert.equal(parse("yesterday's workout was with dumbbells"), null);
+});
+
 test("a past workout's start time changes only after review, keeping its day and length", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});

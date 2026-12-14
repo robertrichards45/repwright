@@ -347,6 +347,20 @@
         return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), moveTo};
       }
     }
+    // "Yesterday's bench was with dumbbells", "I used the smith machine for squats on Monday": the same lift, other equipment.
+    const EQ = String.raw`(?:a |an |the )?(dumbbells?|dbs?|barbell|cables?|cable machine|smith(?: machine)?|machines?|kettlebells?|ez ?bar)`;
+    const NOT = String.raw`(?:,? not (?:with |on |using )?(?:a |an |the )?(?:dumbbells?|barbell|cables?|smith(?: machine)?|machines?|kettlebells?|ez ?bar))?`;
+    const LIFT = String.raw`([a-z][a-z' -]*?)`;
+    const gear = (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?(?:my |the )?(?:${WHEN}'s )?${LIFT}(?: (?:from |on )?${WHEN})? (?:was|were) (?:actually |really |all |done )*(?:with|on|using) ${EQ}(?: ${WHEN})?${NOT}$`).exec(t))
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:actually |really )?(?:did|used to do|was doing) (?:my |the )?${LIFT} (?:with|on|using) ${EQ}(?: ${WHEN})?${NOT}(?: ${WHEN})?$`).exec(t))
+      || (m => m && [m[2], m[1]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:actually |really )?used ${EQ} (?:for|on) (?:my |the )?(?:${WHEN}'s )?${LIFT}(?: (?:on |from )?${WHEN})?${NOT}$`).exec(t));
+    if (gear) {
+      const name = gear[0].replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim(), word = gear[1];
+      const equipment = /^(?:dumbbells?|dbs?)$/.test(word) ? "db" : word === "barbell" ? "bb" : /^cable/.test(word) ? "cb" : /^smith/.test(word) ? "sm"
+        : /^machine/.test(word) ? "mc" : /^kettlebell/.test(word) ? "kb" : "ez";
+      if (name && !new RegExp(String.raw`\b(?:workout|session|it|that|this|set|sets|reps?|weight|lb|kg|${WHEN})\b`).test(name))
+        return {...dayIn(t), replaceFrom:name, equipment};
+    }
     // "Yesterday I did hammer curls, not barbell curls", "change yesterday's bench to incline bench press",
     // "the curls I logged yesterday were hammer curls": the wrong exercise was logged.
     const NAME = String.raw`([a-z][a-z' -]*?)`, A = String.raw`(?:the |a |an |my )?`;
@@ -451,6 +465,22 @@
     if (request.daysAgo != null) target.setDate(target.getDate() - request.daysAgo);
     else { const back = (target.getDay() - request.weekday + 7) % 7 || 7; target.setDate(target.getDate() - back); }
     return done.filter(s => localDay(s.start) === localDay(target.getTime()));
+  }
+  // The library exercise for the same movement with other equipment: same pattern and main muscle, the
+  // closest name once equipment words are set aside, and only when one is clearly closest.
+  const GEAR_WORDS = /^(?:barbell|dumbbell|db|bb|cable|smith|kettlebell|kb|ez|bar)$/;
+  const gearCodes = x => String(x?.e || "").split("|").flatMap(alt => alt.split("+"));
+  function equipmentVariant(from, code, library) {
+    if (!from || from.p === "cardio") return null;
+    if (gearCodes(from).includes(code) && !(code === "mc" && /\b(?:smith)\b/i.test(from.n))) return "same";
+    const bare = name => tokens(name).filter(w => !GEAR_WORDS.test(w));
+    const want = bare(from.n);
+    if (!want.length) return null;
+    const scored = library.filter(x => x.id !== from.id && x.p === from.p && x.m === from.m && gearCodes(x).includes(code) && !x.reference).map(x => {
+      const have = bare(x.n), hits = want.filter(w => have.includes(w)).length;
+      return {x, hits, score:hits / want.length + (have.length ? hits / have.length / 2 : 0)};
+    }).filter(r => r.hits / want.length >= 0.5).sort((a, b) => b.score - a.score);
+    return scored.length && (scored.length === 1 || scored[0].score > scored[1].score) ? scored[0].x : null;
   }
   const workingSets = exercise => (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done && set.t !== "w");
 
@@ -585,7 +615,7 @@
         confirm:`I found ${when} ${name}. It shows ${before == null ? "no recorded time" : show(before)}. I’ll change it to ${show(minutes)}. Is that right?`}};
     }
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
-    if (request.replaceWith) {
+    if (request.replaceWith || request.equipment) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       const from = matchExercise(request.replaceFrom, library, context);
       const found = from ? pool.flatMap(session => session.exercises.flatMap((exercise, ei) =>
@@ -593,7 +623,10 @@
       if (!found.length) return stop(`I couldn’t find ${from ? from.n : request.replaceFrom} in that workout.`);
       if (found.length > 1) return stop(`More than one logged ${found[0].exercise.name} matches that day. Open the workout in History to change the right one.`);
       const {session, exercise, ei} = found[0];
-      const to = matchExercise(request.replaceWith, library);
+      const gearWord = {db:"dumbbell", bb:"barbell", cb:"cable", sm:"Smith machine", mc:"machine", kb:"kettlebell", ez:"EZ-bar"}[request.equipment];
+      const to = request.equipment ? equipmentVariant(library.find(x => x.id === exercise.exId) || from, request.equipment, library) : matchExercise(request.replaceWith, library);
+      if (request.equipment && to === "same") return stop(`${exercise.name} is already logged as a ${gearWord} exercise.`);
+      if (request.equipment && !to) return stop(`I couldn’t find one ${gearWord} version of ${exercise.name} in the exercise list. Tell me the exact exercise, like “yesterday I did dumbbell bench press, not barbell bench press”.`);
       if (!to) return stop(`I couldn’t match “${request.replaceWith}” to an exercise.`);
       if (to.id === exercise.exId) return stop(`That workout already shows ${to.n}.`);
       if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");
