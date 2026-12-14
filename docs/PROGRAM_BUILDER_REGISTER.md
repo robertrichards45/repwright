@@ -36,10 +36,18 @@ Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`
 
 ## Coordination and priority
 
-Plan studio uses guarded plan revisions for two flows. The Coach review proposes bounded changes to upcoming strength and steady cardio after two comparable logged sessions. Rebuild replaces eligible workouts on the existing calendar using the verified Builder preview and preserves completed, current, rescheduled, recovery, and locked work. Both use the same IndexedDB snapshot check as existing evidence-based edits. This lane owns the Studio screen and its builder handoff. Dot's Guided microphone, Train timer, and native audio paths remain independent.
+The current master directive assigns the Builder experience to Claude, live voice and Guided workouts to Dot, and backend behavior, integrations and verification to Codex. The progression changes exercise the existing Studio review and Builder handoff. Plan edits still use the confirmed IndexedDB revision path. Completed, current, rescheduled, recovery and locked workouts retain their established protections.
+
+### Progression targets and regeneration
+
+- Reproduced two defects. A rebuild discarded approved targets for the same compatible movement, and strength reviews made no rep proposal when available load reached a verified ceiling.
+- A compatible, unique exercise on the same occurrence can retain its approved work sets, load or steady-cardio duration. The draft keeps its sequencing and rest. Incompatible prescriptions retain their prior version for restoration. The preview shows the carried targets. Gear, load basis, time, current restrictions and locks remain part of the checks.
+- Strength rep progression needs two comparable complete sessions at the saved ceiling, with an explicit RPE of 1–7 on each set. The proposed minimum increases by one rep within the existing range and requires review before saving. These thresholds are BeyondRep rules. The guidance on gradual progression is grounded in the [ACSM healthy-adult resistance training position stand](https://pubmed.ncbi.nlm.nih.gov/41843416/).
+- Local regression covers absent effort, low reps, conflicting caps, fresh evidence, changed prescriptions, duplicate movements, time pressure, locks, revision history and opening a rebuilt workout with the approved sets.
+
 
 1. Verify broader natural-language follow-ups, multi-day changes, and stored readback on an installed iPhone. Preserve the scoped actions in [#672](https://github.com/robertrichards45/repwright/pull/672). Claude owns the separate recovery readback in [#723](https://github.com/robertrichards45/repwright/pull/723). Dot owns microphone, phase, and music work, including [#702](https://github.com/robertrichards45/repwright/pull/702) and [#722](https://github.com/robertrichards45/repwright/pull/722).
-2. Expand reviewed adaptation to intervals, event preparation and controlled changes within explicitly scheduled recovery. Rebuild currently preserves those recovery sessions and the existing calendar.
+2. Verify that shared planning and Coach time estimates count all explicit phases and rounds. Expand reviewed adaptation to intervals, event preparation and controlled changes within explicitly scheduled recovery.
 3. Complete independent professional comparison against reference plans, wider sports and population coverage, and review of each rule revision. [Scientific validation plan](PROGRAM_SCIENCE.md)
 4. Verify native voice, notifications, phase completion and data continuity on a physical iPhone. Simulated voice and clock tests remain browser evidence.
 

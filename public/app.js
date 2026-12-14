@@ -1572,24 +1572,36 @@ async function stageStudioChange(mode, candidate=null, expected=null){
     return !!exercise&&allowed(exercise,profile)&&inventories.some(equipment=>allowed(exercise,{...profile,equipment}))&&
       (!requestedProfile||allowed(exercise,requestedProfile));
   });
-  const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay};
+  const active=snapshot.active?.programId===saved.id?snapshot.active:null;
+  const basisFor=item=>snapshot.state.loadBasis?.[item.exId]||defaultLoadBasis(EXI.get(item.exId))||"";
+  const loadLimits=(item,basis)=>[
+    ...gyms.flatMap(gym=>[RWNamedGyms.loadLimit(gym,item.exId,basis),RWNamedGyms.loadLimit(gym,item.exId,"")]),
+    ...(active?.exercises||[]).filter(row=>row.exId===item.exId).map(row=>row.workoutLoadLimit)
+  ].filter(Boolean).map(workoutLoadLimit=>({workoutLoadLimit}));
+  const withinLimit=(item,target,basis)=>basis===basisFor(item)&&target.weight>0&&target.weight<=2000&&
+    loadLimits(item,basis).every(cap=>RWGuided.equipmentLoadLimit(cap)&&
+      !RWGuided.exceedsEquipmentLoadLimit(cap,target.weight,target.unit));
+  const atEquipmentCeiling=(item,target,basis)=>loadLimits(item,basis).some(check=>{
+    const cap=RWGuided.equipmentLoadLimit(check);
+    return cap&&!RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:target},cap.weight,cap.unit);
+  });
+  const ordinary=item=>{
+    const exercise=EXI.get(item.exId);
+    if(!exercise||["warmup","rest","cardio"].includes(item.kind)||kindOf(exercise)!=="strength")return false;
+    const modes={...setModeDefaults(exercise),...snapshot.state.setModes?.[item.exId]};
+    return !modes.timed&&!modes.assisted&&!modes.sides;
+  };
+  const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay,withinLimit,ordinary};
   let result;
   if(mode==="rebuild"){
     result=RWProgramStudio.rebuild(saved,candidate,{...base,eligible,duration:estMinutes,limit:Number(candidate.preferences.minutes)});
     const conflict=RWDB.programLockConflict(saved,{...saved,blocks:result.blocks});
     if(conflict)throw Error(conflict);
   }else{
-    const active=snapshot.active?.programId===saved.id?snapshot.active:null;
     const concern=new Map();
     result=RWProgramStudio.adapt(saved,snapshot.sessions,{...base,now,eligible:(week,dow)=>eligible(week,dow,28),
       duration:estMinutes,timeLimit:Number(saved.preferences?.minutes)||Number(snapshot.state.profile?.sessionMin)||45,
-      ordinary:item=>{
-        const exercise=EXI.get(item.exId);
-        if(!exercise||kindOf(exercise)!=="strength")return false;
-        const modes={...setModeDefaults(exercise),...snapshot.state.setModes?.[item.exId]};
-        return !modes.timed&&!modes.assisted&&!modes.sides;
-      },
-      basisFor:item=>snapshot.state.loadBasis?.[item.exId]||defaultLoadBasis(EXI.get(item.exId))||"",
+      basisFor,atEquipmentCeiling,
       evidence:RWProgression.weeklyEvidence,
       concern:id=>{
         if(!concern.has(id)){
@@ -1600,13 +1612,8 @@ async function stageStudioChange(mode, candidate=null, expected=null){
         return concern.get(id);
       },
       propose:(last,item)=>last.unit===snapshot.state.settings.units
-        ?RWGuided.loadProposal({w:last.weight,r:1,u:last.unit},true,null,stepFor(item.exId,last.unit,snapshot.state)):null,
-      withinLimit:(item,target,basis)=>{
-        const limits=gyms.flatMap(gym=>[RWNamedGyms.loadLimit(gym,item.exId,basis),RWNamedGyms.loadLimit(gym,item.exId,"")]);
-        for(const row of active?.exercises||[])if(row.exId===item.exId&&row.workoutLoadLimit)limits.push(row.workoutLoadLimit);
-        return target.weight<=2000&&limits.every(cap=>!cap||
-          (RWGuided.equipmentLoadLimit({workoutLoadLimit:cap})&&!RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},target.weight,target.unit)));
-      }});
+        ?RWGuided.loadProposal({w:last.weight,r:1,u:last.unit},true,null,stepFor(item.exId,last.unit,snapshot.state)):null
+    });
   }
   const midnight=RWDB.workoutBoundary(trainingDate(new Date(now),snapshot.state),snapshot.state,1);
   studioReview={...result,mode,id:saved.id,expected:JSON.stringify(saved),
@@ -1624,9 +1631,13 @@ function studioDetail(detail,mode){
   if(mode!=="rebuild")return `<article class="studio-change"><span class="studio-kicker">${esc(heading)}</span>
     <h3>${esc(detail.exercise||detail.name)}</h3><p class="studio-target"><span>${esc(detail.before)}</span><span aria-hidden="true">→</span><strong>${esc(detail.after)}</strong></p>
     <p class="small mute">${esc(detail.reason)} ${detail.dates.map(fmtDate).map(esc).join(" and ")}.</p></article>`;
-  const outline=day=>`<ul>${day.items.map(item=>`<li>${esc(item.ex||item.exId)} <span class="small mute">${esc([item.sets?`${item.sets} ×`:"",item.reps].filter(Boolean).join(" "))}</span></li>`).join("")}</ul>`;
+  const outline=day=>`<ul>${day.items.map(item=>{
+    const target=RWCoachActions.setTargetsSummary(item,S.settings.units)||
+      [item.sets?`${item.sets} × ${item.reps||""}`:item.reps,item.load].filter(Boolean).join(" · ");
+    return `<li>${esc(item.ex||item.exId)} <span class="small mute">${esc(target)}</span></li>`;
+  }).join("")}</ul>`;
   return `<details class="studio-change"><summary><span class="studio-change-heading"><span class="studio-kicker">${esc(heading)}</span><b>${esc(detail.newDay.name)}</b>
-    <span class="small mute">About ${estMinutes(detail.newDay)} min${detail.protectedItems?` · ${detail.protectedItems} protected exercise rows`:""}</span></span></summary>
+    <span class="small mute">About ${estMinutes(detail.newDay)} min${detail.protectedItems?` · ${detail.protectedItems} protected exercise rows`:""}${detail.carriedTargets?` · ${detail.carriedTargets} approved progression target${detail.carriedTargets===1?"":"s"} kept`:""}</span></span></summary>
     <div class="studio-comparison"><div><b>Current workout</b>${outline(detail.oldDay)}</div><div><b>New workout</b>${outline(detail.newDay)}</div></div></details>`;
 }
 VIEWS.planstudio=()=>{
