@@ -492,6 +492,10 @@ window.RWPremium = (() => {
     }
 
     let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null,draftPhaseValues={};
+    // Quick Build: the full form folds under "Customize" once the profile can drive a plan on its own.
+    let customizeOpen = null, builderProfileSig = "";
+    try { const saved = sessionStorage.getItem("br-builder-customize-v1"); if (saved) customizeOpen = saved === "open"; } catch {}
+    const rememberCustomize = open => { customizeOpen = open; try { sessionStorage.setItem("br-builder-customize-v1", open ? "open" : "closed"); } catch {} };
     let generatedDraftGuard=null, lastRebuild=false;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
@@ -509,7 +513,8 @@ window.RWPremium = (() => {
         noBodyweight:!!profile.noBodyweight, avoid:profile.avoid || "", prefer:profile.prefer || "", outcome:profile.outcome || "", weekdays:null,
         split:"auto", recovery:"unknown", trainingSex:profile.trainingSex || "", sexNotes:profile.sexNotes || "",
         history:"", recentSets:"", eventDate:"", scope:"", activities:[...(profile.activities || [])],
-        onlyActivities:!!profile.onlyActivities, noWeights:!!profile.noWeights, activityNotes:profile.activityNotes || ""
+        onlyActivities:!!profile.onlyActivities, noWeights:!!profile.noWeights, activityNotes:profile.activityNotes || "",
+        maxCardioBlock:["10","15","20"].includes(String(profile.maxCardioBlock))?String(profile.maxCardioBlock):""
       };
     }
     function openFitnessBuilder(fields){
@@ -547,8 +552,11 @@ window.RWPremium = (() => {
       const rebuild=routeArg()==="rebuild";
       const seed=rebuild?studioSeed():null;
       if(rebuild&&!seed)return `<div class="stack"><h1>Rebuild your program</h1><p>Activate a plan with one to six scheduled workout days to rebuild it here.</p><a class="btn pri" href="#plan">Open Plans</a></div>`;
-      if (builderProfile !== profile||lastRebuild!==rebuild) {
+      // Compare contents, not identity: a profile edited in place must refresh the builder's starting values.
+      const profileSig = JSON.stringify(profile);
+      if (builderProfile !== profile||builderProfileSig!==profileSig||lastRebuild!==rebuild) {
         builderProfile = profile;
+        builderProfileSig = profileSig;
         lastRebuild=rebuild;
         builder = planDraft = manualDays = null;
         draftPhaseValues={};
@@ -579,12 +587,16 @@ window.RWPremium = (() => {
         ${rebuild?'<p class="small mute">Rebuild uses this plan’s goal and calendar. Logged workouts and locked sessions stay in place. Compare the new workouts before saving a version.</p>':""}
       </section>
       ${manual||rebuild?"":fitnessSetupBanner()+coachSetupBanner()}
+      ${manual||rebuild?"":quickBuildCard(cfg,profile)}
       <nav class="builder-shortcuts" aria-label="Builder sections">
         <button type="button" class="btn sm" data-builder-jump="rwBuildSchedule">Schedule</button>
         <button type="button" class="btn sm" data-builder-jump="rwBuildEquipment">Equipment</button>
         <button type="button" class="btn sm" data-builder-jump="rwBuildRestrictions">Exclusions</button>
         <button type="button" class="btn sm" data-builder-jump="${planDraft ? "rwBuildPreview" : "rwBuildActions"}">${planDraft ? "Review your plan" : "Build preview"}</button>
       </nav>
+      <details class="builder-customize" id="rwBuildCustomize" ${customizeIsOpen(manual,rebuild,profile)?"open":""}>
+      <summary><span class="builder-customize-title">Customize everything</span><span class="small mute">Goals, background, activities, schedule, equipment and exclusions</span></summary>
+      <div class="stack builder-customize-body">
       <section class="card stack builder-section"><h2>Goals and preferences</h2><div class="grid2">
           <label class="f">Primary goal<select id="rwBuildGoal" ${rebuild?"disabled":""}>${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
@@ -611,6 +623,7 @@ window.RWPremium = (() => {
           <label class="f">Sessions per week<select id="rwBuildDays" ${rebuild?"disabled":""}>${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
           <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
           <label class="f">${rebuild?"Design window":"Program length"}<select id="rwBuildWeeks" ${rebuild?"disabled":""}>${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
+          <label class="f">Longest time on one cardio machine<select id="rwBuildCardioBlock">${option("","No limit",cfg.maxCardioBlock||"")}${["10","15","20"].map(n=>option(n,`${n} min, then switch machines`,cfg.maxCardioBlock||"")).join("")}</select></label>
       </div>
         <fieldset class="fs" ${rebuild?"disabled":""}><legend>${rebuild?"Scheduled workout days":"Available days"}</legend><div class="checks">${weekdays.map((name, i) => `<label><input type="checkbox" data-rw-weekday value="${i}" ${days.includes(i) ? "checked" : ""}> ${name}</label>`).join("")}</div></fieldset>
       </section>
@@ -629,11 +642,54 @@ window.RWPremium = (() => {
           ${manual?"":`<label class="f">Programming needs<select id="rwBuildScope">${option("","General adult fitness",cfg.scope)}${option("pregnancy","Pregnancy or postpartum training",cfg.scope)}${option("rehab","Injury rehabilitation",cfg.scope)}${option("medical","Medically supervised training",cfg.scope)}</select></label>`}
           <p class="small mute">Your saved Fitness profile restrictions also apply. These filters help narrow the catalog. Review any injury-related movement choices with the professional guiding your care.</p></fieldset>
       </section>
+      </div></details>
       <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
         ${planDraft ? builderPreview(rebuild) : ""}</div>`;
     };
+    // The profile can drive an automatic plan when it names a goal, an experience level and a schedule.
+    function profileReady(profile){
+      return !!(metricLabels[profile.goals?.[0]] && RW.TRAINING_LEVELS[profile.experience] && +profile.daysPerWeek && +profile.sessionMin);
+    }
+    function customizeIsOpen(manual,rebuild,profile){
+      if (manual || rebuild || !profileReady(profile)) return true;
+      return customizeOpen === true;
+    }
+    function quickBuildCard(cfg,profile){
+      if (!profileReady(profile)) return "";
+      const gear = cfg.gear.filter(g=>RW.EQUIP[g]);
+      const gearText = !gear.length ? "Bodyweight only" : gear.length <= 3 ? gear.map(g=>RW.EQUIP[g]).join(", ") : `${gear.length} equipment items`;
+      const rules = cfg.limits.length + (cfg.avoid ? cfg.avoid.split(",").filter(x=>x.trim()).length : 0) + (cfg.noBodyweight ? 1 : 0);
+      const chip = (label,value) => `<div class="qb-chip"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+      return `<section class="card stack quick-build" aria-labelledby="rwQuickBuildTitle">
+        <header><p class="qb-eyebrow">Quick Build</p><h2 id="rwQuickBuildTitle">A program from your profile</h2>
+        <p class="small mute">Uses what you’ve already told BeyondRep. Nothing is saved until you review it.</p></header>
+        <div class="qb-chips">${chip("Goal",metricLabels[cfg.goal]||"General")}${chip("Experience",RW.TRAINING_LEVELS[cfg.experience]||"")}
+          ${chip("Schedule",`${cfg.days} days · ${cfg.minutes} min`)}${chip("Equipment",gearText)}${chip("Restrictions",rules?`${rules} rule${rules===1?"":"s"} applied`:"None saved")}</div>
+        <div class="row"><button class="btn pri" data-premium="quickBuild">Build my program</button><button type="button" class="btn ghost" data-premium="openCustomize">Customize first</button></div>
+      </section>`;
+    }
+    function planChecks(plan){
+      const q = plan.quality;
+      if (!q && !plan.why?.length) return "";
+      const warnings = q?.warnings || [];
+      return `<div class="card stack builder-checks"><h4>${warnings.length ? "Worth a look before you start" : "Plan checks passed"}</h4>
+        ${warnings.length ? `<ul class="small">${warnings.map(w=>`<li>${esc(w.text)}</li>`).join("")}</ul>` :
+          `<p class="small mute">Checked on this device: ${esc((q?.checks||[]).join(", ").toLowerCase())}.</p>`}
+        ${plan.why?.length ? `<details class="builder-why"><summary>Why this plan is built this way</summary><ul class="small">${plan.why.map(line=>`<li>${esc(line)}</li>`).join("")}</ul></details>` : ""}</div>`;
+    }
+    function sessionWhy(day,cfg){
+      const Q = window.RWBuilderQuality;
+      if (!Q) return "";
+      const rows = day.items.map(item=>{
+        const segment = /^Segment (\d+ of \d+)/.exec(item.note||"")?.[1];
+        const why = Q.explainItem(item, exOf(item.exId), cfg, {segment, dose:false, preferred:preferredActivity(exOf(item.exId)||{},cfg)});
+        return why ? `<li><b>${esc(item.ex)}</b>: ${esc(why)}</li>` : "";
+      }).join("");
+      const dose = day.items.some(item=>item.kind==="strength") ? Q.doseNote(cfg) : "";
+      return rows ? `<details class="builder-why"><summary>Why these exercises</summary>${dose?`<p class="small">${esc(dose)}</p>`:""}<ul class="small">${rows}</ul></details>` : "";
+    }
     function builderPreview(rebuild){
       const plan=planDraft;
       return `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(plan.source)}</p></header>
@@ -642,9 +698,11 @@ window.RWPremium = (() => {
           <div><dt>Minutes / session</dt><dd>${esc(plan.preferences.minutes)}</dd></div></dl>
         ${plan.preferenceSummary?`<p class="small mute">${esc(plan.preferenceSummary)}</p>`:""}
         ${plan.tradeoffs?.length?`<div class="card stack"><h4>How this fits your goal</h4>${plan.tradeoffs.map(note=>`<p class="small">${esc(note)}</p>`).join("")}${btn("reviewActivityGoal","Review my goal and activity choices")}</div>`:""}
+        ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>`<div class="li row between"><span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`).join("")}</div>`).join("")}</details>`).join("")}
+          ${day.items.map(item=>`<div class="li row between"><span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`).join("")}
+          ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>
         <footer class="row">${rebuild?btn("reviewRebuiltPlan","Compare with active plan"):btn("savePlanLater","Save for later")+btn("applyPlan","Save & start plan")}</footer></section>`;
@@ -714,7 +772,8 @@ window.RWPremium = (() => {
         history:$("#rwBuildHistory")?.value.trim() || "", recentSets:$("#rwBuildRecentSets")?.value || "",
         eventDate:$("#rwBuildEvent")?.value || "", scope:$("#rwBuildScope")?.value || "", activities:$$("[data-rw-activity]:checked").map(x=>x.value),
         onlyActivities:!!$("#rwOnlyActivities")?.checked, noWeights:!!$("#rwNoWeights")?.checked,
-        activityNotes:$("#rwBuildActivities")?.value?.trim() || ""
+        activityNotes:$("#rwBuildActivities")?.value?.trim() || "",
+        maxCardioBlock:$("#rwBuildCardioBlock")?.value || ""
       };
       if (isDayCount) form.weekdays = plansByDay[Number(form.days)];
       return form;
@@ -804,11 +863,16 @@ window.RWPremium = (() => {
     }
     function focusPanelHeading(id) {
       const heading = document.getElementById(id);
+      const fold = heading?.closest("details.builder-customize");
+      if (fold && !fold.open) { fold.open = true; rememberCustomize(true); }
       heading?.focus({preventScroll:true});
       heading?.scrollIntoView({block:"start"});
     }
     VIEWS.build.after = () => {
       $$("[data-builder-jump]").forEach(button => button.onclick = () => focusPanelHeading(button.dataset.builderJump));
+      const fold = $("#rwBuildCustomize");
+      // A details element rendered open fires its own toggle event; remember only real changes.
+      if (fold) { let shown = fold.open; fold.ontoggle = () => { if (fold.open !== shown) { shown = fold.open; rememberCustomize(fold.open); } }; }
       mountBuilderGymPresets();
       if(!$("#rwBuildDays"))return;
       $("#rwBuildDays").onchange = () => { builder = readBuilder(true); manualDays = null; planDraft = null; render(); };
@@ -890,6 +954,9 @@ window.RWPremium = (() => {
       const blocks = [{name:"My routine", note:"", weeks:Array.from({length:weeks},(_,i)=>i+1), days}];
       planDraft = {id:uid(),name:"My training program",weeksTotal:weeks,source:"Manually built",desc:`${days.length} sessions per week`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,tradeoffs:activityTradeoffs(cfg,[...candidates.values()])};
+      const reviewed = window.RWBuilderQuality?.review(blocks, cfg, {lookup:exOf, estMinutes, eligible:new Set(candidates.keys())});
+      if (reviewed?.critical.length) { planDraft = null; throw new Error(`${reviewed.critical[0].text} Fix it and preview again.`); }
+      if (reviewed) planDraft.quality = {warnings:reviewed.warnings, checks:reviewed.checks};
       render();
       focusPanelHeading("rwBuildPreview");
     }
@@ -967,11 +1034,46 @@ window.RWPremium = (() => {
       return {...item};
     }
     let offlineVariation = 0;
+    // Recommended optional warm-up and cool-down minutes for a session length (workout-phases.js accepts 1–15).
+    function recommendedPhases(cfg) {
+      const m = Number(cfg.minutes) || 45;
+      let warmup = m <= 15 ? 3 : m <= 25 ? 4 : m <= 40 ? 5 : m <= 60 ? 7 : 10, cooldown = m <= 15 ? 0 : m <= 25 ? 2 : m <= 40 ? 3 : m <= 60 ? 4 : 5;
+      if (["strength","powerlifting"].includes(cfg.goal) && !foundational(cfg) && m > 40) warmup = Math.min(10, warmup + 2);
+      return {warmup, cooldown};
+    }
+    const phaseTargetsOf = reserve => ({version:1, warmup:reserve.warmup || null, cooldown:reserve.cooldown || null});
+    const withPhases = (blocks, reserve) => !reserve || (!reserve.warmup && !reserve.cooldown) ? blocks :
+      blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:phaseTargetsOf(reserve)}))}));
+    // Split a long steady cardio block across machines when the client caps time on one machine.
+    function splitCardioDay(day, candidates, cfg) {
+      const cap = Number(cfg.maxCardioBlock);
+      if (!cap || !window.RWBuilderQuality) return day;
+      const items = [];
+      for (const item of day.items) {
+        const total = window.RWBuilderQuality.minutesOf(item.reps);
+        if (item.kind !== "cardio" || timedIntervals(exOf(item.exId) || {}) || !total || total <= cap) { items.push(item); continue; }
+        const used = new Set(day.items.map(i=>i.exId));
+        const machines = [exOf(item.exId), ...candidates.filter(x=>x.p==="cardio" && !timedIntervals(x) && !used.has(x.id))].filter(Boolean);
+        const plan = window.RWBuilderQuality.splitCardio(total, machines, cap);
+        if (!plan) { items.push({...item, note:`Only one suitable cardio machine fits your equipment and rules, so this stays one ${total}-minute block.`}); continue; }
+        plan.forEach((segment, k) => { used.add(segment.machine.id); items.push({...movementFor(segment.machine,cfg), reps:`${segment.minutes} min`,
+          note:`Segment ${k+1} of ${plan.length}: move straight to the next machine and keep the same effort.`}); });
+      }
+      const next = {...day, items};
+      while (estMinutes(next) > Number(cfg.minutes)) {
+        const last = [...next.items].reverse().find(i=>i.kind==="cardio" && /^Segment/.test(i.note||"") && window.RWBuilderQuality.minutesOf(i.reps) > 3);
+        if (!last) return day;
+        last.reps = `${window.RWBuilderQuality.minutesOf(last.reps) - 1} min`;
+      }
+      return next;
+    }
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
       const full = cfg.goal === "conditioning" ? [5,0,2,1,3,4] : index % 2 ? [3,2,1,0,4,5] : [0,1,2,3,4,5];
-      const roles = split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
+      const baseRoles = split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
+      // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
+      const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
       const day = {dow,name:split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
@@ -1093,7 +1195,7 @@ window.RWPremium = (() => {
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
       const preferenceSummary = [names.length ? `${cfg.onlyActivities ? "Activity choices" : "Activities prioritized"}: ${names.join(", ")}.` : "", cfg.noWeights ? "Weights and strength machines are excluded." : ""].filter(Boolean).join(" ");
       const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
-      let blocks, research;
+      let blocks, research, phaseDefaults = null;
       if (useAI) {
         const groups = candidates.reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
         // Preserve movement diversity while exposing more eligible alternatives to the planner.
@@ -1112,22 +1214,50 @@ window.RWPremium = (() => {
         blocks = validatePlanBlocks(response.json,cfg,keys,phases);
         research = response.research;
       } else {
-        const variation = offlineVariation++;
-        const baseDays=cfg.weekdays.map((dow,index)=>offlineDay(candidates,cfg,dow,index,0,variation));
-        blocks=offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?"Recovery and reassessment":"Progression and review",weeks:spec.weeks,
+        // Build three candidate plans and keep the one the deterministic review scores highest. Warm-up and
+        // cool-down time is reserved from the session budget first; if that leaves too little room, retry without it.
+        const quality = window.RWBuilderQuality, eligibleIds = new Set(candidates.map(x=>x.id));
+        const make = (variation, budget) => {
+          const baseDays=cfg.weekdays.map((dow,index)=>splitCardioDay(offlineDay(candidates,budget,dow,index,0,variation),candidates,budget));
+          return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?"Recovery and reassessment":"Progression and review",weeks:spec.weeks,
           note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
           days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
+        };
+        const first = offlineVariation; offlineVariation += 3;
+        let best = null, lastError = null;
+        for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
+          const budget = {...cfg, minutes:String(Math.max(10, Number(cfg.minutes) - reserve.warmup - reserve.cooldown))};
+          for (let v = first; v < first + 3; v++) {
+            let candidate;
+            try { candidate = make(v, budget); } catch (error) { lastError = error; continue; }
+            const scored = quality ? quality.score(withPhases(candidate,reserve), cfg, {lookup:exOf, estMinutes, eligible:eligibleIds,
+              preferred:item=>preferredActivity(exOf(item.exId)||{},cfg)}).total : 0;
+            if (!best || scored > best.score) best = {blocks:candidate, score:scored, reserve};
+          }
+          if (best) break;
+        }
+        if (!best) throw lastError;
+        blocks = best.blocks;
+        phaseDefaults = best.reserve;
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile ||
           JSON.stringify(readBuilder()) !== originalInputs||
           (rebuildExpected!==null&&(routeArg()!=="rebuild"||JSON.stringify(prog())!==rebuildExpected)))
         throw new Error("Your preferences or plan changed. Build again to use the latest settings.");
       auditGeneratedPlan(blocks,cfg,candidates,phases);
+      if (!phaseDefaults) { const reserve = recommendedPhases(cfg); phaseDefaults = blocks.every(block=>block.days.every(day=>estMinutes({...day,phaseTargets:phaseTargetsOf(reserve)})<=Number(cfg.minutes))) ? reserve : {warmup:0,cooldown:0}; }
+      const reviewed = window.RWBuilderQuality?.review(withPhases(blocks,phaseDefaults), cfg, {lookup:exOf, estMinutes, eligible:new Set(candidates.map(x=>x.id))});
+      if (reviewed?.critical.length) throw new Error(`${reviewed.critical[0].text} Adjust your settings and build again.`);
       const tradeoffs = [...new Set(blocks.flatMap(block=>{const ids=new Set(block.days.flatMap(day=>day.items.map(item=>item.exId)));return activityTradeoffs(cfg,candidates,candidates.filter(x=>ids.has(x.id)));}))];
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
-        blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs};
+        blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
+        quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
+      planDraft.why = window.RWBuilderQuality?.explainPlan(planDraft,cfg) || [];
+      draftPhaseValues = {};
+      if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);
+      if (phaseDefaults.cooldown) draftPhaseValues.cooldown = String(phaseDefaults.cooldown);
       generatedDraftGuard={id:planDraft.id,profile:originalProfile,inputs:originalInputs,rebuildExpected};
       render();
       focusPanelHeading("rwBuildPreview");
@@ -2625,6 +2755,17 @@ window.RWPremium = (() => {
         }
         if (action === "reviewActivityGoal") {
           $("#rwBuildGoal")?.focus();
+          return;
+        }
+        if (action === "openCustomize") {
+          const fold = $("#rwBuildCustomize");
+          if (fold) { fold.open = true; rememberCustomize(true); fold.querySelector("summary")?.focus(); fold.scrollIntoView({block:"start"}); }
+          return;
+        }
+        if (action === "quickBuild") {
+          button.disabled = true;
+          try { await generatePlan(false); }
+          finally { button.disabled = false; }
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
