@@ -2240,7 +2240,7 @@ async def main():
         check(await prog()==plan_original and await db("return await RWDB.get('kv','active')")==original,"unnamed future request changes nothing")
         for mode in ("stale","apply"):
             review=await say(request)
-            check("Change only Elliptical" in review and f"future {weekday} workouts only" in review.lower() and "12:00" in review,
+            check("Change only Elliptical" in review and f"future {weekday.lower()} workouts only" in review.lower() and "12:00" in review,
                   f"future review shows the exact timing and leaves today's workout alone: {review}")
             check("this workout only" not in review.lower() and await approval.count()==1,
                   "explicit named future timing shows one plan approval, not a today's workout approval")
@@ -2290,7 +2290,7 @@ async def main():
               "an interval request with a steady duration cannot turn rounds into one long block")
         check(await approval.count()==0 and await prog()==intervals_before,"conversion request makes no edit")
         preview=await say(f"Set {weekday}'s bike intervals to 40 seconds hard and 80 seconds recovery going forward")
-        check(f"future {weekday} workouts only" in preview.lower() and "40 sec work / 80 sec recovery" in preview,"exact future work and recovery are previewed")
+        check(f"future {weekday.lower()} workouts only" in preview.lower() and "40 sec work / 80 sec recovery" in preview,"exact future work and recovery are previewed")
         await tap("coachChangeConfirm")
         intervals_after=await prog()
         old_day=intervals_before["blocks"][0]["days"][0]
