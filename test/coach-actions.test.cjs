@@ -87,13 +87,25 @@ test("matches everyday exercise names, preferring what the person already does",
 });
 
 test("gym shorthand: 2 plates is 225 lb, the 30s are 30 lb dumbbells, leg press plates aren't converted", () => {
-  assert.deepEqual(C.parseHistoryCorrection("bench yesterday was 2 plates"), { daysAgo: 1, exercise: "bench", weight: 225, unit: "lb" });
+  assert.deepEqual(C.parseHistoryCorrection("bench yesterday was 2 plates"), { daysAgo: 1, exercise: "bench", weight: 225, unit: "lb", plates: 2 });
   assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").weight, 315);
   assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").reps, 5);
   assert.equal(C.parseHistoryCorrection("squat yesterday was a plate a side").weight, 135);
   assert.equal(C.parseHistoryCorrection("yesterday's curls were 25s").weight, 25);
   assert.equal(C.parseHistoryCorrection("I used the 30s for curls yesterday").weight, 30);
   assert.equal(C.parseHistoryCorrection("leg press yesterday was 4 plates"), null);
+});
+
+test("plates in a kilogram gym are 20 kg plates on a 20 kg bar, and a weight with its unit isn't read as the lift", () => {
+  const kg = JSON.parse(JSON.stringify(SESSIONS[0]));
+  for (const set of kg.exercises[0].sets) { set.w = "90"; set.u = "kg"; }
+  const fix = C.planHistoryCorrection([kg], C.parseHistoryCorrection("bench yesterday set 2 was 2 plates"), LIB, NOW);
+  assert.equal(fix.proposal.weight, 100);
+  assert.equal(fix.proposal.unit, "kg");
+  const add = C.planHistoryCorrection([kg], C.parseHistoryCorrection("add a set of 3 plates for 5 to bench yesterday"), LIB, NOW);
+  assert.match(add.proposal.confirm, /140 kg × 5/);
+  assert.equal(C.parseHistoryCorrection("add a set of 225 lb for 5 to squat yesterday").exercise, "squat");
+  assert.equal(C.parseHistoryCorrection("add a set of 100 kg for 5 to squat yesterday").exercise, "squat");
 });
 
 test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
