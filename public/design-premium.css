@@ -459,3 +459,11 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .builder-other-ways{display:grid;gap:6px}
 .builder-other-ways .row{gap:8px;flex-wrap:wrap}
 .builder-other-ways .btn{min-height:44px;flex:1 1 auto}
+.load-bars{position:relative;display:flex;align-items:flex-end;gap:12px;height:120px;padding:20px 4px 22px;border-bottom:1px solid var(--pv-hair,var(--line))}
+.load-bar{flex:1;height:var(--h);position:relative;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,light-dark(#9aa0a8,#5b616b),light-dark(#c9ced6,#2b2f36))}
+.load-bar.now{background:linear-gradient(180deg,#ff4a60,#8a0618)}
+.training-load.ok .load-bar.now{background:linear-gradient(180deg,light-dark(#6d737c,#aeb4bd),light-dark(#9aa0a8,#5b616b))}
+.load-bar i{position:absolute;top:-18px;left:0;right:0;text-align:center;font:700 13px/1 "Barlow Condensed","Inter",sans-serif;font-style:normal}
+.load-bar em{position:absolute;bottom:-20px;left:-6px;right:-6px;text-align:center;font:600 11px/1 "Barlow Condensed","Inter",sans-serif;font-style:normal;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.load-usual{position:absolute;left:0;right:0;bottom:calc(22px + (100% - 42px) * var(--u) / 100);border-top:1.5px dashed light-dark(rgba(20,21,24,.35),rgba(255,255,255,.35));pointer-events:none}
+.recovery-check ul{margin:4px 0}

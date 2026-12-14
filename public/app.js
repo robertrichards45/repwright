@@ -1231,6 +1231,7 @@ VIEWS.today = () => {
     </nav>
   </div>
   <div class="today-secondary">
+    ${!ACTIVE ? recoveryCheckCard() : ""}
     <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
     ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
     ${todayNutritionShortcut()}
@@ -8615,6 +8616,26 @@ function drawMachineDistanceRecords(group){
     <meter value="${value}" min="0" max="${max}" style="width:100%" aria-label="${esc(fmtDate(start))}: ${esc(value)} ${esc(group.unit)} recorded">${esc(value)} ${esc(group.unit)}</meter></div>`).join("");
 }
 let savingWorkoutTarget=false;
+/* Training load and recovery check (builder directive §13): this week's hard sets against the athlete's usual
+   week, plus their own check-ins and set feedback. Suggestions go through Coach's reviewed deload change. */
+function trainingLoadCard(){
+  const L = window.RWTrainingLoad?.trainingLoad(SESS, {now:Date.now()}); if (!L) return "";
+  const max = Math.max(...L.weeks, L.usual || 0, 1), labels = ["This week", "1 week ago", "2 weeks ago", "3 weeks ago"];
+  return `<section class="card stack training-load ${L.status}" aria-label="Training load"><div class="row between"><h3>Training load</h3><span class="tag ${L.status === "ok" ? "ok" : L.status === "watch" ? "" : "warn"}">${{ok:"Steady", watch:"Watch recovery", recover:"Take it lighter"}[L.status]}</span></div>
+    <div class="load-bars" role="img" aria-label="Hard sets per week: ${L.weeks.map((n, i) => `${labels[i]} ${n}`).join(", ")}${L.usual ? `; usual ${L.usual}` : ""}">${L.weeks.slice().reverse().map((n, i) => `<span class="load-bar${i === 3 ? " now" : ""}" style="--h:${Math.max(4, Math.round(n / max * 100))}%"><i>${n}</i><em>${["3 wk","2 wk","1 wk","Now"][i]}</em></span>`).join("")}${L.usual ? `<span class="load-usual" style="--u:${Math.round(L.usual / max * 100)}%" aria-hidden="true"></span>` : ""}</div>
+    <p class="small mute">Hard sets = completed working sets, warm-ups excluded.${L.usual ? ` Your usual week: ${L.usual}.` : ""}</p>
+    ${L.reasons.length ? `<ul class="small">${L.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    <p class="small">${esc(L.advice)}</p>
+    ${L.status === "recover" && prog() ? '<button class="btn sm" data-act="lighterWeek">Make next week lighter</button>' : ""}
+    <p class="small mute">A training suggestion from your own logs, not a medical assessment.</p></section>`;
+}
+function recoveryCheckCard(){
+  const L = window.RWTrainingLoad?.trainingLoad(SESS, {now:Date.now()});
+  if (!L || L.status !== "recover" || !prog() || (S.loadCheckDismissed && Date.now() - S.loadCheckDismissed < 7 * 86400000)) return "";
+  return `<section class="fp-card recovery-check" aria-label="Recovery check"><div class="fp-card-hd"><h3>${ic("heart",18)} Recovery check</h3><button class="fp-link" data-act="loadCheckDismiss">Not now</button></div>
+    <ul class="small">${L.reasons.slice(0, 2).map(r => `<li>${esc(r)}</li>`).join("")}</ul><p class="small">${esc(L.advice)}</p>
+    <div class="row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button><a class="fp-act" href="#progress">See training load</a></div></section>`;
+}
 function workoutTargetsCard(now){
   const api=window.RWWorkoutTargets;
   if(!api||!RWDB.compareAndPutWorkoutTargets)return "";
@@ -8687,6 +8708,7 @@ VIEWS.progress = () => {
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
   <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div></section>
   ${milestonesCard()}
+  ${trainingLoadCard()}
   ${workoutTargetsCard(new Date())}
   <div class="row"><a class="btn sm" href="#photos">Progress photos</a><a class="btn sm" href="#review">Program review</a>${S.settings.bodyOn ? '<a class="btn sm" href="#body">Body measurements</a>' : ""}</div>
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
@@ -21960,6 +21982,15 @@ document.addEventListener("click", async e => {
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
     case "todayWorkout": todayDraft = null; todayWorkoutSheet(); break;
+    case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
+    case "lighterWeek": {
+      // Coach's deload change shows a review card; nothing is saved until the athlete confirms there.
+      go("coach");
+      for (let i = 0; i < 40 && !$("#coachForm"); i++) await new Promise(r => setTimeout(r, 25));
+      const field = $("#coachIn"), form = $("#coachForm");
+      if (field && form) { field.value = "Make next week a deload"; form.requestSubmit(); }
+      break;
+    }
     case "todayPick": todayPick = {...todayPick, [b.dataset.key]: b.dataset.key === "minutes" ? +b.dataset.val : b.dataset.val}; todayDraft = null; todayWorkoutSheet(); break;
     case "todayBuild": todayWorkoutSheet(true); $("#sheet .today-preview h4")?.focus?.(); break;
     case "todayStart": await startTodayWorkout(); break;
