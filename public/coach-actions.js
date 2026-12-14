@@ -302,8 +302,18 @@
     if (!name || /\b(?:workout|session|set|sets|warm[ -]?ups?|rpe)\b/.test(name)) return null;
     return {exercise:name, setList:list.map(({weight, reps}) => ({weight, reps})), unit};
   }
+  // Gym shorthand for a weight: "2 plates" on a barbell is 225 lb (a 45 lb bar and two 45s a side),
+  // and "the 30s" or "25s" means dumbbells of that weight.
+  function weightTalk(t) {
+    const PLATES = {a:1, one:1, two:2, three:3, four:4, five:5, six:6};
+    // A leg press, sled or machine is loaded differently, so plates there aren't turned into a barbell weight.
+    const bar = !/\b(?:leg press|sled|hack|machine|smith|cable|landmine|t-?bar)\b/.test(t);
+    const plated = bar ? t.replace(/\b(a|one|two|three|four|five|six|[1-6]) plates?(?: (?:a|each|per) side)?\b(?! ?(?:lb|kg))/g, (m, n) => `${45 + 90 * (PLATES[n] ?? Number(n))} lb`) : t;
+    return plated
+      .replace(/\b(was|were|used|with|did|grabbed) (?:the |a pair of |pair of )?(\d{1,3}(?:\.5)?)s\b/g, (m, verb, w) => `${verb} ${w} lb`);
+  }
   function parseHistoryCorrection(text) {
-    const t = normalize(text);
+    const t = weightTalk(normalize(text));
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {

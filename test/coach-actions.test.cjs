@@ -86,6 +86,16 @@ test("matches everyday exercise names, preferring what the person already does",
   assert.equal(C.matchExercise("qwerty flux", LIB), null);
 });
 
+test("gym shorthand: 2 plates is 225 lb, the 30s are 30 lb dumbbells, leg press plates aren't converted", () => {
+  assert.deepEqual(C.parseHistoryCorrection("bench yesterday was 2 plates"), { daysAgo: 1, exercise: "bench", weight: 225, unit: "lb" });
+  assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").weight, 315);
+  assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").reps, 5);
+  assert.equal(C.parseHistoryCorrection("squat yesterday was a plate a side").weight, 135);
+  assert.equal(C.parseHistoryCorrection("yesterday's curls were 25s").weight, 25);
+  assert.equal(C.parseHistoryCorrection("I used the 30s for curls yesterday").weight, 30);
+  assert.equal(C.parseHistoryCorrection("leg press yesterday was 4 plates"), null);
+});
+
 test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
   assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
   assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");
