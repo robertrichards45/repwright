@@ -2594,6 +2594,9 @@
     if ((m = new RegExp(`^(?:am i|have i) (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|hit(?:ting)? a (?:plateau|wall)|hit a plateau)(?: (?:on|with|at|in) ${ex})?$`).exec(t)) ||
         (m = new RegExp(`^(?:is|has) ${ex} (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|been stuck|stalled out)$`).exec(t)))
       return m[1] ? {kind:"stall", exercise:m[1]} : null;
+    // Recovery: "how has my recovery been?", "am I recovering well?", "how have I been sleeping?" read check-ins, not lifts.
+    if (/^(?:how (?:is|has|have) my (?:recovery|sleep|soreness|energy)(?: been)?(?: going| doing| lately| recently)*|(?:am i|have i been) (?:recovering|bouncing back)(?: well| ok| okay| enough| properly)?(?: between (?:workouts|sessions))?(?: lately| recently)?|how (?:am i|have i been) (?:recovering|sleeping)(?: between (?:workouts|sessions))?(?: lately| recently)?|(?:am i|have i been) (?:overtraining|over training|training too hard|doing too much)(?: lately| recently)?)$/.test(t))
+      return {kind:"recovery"};
     if ((m = new RegExp(`^how (?:is|are|has|have) ${ex} (?:been )?(?:going|progressing|coming along|trending|doing|improving)(?: lately| recently)?$`).exec(t)) ||
         (m = new RegExp(`^how (?:am i|have i been) (?:progressing|doing|improving) (?:on|with|at|in) ${ex}$`).exec(t)) ||
         (m = new RegExp(`^(?:am i|have i been) getting stronger (?:on|at|in|with) ${ex}$`).exec(t)) ||
@@ -2659,6 +2662,33 @@
   }
   // "Should I deload?" from every lift with logged work: rows are {name, trend, stall} statuses from RWProgression.
   // Only logged sets are read, so the answer says so; one stalled lift alone is not a case for a whole deload week.
+  // Recovery from the person's own pre-workout check-ins and logged feedback over the last 4 weeks, against the 4 before.
+  // Each summary: {workouts, checked, poorSleep, lowEnergy, sore, flagged, pain, stoppedEarly, lighter}.
+  function describeRecovery(now, before) {
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    if (!now?.workouts && !before?.workouts) return "I don’t see any saved workouts in the last 8 weeks, so there’s nothing to read recovery from.";
+    if (!now?.workouts) return "You haven’t saved a workout in the last 4 weeks, so I can’t say how recovery has been lately.";
+    let text;
+    if (!now.checked) text = `You didn’t fill in the quick check-in before any of your ${n(now.workouts, "workout", "workouts")} in the last 4 weeks, so I can’t say how sleep, energy or soreness have been.`;
+    else {
+      text = `In the last 4 weeks you checked in before ${now.checked} of ${n(now.workouts, "workout", "workouts")}.`;
+      const signs = [now.poorSleep && `sleep was poor ${n(now.poorSleep, "time", "times")}`, now.lowEnergy && `energy was low ${n(now.lowEnergy, "time", "times")}`,
+        now.sore && `you were very sore ${n(now.sore, "time", "times")}`].filter(Boolean);
+      text += signs.length ? ` Of those, ${signs.length > 1 ? signs.slice(0, -1).join(", ") + " and " + signs[signs.length - 1] : signs[0]}.`
+        : " None of them showed poor sleep, low energy or heavy soreness.";
+      if (before?.checked >= 2 && now.checked >= 2) {
+        const share = x => x.flagged / x.checked, a = share(now), b = share(before);
+        const how = a > b + 0.15 ? "more often than" : a < b - 0.15 ? "less often than" : "about as often as";
+        text += ` That’s ${how} the 4 weeks before, when ${before.flagged} of ${before.checked} check-ins showed at least one of those.`;
+      }
+    }
+    if (now.lighter) text += ` Coach lightened ${n(now.lighter, "workout", "workouts")} after a check-in.`;
+    const hurt = [now.pain && `reported pain in ${n(now.pain, "workout", "workouts")}`, now.stoppedEarly && `stopped an exercise early in ${n(now.stoppedEarly, "workout", "workouts")}`].filter(Boolean);
+    if (hurt.length) text += ` You ${hurt.join(" and ")}.`;
+    text += " This reads only your check-ins and logged feedback, not a medical judgment.";
+    if (now.pain >= 2) text += " Pain that keeps coming back is worth having checked.";
+    return text;
+  }
   function describeDeload(rows) {
     const list = names => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
     const readable = ["higher", "lower", "mixed", "steady", "easier", "harder", "effort_unknown"];
@@ -3112,6 +3142,7 @@
   api.describeProgress = describeProgress;
   api.volumeGroup = volumeGroup;
   api.describeDeload = describeDeload;
+  api.describeRecovery = describeRecovery;
   api.countWorkingSets = countWorkingSets;
   api.foodAmount = foodAmount;
   api.resizeFoodEntry = resizeFoodEntry;

@@ -20208,6 +20208,24 @@ function coachLocalProgress(question){
     return `You trained on ${week} day${week===1?"":"s"} in the last 7 days and ${month} in the last 4 weeks, about ${avg} a week. You worked out in ${active} of the last 8 weeks.`+
       (target>=1&&target<=7?` Your profile plans ${target} a week.`:"");
   }
+  if(ask.kind==="recovery"){
+    const pain=s=>s.readiness?.answers?.pain?.reported===true||(s.exercises||[]).some(e=>e?.feedback?.effort==="pain"||(e?.sets||[]).some(z=>z?.feedback?.effort==="pain"));
+    const stopped=s=>(s.exercises||[]).some(e=>e?.feedback?.stoppedEarly||(e?.sets||[]).some(z=>z?.feedback?.stoppedEarly));
+    const sum=(from,to)=>{
+      const list=done.filter(s=>!s.completionOnly&&s.start>=from&&s.start<to), out={workouts:list.length,checked:0,poorSleep:0,lowEnergy:0,sore:0,flagged:0,pain:0,stoppedEarly:0,lighter:0};
+      for(const s of list){
+        const a=s.readiness?.answers;
+        if(a&&["sleep","energy","soreness"].some(k=>a[k])){
+          out.checked++;const p=a.sleep==="poor",l=a.energy==="low",h=a.soreness==="high";
+          out.poorSleep+=p;out.lowEnergy+=l;out.sore+=h;out.flagged+=(p||l||h);
+        }
+        if(s.readiness?.applied&&s.readiness.level&&s.readiness.level!=="keep")out.lighter++;
+        out.pain+=pain(s);out.stoppedEarly+=stopped(s);
+      }
+      return out;
+    };
+    return C.describeRecovery(sum(now-28*DAYMS,now+1),sum(now-56*DAYMS,now-28*DAYMS));
+  }
   // Only exercises with logged work count as trained: a completion-only record or an exercise kept with no done sets is not evidence.
   const worked=e=>e&&e.exId&&!e.skipped&&(e.sets||[]).some(z=>z&&z.done===true&&z.t!=="w");
   const logged=done.filter(s=>!s.completionOnly);
