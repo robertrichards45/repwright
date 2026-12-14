@@ -18502,6 +18502,7 @@ async function coachHistory(q, request) {
       const set = draft.exercises[P.exerciseIndex].sets[P.setIndex];
       if (P.changes.distance) set.dist = normalizedOdometerStart(`${P.changes.distance.value} ${P.changes.distance.unit}`) || `${P.changes.distance.value} ${P.changes.distance.unit}`;
       if (P.changes.heartRate) { set.hr = String(P.changes.heartRate); delete set.hrSource; }
+      if (P.changes.minutes) set.min = String(P.changes.minutes);
     });
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();

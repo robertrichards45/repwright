@@ -382,6 +382,21 @@ async def main():
         r = await say("remove the treadmill run from yesterday's workout")
         await expect(r).to_contain_text("Open that workout in History")
         check(await page.evaluate(EXIDS) == ["barbell-bench-press", "treadmill-run"], "a cardio entry isn't removed from Coach")
+        # One cardio exercise's time, said the everyday way
+        RUN = "async () => { const s = (await RWDB.get('sessions','y')).exercises[1].sets[0]; return [s.min, s.dist]; }"
+        r = await say("my run yesterday was 25 minutes")
+        await expect(r).to_contain_text("change time from 20 min to 25 min")
+        check(await page.evaluate(RUN) == ["20", "2.8 mi"], "nothing changed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("time 25 min")
+        check(await page.evaluate(RUN) == ["25", "2.8 mi"], "only the run's time changed")
+        check(await page.evaluate(SETS) == original, "bench stayed as logged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(RUN) == ["20", "2.8 mi"], "undo put the run's time back")
+        r = await say("my bench yesterday was 25 minutes")
+        await expect(r).to_contain_text("no time to change")
+        check(await page.evaluate(SETS) == original, "bench has no time to change")
         # The whole workout's recorded time
         LENGTH = "async () => { const s = await RWDB.get('sessions','y'); return (s.end - s.start) / 60000; }"
         r = await say("yesterday's workout took 45 minutes")
