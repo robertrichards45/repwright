@@ -2526,6 +2526,22 @@ test("every logged set of a past exercise gets new reps or weight when the perso
   assert.equal(parse("my bench yesterday was 185"), null);
 });
 
+test("a note for a whole past workout goes in its workout notes, keeping the person's words", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("Add a note to yesterday's workout: Slept 5 hours, shoulder tight."), {daysAgo:1, workoutNote:"Slept 5 hours, shoulder tight."});
+  assert.deepEqual(parse("note for my last workout - gym was packed"), {last:true, workoutNote:"gym was packed"});
+  assert.deepEqual(parse("add a note to my workout on monday: gym was crowded"), {weekday:1, workoutNote:"gym was crowded"});
+  assert.equal(parse("add a note to yesterday's bench: felt easy").exercise, "bench");
+  const p = plan("add a note to yesterday's workout that my shoulder was tight").proposal;
+  assert.deepEqual([p.op, p.before, p.after, p.note], ["history_note", "", "my shoulder was tight", "my shoulder was tight"]);
+  assert.match(p.confirm, /I’ll add “my shoulder was tight” to its workout notes\. Is that right\?/);
+  const noted = [{...SESSIONS[0], workoutNote:"Good pump"}];
+  const more = C.planHistoryCorrection(noted, parse("add a note to yesterday's workout: slept badly"), LIB, NOW).proposal;
+  assert.equal(more.after, "Good pump\nslept badly");
+  assert.match(more.confirm, /after the note already there/);
+  assert.match(C.planHistoryCorrection(noted, parse("add a note to yesterday's workout: Good pump"), LIB, NOW).invalid, /already say/);
+});
+
 test("a past workout's start time changes only after review, keeping its day and length", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});

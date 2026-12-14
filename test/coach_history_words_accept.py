@@ -211,6 +211,18 @@ async def main():
         r = await say("all my bench sets yesterday were 60")
         await expect(r).to_contain_text("Is 60 the weight or the reps?")
         check(await page.evaluate(SETS) == original, "an unclear number changes nothing")
+        # A note for the whole workout goes in its workout notes, shown in History
+        NOTE = "async () => { const s = await RWDB.get('sessions','y'); return [Object.hasOwn(s, 'workoutNote'), s.workoutNote || '', s.exercises[0].feedback || null]; }"
+        before_note = await page.evaluate(NOTE)
+        r = await say("Add a note to yesterday's workout: Shoulder felt tight.")
+        await expect(r).to_contain_text("I’ll add “Shoulder felt tight.” to its workout notes")
+        check(await page.evaluate(NOTE) == before_note, "nothing saved before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Added and saved")
+        check(await page.evaluate(NOTE) == [True, "Shoulder felt tight.", before_note[2]], "the note is saved on the workout, not an exercise")
+        r = await say("undo that")
+        await expect(r).to_contain_text("That workout has no notes again")
+        check(await page.evaluate(NOTE) == before_note, "undo removed the note")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
