@@ -211,7 +211,7 @@
       String.raw`\bsets? of (?:(?:\d+|${COUNTS}) (?:reps? )?(?:of )?)?(?:my |the |${WHEN}'s )?${NAME}${STOP}`,
       String.raw`\b(?:to|on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)${NAME}${STOP}`,
       // "I also did lateral raises 3 sets of 12 at 20"
-      String.raw`\bi also did (?:my |the |some )?(?!${WHEN}\b)${NAME}(?= (?:\d+|${COUNTS}) sets? of\b)`,
+      String.raw`\bi also did (?:my |the |some )?(?!${WHEN}\b)${NAME}(?:,? ${WHEN})?,?(?= (?:\d+|${COUNTS}) sets? of\b)`,
       String.raw`(?:^(?:please |can you |could you )?(?:add|log|record|put in)|\bi (?:forgot to (?:log|add|record|enter)|didn't log|did not log|never logged)) (?:my |the |some )?(?!${WHEN}\b)${NAME}${STOP}`]) {
       const name = new RegExp(pattern).exec(t)?.[1]?.replace(/\b(?:reps?|sets?)\b/g, "").replace(/\s+/g, " ").trim();
       if (name && !NOT_NAME.test(name)) { out.exercise = name; break; }
