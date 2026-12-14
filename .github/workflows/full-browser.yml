@@ -69,6 +69,7 @@ jobs:
             test/library_upgrade_accept.py \
             test/exercise_art_accept.py \
             test/exercise_preferences_accept.py \
+            test/today_workout_accept.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \

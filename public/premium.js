@@ -1079,10 +1079,11 @@ window.RWPremium = (() => {
       // Recovery-aware frequency: newer lifters training 5+ days alternate lifting with conditioning-and-core
       // days, and a 7-day week always keeps one lighter day mid-week instead of lifting every day.
       const light = cfg.split === "auto" && cfg.goal !== "conditioning" && ((+cfg.days >= 5 && foundational(cfg) && index % 2 === 1) || (+cfg.days === 7 && !foundational(cfg) && index === 3));
-      const baseRoles = light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
+      const focusRoles = {upper:[1,2,1,2,4], lower:[0,3,0,3,4], conditioning:[5,4,4], full:null}[cfg.focus];
+      const baseRoles = focusRoles ? focusRoles : light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
       // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
       const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
-      const day = {dow,name:light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
+      const day = {dow,name:cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
         ? candidates.filter(isResistance) : [];
@@ -1183,6 +1184,46 @@ window.RWPremium = (() => {
           if (!Number.isFinite(duration) || duration>Number(cfg.minutes)) fail();
         }
       }
+    }
+    /* Adaptive daily workout (directive §18): one session for today from the saved profile, the time
+       available, how the client feels and what they trained recently. Nothing is saved to a program. */
+    const UPPER_P = new Set(["hpush","ipush","vpush","fly","latraise","reardelt","shrug","hpull","vpull","biceps","triceps","forearm"]);
+    const LOWER_P = new Set(["squat","legpress","lunge","hinge","glute","hamcurl","legext","calf"]);
+    function recentRegions(now = Date.now()) {
+      const last = {upper:0, lower:0};
+      for (const s of state().SESS || []) for (const e of s.exercises || []) {
+        if (!e.sets?.some(z=>z.done)) continue;
+        const p = exOf(e.exId)?.p;
+        if (UPPER_P.has(p)) last.upper = Math.max(last.upper, s.start || 0);
+        if (LOWER_P.has(p)) last.lower = Math.max(last.lower, s.start || 0);
+      }
+      const hours = t => t ? (now - t) / 36e5 : Infinity;
+      return {upper:hours(last.upper), lower:hours(last.lower)};
+    }
+    function autoFocus(feeling, now) {
+      const r = recentRegions(now);
+      if (feeling === "tired" && r.upper < 48 && r.lower < 48) return {focus:"conditioning", reason:"You trained upper and lower body in the last two days and feel tired, so today is easy conditioning and core."};
+      if (r.upper < 30 && r.lower < 30) return {focus:"conditioning", reason:"You trained upper and lower body in the last 30 hours, so today is conditioning and core."};
+      if (r.lower < 48 && r.upper >= r.lower) return {focus:"upper", reason:"Your legs were trained more recently, so today is upper body."};
+      if (r.upper < 48 && r.lower > r.upper) return {focus:"lower", reason:"Your upper body was trained more recently, so today is lower body."};
+      return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
+    }
+    function todayWorkout({minutes = 30, focus = "auto", feeling = "normal", now = Date.now()} = {}) {
+      const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
+      const chosen = focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
+      const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
+        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus});
+      const candidates = buildCandidates(cfg);
+      if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
+      for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
+        const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
+        for (let v = offlineVariation; v < offlineVariation + 3; v++) {
+          const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
+          const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
+          if (day.items.length && estMinutes(withTargets) <= m) { offlineVariation += 1; return {...withTargets, focus:chosen.focus, reason:chosen.reason, minutes:m, feeling}; }
+        }
+      }
+      throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);
     }
     function checkGeneratedIntake(cfg,profile) {
       if (profile.age!=="" && profile.age!=null && Number(profile.age)>0 && Number(profile.age)<18)
@@ -2853,7 +2894,7 @@ window.RWPremium = (() => {
         !appleMusicSelected&&musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&!player.paused&&!player.ended;
       return sameTrack()?sameTrack:null;
     };
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
+    return {todayWorkout,openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
       optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,
       staleAppleTimerObservation,protectAppleMusicAtTimerFallback,refreshPhotoJournal};
   }
