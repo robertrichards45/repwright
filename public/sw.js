@@ -30,7 +30,8 @@ self.addEventListener("fetch", e => {
   // App files: network first (so updates arrive), falling back to the cache offline. On a connection that is up but
   // not answering, a cached copy is used after SLOW_MS instead of leaving start-up waiting; the network copy still
   // lands in the cache for next time.
-  const fresh = fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); return caches.open(V).then(c => c.put(e.request, cp)).then(() => r, () => r); } return r; });
+  // Revalidate past the browser's HTTP cache so a changed stylesheet or script is never served stale.
+  const fresh = fetch(e.request.mode === "navigate" ? e.request : new Request(e.request, {cache: "no-cache"})).then(r => { if (r.ok) { const cp = r.clone(); return caches.open(V).then(c => c.put(e.request, cp)).then(() => r, () => r); } return r; });
   e.waitUntil(fresh.catch(() => {}));
   const cached = () => caches.match(e.request).then(m => m || (e.request.mode === "navigate" ? caches.match("index.html") : null));
   e.respondWith(new Promise(resolve => {

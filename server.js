@@ -352,7 +352,7 @@ const server = http.createServer(async (req, res) => {
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");
-    const nc = /\.(html|js|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
+    const nc = /\.(html|js|mjs|css|json|webmanifest)$/.test(f) ? "no-cache" : "public, max-age=86400";
     return serveFile(res, f, nc, {}, req);
   } catch (e) {
     if (e instanceof URIError) return send(res, 400, {error:"Invalid request URL."});
