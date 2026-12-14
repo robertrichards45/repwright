@@ -15933,6 +15933,13 @@ const COACH_UNDO = {
     if (r.ok && ["history","session","progress"].includes(route())) render();
     return r.ok ? {ok:true, message:`${u.name} is back in that workout.`} : r;
   },
+  async history_start(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const r = await coachHistoryMoveWrite(u.sessionId, u.after, RWCoachActions.shiftSessionTime(session, -u.delta));
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:`That workout starts at ${u.before} again.`} : r;
+  },
   async history_move(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17626,7 +17633,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.renameTo||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -18113,6 +18120,13 @@ async function coachHistory(q, request) {
         undo:{type:"history_exercise_swapped", sessionId:P.sessionId, ei:P.exerciseIndex, fromId:P.fromId, toId:P.toId, name:P.exerciseName, after:JSON.stringify(r.stored)}};
     });
   }
+  if (P.op === "history_start") return offerCoachChange(q, P, async () => {
+    const r = await coachHistoryMoveWrite(P.sessionId, P.expected, RWCoachActions.shiftSessionTime(JSON.parse(P.expected), P.delta));
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Changed and saved: that workout now starts at ${P.rows[0].after}. Its day, length and sets stay the same; your plan didn’t change.`,
+      undo:{type:"history_start", sessionId:P.sessionId, delta:P.delta, before:P.rows[0].before, after:JSON.stringify(r.stored)}};
+  });
   if (P.op === "history_move") return offerCoachChange(q, P, async () => {
     const r = await coachHistoryMoveWrite(P.sessionId, P.expected, RWCoachActions.shiftSessionTime(JSON.parse(P.expected), P.delta));
     if (!r.ok) return r;

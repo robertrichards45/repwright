@@ -311,6 +311,21 @@
         return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), renameTo:/[A-Z]/.test(shown) ? shown : shown[0].toUpperCase() + shown.slice(1)};
       }
     }
+    // "I started yesterday's workout at 6:30 am", "change yesterday's workout start time to 18:15": the start time only.
+    const CLOCK = String.raw`(\d{1,2})(?::([0-5]\d))? ?(a\.? ?m\.?|p\.? ?m\.?|in the morning|in the afternoon|in the evening|at night)?`;
+    const W = String.raw`(?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: ${WHEN})?`;
+    const started = new RegExp(String.raw`^(?:${WHEN},? )?i (?:actually |really )?(?:started|began) ${W} at ${CLOCK}(?: ${WHEN})?$`).exec(t)
+      || new RegExp(String.raw`^(?:${WHEN},? )?${W} (?:actually |really )?(?:started|began|was) (?:actually |really )?at ${CLOCK}(?: ${WHEN})?$`).exec(t)
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:change|set|fix|correct|update|move) (?:the )?start(?:ing)? time (?:of|for|on) ${W} to ${CLOCK}$`).exec(t)
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:change|set|fix|correct|update|move) ${W}(?:'s)? start(?:ing)? time to ${CLOCK}$`).exec(t);
+    if (started) {
+      const [, h, m, half] = started, hour = Number(h), minute = m ? Number(m) : 0;
+      const pm = half && /^(?:p|in the (?:afternoon|evening)|at night)/.test(half);
+      if (half ? hour >= 1 && hour <= 12 : hour <= 23) {
+        const startAt = half ? {hour:hour % 12 + (pm ? 12 : 0), minute} : hour >= 13 || hour === 0 || m && /^0/.test(h) ? {hour, minute} : {ask:true};
+        return {...dayIn(t), startAt};
+      }
+    }
     // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.
     const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const move = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|change|shift|put|fix|correct|update)(?: the (?:date|day) (?:of|for|on))? (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from )?${WHEN})?(?:'s (?:date|day))? to (?:the )?${TARGET}()$`).exec(t)
@@ -462,6 +477,28 @@
         title:`Rename ${when} workout`, rows:[{label:"Name", before, after:name}],
         reason:"Only the name changes. Sets, volume, records and your plan stay the same.", major:false,
         confirm:`I found ${when} workout, called “${before}”. I’ll rename it “${name}” and leave everything else as logged. Is that right?`}};
+    }
+    if (request.startAt) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (request.startAt.ask) return stop("Tell me the start time with am or pm, like “6:30 am”.");
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to change the right one’s start time.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so its time stays as that app recorded it.");
+      if (session.dateOnly === true) return stop("That workout was entered by date only, so it has no start time to change. Open it in History to add one.");
+      const from = new Date(session.start);
+      const to = new Date(from.getFullYear(), from.getMonth(), from.getDate(), request.startAt.hour, request.startAt.minute);
+      const clock = d => d.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"});
+      if (to.getHours() === from.getHours() && to.getMinutes() === from.getMinutes()) return stop(`That workout already starts at ${clock(from)}.`);
+      const length = session.end > session.start ? session.end - session.start : 0;
+      if (to.getTime() + length > now) return stop("That would put the workout in the future, so I left its time as it is.");
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${from.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      const name = session.name || "workout";
+      return {proposal:{kind:"history", op:"history_start", sessionId:session.id, sessionStart:session.start, delta:to.getTime() - session.start,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${from.toDateString()}`,
+        title:`Change ${when} ${name} start to ${clock(to)}`,
+        rows:[{label:"Start", before:clock(from), after:clock(to)}],
+        reason:"The workout keeps its day, length and sets; set times move with it. Your plan stays the same.", major:false,
+        confirm:`I found ${when} ${name}, started at ${clock(from)}. I’ll change the start to ${clock(to)} and move its set times with it, so it keeps its length. Is that right?`}};
     }
     if (request.moveTo) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
