@@ -1270,6 +1270,16 @@ window.RWGuidedSession = (() => {
             "This check-in is for the overall exercise. Give exercise feedback or say skip. Nothing was saved.");
       }
       const pending=session.pending;
+      if(target.type==="confirmation"&&target.standardSetVoice&&pending?.kind==="set"&&
+         (RWGuided.parse(text).type==="cancel"||skipFeedbackReply(text))){
+        // This is a write review, not a feedback prompt. End the review
+        // itself so a later "confirm" cannot approve a canceled set.
+        session.pending=null;
+        if(session.interruptedSetReview?.pending===pending)delete session.interruptedSetReview;
+        endPrompt(target,false);
+        render();
+        return status("Set review canceled. Nothing was saved.",true);
+      }
       if(target.type==="confirmation"&&pending&&RWGuided.parse(text).type==="cancel"){
         const timer=target.timerConfirmation===pending&&timerEdit(pending.command?.type);
         const finish=target.finishConfirmation===pending;
@@ -1348,12 +1358,17 @@ window.RWGuidedSession = (() => {
     async function answerEffortBundle(bundle,parsed,target,explicit){
       const scope=session,workout=state().ACTIVE;
       const hasEffort=!!parsed.note&&(explicit||!!parsed.effort||parsed.stoppedEarly||parsed.actualMinutes);
-      const saved=hasEffort?await persistPromptAnswer(target,parsed.note):false;
+      let failure;
+      const saved=hasEffort?await persistPromptAnswer(target,parsed.note,undefined,undefined,reason=>{failure=reason;}):false;
       if(session!==scope||state().ACTIVE!==workout)return;
       const advance=saved&&prompted===target&&target.finalSetFollowUp;
       if(saved&&prompted===target){endPrompt(target,!advance);render();}
       const lines=[saved?(target.set?`Saved feedback for set ${setNumber(target.exercise,target.exercise.sets.indexOf(target.set))}.`:"Saved exercise feedback."):
-        hasEffort?"Your set feedback wasn’t saved. You can retry it.":"The set check-in is still waiting for how it felt."];
+        failure==="unverified"?(target.set?"I couldn’t verify whether that set feedback saved. Check the set in Train before trying again.":
+          "I couldn’t verify whether that exercise feedback saved. Check the exercise in Train before trying again."):
+        failure==="busy"?"Feedback is still saving. Check Train before trying again.":
+        hasEffort?(target.set?"Your set feedback wasn’t saved. Check Train before trying again.":
+          "Your exercise feedback wasn’t saved. Check Train before trying again."):"The set check-in is still waiting for how it felt."];
       if(parsed.effort==="pain")lines.push("Stop that movement if it hurts.");
       else if(saved&&parsed.effort==="easy"){
         const next=currentSet(), prior=target.set, exercise=target.exercise;
@@ -1383,16 +1398,17 @@ window.RWGuidedSession = (() => {
       if(handoff)lines.push(handoff);
       // Avoid sending an athlete's private measurement, diagnosis, or note to
       // speech synthesis. The written receipt reports each outcome separately.
-      status(lines.join(" "));
+      status(lines.join(" "),failure==="unverified");
       if(handoff&&target.steadyHandoff)void speakSteadyHandoff(target);
       if(scope.localTurn){scope.localTurn.quiet=true;scope.localTurn.spokenReceipt=null;}
       if(parsed.effort!=="pain"&&advance)void advance({textOnly:true});
     }
-    async function persistPromptAnswer(target,value,options,retainFailedAnswer) {
+    async function persistPromptAnswer(target,value,options,retainFailedAnswer,onFailure) {
       const set = target.type === "effort" ? target.set : null, loggedAt=set?.at;
       const exercise=target.type==="effort"&&!set?target.exercise:null;
       const overallKey=exercise&&validPromptTarget(target)?exerciseFeedbackDraftKey(exercise):null;
       if(overallKey&&(exerciseFeedbackDrafts.has(overallKey)||pendingExerciseWrites.has(overallKey))){
+        onFailure?.("unverified");
         status("Review or discard your unsaved exercise answer in the Train feedback editor.");
         return false;
       }
@@ -1403,6 +1419,7 @@ window.RWGuidedSession = (() => {
       }
       const key = set && validPromptTarget(target) ? setFeedbackDraftKey(target.exercise,set) : null;
       if(key&&pendingFeedbackWrites.has(key)){
+        onFailure?.("busy");
         status("That exact set feedback is still saving. Check Train before trying again.");
         return false;
       }
@@ -1415,7 +1432,8 @@ window.RWGuidedSession = (() => {
       try {
         result = await savePromptAnswer(target,value,set?{...options,verifyReviewedSet:true}:options);
       }
-      catch { result = {ok:false,reason:"storage"}; }
+      catch { result = {ok:false,reason:(set||options?.spokenHeartRate===true)?"unverified":"storage"}; }
+      if(!result.ok)onFailure?.(result.reason);
       if(overallDraft&&pendingExerciseWrites.get(overallKey)===overallDraft){
         pendingExerciseWrites.delete(overallKey);
         if(!result.ok&&["storage","busy","unverified"].includes(result.reason)&&validPromptTarget(target)&&
@@ -1443,6 +1461,17 @@ window.RWGuidedSession = (() => {
         refreshSetFeedbackDrafts?.();
       }
       if (staged) syncSetFeedbackDrafts();
+      if(target.type==="heartRate"&&options?.spokenHeartRate===true&&result.reason==="unverified"){
+        const heartKey=heartRowKey(target.workout,target.exercise,target.set), origin=options.spokenHeartRateDraft;
+        const ownsDraft=!!origin&&pendingHeartRateDrafts.get(heartKey)===origin;
+        if(ownsDraft)dropHeartDraft(heartKey);
+        if((!origin||ownsDraft)&&prompted===target){
+          clearPrompt();
+          status("I couldn’t verify whether your heart rate saved. Check the round in Train before logging it again.",true);
+          render();
+        }
+        return false;
+      }
       if (retainFailedAnswer?.(result.reason)) return false;
       if (prompted !== target) return false;
       if(overallKey&&exerciseFeedbackDrafts.has(overallKey)){
@@ -1667,7 +1696,7 @@ window.RWGuidedSession = (() => {
         // result arrives. This private proof is not a workout receipt.
         saveHeartDrafts();
       }
-      const saved=await persistPromptAnswer(target,value,undefined,draft?reason=>
+      const saved=await persistPromptAnswer(target,value,nativeAnswer?{spokenHeartRate:true,spokenHeartRateDraft:draft}:undefined,draft?reason=>
         pendingHeartRateDrafts.get(key)===draft&&retainHeartDraft(draft,reason,target):undefined);
       if(!saved){
         if(draft&&pendingHeartRateDrafts.get(key)===draft){

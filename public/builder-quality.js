@@ -171,13 +171,33 @@
     upperLower: () => "Upper and lower body on alternating days, so each half recovers while you train the other.",
     ppl: () => "Push, pull and legs on separate days, so each group gets focused work and two days to recover."
   };
-  function explainPlan(plan, cfg) {
+  function explainPlan(plan, cfg, ctx = {}) {
     const n = Number(cfg.days) || plan.blocks?.[0]?.days?.length || 0;
     const names = (plan.blocks?.[0]?.days || []).map(d => d.name).join(" ");
     const split = /Upper body|Lower body/.test(names) ? "upperLower" : /\bPush\b|\bPull\b|\bLegs\b/.test(names) ? "ppl" : "full";
     const lines = [SPLIT_TEXT[split](n)];
     if ((plan.blocks || []).length > 1) lines.push(`${plan.blocks.length} phases: the same main exercises carry through so your logged sets can guide progress, with ${plan.blocks.some(b => /Recovery/.test(b.name)) ? "a lighter recovery week in the middle" : "a review point between phases"}.`);
     if (cfg.maxCardioBlock) lines.push(`Cardio is split so you spend no more than ${cfg.maxCardioBlock} minutes on one machine.`);
+    const days = plan.blocks?.[0]?.days || [], items = days.flatMap(d => d.items || []);
+    // Weekly working sets per primary muscle in the first phase.
+    if (ctx.lookup) {
+      const sets = {};
+      for (const it of items) { if (it.kind === "cardio" || it.kind === "mobility" || it.kind === "warmup") continue; const m = ctx.lookup(it.exId)?.m; if (m) sets[m] = (sets[m] || 0) + (Number(it.sets) || 0); }
+      const top = Object.entries(sets).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      if (top.length) lines.push(`Weekly working sets to start: ${top.map(([m, n]) => `${m} ${n}`).join(", ")}. Starting lower and adding sets as you recover is easier to sustain than starting high.`);
+    }
+    const strength = items.filter(it => it.kind === "strength" || it.kind === "main");
+    if (strength.length) {
+      const heavy = strength.some(it => /^(?:3–5|5–8)$/.test(String(it.reps)));
+      const rests = [...new Set(strength.map(it => Number(it.rest)).filter(Boolean))].sort((a, b) => a - b);
+      lines.push(`${heavy ? "Main lifts use lower reps (5–8) with longer rest so you can lift heavier; other work uses 8–12 reps." : "Most work uses 8–12 reps, which builds strength and muscle with manageable fatigue."}${rests.length ? ` Rest runs ${rests[0] === rests.at(-1) ? `${rests[0]} s` : `${rests[0]}–${rests.at(-1)} s`} between sets.` : ""}`);
+    }
+    if (items.some(it => it.group)) lines.push("Some exercises are paired as supersets (A then B, rest after B) so both fit in your time.");
+    const light = days.filter(d => /Conditioning & core/.test(d.name)).length, rest = 7 - days.length;
+    if (light || rest > 0) lines.push(`${rest > 0 ? `${rest} rest day${rest === 1 ? "" : "s"} a week` : "No full rest days"}${light ? `, plus ${light} lighter conditioning-and-core day${light === 1 ? "" : "s"}` : ""}, so muscles get time to recover between hard sessions.`);
+    const rules = (cfg.limits || []).length + String(cfg.avoid || "").split(",").filter(x => x.trim()).length;
+    if (rules) lines.push(`Your ${rules} movement rule${rules === 1 ? "" : "s"} removed exercises that load those areas; nothing on this plan conflicts with them.`);
+    if (ctx.keptOut) lines.push(`${ctx.keptOut} exercise${ctx.keptOut === 1 ? " you kept" : "s you kept"} out of your plans ${ctx.keptOut === 1 ? "was" : "were"} never considered.`);
     lines.push("Weights progress only after your logged sets show you're ready, never past your equipment's limits.");
     return lines;
   }

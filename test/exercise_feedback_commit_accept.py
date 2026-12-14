@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
-async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavailable=False):
+async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavailable=False, lost_feedback_ack=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     posts=[]
     async def no_provider(r):
@@ -98,12 +98,19 @@ async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavaila
         await page.locator('[data-act=doneSet][data-ei="0"][data-si="2"]').click()
         await expect(status).to_contain_text("Listening for your feedback")
         before=await read()
-        await page.evaluate("""()=>{
+        await page.evaluate("""commit=>{
           const write=RWDB.compareAndPutActive;
-          RWDB.compareAndPutActive=async()=>{RWDB.compareAndPutActive=write;return true;};
+          RWDB.compareAndPutActive=async(...args)=>{
+            RWDB.compareAndPutActive=write;
+            if(commit){if(!await write(...args))throw Error('fixture write failed');throw Error('fixture lost acknowledgement');}
+            return true;
+          };
           answer(checkIns.at(-1),'Okay');
-        }""")
+        }""",lost_feedback_ack)
         await expect(status).to_contain_text("couldn’t verify whether that set feedback saved")
+        if lost_feedback_ack:
+            before["exercises"][0]["sets"][2]["feedback"]={"note":"Okay","effort":"right","stoppedEarly":False}
+            await expect(page.get_by_text("Retry save",exact=False)).to_have_count(0)
         assert await read()==before
         assert await page.evaluate("()=>receiptAudio.filter(x=>x==='Feedback saved.').length===2")
     assert await page.evaluate("()=>invalidCheckIns.length===0")
@@ -1114,6 +1121,7 @@ async def main():
 
         assert not posts and not errors, (posts,errors)
         await repeat_and_acknowledge_working_set_feedback(browser)
+        await repeat_and_acknowledge_working_set_feedback(browser,lost_feedback_ack=True)
         await repeat_and_acknowledge_working_set_feedback(browser,selected_unavailable=True)
         for selected_result in ("cached","miss","unverified","final"):
             await same_turn_selected_feedback_receipt(browser,selected_result)

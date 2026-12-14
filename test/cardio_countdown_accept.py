@@ -1814,7 +1814,7 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
         assert await page.evaluate("()=>!automaticBpmTrack.paused&&automaticBpmPauses===0")
     await ctx.close()
 
-async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False, natural_answer=False):
+async def failed_spoken_interval_reading(browser, *, interrupted_write=False, paused_recovery=False, natural_answer=False, lost_ack=False):
     """On failed or interrupted saves, the reading stays an exact draft until manual review."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     unexpected=[]
@@ -1874,18 +1874,31 @@ async def failed_spoken_interval_reading(browser, *, interrupted_write=False, pa
         await heart.get_by_role("button",name="Answer by voice",exact=True).click()
         listens=await calls()
         assert len(listens)==2
-    await page.evaluate("""([interrupted,voiceText])=>{
+    await page.evaluate("""([interrupted,voiceText,lost])=>{
       const original=RWDB.compareAndPutActive;
       window.cardioWriteAttempts=0;
-      RWDB.compareAndPutActive=async ()=>{
+      RWDB.compareAndPutActive=async (...args)=>{
         cardioWriteAttempts++;
         if(interrupted) return new Promise(()=>{}); // Allow no resolution or storage side effect before reload.
         RWDB.compareAndPutActive=original;
+        if(lost)await original(...args);
         throw Error('fixture rejected spoken BPM write');
       };
       const id=cardioBridge.findLast(m=>m.type==='guidedListen').id;
       dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:voiceText}}));
-    }""",[interrupted_write,"My heart rate was at 148 BPM" if natural_answer else "My heart rate was 148 BPM"])
+    }""",[interrupted_write,"My heart rate was at 148 BPM" if natural_answer else "My heart rate was 148 BPM",lost_ack])
+    if lost_ack:
+        await expect(page.locator("#guidedStatus")).to_contain_text("I couldn’t verify whether your heart rate saved")
+        after=await read()
+        assert after["exercises"][0]["sets"][0]["hr"]=="148"
+        assert after["exercises"][0]["sets"][1]==before["exercises"][0]["sets"][1]
+        assert after["interval"]==before["interval"] and await calls()==listens
+        assert await page.evaluate("()=>cardioWriteAttempts")==1
+        assert await page.evaluate("()=>sessionStorage.getItem('beyondrep.interval-heart-rate-retry.v1')") is None
+        assert not unexpected and not errors,(unexpected,errors)
+        await ctx.close()
+        print("PASS committed BPM with lost receipt offers no misleading retry")
+        return
     if interrupted_write:
         await page.wait_for_function("()=>window.cardioWriteAttempts===1")
     else:
@@ -2470,6 +2483,7 @@ async def main():
         for mode in ("saved","bare","hidden","changed"):
             await successive_spoken_interval_readings(browser,prior_review=mode)
         await failed_spoken_interval_reading(browser)
+        await failed_spoken_interval_reading(browser,lost_ack=True)
         await failed_spoken_interval_reading(browser,natural_answer=True)
         await failed_spoken_interval_reading(browser,interrupted_write=True)
         for mode in ("saved","stopped","legacy","duplicate","hidden"):
