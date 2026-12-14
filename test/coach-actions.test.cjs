@@ -2420,3 +2420,19 @@ test("a past workout logged in the wrong unit keeps its numbers and changes only
   assert.match(plan("yesterday's bench was kg not lb for set 2").invalid, /one set or one side, open the workout in History\. Nothing changed\./);
   assert.equal(parse("yesterday's squats were kg not lb on the left").scoped, true);
 });
+
+test("extra logged sets are trimmed from the end of a past exercise only after review", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday I did 2 sets of bench not 3"), {daysAgo:1, exercise:"bench", keepSets:2, wasSets:3});
+  assert.deepEqual(parse("I only did 2 sets of bench yesterday"), {daysAgo:1, exercise:"bench", keepSets:2});
+  // A plain report isn't a correction.
+  assert.equal(parse("I did 3 sets of bench yesterday"), null);
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const trim = plan("I only did 2 sets of bench yesterday").proposal;
+  assert.equal(trim.op, "history_trim_sets");
+  assert.deepEqual([trim.sessionId, trim.keep, trim.setIndexes.length], ["y", 2, 1]);
+  assert.match(trim.confirm, /with 3 logged sets\. I’ll remove the last one \(205 lb × \d+\), so 2 sets stay/);
+  assert.match(plan("yesterday I did 2 sets of bench not 4").invalid, /shows 3 logged sets that day, not 4/);
+  assert.match(plan("I only did 3 sets of bench yesterday").invalid, /already shows 3 logged sets/);
+  assert.match(plan("I only did 4 sets of bench yesterday").invalid, /tell me the reps and weight/);
+});

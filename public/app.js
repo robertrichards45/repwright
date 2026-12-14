@@ -15822,6 +15822,14 @@ const COACH_UNDO = {
     const r = await coachHistorySetWrite(u.sessionId, u.ei, u.si, Number(u.before.w), Number(u.before.r), u.after);
     return r.ok ? {ok:true, message:`The set is back to ${u.before.w} × ${u.before.r}.`} : r;
   },
+  async history_sets_trimmed(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:u.count === 1 ? "That set is back in your history." : `Those ${u.count} sets are back in your history.`} : r;
+  },
   async history_set_removed(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17568,7 +17576,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17944,6 +17952,18 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Corrected and saved: ${P.exerciseName} set ${P.rows[0].label.replace(/^Set /, "")} is now ${P.weight} ${P.unit} × ${P.reps}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength", sessionId:P.sessionId, ei:P.exerciseIndex, si:P.setIndex, before:r.before, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_trim_sets") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected), sets = draft.exercises?.[P.exerciseIndex]?.sets;
+    if (!sets || draft.exercises[P.exerciseIndex].exId !== P.exerciseId || P.setIndexes.some(si => !sets[si])) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    for (const si of [...P.setIndexes].sort((x, y) => y - x)) sets.splice(si, 1);
+    if (Number.isSafeInteger(draft.setCount)) draft.setCount = Math.max(0, draft.setCount - P.setIndexes.length);
+    const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    const k = P.setIndexes.length;
+    return {ok:true, message:`Removed and saved: ${P.exerciseName} now has ${P.keep} logged ${P.keep === 1 ? "set" : "sets"}. Volume and records were recalculated; your plan didn’t change.`,
+      undo:{type:"history_sets_trimmed", sessionId:P.sessionId, ei:P.exerciseIndex, count:k, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_remove_set") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), sets = draft.exercises?.[P.exerciseIndex]?.sets;
