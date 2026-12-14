@@ -425,15 +425,25 @@
     const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
     if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
     else {
-      const on = new RegExp(String.raw`\b(?:on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
+      const on = new RegExp(String.raw`\b(?:on|for) (?!(?:(?:the|my) )?(?:${ORDS}) set\b)(?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
         // "Yesterday's bench was 215", "change Monday's squats to 225"
         || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
         || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t)
         // "My squat yesterday was 225 for 5", "my bench on Monday was 215, not 205"
-        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt)\b`).exec(t);
+        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt)\b`).exec(t)
+        // "Bench yesterday should be 205 for 8", "squat yesterday 225x5"
+        || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t);
       if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
     }
-    const lift = /\b(\d+(?:\.\d+)?) ?(lb|kg)? (?:for|x) (\d+|[a-z]+)(?: reps?)?\b/.exec(t) || /\b(\d+|[a-z]+) reps? (?:at|with) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
+    // "Yesterday I benched 215 for 7 on the last set": the set is named after the numbers.
+    if (!setWord) { const trailing = new RegExp(String.raw`\b(?:on|for|in) (?:the|my) (${ORDS}) set$`).exec(t); if (trailing) out.set = ORD[trailing[1]]; }
+    // "I benched 215", "I squatted 225 for 5 yesterday": the verb names the lift.
+    const VERBS = {benched:"bench", squatted:"squat", deadlifted:"deadlift", curled:"curl", rowed:"row", "overhead pressed":"overhead press"};
+    const verb = /\bi (benched|squatted|deadlifted|curled|rowed|overhead pressed)\b/.exec(t);
+    if (verb && !out.exercise) out.exercise = VERBS[verb[1]];
+    const lift = /\b(\d+(?:\.\d+)?) ?(lb|kg)? (?:for|x) (\d+|[a-z]+)(?: reps?)?\b/.exec(t) || /\b(\d+|[a-z]+) reps? (?:at|with) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t)
+      // "225x5": written together, read as weight × reps only when the first number can't be a set count.
+      || (m => m && (m[2] || Number(m[1]) > 12) && !/\b(?:note|notes|feedback)\b/.test(t) ? m : null)(/\b(\d+(?:\.\d+)?)(lb|kg)?[x×](\d+)\b(?! ?(?:at|with|@)\b)/.exec(t));
     if (lift) {
       if (/reps? (?:at|with)/.test(lift[0])) { out.reps = num(lift[1]); out.weight = Number(lift[2]); out.unit = lift[3] || null; }
       else { out.weight = Number(lift[1]); out.unit = lift[2] || null; out.reps = num(lift[3]); }
@@ -442,7 +452,8 @@
         // A bare number is a weight only when the sentence says so: "was 215 not 205", "change … to 215", "did 210 on bench".
         || /\b(?:was|were) (\d+(?:\.\d+)?) ?(lb|kg)? not \d/.exec(t)
         || /\b(?:change|fix|correct|update|edit) .+? (?:from \d+(?:\.\d+)? ?(?:lb|kg)? )?to (\d+(?:\.\d+)?) ?(lb|kg)?$/.exec(t)
-        || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t);
+        || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t)
+        || (verb ? new RegExp(String.raw`\bi ${verb[1]} (\d+(?:\.\d+)?) ?(lb|kg)?\b`).exec(t) : null);
       if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) { out.weight = Number(w[1]); out.unit = w[2] || null; }
       const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
     }
