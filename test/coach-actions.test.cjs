@@ -2568,6 +2568,18 @@ test("other equipment for a past lift names one matching exercise, or nothing", 
   assert.equal(parse("yesterday's workout was with dumbbells"), null);
 });
 
+test("effort on a past set is recorded for one named set only", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my last bench set yesterday was rpe 9"), {daysAgo:1, set:-1, exercise:"bench", rpe:9});
+  assert.deepEqual(parse("set 2 of squats yesterday was an rpe 8.5"), {daysAgo:1, set:2, exercise:"squats", rpe:8.5});
+  const p = plan("my last bench set yesterday was rpe 9").proposal;
+  assert.deepEqual([p.op, p.setIndex, p.rpe, p.rows[0].before], ["history_set_rpe", 2, "9", "not recorded"]);
+  assert.match(p.confirm, /I’ll record RPE 9 for set 3 \(205 lb × 7\)\. Is that right\?/);
+  assert.match(plan("set 5 of bench yesterday was rpe 8").question, /only has 3 logged sets/);
+  const rated = [{...SESSIONS[0], exercises:[{...SESSIONS[0].exercises[0], sets:SESSIONS[0].exercises[0].sets.map(z => ({...z, rpe:"8"}))}]}];
+  assert.match(C.planHistoryCorrection(rated, parse("set 1 of bench yesterday was rpe 8"), LIB, NOW).invalid, /already shows RPE 8/);
+});
+
 test("a past workout's start time changes only after review, keeping its day and length", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});
