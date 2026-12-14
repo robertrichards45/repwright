@@ -702,7 +702,7 @@ window.RWPremium = (() => {
         ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
+          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>
@@ -1090,10 +1090,22 @@ window.RWPremium = (() => {
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
       const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
+      // Short sessions: pair a lift with the previous one as a superset (A then B, rest after B) when that
+      // is what makes it fit. Only two strength exercises of different patterns pair.
+      const pairedWith = exercise => {
+        const item = movementFor(exercise,cfg,phase), prev = day.items[day.items.length-1];
+        if (+cfg.minutes > 20 || !prev || prev.group || prev.kind !== "strength" || item.kind !== "strength" || exOf(prev.exId)?.p === exercise.p) return null;
+        const letter = String.fromCharCode(65 + new Set(day.items.map(i=>i.group).filter(Boolean)).size);
+        const items = [...day.items.slice(0,-1), {...prev, group:letter, rest:0, note:prev.note || "Superset: go straight to the next exercise, then rest."}, {...item, group:letter}];
+        return estMinutes({items}) <= +cfg.minutes ? items : null;
+      };
+      const fits = exercise => estMinutes({items:[...day.items,movementFor(exercise,cfg,phase)]}) <= +cfg.minutes || !!pairedWith(exercise);
       const add = exercise => {
         if (!exercise || day.items.some(item=>item.exId===exercise.id)) return;
         const item = movementFor(exercise,cfg,phase);
-        if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) day.items.push(item);
+        if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) { day.items.push(item); return; }
+        const paired = pairedWith(exercise);
+        if (paired) day.items.splice(0, day.items.length, ...paired);
       };
       if (emphasis) {
         const choices = pool.filter(x=>exerciseModes(x,cfg.gear).includes(emphasis));
@@ -1109,7 +1121,7 @@ window.RWPremium = (() => {
       }
       for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && estMinutes({items:[...day.items,movementFor(x,cfg,phase)]})<=Number(cfg.minutes));
+        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
         if (!choices.length) continue;
         const exercise = (role===5 && cfg.goal==="conditioning" && (foundational(cfg)||cfg.recovery==="limited") && choices.find(x=>!timedIntervals(x))) || (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
           choices.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choices[(index+variation)%choices.length];

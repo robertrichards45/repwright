@@ -83,8 +83,11 @@ async def main():
             times = await page.evaluate("""()=>[...[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('.builder-session-title .small')].map(s=>+(/\\d+/.exec(s.textContent)||[0])[0])""")
             assert times and all(0 < t <= minutes for t in times), (days, minutes, times)
             await expect(page.locator(".builder-checks")).not_to_contain_text("Fix before saving")
+            if minutes == 10:
+                first = await page.evaluate("""()=>[...document.querySelectorAll('.builder-phase')][0].querySelector('.list').innerText""")
+                assert first.count("Superset A") == 2, first
         await browser.close()
     assert not errors, errors
-    print("PASS Workout Builder: keep-out exercises never planned, preferences reviewed in one place, library marks them, 7 days and 10-minute sessions fit")
+    print("PASS Workout Builder: keep-out exercises never planned, preferences reviewed in one place, library marks them, 7 days and 10-minute sessions fit with a superset")
 
 asyncio.run(main())
