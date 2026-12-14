@@ -329,10 +329,26 @@
     return {blocks,details};
   }
 
+  // These requests only navigate to a review. The complete sentence must
+  // match so a scoped edit or an extra instruction goes to the normal Coach.
+  const planSubject="(?:(?:my|the|this) )?(?:(?:training|workout|exercise) )?(?:plan|program|routine)";
+  const rebuildSubject=`(?:(?:the rest of )?${planSubject}|(?:(?:my|the|this) )?(?:entire|whole|full|remaining|upcoming) (?:(?:training|workout|exercise) )?(?:plan|program|routine)|(?:all )?(?:(?:my|the) )?(?:remaining|upcoming|future) workouts)`;
+  const lockedRows="(?:days|workouts|exercises|lifts|sessions|movements)";
+  const keepLocks=`(?:without (?:changing|touching|moving)|(?:(?:and|while|but) )?(?:keep(?:ing)?|preserv(?:e|ing)|leav(?:e|ing))) (?:all )?(?:(?:my|the|any) )?locked ${lockedRows}(?: and (?:locked )?${lockedRows})?(?: (?:as they are|unchanged|untouched))?`;
+  const rebuildRequest=new RegExp(`^(?:rebuild|regenerate|redesign|redo|rewrite|overhaul) ${rebuildSubject}(?: ${keepLocks})?$`);
+  const findings="(?:(?:my|the) )?(?:workouts|recent workouts|last (?:few|two|three) workouts|(?:workout |training )?logs|(?:workout|training) history|past sessions|progress|performance|recorded performance|recovery|how (?:i've|i have) been training|how i'm recovering)";
+  const adaptVerb="(?:adapt|adjust|update|review|fine[- ]tune|reassess)";
+  const adaptTail=`(?: (?:over time|as i improve|(?:based on|using|from) ${findings}))?`;
+  const adaptRequest=new RegExp(`^${adaptVerb} ${planSubject}${adaptTail}$`);
+  const evidenceRequest=new RegExp(`^(?:use|check|review|look at|take a look at) ${findings} (?:to|and) (?:${adaptVerb} ${planSubject}${adaptTail}|(?:suggest|recommend) (?:changes|updates) (?:for|to) ${planSubject})$`);
   function intent(text){
-    const q=String(text||"").trim().toLowerCase().replace(/^(?:(?:hey|ok|okay) )?coach[, ]+/,"").replace(/[?.!]$/,"");
-    if(/^(?:(?:can|could|would) you |please )?(?:rebuild|regenerate|redesign) (?:my |the |this )?(?:entire |whole |full )?(?:plan|program|routine)(?: (?:without changing|while keeping|and keep|but keep) (?:my |the )?locked (?:days|workouts|exercises)(?: and (?:locked )?(?:days|workouts|exercises))?)?$/.test(q))return "rebuild";
-    if(/^(?:(?:can|could|would) you |please )?(?:adapt|adjust|update|review) (?:my |the |this )?(?:plan|program|routine)(?: over time| based on (?:my |the )?(?:workouts|recent workouts|logs|training logs|workout history|progress|performance|recovery))?$/.test(q))return "adapt";
+    if(typeof text!=="string"||text.length>240)return null;
+    const q=text.normalize("NFKC").toLowerCase().replace(/[’‘]/g,"'").replace(/[\s,]+/g," ").trim()
+      .replace(/^(?:(?:hey|ok|okay) )?coach /,"").replace(/[?.!]+$/,"")
+      .replace(/^(?:(?:(?:can|could|would|will) (?:you|we)|i(?:'d| would) like (?:you )?to|i want (?:you )?to|let's) )?(?:please )?/,"")
+      .replace(/ please$/,"");
+    if(rebuildRequest.test(q))return "rebuild";
+    if(adaptRequest.test(q)||evidenceRequest.test(q))return "adapt";
     return null;
   }
   function hasReviewEvidence(program,sessions,now){

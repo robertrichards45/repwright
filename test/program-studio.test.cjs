@@ -133,6 +133,38 @@ test("the Coach intent opens a review and rejects unrelated or combined instruct
   assert.equal(studio.intent("Start my workout and rebuild my plan"),null);
 });
 
+test("conversational Studio requests resolve one exact action without swallowing requested edits",()=>{
+  const examples={
+    rebuild:[
+      "Could you redo the rest of my program while keeping all my locked workouts and exercises?",
+      "Coach, please redesign all my upcoming workouts but leave my locked sessions untouched.",
+      "Let’s rebuild my entire training plan without touching my locked lifts.",
+      "I’d like you to rebuild the rest of my workout plan, keeping my locked days and locked exercises"
+    ],
+    adapt:[
+      "Could you look at my last few workouts and fine-tune my training plan?",
+      "Please use my training logs to adjust the plan as I improve.",
+      "Review my program based on how I’ve been training.",
+      "Coach, can you reassess my workout routine over time?",
+      "Look at my logs and suggest changes to my training program."
+    ]
+  };
+  for(const [intent,phrases] of Object.entries(examples))
+    for(const phrase of phrases)assert.equal(studio.intent(phrase),intent,phrase);
+  for(const phrase of [
+    "Don't rebuild my plan",
+    "Rebuild my plan except swap bench for pushups on Monday",
+    "Rebuild my plan and keep Friday as a rest day",
+    "Adjust my program based on recent workouts and add cycling tomorrow",
+    "Look at my workout logs and cut three sets from Monday",
+    "How do I rebuild my training plan?",
+    "My knee hurts, redesign the rest of my plan",
+    "Rebuild my program and reduce squats",
+    "Redo Thursday's workout",
+    "Rebuild my plan without keeping my locked exercises"
+  ]) assert.equal(studio.intent(phrase),null,phrase);
+});
+
 test("a known equipment ceiling can earn one more rep within the approved range",()=>{
   const program=plan([workout(1,[bench])]);
   const logs=[makeLog(1,{reps:7}),makeLog(5,{reps:6})];

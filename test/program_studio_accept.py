@@ -202,7 +202,7 @@ async def main():
         await page.goto(BASE+"/#coach")
         await page.reload()
         composer = page.locator("#coachIn")
-        await composer.fill("Adjust my plan based on my recent workouts")
+        await composer.fill("Could you look at my last few workouts and fine-tune my training plan?")
         await composer.press("Enter")
         await expect(studio).to_be_visible()
         await expect(apply).to_be_visible()
@@ -221,8 +221,9 @@ async def main():
         active = await page.evaluate("()=>RWDB.get('kv','active')")
         assert active["exercises"][0]["sets"][0]["w"] == "140"
 
-        await page.goto(BASE+"/#planstudio")
-        await page.get_by_role("link",name="Rebuild upcoming workouts",exact=True).click()
+        await page.goto(BASE+"/#coach")
+        await composer.fill("Coach, could you redo the rest of my program while keeping my locked workouts and exercises?")
+        await composer.press("Enter")
         await expect(page.get_by_role("heading",name="Rebuild your program",exact=True)).to_be_visible()
         await page.get_by_role("button",name="Build offline",exact=True).click()
         await expect(page.get_by_role("heading",name="Review your plan",exact=True)).to_be_visible()
