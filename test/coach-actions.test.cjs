@@ -2376,3 +2376,12 @@ test("a set someone did but didn't log is added to that past workout only after 
   assert.match(stop("add a set of 8 at 135 to yesterday's squats").invalid, /couldn’t find Barbell back squat in that workout|couldn’t find .* in that workout/);
   assert.equal(stop("add a set of 8 at 135 to yesterday's squats").historyCorrectionNoWrite, true);
 });
+
+test("spelled-out counts and named logged sets keep their meaning when adding sets", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("add three sets of eight at 135 to yesterday's bench"), {daysAgo:1, exercise:"bench", add:{count:3, reps:8, weight:135, unit:null}});
+  assert.deepEqual(parse("add three sets of eight curls at 30 yesterday"), {daysAgo:1, exercise:"curls", add:{count:3, reps:8, weight:30, unit:null}});
+  const fix = parse("I also did 8 reps at 135 on my last set of bench yesterday");
+  assert.equal(fix.add, undefined);
+  assert.deepEqual([fix.set, fix.reps, fix.weight], [-1, 8, 135]);
+});
