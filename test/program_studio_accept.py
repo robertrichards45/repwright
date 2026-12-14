@@ -1,6 +1,7 @@
 """Review, execute, and rebuild one saved program through the real phone-sized UI."""
 import asyncio
 import os
+import re
 from datetime import datetime, timezone
 
 from playwright.async_api import async_playwright, expect
@@ -33,6 +34,52 @@ SEED = """async () => {
 def day(plan, week, weekday):
     block = next(block for block in plan["blocks"] if week in block["weeks"])
     return next(item for item in block["days"] if item["dow"] == weekday)
+
+
+async def check_progression_at_ceiling(page):
+    await page.clock.set_fixed_time(datetime(2026,12,9,15,tzinfo=timezone.utc))
+    await page.goto(BASE+"/#planstudio")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    seed = SEED.replace("reps:'6-8'", "reps:'5–8'").replace("load:'135 lb'", "load:'Leave about 2–3 reps in reserve'").replace("r:'8'", "r:'6'")
+    await page.evaluate(seed)
+    await page.reload()
+    await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[{id:'gym',label:'Gym',equipment:['bb','bn','rk','db','bk'],
+      loadLimits:[{exerciseId:'barbell-bench-press',basis:'',weight:135,unit:'lb'}]}])""")
+    plan = lambda: page.evaluate("()=>RWDB.get('programs','studio-plan')")
+    before = await plan()
+    history = await page.evaluate("()=>RWDB.all('sessions')")
+    await page.get_by_role("button",name="Review my progress",exact=True).click()
+    await expect(page.locator(".studio-change").first).to_contain_text("7 reps per set")
+    assert await plan() == before
+    await page.get_by_role("button",name="Apply reviewed changes",exact=True).click()
+    await expect(page.get_by_text("Coach changes saved to your upcoming workouts.",exact=True)).to_be_visible()
+    adapted = await plan()
+    expected_rows = day(adapted,2,1)["items"][0]["setTargets"]["rows"]
+    assert [(row["r"],row["w"]) for row in expected_rows] == [("7","135")]*3
+
+    await page.get_by_role("link",name="Open plan studio",exact=True).click()
+    await page.get_by_role("link",name="Rebuild upcoming workouts",exact=True).click()
+    await page.locator("#rwBuildPrefer").fill("Barbell bench press")
+    await page.get_by_role("button",name="Build offline",exact=True).click()
+    await page.get_by_role("button",name="Compare with active plan",exact=True).click()
+    carry = page.locator(".studio-change").filter(has_text=re.compile(r"Week 2 · (Mon|Monday)"))
+    await expect(carry).to_contain_text("1 approved progression target kept")
+    await carry.locator("summary").click()
+    await expect(carry.get_by_text("New workout",exact=True).locator("..")).to_contain_text("135 lb")
+    assert await plan() == adapted
+    await page.get_by_role("button",name="Save rebuilt plan",exact=True).click()
+    await expect(page.get_by_text("Rebuilt plan saved.",exact=False)).to_be_visible()
+    rebuilt = await plan()
+    bench = next(row for row in day(rebuilt,2,1)["items"] if row["exId"] == "barbell-bench-press")
+    assert bench["setTargets"]["rows"] == expected_rows
+    assert await page.evaluate("()=>RWDB.all('sessions')") == history
+
+    await page.get_by_role("tab",name="Wk 2",exact=True).click()
+    await page.locator('[data-act="startDay"][data-wk="2"][data-dow="1"]').click()
+    await page.wait_for_url("**/#train")
+    active = await page.evaluate("()=>RWDB.get('kv','active')")
+    exercise = next(row for row in active["exercises"] if row["exId"] == "barbell-bench-press")
+    assert [(row["r"],row["w"]) for row in exercise["sets"] if row["t"]=="n"] == [("7","135")]*3
 
 
 async def main():
@@ -143,9 +190,14 @@ async def main():
         assert rebuilt["revisions"][0]["blocks"] == changed["blocks"]
         assert await history() == records
         assert await page.evaluate("()=>RWDB.get('kv','active')") == active
+        await context.close()
+        cap_context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                                service_workers="block",timezone_id="America/New_York")
+        await cap_context.route("**/*",route)
+        await check_progression_at_ceiling(await cap_context.new_page())
         assert not posts, posts
         await browser.close()
-    print("PASS Plan studio: evidence, stale locks, real workout targets, protected rebuild, history and revisions")
+    print("PASS Plan studio: evidence, stale locks, capped progression, workout targets, protected rebuild, history and revisions")
 
 
 asyncio.run(main())
