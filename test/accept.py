@@ -1,6 +1,6 @@
 import os
 import asyncio, json, sys
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 URL=os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"
 res=[]
 def ok(c,m): res.append(("PASS" if c else "FAIL")+" "+m); print(res[-1])
@@ -57,7 +57,13 @@ async def main():
             await page.evaluate("()=>document.getElementById('sheet')?.remove()")
         ok(idx is not None, f"an equivalent swap is offered (exercise #{idx})")
         name0=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
-        await page.locator("#pickList [data-pick]").first.click(); await page.wait_for_timeout(300)
+        await page.locator("#pickList [data-pick]").first.click()
+        # This imported workout has later planned uses of the original exercise.
+        # Decline the future-only offer before logging a set in today's swap.
+        future_offer=page.locator("#sheet .future-swap")
+        await expect(future_offer.get_by_role("heading")).to_contain_text("from now on?")
+        await future_offer.get_by_role("button", name="Just today", exact=True).click()
+        await expect(page.locator("#sheet")).to_have_count(0)
         name1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
         w1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].sets[0].w")
         ok(name0!=name1 and w1=="", f"swapped '{name0}' -> '{name1}', weight not copied")
