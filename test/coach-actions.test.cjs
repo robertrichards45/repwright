@@ -86,6 +86,19 @@ test("matches everyday exercise names, preferring what the person already does",
   assert.equal(C.matchExercise("qwerty flux", LIB), null);
 });
 
+test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
+  assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");
+  assert.equal(C.matchExercise("chest fly", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("flyes", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("lunges", LIB).id, "dumbbell-walking-lunge");
+  assert.equal(C.matchExercise("leg curl", LIB).id, "lying-leg-curl-machine");
+  assert.equal(C.matchExercise("machine curl", LIB).id, "machine-curl", "saying machine still picks the machine");
+  assert.equal(C.matchExercise("machine lateral raise", LIB).id, "machine-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB, ["barbell-curl"]).id, "barbell-curl", "the lift already in the plan still wins");
+  assert.equal(C.matchExercise("cable fly", LIB).id, "cable-fly-mid");
+});
+
 test("History refuses unidentified or ambiguous Coach corrections without guessing a row", () => {
   const session=bench("side",NOW-DAY,[[20,8],[25,8],[30,8],[35,8]]);
   const e=session.exercises[0];
