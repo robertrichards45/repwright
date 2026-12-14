@@ -184,3 +184,6 @@ Dot owns the narrow manual workout logger window in `public/app.js` and `test/wo
 
 ### Interrupted spoken set confirmation · 2026-12-14 UTC
 Dot owns the foreground Guided confirmation reply handler. It never treats a failed microphone result as approval, even if a partial transcript contains “confirm”. Tell the athlete nothing saved and keep an exact current review for deliberate recovery; never automatically re-open the microphone. Verified using a simulated single-use capture, stale duplicate and written confirmation, with no provider or native-build changes.
+
+### Explicit approval after an interrupted set review · 2026-12-14 UTC
+A still-current Guided strength review recovered after a microphone interruption requires “confirm” or the written confirmation. A bare “yes” on recovery does not write, but a separate new review retains the usual conversational approvals. Existing exact workout/set validation, single-use capture and expiry stay in force.

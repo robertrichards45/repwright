@@ -1297,10 +1297,13 @@ window.RWGuidedSession = (() => {
         return;
       }
       if (target.type === "confirmation") {
-        const decision = RWGuided.parse(text).type;
+        const decision = RWGuided.parse(text);
         endPrompt(target);
-        if (decision === "confirm") return confirm(false,null,nativeReview&&/^confirm[.!]?$/i.test(text.trim()));
-        if (decision === "cancel") { session.pending = null; render(); return say("Canceled.",true); }
+        if (decision.type === "confirm"){
+          if(needsExactInterruptedApproval(decision))return status(interruptedApprovalHint,true);
+          return confirm(false,null,nativeReview&&/^confirm[.!]?$/i.test(text.trim()));
+        }
+        if (decision.type === "cancel") { session.pending = null; render(); return say("Canceled.",true); }
         return status("I didn’t hear confirm or cancel. Use the buttons or check in again.");
       }
       const cardioEarlyNote = effortScope(target) === "cardio-exercise" &&
@@ -2670,6 +2673,12 @@ window.RWGuidedSession = (() => {
       return `Reviewed: ${values.r} reps${load}.`;
     }
     const timedOutSetReviewHint="Mic off. Nothing was saved. Start a fresh check-in and say “repeat the current review,” or use the review buttons.";
+    const interruptedApprovalHint="Say confirm or use the review buttons. Nothing was saved.";
+    // A casual yes is fine in a normal exchange, but not as the first
+    // approval after a dropped confirmation. Only this exact interrupted
+    // review is fenced: a fresh review follows the usual conversation rules.
+    const needsExactInterruptedApproval=decision=>decision.casual===true&&!!session?.pending&&
+      session.interruptedSetReview?.pending===session.pending;
     function rememberInterruptedSetReview(prompt){
       const scope=session,pending=scope?.pending;
       if(!scope||prompt?.type!=="confirmation"||!currentPrompt(prompt)||!interruptedSetReview(scope,pending))return false;
@@ -4947,6 +4956,7 @@ window.RWGuidedSession = (() => {
       const confirmingPrivate=command.type==="confirm"&&session.pending?.privateRead;
       if (currentPrompt() && !confirmingPrivate && (prompted.type !== "effort" || ["effort","question","skip","cancel"].includes(command.type))) return answerPrompt(text,prompted,explicitFeedback && command.type === "question" && !text.includes("?"));
       if (command.type === "confirm"){
+        if(needsExactInterruptedApproval(command))return status(interruptedApprovalHint,true);
         if(session.pending?.retryOnly&&command.casual)return status("Tap Retry saving set or say confirm. Nothing was saved.");
         return confirm(false,null,nativeReview&&/^confirm[.!]?$/i.test(text.trim()));
       }
