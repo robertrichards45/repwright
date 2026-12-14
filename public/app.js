@@ -5950,6 +5950,19 @@ function newestUnambiguousCoachSet(workout,rows){
   const latest=lastLoggedSet(workout);
   return latest&&rows.filter(({set})=>set.at===latest.set.at).length===1?latest:null;
 }
+// A display can break a timestamp tie by position, but a request to
+// edit "the last set" must not write to an arbitrarily selected row.
+function guidedLastSetForEdit(workout) {
+  const rows=workout.exercises.flatMap((exercise,ei)=>exercise.sets.flatMap((set,si)=>
+    set.done===true?[{exercise,set,ei,si}]:[]));
+  if(!rows.length)return {ok:false,reason:"no_history"};
+  const latest=rows.every(({set})=>Number.isFinite(set.at))&&newestUnambiguousCoachSet(workout,rows);
+  if(!latest||!latest.set.id||!latest.exercise.uid||
+     workout.exercises.filter(e=>e.uid===latest.exercise.uid).length!==1||
+     workout.exercises.flatMap(e=>e.sets).filter(set=>set.id===latest.set.id).length!==1)
+    return {ok:false,reason:"ambiguous",message:"I couldn’t tell which set was last. Open the correct set in Train; nothing changed."};
+  return {ok:true,latest};
+}
 function exerciseReportedPain(exercise) {
   return exercise.feedback?.effort === "pain" || exercise.sets.some(z => z.feedback?.effort === "pain");
 }
@@ -6621,9 +6634,10 @@ async function dispatchGuidedAction(action) {
       restPaused:paused>0,restSeconds:Math.max(0,Math.ceil((paused||((snapshot.restEnd||0)-Date.now()))/1000))};
   }
   if (action.type === "get_last_logged_set") {
-    const last = lastLoggedSet(workout);
-    return last ? {ok:true, exercise:last.exercise.name, exerciseId:last.exercise.uid, set:last.set.id}
-      : {ok:false, reason:"no_history"};
+    const result=guidedLastSetForEdit(workout);
+    if(!result.ok)return result;
+    const last=result.latest;
+    return {ok:true, exercise:last.exercise.name, exerciseId:last.exercise.uid, set:last.set.id};
   }
   if (action.type === "suggest_exercise_substitution") {
     if (!next || workout.interval || workout.outdoorRun || workout.phaseTimer || exerciseReportedPain(next.e))
@@ -6770,7 +6784,7 @@ async function dispatchGuidedAction(action) {
       return {ok:true};
     }
     const now = Date.now();
-    const last = lastGuidedEdits.has(action.type) ? lastLoggedSet(workout) : null;
+    const last = lastGuidedEdits.has(action.type) ? guidedLastSetForEdit(workout).latest : null;
     const cancelRest = action.type === "undo_last_set" && last &&
       (pausedLiftingRestMs(workout)||restEnd>now&&workout.restEnd===restEnd)&&restBelongsToSet(workout,last.exercise,last.set);
     if (lastGuidedEdits.has(action.type)) {
