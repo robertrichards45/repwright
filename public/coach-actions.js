@@ -445,6 +445,17 @@
       if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|${WU})\b`).test(exercise) && (many ? Number.isInteger(count) && count >= 1 : out.set))
         return {...dayIn(t), exercise, ...(many ? {warmupSets:count} : {warmupSet:out.set})};
     }
+    // "My first bench set yesterday wasn't a warm-up", "the warm-up set of squats yesterday was a working set": a warm-up that should count.
+    if (!measurements && !out.feedback && !out.workoutNote && new RegExp(String.raw`\b${WU}\b`).test(t)
+        && (new RegExp(String.raw`\b(?:wasn't|was not|weren't|were not|isn't|is not) (?:(?:a|an|really|actually|just) )*${WU}\b`).test(t)
+          || /\b(?:was|were|is|should (?:be|count as)|counts? as) (?:(?:actually|really|a|an) )*working sets?\b/.test(t))) {
+      const named = new RegExp(String.raw`\b${WU} (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+        || new RegExp(String.raw`\b(?:my |the |${WHEN}'s )([a-z][a-z' -]*?) ${WU}\b`).exec(t);
+      const tidy = name => clean(name.replace(new RegExp(String.raw`(?: ${WU}| (?:was|is|wasn't|should).*)$`), ""));
+      const exercise = out.exercise ? tidy(out.exercise) : named ? tidy(named[1]) : "";
+      if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|working|${WU})\b`).test(exercise) && out.set !== -1)
+        return {...dayIn(t), exercise, toWorking:true, ...(out.set ? {set:out.set} : {})};
+    }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
     // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
@@ -810,6 +821,25 @@
         title:`Save feedback on ${when} ${exercise.name}`, rows:[{label:target ? `Set ${exactSparseTarget?.label ?? (request.set === -1 ? sets.length : request.set)} feedback` : "Exercise feedback",
           before:(target ? target.set.feedback?.note : exercise.feedback?.note) || "none", after:request.feedback.slice(0, 300)}],
         reason:"So Coach can use it when planning your next sessions.", major:false}};
+    }
+    if (request.toWorking) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and change the set type there.");
+      const done = (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done);
+      const warm = done.filter(({set}) => set.t === "w");
+      if (!warm.length) return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} has no warm-up sets logged.`);
+      const target = request.set ? done[request.set - 1] : warm.length === 1 ? warm[0] : null;
+      if (!target) return {question:request.set ? `${exercise.name} only has ${done.length} logged sets. Which warm-up should count?` : `${exercise.name} has ${warm.length} warm-ups logged. Which one should count as a working set, like “the first set”?`};
+      if (target.set.t !== "w") return stop(`Set ${request.set} of ${exercise.name} is already a working set.`);
+      const {set} = target, w = Number(set.w), r = Number(set.r);
+      if (!Number.isInteger(r) || r < 1 || set.w !== "" && set.w != null && !(w > 0 && ["lb", "kg"].includes(set.u)))
+        return stop(`That warm-up doesn’t have weight and reps I can count. Open the workout in History to fix it.`);
+      const shown = set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r} reps`, n = done.indexOf(target) + 1;
+      return {proposal:{...base, op:"history_set_working", setIndex:target.index,
+        title:`Count set ${n} of ${when} ${exercise.name} as a working set`,
+        rows:[{label:`Set ${n}`, before:`${shown}, warm-up`, after:"working set"}],
+        reason:"Working sets count toward volume and personal records, so both are recalculated. Your plan doesn’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll count the warm-up (${shown}) as a working set, so it adds to volume and records. Is that right?`}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
     if (request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk && !request.feedback) {

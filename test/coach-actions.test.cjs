@@ -2548,7 +2548,7 @@ test("working sets logged by mistake become warm-ups only from the start, keepin
   assert.deepEqual(parse("mark the first set of bench yesterday as a warm-up"), {daysAgo:1, exercise:"bench", warmupSet:1});
   assert.deepEqual(parse("the first 2 sets of squats yesterday were warm-ups"), {daysAgo:1, exercise:"squats", warmupSets:2});
   assert.deepEqual(parse("my first two bench sets yesterday were warmups"), {daysAgo:1, exercise:"bench", warmupSets:2});
-  assert.equal(parse("the first set of bench yesterday wasn't a warm up"), null);
+  assert.equal(parse("the first set of bench yesterday wasn't a warm up").warmupSet, undefined);
   const one = plan("yesterday's first bench set was a warmup set").proposal;
   assert.deepEqual([one.op, one.setIndexes, one.rows[0].after], ["history_set_warmup", [0], "warm-up"]);
   assert.match(one.confirm, /I’ll mark set 1 \(205 lb × 8\) as a warm-up, so 2 working sets stay\. Is that right\?/);
@@ -2578,6 +2578,18 @@ test("effort on a past set is recorded for one named set only", () => {
   assert.match(plan("set 5 of bench yesterday was rpe 8").question, /only has 3 logged sets/);
   const rated = [{...SESSIONS[0], exercises:[{...SESSIONS[0].exercises[0], sets:SESSIONS[0].exercises[0].sets.map(z => ({...z, rpe:"8"}))}]}];
   assert.match(C.planHistoryCorrection(rated, parse("set 1 of bench yesterday was rpe 8"), LIB, NOW).invalid, /already shows RPE 8/);
+});
+
+test("a past warm-up can count as a working set again", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("my first bench set yesterday wasn't a warm up"), {daysAgo:1, exercise:"bench", toWorking:true, set:1});
+  assert.deepEqual(parse("the warm up set of bench yesterday was actually a working set"), {daysAgo:1, exercise:"bench", toWorking:true});
+  assert.deepEqual(parse("the first set of bench yesterday was a working set, not a warm-up"), {daysAgo:1, exercise:"bench", toWorking:true, set:1});
+  const ex = SESSIONS[0].exercises[0], warm = [{...SESSIONS[0], exercises:[{...ex, sets:ex.sets.map((z, i) => i ? z : {...z, t:"w"})}, SESSIONS[0].exercises[1]]}];
+  const p = C.planHistoryCorrection(warm, parse("the warm up set of bench yesterday was actually a working set"), LIB, NOW).proposal;
+  assert.deepEqual([p.op, p.setIndex, p.rows[0].after], ["history_set_working", 0, "working set"]);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("the warm up set of bench yesterday was actually a working set"), LIB, NOW).invalid, /no warm-up sets logged/);
+  assert.match(C.planHistoryCorrection(warm, parse("the second set of bench yesterday wasn't a warm up"), LIB, NOW).invalid, /already a working set/);
 });
 
 test("a past workout's start time changes only after review, keeping its day and length", () => {
