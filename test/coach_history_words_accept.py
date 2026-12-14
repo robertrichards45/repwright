@@ -270,6 +270,17 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(RPES) == before_rpes, "undo put the effort back")
+        # A set that was really a drop set is marked as one, with undo
+        r = await say("the last set of bench yesterday was a drop set")
+        await expect(r).to_contain_text("I’ll mark set 3 (205 lb × 8) as a drop set")
+        check(await page.evaluate(TYPES) == before_types, "nothing changed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("is now marked as a drop set")
+        check(await page.evaluate(TYPES) == before_types[:2] + ["d"], "only the last set is a drop set")
+        check(await page.evaluate(SETS) == original, "the weights and reps stay as logged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(TYPES) == before_types, "undo made it a working set again")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")

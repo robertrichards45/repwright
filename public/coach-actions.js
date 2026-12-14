@@ -426,13 +426,16 @@
     if (dist && !/\breps?\b/.test(t)) { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
     const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
-    const feel = /\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: :| that | - )(.+)$/.exec(t);
+    // "Note for bench set 2 yesterday: …", "note on set 2 of bench yesterday: …"
+    const feel = (m => m && [m[0], m[2], m[1] || m[3], m[4]])(/\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:set (\d+) of (?:yesterday's |my |the )?)?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: (?:yesterday|today|(?:on|from|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day))?(?: :| that | - )(.+)$/.exec(t));
     const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate)||Number.isFinite(out.durationMin);
     if (feel) {
       out.feedback=feel[3].trim();
       // A named note in the request wins over words such as "on the
       // right side" inside that note, never over explicit numbered data.
-      if(feel[1]&&(!out.exercise||!measurements&&!setWord))out.exercise=feel[1];
+      // "Add a note to bench yesterday: …": the day belongs to the workout, not the exercise name.
+      const named=feel[1]&&!/^(?:(?:last|previous) )?(?:workout|session)\b/.test(feel[1])?feel[1].replace(/ (?:(?:on|from|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day|yesterday|today)$/,""):feel[1];
+      if(named&&(!out.exercise||!measurements&&!setWord))out.exercise=named;
       if(feel[2])out.set=Number(feel[2]);
       // "Add a note to yesterday's workout: slept badly": the note is for the whole workout, not an exercise.
       if(!measurements&&!out.set&&/^(?:(?:last|previous) )?(?:workout|session)(?: (?:on|from) (?:sun|mon|tues|wednes|thurs|fri|satur)day| yesterday| today)?$/.test(out.exercise||"")){const said=/\b(?:note|feedback)\b.*?(?:\s*:|\s+that|\s+-)\s+(.+)$/i.exec(String(text).trim());out.workoutNote=said&&normalize(said[1])===out.feedback?said[1].trim():out.feedback;delete out.feedback;delete out.exercise;}
@@ -459,6 +462,13 @@
       const exercise = out.exercise ? tidy(out.exercise) : named ? tidy(named[1]) : "";
       if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|working|${WU})\b`).test(exercise) && out.set !== -1)
         return {...dayIn(t), exercise, toWorking:true, ...(out.set ? {set:out.set} : {})};
+    }
+    // "The last set of bench yesterday was a drop set": a working set that was really a drop set.
+    if (!measurements && !out.feedback && !out.workoutNote && out.set && out.exercise
+        && /\b(?:was|were|is|should (?:be|count as)|counts? as) (?:(?:actually|really|a|an|just) )*drop[ -]?sets?\b/.test(t)
+        && !/(?:\bnot|n't|\bnever)\b.*\bdrop[ -]?sets?\b/.test(t)) {
+      const exercise = clean(out.exercise.replace(/ (?:was|were|is|should|counts?)\b.*$/, ""));
+      if (exercise && !/\b(?:workout|session|set|sets|drop)\b/.test(exercise)) return {...dayIn(t), exercise, dropSet:true, set:out.set};
     }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
@@ -820,7 +830,7 @@
       exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`};
     if (request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk) {
       const target = exactSparseTarget || (request.set ? sets[request.set === -1 ? sets.length - 1 : request.set - 1] : null);
-      if (request.set && !target) return {question:`${exercise.name} has ${sets.length} logged sets. Which set?`};
+      if (request.set && !target) return {question:`${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set should the note go on?`};
       return {proposal:{...base, op:"history_feedback", setIndex:target ? target.index : null, value:request.feedback.slice(0, 300),
         title:`Save feedback on ${when} ${exercise.name}`, rows:[{label:target ? `Set ${exactSparseTarget?.label ?? (request.set === -1 ? sets.length : request.set)} feedback` : "Exercise feedback",
           before:(target ? target.set.feedback?.note : exercise.feedback?.note) || "none", after:request.feedback.slice(0, 300)}],
@@ -844,6 +854,22 @@
         rows:[{label:`Set ${n}`, before:`${shown}, warm-up`, after:"working set"}],
         reason:"Working sets count toward volume and personal records, so both are recalculated. Your plan doesn’t change.", major:false,
         confirm:`I found ${when} ${exercise.name}. I’ll count the warm-up (${shown}) as a working set, so it adds to volume and records. Is that right?`}};
+    }
+    if (request.dropSet) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and change the set type there.");
+      if (sets.length < 2) return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} has only ${sets.length === 1 ? "one working set" : "no working sets"}, and a drop set follows a heavier set.`);
+      const index = request.set === -1 ? sets.length - 1 : request.set - 1, target = sets[index];
+      if (!target) return {question:`${exercise.name} only has ${sets.length} working sets. Which one was the drop set?`};
+      if (index === 0) return stop("A drop set comes after a heavier set, so the first working set can’t be one.");
+      if (target.set.t === "d") return stop(`Set ${index + 1} of ${exercise.name} is already a drop set.`);
+      if (target.set.t !== "n") return stop(`Set ${index + 1} of ${exercise.name} has a different set type. Open the workout in History to change it.`);
+      const set = target.set, shown = set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r} reps`, n = index + 1;
+      return {proposal:{...base, op:"history_set_drop", setIndex:target.index,
+        title:`Mark set ${n} of ${when} ${exercise.name} as a drop set`,
+        rows:[{label:`Set ${n}`, before:`${shown}, working set`, after:"drop set"}],
+        reason:"Weights, reps and volume stay as logged. Coach stops reading the set as a regular working set.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll mark set ${n} (${shown}) as a drop set. Is that right?`}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
     if (request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk && !request.feedback) {
@@ -964,7 +990,7 @@
     const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
     if (index == null && !exactSparseTarget) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
     const target = exactSparseTarget || sets[index];
-    if (!target) return {question:`${exercise.name} only has ${sets.length} logged sets. Which set should I correct?`};
+    if (!target) return {question:`${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set should I correct?`};
     const set = target.set;
     if (cardioAsk) {
       const scopeRow = exactSparseTarget ? `${set.interval ? "Round" : "Set"} ${exactSparseTarget.label}` : null;
