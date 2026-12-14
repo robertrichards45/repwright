@@ -5432,6 +5432,7 @@ function restDone(inApp=true,natural=false) {
     receipt.outcome=peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome;
     drawRestCompletion();
     if(["disabled","pausedPeer","unavailable"].includes(receipt.outcome))afterSound?.();
+    else if(receipt.outcome==="musicProtected")afterSound?.({musicProtected:true});
     // A media player may successfully start but never fire ended in a
     // WebView. Give it its bounded lease before attempting Coach's cue.
     else if(afterSound&&["started","media"].includes(receipt.outcome))

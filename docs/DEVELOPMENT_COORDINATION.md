@@ -154,3 +154,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Verify phase timer completion by voice · 2026-12-13 UTC
 - Dot owns the read-only named warm-up/cool-down completion question and existing Coach clock fixture (`public/guided-coach.js`, `public/app.js`, `test/coach_local_read_accept.py`, `test/guided-coach.test.cjs`). Never turn a clock reaching zero into logged activity. A verified explicit answer may use the existing opted-in local voice after the finish cue's window. Timer scheduling, notification/audio ownership, and phase writes remain unchanged.
+
+### Lifting-rest speech after a music-protected chime · 2026-12-13 UTC
+- Dot owns the exact natural lifting-rest fallback in `public/app.js`, `public/guided-session.js` and the existing music fixture. If the chime is skipped to protect the same verified in-app audio track, allow the explicit on-device voice through the existing same-track lease. No selected premium voice substitution, new player, provider request, capture, Apple Music assumption, or workout mutation. The simulated bridge is not evidence of physical audio mixing.

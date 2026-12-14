@@ -1844,13 +1844,19 @@ window.RWGuidedSession = (() => {
           live?.e===n?.e&&live?.e?.sets[live.si]===row&&phaseCue(live)?.message===phaseMessage;
       };
       if(synth?.speaking||synth?.pending||!current())return null;
+      // When the alternate chime would interrupt music, reuse only the
+      // explicit Device voice and a verified, unchanged in-app audio track.
+      // Never open another player, ask for synthesis, or assume Apple Music
+      // or other external playback will mix with the voice.
+      const mixLease=!selected&&strengthCue&&api.captureDeviceVoiceOverLocalMusic?.();
       let used=false;
-      return ()=>{
+      return ({musicProtected=false}={})=>{
         if(used)return;
         used=true;
-        if(naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending||!current())return;
+        const ready=()=>current()&&(!musicProtected||typeof mixLease==="function"&&mixLease());
+        if(naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending||!ready())return;
         const controller=naturalRestHandoffAudio=new AbortController();
-        const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+        const watchdog=setInterval(()=>{if(!ready())controller.abort();},120);
         void (async()=>{
           try {
             if(!selected)await speakOnDevice(phoneCue,controller.signal,scope.style,true);
