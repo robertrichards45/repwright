@@ -2568,6 +2568,20 @@ test("other equipment for a past lift names one matching exercise, or nothing", 
   assert.equal(parse("yesterday's workout was with dumbbells"), null);
 });
 
+test("a past working set can be marked as a drop set, and notes find the lift", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("the last set of bench yesterday was a drop set"), {daysAgo:1, exercise:"bench", dropSet:true, set:-1});
+  const p = plan("the last set of bench yesterday was a drop set").proposal;
+  assert.deepEqual([p.op, p.setIndex], ["history_set_drop", 2]);
+  assert.match(p.confirm, /I’ll mark set 3 \(205 lb × 7\) as a drop set\. Is that right\?/);
+  assert.match(plan("set 1 of bench yesterday was a drop set").invalid, /first working set can’t be one/);
+  assert.match(plan("set 5 of bench yesterday was a drop set").question, /Which one was the drop set\?/);
+  assert.equal(parse("the last set of bench yesterday wasn't a drop set"), null);
+  assert.deepEqual(parse("add a note to bench yesterday: shoulder felt tight"), {daysAgo:1, feedback:"shoulder felt tight", exercise:"bench"});
+  assert.deepEqual(parse("note on set 2 of bench yesterday: grip slipped"), {daysAgo:1, set:2, exercise:"bench", feedback:"grip slipped"});
+  assert.deepEqual(parse("add a note to yesterday's workout: slept badly"), {daysAgo:1, workoutNote:"slept badly"});
+});
+
 test("effort on a past set is recorded for one named set only", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("my last bench set yesterday was rpe 9"), {daysAgo:1, set:-1, exercise:"bench", rpe:9});
