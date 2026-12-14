@@ -15788,6 +15788,20 @@ const COACH_UNDO = {
     if (r.ok && ["history","session","progress"].includes(route())) render();
     return r.ok ? {ok:true, message:`${u.name} is gone from that workout again.`} : r;
   },
+  async history_unit(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const draft = JSON.parse(u.after);
+    for (const {ei, si} of u.changes) {
+      const set = draft.exercises?.[ei]?.sets?.[si];
+      if (!set || set.u !== u.to) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+      set.u = u.from;
+    }
+    draft.volumeLb = strengthVolumeLb(draft.exercises);
+    const r = await coachHistoryMoveWrite(u.sessionId, u.after, draft);
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:`Those sets are back in ${u.from}.`} : r;
+  },
   async history_sets_added(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17505,7 +17519,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17917,6 +17931,21 @@ async function coachHistory(q, request) {
         undo:{type:"history_exercise_added", sessionId:P.sessionId, exId:x.id, basis:basis || "", name:P.exerciseName, before:P.expected, after:JSON.stringify(r.stored)}};
     }, `I found ${P.when} ${P.workoutName} with ${P.others} logged ${P.others === 1 ? "exercise" : "exercises"}. I’ll add ${P.exerciseName} after them: ${sets}. Is that right?`);
   }
+  if (P.op === "history_unit") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected);
+    for (const {ei, si} of P.changes) {
+      const set = draft.exercises?.[ei]?.sets?.[si];
+      if (!set || set.u !== P.from) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+      set.u = P.to;
+    }
+    draft.volumeLb = strengthVolumeLb(draft.exercises);
+    const r = await coachHistoryMoveWrite(P.sessionId, P.expected, draft);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    const n = P.changes.length, what = P.exerciseName ? `${n === 1 ? "that set" : `all ${n} sets`} of ${P.exerciseName}` : `those ${n} sets`;
+    return {ok:true, message:`Changed and saved: ${what} now show ${P.to} with the same numbers. Volume and records were recalculated; your plan didn’t change.`,
+      undo:{type:"history_unit", sessionId:P.sessionId, changes:P.changes, from:P.from, to:P.to, after:JSON.stringify(r.stored)}};
+  });
   if (P.op === "history_add_sets") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex];
     if (!exercise || exercise.exId !== P.exerciseId) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
