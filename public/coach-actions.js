@@ -486,7 +486,7 @@
     const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const SETN = String.raw`\d+|one|two|three|four|five|six`;
-    const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
+    const stop = String.raw`(?:,| i | it | was | were | should| to | from | took | lasted | ${WHEN}\b|$)`;
     const setWord = new RegExp(String.raw`\b(${ORDS}) set (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
       || new RegExp(String.raw`\b(${ORDS}) ([a-z][a-z' -]*?) set\b`).exec(t)
       || new RegExp(String.raw`\bset (${SETN}) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
@@ -502,7 +502,7 @@
         || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
         || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t)
         // "My squat yesterday was 225 for 5", "my bench on Monday was 215, not 205"
-        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt|should)\b`).exec(t)
+        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt|should|took|lasted)\b`).exec(t)
         // "Bench yesterday should be 205 for 8", "squat yesterday 225x5"
         || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t);
       if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
@@ -554,8 +554,9 @@
       if (Number.isFinite(total)) { out.durationMin = total; delete out.was; delete out.exercise; }
     }
     // "My run yesterday was 25 minutes", "change the treadmill yesterday to 25 minutes, not 20": one cardio exercise's time.
-    else if (out.exercise && !/\b(?:rest|breaks?|pause)\b/.test(out.exercise)) {
-      const time = new RegExp(String.raw`\b(?:was|were|is|took|lasted|to|should(?:'ve| have)? be(?:en)?)(?: for)?(?: about| around| only| just| actually| really)? ${lengthWords}(?! ?(?:pace|per|rest|break)\b)`).exec(t);
+    // "I ran 25 minutes yesterday": the verb says it was cardio, so the planner picks that workout's cardio entry.
+    else if (out.exercise && !/\b(?:rest|breaks?|pause)\b/.test(out.exercise) || !out.exercise && !out.set && /\bi (?:ran|jogged|walked|biked|cycled|swam|hiked)\b/.test(t)) {
+      const time = new RegExp(String.raw`\b(?:was|were|is|took|lasted|to|should(?:'ve| have)? be(?:en)?|i (?:ran|jogged|walked|biked|cycled|swam|hiked))(?: for)?(?: about| around| only| just| actually| really)? ${lengthWords}(?! ?(?:pace|per|rest|break)\b)`).exec(t);
       if (time) {
         const [, words, anHourPlus, hours, hourMinutes, minutes] = time;
         const total = words === "an hour and a half" ? 90 : words === "half an hour" ? 30 : /^an hour/.test(words) ? 60 + (Number(anHourPlus) || 0)
@@ -1217,7 +1218,8 @@
           return {question:`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${shown} min, not ${request.was}. Should it be ${request.cardioMin} min?`};
         if (shown === request.cardioMin) return {invalid:`${exercise.name} already shows ${shown} min.`};
         changes.minutes = request.cardioMin;
-        rows.push({label:"Time", before:shown != null ? `${shown} min` : "not recorded", after:`${request.cardioMin} min`});
+        const clock = m => m >= 60 ? `${Math.floor(m / 60)} hr${m % 60 ? ` ${Math.round(m % 60 * 100) / 100} min` : ""}` : `${m} min`;
+        rows.push({label:"Time", before:shown != null ? clock(shown) : "not recorded", after:clock(request.cardioMin)});
       }
       if (Number.isFinite(request.heartRate)) {
         if (!(request.heartRate >= 30 && request.heartRate <= 240)) return {invalid:"Heart rate must be between 30 and 240 bpm."};
