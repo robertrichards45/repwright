@@ -52,8 +52,14 @@ The current master directive assigns the Builder experience to Claude, live voic
 - Shortening a generated workout preserves its primary lift. It also keeps grouped movements and authored set prescriptions. If the chosen total still cannot fit, Coach states the remaining estimate without offering a save.
 - Local verification includes 827 passing Node tests and one platform-specific skip, the 1,004-profile matrix, and phone-sized browser tests for the Builder, Plan Studio and dated Coach changes. The timer and interval tests verify counting rules without recording activity.
 
+### Interval progression from completed timers
+
+- Reproduced interval data entering steady-cardio progression through the actual set field. A partial or timed interval receipt can no longer stand in for a steady-duration log.
+- Coach can propose adding two seconds to each existing work interval after two comparable completed BeyondRep timer sequences at explicitly comfortable effort. Recovery duration, number of rounds, and planned effort remain in the prescription. The time cap and progression review still apply. The app holds this increase for beginners, returning lifters, and clients reporting limited recovery. This bounded rule applies to repeatable brisk work, and follows the broad principle of gradual changes in aerobic training volume. [ACSM cardiorespiratory exercise guidance](https://pubmed.ncbi.nlm.nih.gov/21694556/)
+- The permanent regression exercises invalid or partial clock evidence, exact work and recovery, changed effort, stale reviews, later training evidence, rebuild compatibility, and opening the accepted interval in Train.
+
 1. Verify broader natural-language follow-ups, multi-day changes, and stored readback on an installed iPhone. Preserve the scoped actions in [#672](https://github.com/robertrichards45/repwright/pull/672). Claude owns the separate recovery readback in [#723](https://github.com/robertrichards45/repwright/pull/723). Dot owns microphone, phase, and music work, including [#702](https://github.com/robertrichards45/repwright/pull/702) and [#722](https://github.com/robertrichards45/repwright/pull/722).
-2. Extend reviewed adaptation to intervals, event preparation and controlled changes within explicitly scheduled recovery. Derive time bounds for distance-based work from verified pacing and test very short training windows.
+2. Extend adaptive training to event preparation and controlled changes within explicitly scheduled recovery. Derive time bounds for distance-based work from verified pacing, evaluate additional interval formats and test very short training windows. Specify how changed rebuild preferences apply to individual workouts and future adaptive reviews.
 3. Complete independent professional comparison against reference plans, wider sports and population coverage, and review of each rule revision. [Scientific validation plan](PROGRAM_SCIENCE.md)
 4. Verify native voice, notifications, phase completion and data continuity on a physical iPhone. Simulated voice and clock tests remain browser evidence.
 

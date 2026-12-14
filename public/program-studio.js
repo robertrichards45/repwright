@@ -51,7 +51,7 @@
     return indexes;
   }
 
-  function rebuild(program,candidate,{eligible,isLocked,fits,duration,limit,withinLimit,ordinary}){
+  function rebuild(program,candidate,{eligible,isLocked,fits,duration,limit,withinLimit,ordinary,intervalsAllowed}){
     const design=new Map(schedule(candidate));
     const details=[];
     const warnings=[];
@@ -87,9 +87,9 @@
         if(preserved.has(draft)||!draft.exId||items.filter(row=>row.exId===draft.exId).length!==1)continue;
         const previous=day.items.filter(row=>row.exId===draft.exId);
         if(previous.length!==1)continue;
-        const carried=carryTarget(previous[0],draft,{withinLimit,ordinary});
+        const carried=carryTarget(previous[0],draft,{withinLimit,ordinary,intervalsAllowed});
         next.items[index]=carried;
-        if(draft.kind==="cardio"&&steadyMinutes(carried)>steadyMinutes(draft)&&duration(next)>limit)next.items[index]=draft;
+        if(draft.kind==="cardio"&&cardioWorkSeconds(carried)>cardioWorkSeconds(draft)&&duration(next)>limit)next.items[index]=draft;
       }
       while(duration(next)>limit){
         const index=next.items.findLastIndex(item=>!preserved.has(item));
@@ -111,12 +111,17 @@
     range(target)[1]===range(item)[1]&&range(target)[2]===range(item)[2]&&Number(target.sets)===Number(item.sets);
   // Keep targets only for the same exercise and prescription on that
   // occurrence. Other authored fields such as rest follow the new design.
-  function carryTarget(previous,draft,{withinLimit,ordinary}){
+  function carryTarget(previous,draft,{withinLimit,ordinary,intervalsAllowed=true}){
     if(previous.group||draft.group||draft.setTargets||Number(previous.sets)!==Number(draft.sets))return draft;
     if(previous.kind==="cardio"||draft.kind==="cardio"){
+      if(previous.kind!=="cardio"||draft.kind!=="cardio"||previous.load!==draft.load)return draft;
+      const priorInterval=intervalTarget(previous), newInterval=intervalTarget(draft);
+      if(priorInterval||newInterval){
+        return intervalsAllowed&&priorInterval&&newInterval&&previous.rest===draft.rest&&previous.studioIntervalBase===newInterval&&
+          priorInterval>newInterval?{...draft,reps:previous.reps,studioIntervalBase:newInterval}:draft;
+      }
       const baseline=previous.studioCardioBase, minutes=steadyMinutes(previous);
-      if(previous.kind!=="cardio"||draft.kind!=="cardio"||draft.sets!==1||previous.rest||draft.rest||
-         previous.load!==draft.load||!Number.isInteger(baseline)||baseline<5||baseline>45||
+      if(draft.sets!==1||previous.rest||draft.rest||!Number.isInteger(baseline)||baseline<5||baseline>45||
          !Number.isInteger(minutes)||minutes<1||minutes>45||steadyMinutes(draft)!==baseline)return draft;
       return {...draft,reps:previous.reps,studioCardioBase:baseline};
     }
@@ -189,9 +194,46 @@
     });
   }
   const steadyMinutes=item=>Number(/^([1-9]\d?) min$/.exec(String(item?.reps||"").trim())?.[1]);
+  // Only repeatable brisk prescriptions use this rule. A completed timer
+  // and explicit effort are required. Saved heart rate alone grants nothing.
+  function intervalTarget(item){
+    const seconds=Number(/^([1-9]\d) s brisk$/.exec(String(item?.reps||""))?.[1]);
+    return seconds>=20&&seconds<=45&&Number.isInteger(item.rest)&&item.rest>=seconds&&item.rest<=180&&
+      Number.isInteger(item.sets)&&item.sets>=3&&item.sets<=10?seconds:null;
+  }
+  const cardioWorkSeconds=item=>intervalTarget(item)||steadyMinutes(item)*60;
+  function intervalChange(program,weeks,sessions,item,used,cutoff,now,verifiedIntervals){
+    const baseline=intervalTarget(item);
+    if(!baseline||!verifiedIntervals||used>=2||item.setTargets||item.load!=="Brisk effort you can repeat")return null;
+    const log=recentPair(sessions,program.id,item.exId,now);
+    if(!log||log[0].row.start<=cutoff||log[0].setup!==log[1].setup)return null;
+    const work=intervalTarget(log[0].exercise?.target);
+    if(!work||work<baseline||work+2>45||item.rest<work+2)return null;
+    const comparable=log.every(({row,exercise})=>{
+      const target=exercise?.target;
+      if(exercise?.kind!=="cardio"||exercise.skipped||target?.rest!==item.rest||target?.sets!==item.sets||
+         intervalTarget(target)!==work||target.load!==item.load||
+         pain(exercise.feedback)||exercise.feedback?.stoppedEarly||exercise.feedback?.effort==="hard"||
+         (row.readiness?.applied&&row.readiness.level!=="keep"))return false;
+      const sets=verifiedIntervals(row,exercise);
+      if(!sets||sets.length!==item.sets||sets.some(set=>set?.interval?.work!==work||set.interval.recovery!==item.rest||
+         pain(set.feedback)||set.feedback?.stoppedEarly||set.feedback?.effort==="hard"))return false;
+      if(!["easy","right"].includes(exercise.feedback?.effort)&&!sets.every(set=>["easy","right"].includes(set.feedback?.effort)))return false;
+      if(work===baseline)return true;
+      const sameItems=weeks.get(row.wk)?.days.find(day=>day.dow===row.dow)?.items.filter(entry=>entry.exId===item.exId);
+      const prior=sameItems?.length===1?sameItems[0]:null;
+      return prior?.studioIntervalBase===baseline&&intervalTarget(prior)===work&&prior.rest===item.rest&&
+        prior.sets===item.sets&&prior.load===item.load;
+    });
+    if(!comparable)return null;
+    const next=work+2, label=seconds=>`${seconds} sec work · ${item.rest} sec recovery`;
+    return {item:{...item,reps:`${next} s brisk`,studioIntervalBase:item.studioIntervalBase||baseline},
+      before:label(work),after:label(next),dates:log.map(({row})=>row.start),
+      reason:"You completed two matching interval workouts at a comfortable effort. Try two more seconds per round with the same pace and recovery."};
+  }
   function cardioChange(program,weeks,sessions,item,used,cutoff,now){
     const baseline=steadyMinutes(item);
-    if(item.sets!==1||item.setTargets||!Number.isInteger(baseline)||baseline<5||baseline>45||
+    if(item.sets!==1||Number(item.rest)>0||item.setTargets||!Number.isInteger(baseline)||baseline<5||baseline>45||
        !/\b(?:easy|steady|conversational|moderate|comfortable)\b/i.test(item.load||"")||
        /\b(?:hard|vigorous|threshold|race)\b/i.test(item.load||""))return null;
     const log=recentPair(sessions,program.id,item.exId,now);
@@ -206,7 +248,7 @@
     }))return null;
     const efforts=log.map(({row,exercise})=>{
       const set=exercise?.sets?.length===1?exercise.sets[0]:null;
-      if(exercise?.kind!=="cardio"||exercise.skipped||pain(exercise.feedback)||pain(set?.feedback)||exercise.intervalLog?.length||
+      if(exercise?.kind!=="cardio"||exercise.skipped||pain(exercise.feedback)||pain(set?.feedback)||exercise.intervalLog?.length||set?.interval||Number(exercise.target?.rest)>0||
         steadyMinutes(exercise.target)!==minutes||!set?.done||set.t!=="n"||
         !Number.isFinite(Number(set.min))||Number(set.min)<minutes*.75||Number(set.min)>minutes+5)return null;
       const ratings=[exercise.feedback?.effort,set.feedback?.effort];
@@ -225,7 +267,7 @@
         "Two comparable steady workouts reached the planned time at a comfortable effort. Keep the intensity the same."};
   }
   function adapt(program,sessions,options){
-    const {eligible,isLocked,fits,ordinary,basisFor,evidence,concern,propose,withinLimit,atEquipmentCeiling,duration,timeLimit,now}=options;
+    const {eligible,isLocked,fits,ordinary,basisFor,evidence,concern,propose,withinLimit,atEquipmentCeiling,verifiedIntervals,duration,timeLimit,now}=options;
     const cutoff=(program.revisions||[]).find(rev=>rev.label===ADAPT_LABEL)?.at||0;
     const weeks=new Map(schedule(program));
     const adjustments=new Map(), details=[];
@@ -239,7 +281,8 @@
         const used=adjustments.get(item.exId)||0;
         if(item.kind==="cardio"){
           if(cardioEdited)return item;
-          const change=cardioChange(program,weeks,sessions,item,used,cutoff,now);
+          const change=intervalTarget(item)?intervalChange(program,weeks,sessions,item,used,cutoff,now,verifiedIntervals):
+            cardioChange(program,weeks,sessions,item,used,cutoff,now);
           if(!change||duration({...day,items:day.items.map((row,i)=>i===index?change.item:row)})>timeLimit)return item;
           const {item:next,...detail}=change;
           cardioEdited=true;

@@ -112,6 +112,10 @@ test("steady cardio adaptation uses measured time at comparable effort and respe
   assert.equal(studio.adapt(program,[log(2),log(5,"right",17)],limits).details.length,0);
   assert.equal(studio.adapt(program,[log(2),log(5,"right",200)],limits).details.length,0);
   assert.equal(studio.adapt(program,[log(2),log(5,"pain")],limits).details.length,0);
+  const intervalLog=log(5);
+  intervalLog.exercises[0].sets[0].interval={work:1140,recovery:60};
+  assert.equal(studio.adapt(program,[log(2),intervalLog],limits).details.length,0);
+  assert.equal(studio.adapt(plan([workout(1,[{...bike,rest:60}])]),comfortable,limits).details.length,0);
   assert.equal(studio.adapt(program,[log(2,"hard"),log(5,"hard",18)],limits).details[0].after,"18 min");
   const extended={...program,weeksTotal:6,blocks:[{...program.blocks[0],weeks:[1,2,3,4,5,6]}]};
   const first=studio.adapt(extended,comfortable,limits);
@@ -178,4 +182,42 @@ test("rebuild carries compatible approved strength and cardio targets on the sam
   const interval={...bike,rest:60};
   assert.deepEqual(items(plan([workout(1,[draftBench,interval])]))[1],interval);
   assert.equal(dayAt(current,1,1).items[0].load,"140 lb");
+});
+
+
+test("interval progression needs two complete matching timers and explicit comfortable effort",()=>{
+  const bike=move("bike",{kind:"cardio",sets:6,reps:"30 s brisk",rest:45,load:"Brisk effort you can repeat"});
+  const program=plan([workout(1,[bike])]);
+  const log=(days,{effort="right",second=30,complete=true,recovery=45}={})=>({
+    id:"interval-"+days,programId:program.id,start:now-days*86400000,complete,
+    exercises:[{exId:"bike",kind:"cardio",target:{sets:6,reps:second+" s brisk",rest:recovery,load:bike.load},
+      feedback:{effort},sets:Array.from({length:6},()=>({t:"n",done:true,interval:{work:second,recovery}}))}]
+  });
+  const intervalOptions={...opts,verifiedIntervals:(session,exercise)=>session.complete?exercise.sets:null,
+    duration:day=>day.items[0].sets*(parseInt(day.items[0].reps,10)+day.items[0].rest)/60,timeLimit:8};
+  const logs=[log(1),log(6)];
+  const result=studio.adapt(program,logs,intervalOptions);
+  assert.equal(result.details.length,2);
+  assert.equal(result.details[0].after,"32 sec work · 45 sec recovery");
+  const revised={...program,blocks:result.blocks,revisions:[{label:studio.ADAPT_LABEL,at:now}]};
+  const adapted=dayAt(revised,3,1).items[0];
+  assert.deepEqual([adapted.sets,adapted.rest,adapted.load],[6,45,bike.load]);
+  assert.equal(dayAt(revised,2,1).items[0].reps,"30 s brisk");
+  assert.equal(studio.adapt(revised,logs,intervalOptions).details.length,0);
+  for(const evidence of [log(6,{complete:false}),log(6,{effort:"hard"}),log(6,{effort:""}),log(6,{second:32}),log(6,{recovery:30})])
+    assert.equal(studio.adapt(program,[logs[0],evidence],intervalOptions).details.length,0);
+  assert.equal(studio.adapt(program,logs,{...intervalOptions,timeLimit:7.6}).details.length,0);
+  const extended={...revised,weeksTotal:6,blocks:[...revised.blocks,{...program.blocks[0],weeks:[5,6]}]};
+  const later=now+14*86400000;
+  const fresh=[3,4].map((wk,i)=>({...log(i+1,{second:32}),wk,dow:1,start:later-(i+1)*86400000}));
+  const followUp={...intervalOptions,now:later,eligible:week=>week>=5};
+  assert.equal(studio.adapt(extended,fresh,followUp).details[0].after,"34 sec work · 45 sec recovery");
+  assert.equal(studio.adapt(extended,[fresh[0],{...fresh[1],wk:2}],followUp).details.length,0);
+
+  const draft=plan([workout(1,[bike],"New conditioning")]);
+  const rebuild={...rebuildOptions,eligible:()=>true,isLocked:()=>false,duration:intervalOptions.duration,limit:8};
+  const kept=studio.rebuild(revised,draft,rebuild);
+  assert.equal(dayAt({...revised,blocks:kept.blocks},3,1).items[0].reps,"32 s brisk");
+  const tooShort=studio.rebuild(revised,draft,{...rebuild,limit:7.6});
+  assert.equal(dayAt({...revised,blocks:tooShort.blocks},3,1).items[0].reps,"30 s brisk");
 });
