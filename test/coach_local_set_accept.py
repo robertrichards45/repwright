@@ -2628,6 +2628,8 @@ async def wake_ordinary_set_receipt(browser,mode):
             return
         await shortcut()
         await page.wait_for_function("()=>sameMic.filter(x=>x.type==='guidedListen').length===2")
+        if mode=="natural-full":
+            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source") == "wake"
         if mode=="natural-interrupted":
             second=await token()
             await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
@@ -2695,6 +2697,8 @@ async def wake_ordinary_set_receipt(browser,mode):
         await panel.get_by_role("button",name="Tap to speak",exact=True).click()
         await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
         assert await token()!=ident
+        if mode=="voice":
+            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source ?? null") is None
         async def peer_phone(enabled):
             second=await ctx.new_page()
             await second.goto(BASE+"/#settings")

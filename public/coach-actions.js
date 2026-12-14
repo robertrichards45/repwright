@@ -270,7 +270,9 @@
         r = b && b.weight === Number(bare[1]) && b.unit === "lb" && b.reps == null ? (({weight, unit, ...rest}) => ({...rest, bare:Number(bare[1])}))(b) : null;
       }
       // Keep the exercise the person named, even when the shorter wording parses without it.
-      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps) || r.bare != null) && !r.add && !r.remove
+      // "Every set of bench yesterday was RPE 9": the same effort for each set.
+      if (!r && /\brpe\b/.test(allSets.text) && !/^(?:my|the) /.test(allSets.text)) { const e = parseHistoryCorrection("my " + allSets.text); if (e && e.rpe != null && e.exercise) r = e; }
+      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps) || r.bare != null || r.rpe != null && !Number.isFinite(r.weight) && !Number.isInteger(r.reps)) && !r.add && !r.remove
         ? {...r, ...(!r.exercise && allSets.name ? {exercise:allSets.name} : {}), allSets:true} : null;
     }
     // Which day the words name: {daysAgo}, {weekday} or {last}.
@@ -388,8 +390,10 @@
       const on = new RegExp(String.raw`\b(?:on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
         // "Yesterday's bench was 215", "change Monday's squats to 225"
         || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
-        || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t);
-      if (on && !/^(?:it|that|this|workout|set)$/.test(clean(on[1]))) out.exercise = clean(on[1]);
+        || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t)
+        // "My squat yesterday was 225 for 5", "my bench on Monday was 215, not 205"
+        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt)\b`).exec(t);
+      if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
     }
     const lift = /\b(\d+(?:\.\d+)?) ?(lb|kg)? (?:for|x) (\d+|[a-z]+)(?: reps?)?\b/.exec(t) || /\b(\d+|[a-z]+) reps? (?:at|with) (\d+(?:\.\d+)?) ?(lb|kg)?\b/.exec(t);
     if (lift) {
@@ -843,17 +847,27 @@
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
     if (request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk && !request.feedback) {
+      const value = String(request.rpe), shown = set => set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      const had = set => set.rpe !== "" && set.rpe != null ? String(set.rpe) : "not recorded";
+      if (request.allSets && request.set == null) {
+        if (sparse) return {invalid:"I couldn’t verify every recorded set. Open the workout in History and record the effort there. Nothing changed.", historyCorrectionNoWrite:true};
+        if (sets.every(({set}) => Number(set.rpe) === request.rpe)) return {invalid:`Every set of ${exercise.name} already shows RPE ${value}. Nothing changed.`, historyCorrectionNoWrite:true};
+        return {proposal:{...base, op:"history_set_rpe", setIndexes:sets.map(({index}) => index), rpe:value,
+          title:`Record effort for all ${sets.length} sets of ${when} ${exercise.name}`,
+          rows:sets.map(({set}, i) => ({label:`Set ${i + 1} RPE`, before:had(set), after:value})),
+          reason:"Coach uses how hard your sets felt when it suggests your next weights. Weights, reps and records stay as logged.", major:false,
+          confirm:`I found ${when} ${exercise.name} with ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. I’ll record RPE ${value} for every set. Is that right?`}};
+      }
       const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
       const target = exactSparseTarget || (index == null ? null : sets[index]);
-      if (!target) return {question:index == null ? `${exercise.name} has ${sets.length} logged sets. Which set was RPE ${request.rpe}?` : `${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set was RPE ${request.rpe}?`};
-      const set = target.set, n = exactSparseTarget?.label ?? index + 1, value = String(request.rpe);
+      if (!target) return {question:index == null ? `${exercise.name} has ${sets.length} logged sets. Which set was RPE ${value}, or was it every set?` : `${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set was RPE ${value}?`};
+      const set = target.set, n = exactSparseTarget?.label ?? index + 1;
       if (Number(set.rpe) === request.rpe) return {invalid:`Set ${n} of ${exercise.name} already shows RPE ${value}. Nothing changed.`, historyCorrectionNoWrite:true};
-      const shown = set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
-      return {proposal:{...base, op:"history_set_rpe", setIndex:target.index, rpe:value,
+      return {proposal:{...base, op:"history_set_rpe", setIndexes:[target.index], rpe:value,
         title:`Record effort for set ${n} of ${when} ${exercise.name}`,
-        rows:[{label:`Set ${n} RPE`, before:set.rpe !== "" && set.rpe != null ? String(set.rpe) : "not recorded", after:value}],
+        rows:[{label:`Set ${n} RPE`, before:had(set), after:value}],
         reason:"Coach uses how hard your sets felt when it suggests your next weights. Weights, reps and records stay as logged.", major:false,
-        confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for set ${n} (${shown}). Is that right?`}};
+        confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for set ${n} (${shown(set)}). Is that right?`}};
     }
     if (request.warmupSet != null || Number.isInteger(request.warmupSets)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});

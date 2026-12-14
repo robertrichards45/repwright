@@ -15997,7 +15997,7 @@ const COACH_UNDO = {
     const original = JSON.parse(u.before);
     const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
     if (r.ok && ["history","session","progress"].includes(route())) render();
-    return r.ok ? {ok:true, message:"That set’s effort is back to what it was."} : r;
+    return r.ok ? {ok:true, message:"The effort is back to what it was."} : r;
   },
   async history_set_working(u) {
     const session = SESS.find(s => s.id === u.sessionId);
@@ -18178,13 +18178,13 @@ async function coachHistory(q, request) {
       undo:{type:"history_set_removed", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_set_rpe") return offerCoachChange(q, P, async () => {
-    const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], set = exercise?.sets?.[P.setIndex];
-    if (!set || exercise.exId !== P.exerciseId || !set.done) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
-    set.rpe = P.rpe;
+    const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], sets = exercise?.sets;
+    if (!sets || exercise.exId !== P.exerciseId || P.setIndexes.some(si => !sets[si]?.done)) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    for (const si of P.setIndexes) sets[si].rpe = P.rpe;
     const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
-    return {ok:true, message:`Saved: ${P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
+    return {ok:true, message:`Saved: ${P.setIndexes.length > 1 ? `every set` : P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
       undo:{type:"history_set_rpe", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_set_working") return offerCoachChange(q, P, async () => {
