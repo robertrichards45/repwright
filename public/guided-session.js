@@ -2513,6 +2513,7 @@ window.RWGuidedSession = (() => {
       if(prompted?.scopedWorkoutReview&&source!==scopedReviewPlaybackProof&&
          !(prompt===prompted&&prompt.shortcutOnly&&prompt.shortcutArmed&&deliberateScopedReview&&source===null))return;
       revokeTypedPortionLease();
+      const finalWakeRecovery=prompt?.finalWakeRecovery;
       if(prompt)delete prompt.finalWakeRecovery;
       prompt?.controller.abort();
       silence();
@@ -2574,7 +2575,15 @@ window.RWGuidedSession = (() => {
       // This does not confer wake authority, extend a mic, or retry it.
       const workoutMusicMix=path==="#train"&&window.RW_NATIVE?.platform==="ios"&&
         (api.workoutMusicOwnsPlayback?.()===true||api.workoutAppleMusicConfirmed?.()===true);
-      native({type:"guidedListen",id:nativeId,...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})});
+      if(native({type:"guidedListen",id:nativeId,...(preserveWakeMusic||mixEffort||mixHeartRate||recoveryBpmRetry||workoutMusicMix?{source:"wake"}:{})})===false){
+        // The bridge never accepted this capture. Do not keep an invisible
+        // mic lease, stop someone else's mic, or switch to a paid voice turn.
+        if(session.listening?.nativeId===nativeId)session.listening=null;
+        if(finalWakeRecovery&&currentPrompt(prompt))prompt.finalWakeRecovery=finalWakeRecovery;
+        if(interruptedBpm?.valid())session.interruptedRecoveryBpm=interruptedBpm;
+        status("Couldn’t reach the iPhone microphone. Try your wake phrase or Voice check-in again. Nothing was saved.");
+        return;
+      }
       listenTimer = setTimeout(() => {
         if (!enabled() || session.listening?.id !== id) return;
         session.listening = null;
@@ -3062,7 +3071,9 @@ window.RWGuidedSession = (() => {
     function listenFromNativeWorkoutRecovery(){
       const finalSet=currentPrompt()&&prompted.finalWakeRecovery?.()===true?prompted:null;
       const recoveryBpm=!currentPrompt()&&session?.interruptedRecoveryBpm?.valid()===true;
-      if(!(finalSet||recoveryBpm)||!listenFromNativeWake())return false;
+      if(!(finalSet||recoveryBpm))return false;
+      // An exact local recovery owns this wake even if the bridge rejects it.
+      if(!listenFromNativeWake())return true;
       // A deliberate retry should preserve the original exact effort/RIR
       // answer format, without narrowing other explicit feedback replies.
       if(finalSet&&session.listening?.prompt===finalSet)

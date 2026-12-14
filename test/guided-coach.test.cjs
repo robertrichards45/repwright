@@ -1915,3 +1915,42 @@ test("generic-looking spoken gym locations need an explicit temporary scope",()=
     assert.deepEqual(parse(text),{label:null},text);
   assert.equal(parse("I’m at Holiday Gym today"),null);
 });
+
+test("a disconnected Guided mic bridge allows immediate retry without a phantom capture or write", async () => {
+  const messages=[], listeners=new Map(), timers=new Map();
+  let sequence=0, reachable=false, writes=0;
+  const workout={id:"bridge-fixture",exercises:[{uid:"lift",name:"Bench press",kind:"strength",sets:[{id:"set",t:"n",done:false}]}]};
+  const window={RW_NATIVE:{guidedCoach:true,platform:"ios",coachWake:true},location:{hash:"#train"},
+    addEventListener:(name,fn)=>listeners.set(name,fn)};
+  const document={hidden:false,addEventListener(){},querySelector:()=>null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+    window,document,RWGuided,AbortController,navigator:{language:"en-US"},
+    setTimeout(fn,ms){timers.set(++sequence,{fn,ms});return sequence;},clearTimeout(id){timers.delete(id);}
+  });
+  const options=new Map();
+  const S={settings:{coachWakeEnabled:true,guideSpoken:false,units:"lb"}};
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE:workout,S,SERVER:{online:false},restEnd:0}),currentSet:()=>({e:workout.exercises[0],si:0}),setNumber:()=>1,
+    sheet:()=>({querySelector(selector){if(!options.has(selector))options.set(selector,{checked:false});return options.get(selector);}}),
+    closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
+    native(message){messages.push(message);return message.type!=="guidedListen"||reachable;},
+    completeSet(){writes++;}
+  });
+  guide.open(); await options.get("#guideStart").onclick();
+  const start=messages.length;
+  assert.equal(guide.listenFromNativeWake(),false);
+  assert.match(guide.controls(),/Couldn’t reach the iPhone microphone/);
+  const first=messages.slice(start).find(m=>m.type==="guidedListen");
+  assert.equal(first.source,"wake");
+  assert.equal([...timers.values()].some(t=>t.ms===18000),false);
+  assert.equal(messages.slice(start).some(m=>m.type==="guidedStop"),false);
+  reachable=true;
+  assert.equal(guide.listenFromNativeWake(),true);
+  const second=messages.findLast(m=>m.type==="guidedListen");
+  assert.equal(second.source,"wake");
+  assert.notEqual(second.id,first.id);
+  listeners.get("rw-guided-result")({detail:{id:first.id,text:"eight reps at 135 pounds"}});
+  assert.equal(writes,0);
+  assert.equal(workout.exercises[0].sets[0].done,false);
+  guide.stop();
+});
