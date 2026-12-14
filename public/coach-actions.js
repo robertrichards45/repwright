@@ -216,19 +216,24 @@
     else if ((m = /\bin (lb|kg) (?:but|when|and|though) (?:it|they|that|those|these|the weights?) (?:was|were|should (?:have been|be)|are|is)(?: actually| really)? (?:in )?(lb|kg)\b/.exec(t)) && m[1] !== m[2]) to = m[2];
     else if (new Set(units).size === 1 && (m = /\b(?:was|were|should (?:have been|be)|is|are|meant)(?: actually| really| all)? (?:in )?(lb|kg)$|\b(?:change|switch|convert|make|set|fix|mark)\b.* (?:to|into|as|in) (lb|kg)$/.exec(t))) to = m[1] || m[2];
     if (!to) return null;
+    // One set or one side can't be told apart here, so it isn't widened to the whole exercise.
+    if (/\b(?:first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final|top|heavy|heaviest) set\b|\bset (?:\d+|one|two|three|four|five|six)\b|\b(?:left|right)\b|\bsides?\b/.test(t))
+      return {unitTo:to, scoped:true};
     const NAME = String.raw`([a-z][a-z' -]*?)`;
     const FILLER = /^(?:it|that|this|those|these|they|them|everything|all|weights?|the weights?|sets?|my sets|workout|session|my workout|the workout|lifts?|all of it)$/;
-    let exercise = null;
+    let exercise = null, whole = false;
     for (const pattern of [
       String.raw`\b${WHEN}'s ${NAME}(?: weights?| sets?)? (?:was|were|should|is|are|in|to|i )`,
       String.raw`^(?:please |can you |could you )?(?:change|switch|convert|make|set|fix|mark) (?:my |the |all )?(?:${WHEN}'s )?${NAME}(?: (?:from|on) ${WHEN}| ${WHEN})? (?:to|into|as|in|from) `,
       String.raw`\blogged (?:my |the |${WHEN}'s )?${NAME}(?: (?:on )?${WHEN})? in `,
       String.raw`^(?:${WHEN},? )?i (?:did|lifted|used) (?:my |the |${WHEN}'s )?${NAME}(?: (?:on )?${WHEN})? in `,
-      String.raw`^(?:${WHEN},? )?(?:my |the )?${NAME}(?: (?:from |on )?${WHEN})? (?:was|were|should|is|are) `]) {
+      String.raw`^(?:${WHEN},? )?(?:my |the )?${NAME}(?: (?:from |on )?${WHEN})? (?:was|were|should|is|are) `,
+      String.raw`\b(?:for|on) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)${NAME}(?: (?:from |on )?${WHEN})?$`]) {
       const name = new RegExp(pattern).exec(t)?.[1]?.replace(new RegExp(String.raw` (?:from |on )?${WHEN}$`), "").replace(/^(?:my|the) /, "").trim();
-      if (name) { exercise = FILLER.test(name) || /\b(?:workout|session|lb|kg)\b/.test(name) ? null : name; break; }
+      if (name) { exercise = FILLER.test(name) || /\b(?:workout|session|lb|kg)\b/.test(name) ? null : name; whole = !exercise; break; }
     }
-    return {unitTo:to, ...(exercise ? {exercise} : {})};
+    // Only words like "that workout", "everything" or "it" widen the fix to every exercise; an unread name asks instead.
+    return {unitTo:to, ...(exercise ? {exercise} : whole ? {} : {askWhich:true})};
   }
   function parseHistoryCorrection(text) {
     const t = normalize(text);
@@ -477,6 +482,8 @@
     if (request.unitTo) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       const to = request.unitTo, from = to === "kg" ? "lb" : "kg", word = u => u === "kg" ? "kilograms" : "pounds";
+      if (request.scoped) return stop("I can change the unit for a whole exercise or workout. To fix one set or one side, open the workout in History.");
+      if (request.askWhich) return {question:`Which exercise was logged in the wrong unit, or was it the whole workout?`};
       if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to fix the right one.`);
       const session = pool[0];
       if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");

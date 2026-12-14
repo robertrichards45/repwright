@@ -2414,4 +2414,9 @@ test("a past workout logged in the wrong unit keeps its numbers and changes only
   assert.ok(all.changes.length >= one.changes.length);
   assert.match(plan("yesterday's bench was lb not kg").invalid, /already logged in lb\. Nothing changed\./);
   assert.match(plan("delete yesterday's workout").invalid, /open it in History/);
+  // A name it can't read, one set or one side never widens to more sets.
+  assert.deepEqual(parse("I used kg not lb for bench yesterday"), {daysAgo:1, unitTo:"kg", exercise:"bench"});
+  assert.match(plan("kg not lb yesterday").question, /Which exercise was logged in the wrong unit/);
+  assert.match(plan("yesterday's bench was kg not lb for set 2").invalid, /one set or one side, open the workout in History\. Nothing changed\./);
+  assert.equal(parse("yesterday's squats were kg not lb on the left").scoped, true);
 });
