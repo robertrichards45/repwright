@@ -66,7 +66,19 @@ async def main():
         await ctx.set_offline(True)
         await page.evaluate("() => exDetail('barbell-bench-press')")
         await page.wait_for_function(timeout=20000, expression="() => document.querySelector('#sheet .ex-art-frame.f1')?.naturalWidth > 0")
+        unseen = "/exercise-art/stability-ball-hamstring-curl/1.webp"
+        await page.evaluate("async path => (await caches.open('rw-exercise-art')).delete(path)", unseen)
+        cached_art = await page.evaluate("""async path => {
+            const r = await fetch(path);
+            return [r.ok, r.headers.get("X-Exercise-Art"), !!(await (await caches.open("rw-exercise-art")).match(path))];
+        }""", unseen)
+        assert cached_art == [True, "unavailable", False], cached_art
         await ctx.set_offline(False)
+        assert await page.evaluate("""async path => {
+            const r = await fetch(path);
+            return r.ok && r.headers.get("Content-Type")?.includes("image/webp") &&
+                !!(await (await caches.open("rw-exercise-art")).match(path));
+        }""", unseen)
         await page.evaluate("() => closeSheet()")
 
         # Active workout: the exercise name carries its illustration and still opens the guide by name.

@@ -78,7 +78,7 @@ const RELEASE_NOTES=Object.freeze({
 });
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false;
-let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
+let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], avoidExercises:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
@@ -1141,6 +1141,7 @@ VIEWS.today = () => {
     <div class="fp-quick"><a class="fp-qa" href="#build">${ic("coach",20)}<b>Build a plan with Coach</b><span>Answer a few questions; review before anything is saved.</span></a>
       <a class="fp-qa" href="#build/manual">${ic("train",20)}<b>Build my own</b><span>Choose days and exercises yourself.</span></a>
       <a class="fp-qa" href="#connect">${ic("progress",20)}<b>Bring my history</b><span>Add a past workout or restore a BeyondRep backup.</span></a>
+      <button class="fp-qa" data-act="todayWorkout">${ic("train",20)}<b>Workout for today</b><span>One session from your time, equipment and how you feel.</span></button>
       <button class="fp-qa" data-act="startEmpty">${ic("plus",20)}<b>Start blank workout</b></button></div>
     <div class="fp-row"><button class="fp-btn sm" data-act="tour">Take the 30-second tour</button><a class="fp-btn sm ghost" href="#settings">Restore a backup</a></div>
   </section>` : "";
@@ -1185,7 +1186,7 @@ VIEWS.today = () => {
     <div class="fp-work-main"><span class="fp-kicker">${ic("train",18)} ${esc(lbl.toUpperCase())}</span>
     ${S.pause && !ACTIVE ? `<h2 class="fp-work-title">Plan paused</h2><p class="fp-work-meta">Since ${esc(fmtDate(S.pause.from))}${S.pause.why ? " · " + esc(S.pause.why) : ""}</p></div>
       <a class="fp-btn pri today-start" href="#pause">${ic("play",20)} Resume plan</a>
-      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button><a class="fp-act" href="#plan">View plans</a></div>`
+      <div class="fp-work-acts"><button class="fp-act" data-act="startEmpty">Start blank workout</button><button class="fp-act" data-act="todayWorkout">Workout for today</button><a class="fp-act" href="#plan">View plans</a></div>`
     : ACTIVE ? `<h2 class="fp-work-title">${esc(ACTIVE.name)}</h2><p class="fp-work-meta">${ACTIVE.exercises.reduce((total,e) => total + e.sets.filter(set => set.done).length,0)} sets logged</p></div>
       <a class="fp-btn pri today-start" href="#train">${ic("play",20)} Resume workout</a>
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
@@ -1194,7 +1195,7 @@ VIEWS.today = () => {
       <div class="fp-work-acts">${nx.inDays === 0 && p ? `<a class="fp-act" href="#edit/${nx.wk}:${ns.dow}:today:${esc(p.id)}" aria-label="Edit today’s workout before starting">Edit today</a>` : ""}<a class="fp-act" href="#plan">Preview plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
     : `<h2 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h2><p class="fp-work-meta">${p ? "There’s no workout scheduled." : "Log a workout or choose a plan."}</p></div>
       <button class="fp-btn pri today-start" data-act="startEmpty">${ic("plus",20)} Start blank workout</button>
-      <div class="fp-work-acts"><a class="fp-act" href="#plan">View plans</a></div>`}
+      <div class="fp-work-acts"><button class="fp-act" data-act="todayWorkout">Workout for today</button><a class="fp-act" href="#plan">View plans</a></div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
   if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
@@ -2543,6 +2544,38 @@ function showReadiness(draft, proposal, start) {
     shorten();
   });
   return dialog;
+}
+/* Workout for today (adaptive daily workout): one session from the time available, a focus (or Auto from
+   what was trained recently) and how the athlete feels. Uses the Workout Builder engine; nothing is saved to a
+   program, and nothing starts until the athlete taps Start. */
+let todayPick = {minutes:30, focus:"auto", feeling:"normal"}, todayDraft = null;
+function todayWorkoutSheet(generate = false) {
+  if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); return; }
+  let error = "";
+  if (generate) { try { todayDraft = premiumBridge.todayWorkout(todayPick); } catch (e) { todayDraft = null; error = e.message; } }
+  const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" data-act="todayPick" data-key="${key}" data-val="${v}" class="${String(todayPick[key]) === String(v) ? "on" : ""}" aria-pressed="${String(todayPick[key]) === String(v)}">${l}</button>`).join("")}</div>`;
+  const d = todayDraft;
+  sheet(`<div class="today-builder stack"><header><span class="lib-kicker">Adaptive workout</span><h3>Workout for today</h3>
+      <p class="small mute">Built from your fitness profile's equipment and exclusions. Nothing changes in your plan.</p></header>
+    <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
+    <fieldset class="fs"><legend>Focus</legend>${seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}</fieldset>
+    <fieldset class="fs"><legend>How do you feel?</legend>${seg("feeling", [["fresh","Fresh"],["normal","Normal"],["tired","Tired"]], "How you feel")}</fieldset>
+    <button class="btn pri" data-act="todayBuild">${d ? "Build another" : "Build my workout"}</button>
+    ${error ? `<p class="small" role="alert">${esc(error)}</p>` : ""}
+    ${d ? `<section class="card stack today-preview" aria-label="Today's workout"><div class="row between"><h4>${esc(d.name)}</h4><span class="small mute">about ${estMinutes(d)} min</span></div>
+      ${d.reason ? `<p class="small mute">${esc(d.reason)}</p>` : ""}${d.feeling === "tired" ? '<p class="small mute">Feeling tired: fewer sets and more reps in reserve today.</p>' : ""}
+      <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
+      <button class="btn pri" data-act="todayStart">Start this workout</button></section>` : ""}
+  </div>`);
+}
+async function startTodayWorkout() {
+  const d = todayDraft; if (!d || ACTIVE) return;
+  const draft = {id:uid(), name:`Today · ${d.name}`, start:Date.now(), exercises:d.items.map(makeExercise), swaps:[], adaptive:{focus:d.focus, minutes:d.minutes, feeling:d.feeling}};
+  const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
+  if (planned) draft.phaseTargets = planned;
+  prefillCoachLoads(draft);
+  todayDraft = null;
+  return persistManualWorkoutStart(draft, $("#sheet"));
 }
 async function startBlank(from) {
   const draft = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
@@ -9255,7 +9288,7 @@ function libRow(x, usage) {
   return `<div class="lib-row">
     <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(x.n)}</b>
       <span class="lib-meta">${esc([x.m || "", equip].filter(Boolean).join(" · "))}</span>
-      <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${riskTag(x)}</span></span></button>
+      <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${(S.avoidExercises || []).includes(x.id) ? '<span class="lib-badge out">Kept out of plans</span>' : ""}${riskTag(x)}</span></span></button>
     <button class="lib-star" data-act="libFav" data-ex="${esc(x.id)}" aria-pressed="${fav}" aria-label="${fav ? "Remove" : "Add"} ${esc(x.n)} ${fav ? "from" : "to"} favorites">${fav ? "★" : "☆"}</button></div>`;
 }
 function libShelf(title, items) {
@@ -9446,6 +9479,7 @@ function exDetail(id,workoutContext=null) {
   </div>
   <footer class="exercise-guide-actions">
     <button class="btn" data-act="fav" data-ex="${esc(x.id)}" aria-pressed="${fav}">${fav ? "★ Favorited" : "☆ Favorite"}</button>
+    ${x.reference ? "" : `<button class="btn ghost" data-act="avoidEx" data-ex="${esc(x.id)}" aria-pressed="${(S.avoidExercises || []).includes(x.id)}">${(S.avoidExercises || []).includes(x.id) ? "Allow in my plans" : "Keep out of my plans"}</button>`}
     ${ACTIVE && !workoutContext ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}
     ${workoutContext ? '<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>' : '<button class="btn ghost" data-act="close">Close</button>'}
   </footer>`);
@@ -9453,6 +9487,17 @@ function exDetail(id,workoutContext=null) {
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
   const fig = dialog.querySelector(".ex-art");
   if (fig && matchMedia("(prefers-reduced-motion: reduce)").matches) artShow(fig, 1);
+}
+// One place to review exercise preferences the builder uses: favorites (preferred when choices tie)
+// and exercises kept out of new plans. Removing one takes effect for the next plan built.
+function exercisePreferencesSheet() {
+  const favs = S.favorites.map(id => EXI.get(id)).filter(Boolean), out = (S.avoidExercises || []).map(id => EXI.get(id)).filter(Boolean);
+  const row = (x, act, label) => `<div class="li"><span class="grow"><b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></span><button class="btn sm ghost" data-act="${act}" data-ex="${esc(x.id)}" aria-label="${esc(label)} ${esc(x.n)}">${label}</button></div>`;
+  sheet(`<div class="ex-prefs stack"><h3>Exercise preferences</h3>
+    <p class="small mute">The Workout Builder picks favorites first when two exercises fit equally well, and never picks exercises you've kept out. Plans you already have don't change.</p>
+    <section class="stack"><h4>Favorites · ${favs.length}</h4>${favs.length ? `<div class="list">${favs.map(x => row(x, "fav", "Remove")).join("")}</div>` : '<p class="small mute">Star exercises in the Library to add them.</p>'}</section>
+    <section class="stack"><h4>Kept out of my plans · ${out.length}</h4>${out.length ? `<div class="list">${out.map(x => row(x, "avoidEx", "Allow")).join("")}</div>` : '<p class="small mute">Open an exercise and choose “Keep out of my plans”.</p>'}</section>
+    <div class="row"><a class="btn" href="#library" data-act="close">Open the Library</a><button class="btn pri" data-act="close">Done</button></div></div>`);
 }
 // Illustration playback: the frames cycle with CSS; Pause holds the current position, a number shows one position.
 function artShow(fig, frame) {
@@ -9907,8 +9952,8 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
     <section class="card stack"><h3>Goals and training</h3><div class="grid2">
       <label class="f">Primary goal<select name="goal">${options(RW.FITNESS_GOALS,profile.goals?.[0] || "general")}</select></label>
       <label class="f">Training experience<select name="experience">${options(RW.TRAINING_LEVELS,profile.experience)}</select></label>
-      <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
-      ${numeric("sessionMin","Minutes per workout",15,120,5,profile.sessionMin || 45)}
+      <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6,7].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
+      ${numeric("sessionMin","Minutes per workout",10,120,5,profile.sessionMin || 45)}
       <label class="f">Daily activity outside workouts<select name="activity">${options({"":"Prefer not to say", ...FITNESS_ACTIVITY}, profile.activity)}</select></label>
     </div><label class="f">What do you want to accomplish?<input name="outcome" maxlength="220" placeholder="Example: improve my squat or walk 30 minutes comfortably" value="${esc(profile.outcome)}"></label>
       <b>Other goals</b>${checkboxList("otherGoals", RW.FITNESS_GOALS, profile.goals?.slice(1))}
@@ -21881,6 +21926,10 @@ document.addEventListener("click", async e => {
     }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
+    case "todayWorkout": todayDraft = null; todayWorkoutSheet(); break;
+    case "todayPick": todayPick = {...todayPick, [b.dataset.key]: b.dataset.key === "minutes" ? +b.dataset.val : b.dataset.val}; todayDraft = null; todayWorkoutSheet(); break;
+    case "todayBuild": todayWorkoutSheet(true); $("#sheet .today-preview h4")?.focus?.(); break;
+    case "todayStart": await startTodayWorkout(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
     case "welcomeDismiss": S.welcomeDismissed = true; await saveState(); render(); break;
     case "tour": showTour(0); break;
@@ -22254,6 +22303,18 @@ document.addEventListener("click", async e => {
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
+    case "avoidEx": {
+      const id = b.dataset.ex, list = S.avoidExercises || [];
+      const out = !list.includes(id);
+      S.avoidExercises = out ? [...list, id] : list.filter(x => x !== id);
+      await saveState();
+      if (b.isConnected && b.closest("#sheet") && !b.closest(".ex-prefs")) { b.setAttribute("aria-pressed", String(out)); b.textContent = out ? "Allow in my plans" : "Keep out of my plans"; }
+      toast(out ? `${exOf(id).n} won't be picked for new plans. Plans you already have don't change.` : `${exOf(id).n} can be picked for new plans again.`);
+      if (b.closest(".ex-prefs")) exercisePreferencesSheet();
+      if (route() === "library") libDraw();
+      break;
+    }
+    case "exPrefs": exercisePreferencesSheet(); break;
     case "libFav": {
       const id = b.dataset.ex;
       S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];
@@ -22279,6 +22340,7 @@ document.addEventListener("click", async e => {
         b.setAttribute("aria-pressed", String(favorite));
         b.textContent = favorite ? "★ Favorited" : "☆ Favorite";
       }
+      if (b.closest(".ex-prefs")) exercisePreferencesSheet();
       break;
     }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
