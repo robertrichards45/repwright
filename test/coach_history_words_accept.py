@@ -130,6 +130,28 @@ async def main():
         r = await say("no")
         check(await page.evaluate(EXS) == before_ex, "no saves nothing")
 
+        # Logged in the wrong unit: the numbers stay, only the unit changes on yes, undo puts pounds back
+        BENCH_U = "async () => (await RWDB.get('sessions','y')).exercises.filter(e => /bench/.test(e.exId)).flatMap(e => e.sets.map(z => z.u))"
+        r = await say("yesterday's bench was kilos not pounds")
+        await expect(r).to_contain_text("so 205 lb × 8 becomes 205 kg × 8")
+        check(set(await page.evaluate(BENCH_U)) == {"lb"}, "nothing changes before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("now show kg with the same numbers")
+        check(set(await page.evaluate(BENCH_U)) == {"kg"}, "every bench set now shows kg")
+        check(await page.evaluate(SETS) == original, "weights and reps kept as logged")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(abs(vol - 205 * 24 * 2.20462) < 5, f"volume recalculated in pounds from kilograms {vol}")
+        check(await page.evaluate(OLD) == older, "the older workout didn't change")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Those sets are back in lb")
+        check(set(await page.evaluate(BENCH_U)) == {"lb"}, "undo put pounds back")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24, f"volume back after undo {vol}")
+        # A whole workout is deleted in History, where it can be seen first
+        r = await say("delete yesterday's workout")
+        await expect(r).to_contain_text("open it in History")
+        check(await page.evaluate("async () => !!(await RWDB.get('sessions','y'))"), "the workout is still there")
+
         # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
         r = await say("delete the last set of bench from yesterday")
         await expect(r).to_contain_text("I’ll remove that set")
