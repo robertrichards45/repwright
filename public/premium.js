@@ -2209,7 +2209,7 @@ window.RWPremium = (() => {
     }
     function staleAppleTimerObservation(){
       const proof=appleMusicMixProof, workout=state().ACTIVE;
-      return proof&&Date.now()-proof.at>=60000&&workout?.guidanceOff===true&&
+      return proof&&Date.now()-proof.at>=60000&&workout?.id&&
         proof.workout===workout.id&&proof.start===workout.start&&route()==="train"&&!document.hidden&&
         proof.source===defaultMusicSource()&&proof.source!=="files"&&appleMusicAvailable()&&
         proof.bridge===window.ReactNativeWebView ? proof : null;

@@ -169,3 +169,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Music-protected warm-up and cool-down handoffs · 2026-12-14 UTC
 - Dot owns the existing phase guidance output after a music-protected chime (`public/app.js`, `public/guided-session.js`, `test/workout_music_accept.py`). Preserve the written next step. Speak only in the explicit Device voice if the exact current in-app track remains active under the music lease. No voice fallback for a selected Coach, extra media player, microphone, provider, or phase write. Existing phase timing and transition rules are unchanged.
+
+### Aged Apple Music protection during guided timers · 2026-12-14 UTC
+Dot owns the timer audio checks in `public/app.js` and same-workout Apple Music observation in `public/premium.js`. Where a currently running oscillator cannot play, a single bounded read-only status refresh now comes before resuming a suspended context or starting a fallback player. Playing or unanswered observations protect playback with Coach on or off, and a verified pause still permits the timer sound. Short countdowns never start speech over an aged same-workout observation. The mocked bridge tests cover both Coach states and don't verify iPhone playback.

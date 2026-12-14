@@ -5454,7 +5454,7 @@ function intervalCountdown(timer, now, stop) {
   const receipt=intervalCountdownCue={controller,owns};
   // Plain cardio can use the athlete's existing sound preference without
   // starting Guided Coach. Honor an explicit in-workout Coach Off choice.
-  const cue=!workout.guidanceOff&&!protectWorkoutMusicFromTimerMedia()?passiveWorkoutPhoneCue(String(left)):null;
+  const cue=!workout.guidanceOff&&!protectWorkoutMusicFromTimerMedia()&&!staleWorkoutAppleMusic()?passiveWorkoutPhoneCue(String(left)):null;
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
   const ownsTick=()=>owns()&&!peerWorkoutChimeMuted&&!peerWorkoutChimeProbe;
   if(S.settings.sound&&ownsTick()&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
@@ -5481,6 +5481,9 @@ function localTimerWave(frequency,shortTick=false) {
 function protectWorkoutMusicFromTimerMedia(){
   return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
 }
+function staleWorkoutAppleMusic(){
+  return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
+}
 let timerMedia=null;
 function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete,onMediaStart,appleStatusChecked=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
@@ -5489,7 +5492,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
   // Don't compete with a previously observed Apple Music track merely
   // because its snapshot aged out. Short ticks cannot wait; on expiry
   // prefer the armed oscillator, then bound a read-only refresh before media.
-  if(!diagnostic&&!appleStatusChecked&&window.RW_NATIVE?.platform==="ios"&&premiumBridge?.staleAppleTimerObservation?.()){
+  if(!diagnostic&&!appleStatusChecked&&staleWorkoutAppleMusic()){
     if(shortTick)return Promise.resolve("musicProtected");
     return premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned).then(protectedMusic=>
       protectedMusic?"musicProtected":playTimerMedia(frequency,signal,diagnostic,stillOwned,shortTick,onComplete,onMediaStart,true));
@@ -5554,6 +5557,22 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   // suspended context can take audio focus before any fallback player
   // starts. Leave verified iPhone workout music alone in that case.
   if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  // Refresh an aged, same-workout Apple Music observation before doing
+  // anything that may claim audio focus, including resuming this context.
+  // An unresponsive snapshot is not permission to interrupt the track.
+  const appleStatusChecked=!diagnostic&&staleWorkoutAppleMusic();
+  if(appleStatusChecked){
+    const protectedMusic=await premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned);
+    if(away())return "hidden";
+    if(!S.settings.sound)return "disabled";
+    if(protectedMusic||protectWorkoutMusicFromTimerMedia())return "musicProtected";
+    const refreshed=soundPolicy?.()??true;
+    const refreshedPermission=refreshed===true?true:await refreshed;
+    if(refreshedPermission!==true)return refreshedPermission;
+    if(away())return "hidden";
+    if(!S.settings.sound)return "disabled";
+    if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  }
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -5573,7 +5592,7 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   // when we cannot tell whether the listener has external music playing.
   if((diagnostic&&route()==="help"&&window.RW_NATIVE?.platform==="ios")||
      protectWorkoutMusicFromTimerMedia())return "musicProtected";
-  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart);
+  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart,appleStatusChecked);
   if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
