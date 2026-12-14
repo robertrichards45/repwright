@@ -360,7 +360,8 @@
     return r;
   }
   function parseHistoryCorrectionWords(text) {
-    const t = weightTalk(normalize(text));
+    // "Bench yesterday: the last set was 7 reps" reads like "bench yesterday, the last set …"; notes keep their colon.
+    const t = weightTalk(normalize(text)).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 ");
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
@@ -492,7 +493,7 @@
       || new RegExp(String.raw`\bset (${SETN}) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
       || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`\b(?:${WHEN}'s |my |the )([a-z][a-z' -]*?) set (${SETN})\b`).exec(t))
       // "Bench yesterday set 2 should be 210", "my squat on monday, set three was 230"
-      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the )?set (${SETN})\b`).exec(t))
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the )?set (${SETN})\b`).exec(t))
       || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the |my )?(${ORDS}) set\b`).exec(t));
     const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
     if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
@@ -564,8 +565,19 @@
         if (Number.isFinite(total)) { out.cardioMin = total; delete out.weight; delete out.unit; delete out.reps; }
       }
     }
-    const dist = /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m)\b(?! ?(?:in|per))/.exec(t);
-    if (dist && !/\breps?\b/.test(t)) { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
+    // "My run yesterday was 3 miles in 25 minutes", "a 5k in 28 minutes": the distance and the time together.
+    const paced = (out.exercise || /\bi (?:ran|jogged|walked|biked|cycled|swam|hiked)\b/.test(t)) && !Number.isFinite(out.durationMin)
+      ? new RegExp(String.raw`\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|k)\b in ${lengthWords}(?! ?(?:pace|per)\b)`).exec(t) : null;
+    if (paced) {
+      const [, , , words, anHourPlus, hours, hourMinutes, minutes] = paced;
+      const total = words === "an hour and a half" ? 90 : words === "half an hour" ? 30 : /^an hour/.test(words) ? 60 + (Number(anHourPlus) || 0)
+        : hours != null ? Math.round(Number(hours) * 60) + (Number(hourMinutes) || 0) : Number(minutes);
+      if (Number.isFinite(total)) { out.cardioMin = total; delete out.weight; delete out.unit; delete out.reps; }
+    }
+    // "5k" is how a run's distance is usually said.
+    const dist = paced || /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m|k)\b(?! ?(?:in|per|lb|kg|reps?|calories|cal|steps)\b)/.exec(t);
+    if (dist && !/\breps?\b/.test(t) && !(dist[2] === "k" && !out.exercise && !/\bi (?:ran|jogged|walked|biked|cycled|swam|hiked)\b/.test(t)))
+      { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
     const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
     // "Note for bench set 2 yesterday: …", "note on set 2 of bench yesterday: …"

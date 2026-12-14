@@ -343,6 +343,18 @@ test("corrects cardio readings and saves feedback against the right exercise", (
   assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday's treadmill run took an hour and 5 minutes"), LIB, NOW).proposal.rows,
     [{label:"Time", before:"20 min", after:"1 hr 5 min"}]);
   assert.equal(C.parseHistoryCorrection("yesterday's workout took 45 minutes").exercise, undefined, "the whole workout's time stays its own request");
+  for (const [said, distance, unit] of [["my run yesterday was 5k in 25 minutes", 5, "km"], ["I ran 3 miles in 25 minutes yesterday", 3, "mi"], ["yesterday's run was 3 miles in 25 minutes", 3, "mi"]]) {
+    const both = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.deepEqual(both.changes, {distance:{value:distance, unit}, minutes:25}, said);
+  }
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("the run yesterday was 5k"), LIB, NOW).proposal.changes, {distance:{value:5, unit:"km"}});
+  assert.equal(C.parseHistoryCorrection("i walked 10k steps yesterday"), null, "steps aren't a distance");
+  for (const said of ["bench yesterday: the last set was 6 reps", "for bench yesterday, set 3 was 6 reps"]) {
+    const fix = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.equal(fix.exerciseId, "barbell-bench-press", said);
+    assert.equal(fix.setIndex, 2, said);
+  }
+  assert.equal(C.parseHistoryCorrection("add a note to bench yesterday: grip slipped").feedback, "grip slipped", "a note keeps its colon");
   assert.equal(C.parseHistoryCorrection("yesterday's workout took 45 minutes").durationMin, 45, "the whole workout's time is unchanged");
   const note = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("add a note to yesterday's bench press: my grip gave out before my chest"), LIB, NOW).proposal;
   assert.equal(note.op, "history_feedback");
