@@ -173,9 +173,12 @@
   // "yesterday on my second bench press set, I did 225 pounds for eight reps, not 205"
   // Sets someone did but didn't log, said in everyday words. Returns {exercise, add:{count, reps, weight, unit}} or null.
   function historyAddition(t, WHEN) {
+    // "3x12 at 20": a small first number written against the reps is sets × reps, as people write it in a log.
+    t = t.replace(/\b([1-9]|10) ?[x×] ?(\d{1,2})\b(?! ?(?:lb|kg|pounds?|kilos?)\b)/g, (m, sets, reps) => Number(reps) >= 1 ? `${sets} sets of ${reps}` : m);
     const unlogged = /\bi (?:forgot to (?:log|add|record|enter)|didn't log|did not log|never logged)\b/.test(t);
     const verb = unlogged || /^(?:please |can you |could you )?(?:add|log|record|put in)\b/.test(t)
       || /\bi also did (?:a|an|one|another|\d+|two|three|four|five|six) (?:more |extra |additional )?sets?\b/.test(t)
+      || /\bi also did [a-z][a-z' -]*? (?:a|an|one|two|three|four|five|six|\d+) sets? of\b/.test(t)
       || /\bi did (?:a |an |one |another |\d+ |two |three |four |five )?(?:more|extra|additional|another|other)\b/.test(t)
       || /\b(?:one|an?|another|\d+|two|three|four|five) (?:more|extra|additional) sets?\b|\banother set\b/.test(t);
     if (!verb || !/\bsets?\b/.test(t) || /\b(?:warm ?ups?|drop sets?|tomorrow|next)\b/.test(t)) return null;
@@ -190,7 +193,7 @@
     const lift = new RegExp(String.raw`\bsets? of ${R}(?: reps?)? (?:at|with|@) ${W}`).exec(t)
       || new RegExp(String.raw`\b${R} reps? (?:at|with|@) ${W}`).exec(t)
       || new RegExp(String.raw`(?:^|, |: | )(\d+) (?:at|@) ${W}`).exec(t);
-    const reversed = new RegExp(String.raw`\b(?:at |with )?${W} (?:for|x) ${R}(?: reps?)?\b`).exec(t);
+    const reversed = new RegExp(String.raw`\b(?:at |with )?${W}(?: for | ?[x×] ?)${R}(?: reps?)?\b`).exec(t);
     if (lift && Number.isInteger(num(lift[1]))) { out.reps = num(lift[1]); out.weight = Number(lift[2]); out.unit = lift[3] || null; }
     else if (reversed && Number.isInteger(num(reversed[3]))) { out.weight = Number(reversed[1]); out.unit = reversed[2] || null; out.reps = num(reversed[3]); }
     else {
@@ -202,11 +205,13 @@
     // The exercise: "set of bench", "3 sets of 10 curls", "to yesterday's bench", "on squats".
     const STOP = String.raw`(?=,| :| at | with | @ | for | to | from | in | on | i | ${WHEN}\b| \d|$)`;
     const COUNTS = Object.keys(NUM).join("|");
-    const NAME = String.raw`(?!(?:at|with|for|to|on|from|in|of|reps?|log|add|record|enter|a|an|another|more|extra|${COUNTS})\b)([a-z][a-z' -]*?)`;
+    const NAME = String.raw`(?!(?:x|at|with|for|to|on|from|in|of|reps?|log|add|record|enter|a|an|another|more|extra|${COUNTS})\b)([a-z][a-z' -]*?)`;
     const NOT_NAME = /^(?:it|that|this|workout|session|exercise|reps?|sets?|more|extra|another|one|my|the)$|\bworkout\b|\bsession\b/;
     for (const pattern of [
       String.raw`\bsets? of (?:(?:\d+|${COUNTS}) (?:reps? )?(?:of )?)?(?:my |the |${WHEN}'s )?${NAME}${STOP}`,
       String.raw`\b(?:to|on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)${NAME}${STOP}`,
+      // "I also did lateral raises 3 sets of 12 at 20"
+      String.raw`\bi also did (?:my |the |some )?(?!${WHEN}\b)${NAME}(?= (?:\d+|${COUNTS}) sets? of\b)`,
       String.raw`(?:^(?:please |can you |could you )?(?:add|log|record|put in)|\bi (?:forgot to (?:log|add|record|enter)|didn't log|did not log|never logged)) (?:my |the |some )?(?!${WHEN}\b)${NAME}${STOP}`]) {
       const name = new RegExp(pattern).exec(t)?.[1]?.replace(/\b(?:reps?|sets?)\b/g, "").replace(/\s+/g, " ").trim();
       if (name && !NOT_NAME.test(name)) { out.exercise = name; break; }
