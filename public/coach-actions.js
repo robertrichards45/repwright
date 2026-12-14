@@ -241,12 +241,20 @@
   // every logged set of one exercise. Returns the request without them, or null when they aren't there.
   function withoutAllSets(t) {
     const N = String.raw`(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten) )?(?:working )?`;
-    const steps = [
-      [new RegExp(String.raw`\b(?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets? (?:of|for|on) `), ""],
-      [new RegExp(String.raw` (?:for|on|across|in) (?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets?\b`), ""],
-      [new RegExp(String.raw`\b(?:all|every|each) (?:of )?(my |the |those )?${N}([a-z][a-z' -]*?) sets?\b`), "$1$2"],
-    ];
-    for (const [re, to] of steps) if (re.test(t)) return t.replace(re, to).replace(/ {2,}/g, " ").trim();
+    const clean = name => name && name.replace(/^(?:(?:[a-z]+day|today)'s )/, "").trim() || null;
+    // "Every set of bench yesterday was 10 reps": the exercise follows the words.
+    let m = new RegExp(String.raw`\b(?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets? (?:of|for|on) `).exec(t);
+    if (m) {
+      const rest = t.slice(m.index + m[0].length);
+      const name = /^((?:(?:[a-z]+day|today)'s )?[a-z][a-z' -]*?)(?=,| (?:yesterday|today|earlier|this|last|on|were|was|at|for|with|to|not|\d)\b|$)/.exec(rest)?.[1];
+      return {text:(t.slice(0, m.index) + rest).replace(/ {2,}/g, " ").trim(), name:clean(name)};
+    }
+    // "Change yesterday's bench to 185 for all sets": the exercise is already in the rest.
+    m = new RegExp(String.raw` (?:for|on|across|in) (?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets?\b`).exec(t);
+    if (m) return {text:t.replace(m[0], "").replace(/ {2,}/g, " ").trim(), name:null};
+    // "All my bench sets yesterday were 10 reps": the exercise sits between the words.
+    m = new RegExp(String.raw`\b(?:all|every|each) (?:of )?(my |the |those )?${N}((?:(?:[a-z]+day|today)'s )?[a-z][a-z' -]*?) sets?\b`).exec(t);
+    if (m) return {text:t.replace(m[0], (m[1] || "") + m[2]).replace(/ {2,}/g, " ").trim(), name:clean(m[2])};
     return null;
   }
   function parseHistoryCorrection(text) {
@@ -254,8 +262,10 @@
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
-      const r = parseHistoryCorrection(allSets);
-      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps)) && !r.add && !r.remove ? {...r, allSets:true} : null;
+      const r = parseHistoryCorrection(allSets.text);
+      // Keep the exercise the person named, even when the shorter wording parses without it.
+      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps)) && !r.add && !r.remove
+        ? {...r, ...(!r.exercise && allSets.name ? {exercise:allSets.name} : {}), allSets:true} : null;
     }
     // Which day the words name: {daysAgo}, {weekday} or {last}.
     const dayIn = words => {

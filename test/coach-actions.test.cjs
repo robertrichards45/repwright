@@ -2470,6 +2470,17 @@ test("every logged set of a past exercise gets new reps or weight when the perso
   assert.match(plan("all my bench sets yesterday were 10 reps not 9").invalid, /none of the sets were 9 reps/);
   assert.match(plan("change yesterday's bench to 205 for all sets").invalid, /already shows 205 lb/);
   assert.equal(plan("change all my bench sets yesterday to 185 kg").question, "Those sets were logged in lb. Give the corrected weight in lb.");
+  // The named exercise is kept: with two strength lifts it picks bench, and a lift not in the workout isn't swapped in.
+  assert.deepEqual(parse("all my bench sets yesterday were 10 reps"), {daysAgo:1, reps:10, exercise:"bench", allSets:true});
+  assert.deepEqual(parse("all sets of bench yesterday were 10 reps"), {daysAgo:1, reps:10, exercise:"bench", allSets:true});
+  const two = JSON.parse(JSON.stringify(SESSIONS));
+  two[0].exercises.splice(1, 0, {exId:"barbell-back-squat", name:"Barbell back squat", kind:"strength", target:{sets:2, reps:"5"},
+    sets:[[225, 5], [225, 5]].map(([w, r], i) => ({id:"sq" + i, t:"n", w:String(w), u:"lb", r:String(r), done:true}))});
+  const pick = C.planHistoryCorrection(two, parse("all my bench sets yesterday were 10 reps"), LIB, NOW).proposal;
+  assert.deepEqual([pick.exerciseId, pick.setIndexes], ["barbell-bench-press", [0, 1, 2]]);
+  const onlySquat = JSON.parse(JSON.stringify(two));
+  onlySquat[0].exercises.splice(0, 1);
+  assert.ok(!C.planHistoryCorrection(onlySquat, parse("all my bench sets yesterday were 10 reps"), LIB, NOW).proposal);
   // Without "all", a mixed-rep exercise still asks which set.
   assert.match(plan("yesterday's bench was 10 reps").question, /Which set/);
 });
