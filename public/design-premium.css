@@ -449,3 +449,4 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
   .lib-row{border-bottom:1px solid var(--pv-hair,var(--line))}
 }
 .ex-art figcaption a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.lib-badge.out{border-color:light-dark(rgba(150,110,0,.45),rgba(242,179,61,.45));color:light-dark(#7a5a00,#f2b33d)}

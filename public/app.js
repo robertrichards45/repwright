@@ -78,7 +78,7 @@ const RELEASE_NOTES=Object.freeze({
 });
 const RELEASE_SEEN_KEY="whatsNewSeen:"+RELEASE_NOTES.id;
 let releaseNoticeSeen=false, releaseNoticeSaving=false;
-let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], recent:[], imported:false, coachNotes:[]};
+let S = {settings:{...SETTINGS0}, profile:JSON.parse(JSON.stringify(RW.DEFAULT_PROFILE || {})), activeProgramId:null, startDate:ymd(mondayOf(new Date())), body:[], customEx:[], favorites:[], avoidExercises:[], recent:[], imported:false, coachNotes:[]};
 let PROGS = {}, SESS = [], ACTIVE = null, FOOD = {}, CHAT = [], bodyReminder = null, workoutReminders = null, workoutReminderPresets = null, workoutTargets=null;
 let SERVER = {ai:false, checked:false, online:navigator.onLine};
 // Header buttons (no inline handlers, so the strict Content-Security-Policy can block inline script).
@@ -9241,7 +9241,7 @@ function libRow(x, usage) {
   return `<div class="lib-row">
     <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(x.n)}</b>
       <span class="lib-meta">${esc([x.m || "", equip].filter(Boolean).join(" · "))}</span>
-      <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${riskTag(x)}</span></span></button>
+      <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${(S.avoidExercises || []).includes(x.id) ? '<span class="lib-badge out">Kept out of plans</span>' : ""}${riskTag(x)}</span></span></button>
     <button class="lib-star" data-act="libFav" data-ex="${esc(x.id)}" aria-pressed="${fav}" aria-label="${fav ? "Remove" : "Add"} ${esc(x.n)} ${fav ? "from" : "to"} favorites">${fav ? "★" : "☆"}</button></div>`;
 }
 function libShelf(title, items) {
@@ -9432,6 +9432,7 @@ function exDetail(id,workoutContext=null) {
   </div>
   <footer class="exercise-guide-actions">
     <button class="btn" data-act="fav" data-ex="${esc(x.id)}" aria-pressed="${fav}">${fav ? "★ Favorited" : "☆ Favorite"}</button>
+    ${x.reference ? "" : `<button class="btn ghost" data-act="avoidEx" data-ex="${esc(x.id)}" aria-pressed="${(S.avoidExercises || []).includes(x.id)}">${(S.avoidExercises || []).includes(x.id) ? "Allow in my plans" : "Keep out of my plans"}</button>`}
     ${ACTIVE && !workoutContext ? `<button class="btn pri" data-act="addToActive" data-ex="${esc(x.id)}">Add to workout</button>` : ""}
     ${workoutContext ? '<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>' : '<button class="btn ghost" data-act="close">Close</button>'}
   </footer>`);
@@ -9439,6 +9440,17 @@ function exDetail(id,workoutContext=null) {
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
   const fig = dialog.querySelector(".ex-art");
   if (fig && matchMedia("(prefers-reduced-motion: reduce)").matches) artShow(fig, 1);
+}
+// One place to review exercise preferences the builder uses: favorites (preferred when choices tie)
+// and exercises kept out of new plans. Removing one takes effect for the next plan built.
+function exercisePreferencesSheet() {
+  const favs = S.favorites.map(id => EXI.get(id)).filter(Boolean), out = (S.avoidExercises || []).map(id => EXI.get(id)).filter(Boolean);
+  const row = (x, act, label) => `<div class="li"><span class="grow"><b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></span><button class="btn sm ghost" data-act="${act}" data-ex="${esc(x.id)}" aria-label="${esc(label)} ${esc(x.n)}">${label}</button></div>`;
+  sheet(`<div class="ex-prefs stack"><h3>Exercise preferences</h3>
+    <p class="small mute">The Workout Builder picks favorites first when two exercises fit equally well, and never picks exercises you've kept out. Plans you already have don't change.</p>
+    <section class="stack"><h4>Favorites · ${favs.length}</h4>${favs.length ? `<div class="list">${favs.map(x => row(x, "fav", "Remove")).join("")}</div>` : '<p class="small mute">Star exercises in the Library to add them.</p>'}</section>
+    <section class="stack"><h4>Kept out of my plans · ${out.length}</h4>${out.length ? `<div class="list">${out.map(x => row(x, "avoidEx", "Allow")).join("")}</div>` : '<p class="small mute">Open an exercise and choose “Keep out of my plans”.</p>'}</section>
+    <div class="row"><a class="btn" href="#library" data-act="close">Open the Library</a><button class="btn pri" data-act="close">Done</button></div></div>`);
 }
 // Illustration playback: the frames cycle with CSS; Pause holds the current position, a number shows one position.
 function artShow(fig, frame) {
@@ -9893,8 +9905,8 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
     <section class="card stack"><h3>Goals and training</h3><div class="grid2">
       <label class="f">Primary goal<select name="goal">${options(RW.FITNESS_GOALS,profile.goals?.[0] || "general")}</select></label>
       <label class="f">Training experience<select name="experience">${options(RW.TRAINING_LEVELS,profile.experience)}</select></label>
-      <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
-      ${numeric("sessionMin","Minutes per workout",15,120,5,profile.sessionMin || 45)}
+      <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6,7].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
+      ${numeric("sessionMin","Minutes per workout",10,120,5,profile.sessionMin || 45)}
       <label class="f">Daily activity outside workouts<select name="activity">${options({"":"Prefer not to say", ...FITNESS_ACTIVITY}, profile.activity)}</select></label>
     </div><label class="f">What do you want to accomplish?<input name="outcome" maxlength="220" placeholder="Example: improve my squat or walk 30 minutes comfortably" value="${esc(profile.outcome)}"></label>
       <b>Other goals</b>${checkboxList("otherGoals", RW.FITNESS_GOALS, profile.goals?.slice(1))}
@@ -22240,6 +22252,18 @@ document.addEventListener("click", async e => {
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
+    case "avoidEx": {
+      const id = b.dataset.ex, list = S.avoidExercises || [];
+      const out = !list.includes(id);
+      S.avoidExercises = out ? [...list, id] : list.filter(x => x !== id);
+      await saveState();
+      if (b.isConnected && b.closest("#sheet") && !b.closest(".ex-prefs")) { b.setAttribute("aria-pressed", String(out)); b.textContent = out ? "Allow in my plans" : "Keep out of my plans"; }
+      toast(out ? `${exOf(id).n} won't be picked for new plans. Plans you already have don't change.` : `${exOf(id).n} can be picked for new plans again.`);
+      if (b.closest(".ex-prefs")) exercisePreferencesSheet();
+      if (route() === "library") libDraw();
+      break;
+    }
+    case "exPrefs": exercisePreferencesSheet(); break;
     case "libFav": {
       const id = b.dataset.ex;
       S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];
@@ -22265,6 +22289,7 @@ document.addEventListener("click", async e => {
         b.setAttribute("aria-pressed", String(favorite));
         b.textContent = favorite ? "★ Favorited" : "☆ Favorite";
       }
+      if (b.closest(".ex-prefs")) exercisePreferencesSheet();
       break;
     }
     case "customEx": pickExercise("Find or create an exercise", {}, id => exDetail(id)); break;
