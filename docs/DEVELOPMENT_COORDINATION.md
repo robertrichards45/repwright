@@ -187,3 +187,6 @@ Dot owns the foreground Guided confirmation reply handler. It never treats a fai
 
 ### Explicit approval after an interrupted set review · 2026-12-14 UTC
 A still-current Guided strength review recovered after a microphone interruption requires “confirm” or the written confirmation. A bare “yes” on recovery does not write, but a separate new review retains the usual conversational approvals. Existing exact workout/set validation, single-use capture and expiry stay in force.
+
+### Ambiguous current-workout set edits · 2026-12-14 UTC
+Dot owns Guided “last set” targeting for an active workout. A tied timestamp, unknown completed-set order, or duplicate row identity must not select an arbitrary set for an undo or correction. The read used to prepare an edit and the write dispatcher both enforce the same requirement. Session/history display sorting and edits by explicitly identified set are unchanged. Verified on synthetic records with real browser storage; no native bridge or provider changes.

@@ -5090,7 +5090,7 @@ window.RWGuidedSession = (() => {
         const target = workoutTarget(ACTIVE);
         const result = await dispatchAction({type:"get_last_logged_set"});
         if (!available() || workoutTarget(state().ACTIVE) !== target) return;
-        if (!result.ok) return reply("There’s no logged set to change.");
+        if (!result.ok) return result.reason==="ambiguous"?status(result.message,true):reply("There’s no logged set to change.");
         const details = {
           undo_last_set:"Unmark", update_set:`Set the reps to ${command.value} for`,
           update_set_load:`Set the weight to ${command.value} ${S.settings.units === "kg" ? "kilograms" : "pounds"}${command.basis ? " " + command.basis : ""} for`,
