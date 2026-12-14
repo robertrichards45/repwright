@@ -238,6 +238,19 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(TYPES) == before_types, "undo made it a working set again")
+        # How hard one set felt: only that set's effort changes, and undo clears it
+        RPES = "async () => (await RWDB.get('sessions','y')).exercises[0].sets.map(s => s.rpe ?? '')"
+        before_rpes = await page.evaluate(RPES)
+        r = await say("my last bench set yesterday was rpe 9")
+        await expect(r).to_contain_text("I’ll record RPE 9 for set 3")
+        check(await page.evaluate(RPES) == before_rpes, "nothing saved before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("now shows RPE 9")
+        check(await page.evaluate(RPES) == before_rpes[:2] + ["9"], "only the last set has the new effort")
+        check(await page.evaluate(SETS) == original, "the weights and reps stay as logged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(RPES) == before_rpes, "undo put the effort back")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
