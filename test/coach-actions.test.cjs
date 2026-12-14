@@ -2779,6 +2779,18 @@ test("a set named after the lift and day, like \"bench yesterday set 2 should be
   assert.equal(C.parseHistoryCorrection("the second set of bench yesterday was 10 reps").reps, 10);
 });
 
+test("a named set with no verb, or with the day before the lift, still fixes that set", () => {
+  const P = q => C.parseHistoryCorrection(q);
+  assert.deepEqual(P("bench yesterday last set 6 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(P("yesterday's bench, set 3: 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(P("yesterday bench set 3 was 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(P("last set of bench yesterday 6 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(P("bench yesterday set 2 210 lb"), {daysAgo:1, set:2, exercise:"bench", weight:210, unit:"lb"});
+  assert.equal(P("bench yesterday set 3 6 reps not 7").was, 7);
+  assert.equal(P("set 3 8 reps"), null);
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, P("yesterday bench set 3 6 reps"), LIB, NOW).proposal.rows, [{label:"Set 3", before:"205 lb × 7", after:"205 lb × 6"}]);
+});
+
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});

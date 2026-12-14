@@ -359,9 +359,22 @@
     if (r?.add && counts.length === 1 && r.add.unit === "lb" && r.add.weight === 45 + 90 * counts[0]) r.add.plates = counts[0];
     return r;
   }
+  // "Bench yesterday last set 6 reps", "yesterday's bench, set 3: 6 reps", "yesterday bench set 3 was 6 reps":
+  // a named set with no verb, or the day before the lift, reads as "bench yesterday, set 3 was 6 reps".
+  function setWithoutVerb(t) {
+    const SETREF = String.raw`(?:(?:the )?set (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:the |my )?(?:first|second|third|fourth|fifth|last|final|1st|2nd|3rd|4th|5th) set)`;
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const lead = new RegExp(String.raw`^(${DAY}) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${SETREF}) `).exec(t);
+    if (lead && !/\b(?:i|workout|session|set|sets|of|for|on|in|was|were)\b/.test(lead[2])) t = `${lead[2]} ${lead[1]} ${lead[3]} ` + t.slice(lead[0].length);
+    const VAL = String.raw`\d+(?:\.\d+)? ?(?:reps?|lbs?|pounds?|kgs?|kilos?)`;
+    const bare = new RegExp(String.raw`^(.*\b${SETREF}\b(?: of [a-z][a-z' -]*?)?(?: ${DAY})?) (?:: )?(${VAL}(?:,? (?:at|@|with|x|for) ${VAL})?(?:,? not \d+(?:\.\d+)?(?: ?(?:reps?|lbs?|pounds?|kgs?|kilos?))?)?)$`).exec(t);
+    if (bare && !/\b(?:was|were|is|are|should|to|did|do|had|got|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|swap|move|felt|took|note|notes)\b/.test(bare[1]))
+      t = `${bare[1]} was ${bare[2]}`;
+    return t;
+  }
   function parseHistoryCorrectionWords(text) {
     // "Bench yesterday: the last set was 7 reps" reads like "bench yesterday, the last set …"; notes keep their colon.
-    const t = weightTalk(normalize(text)).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 ");
+    const t = setWithoutVerb(weightTalk(normalize(text)).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 "));
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
