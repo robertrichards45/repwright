@@ -2585,7 +2585,14 @@
   // -------- longitudinal questions --------
   // "How is my bench going?", "am I plateauing on squats?", "how often do I deadlift?", "how consistent have I been?":
   // read-only questions about logged history. Requests to change something never land here.
+  // Body measurements, food, cardio, plans and daily steps aren't lifts: a trend question about them goes to the
+  // handlers (and the AI Coach) that know that data, instead of matching a lift by a shared word.
+  const NOT_A_LIFT = /^(?:(?:my |the )?(?:body ?weight|weight|weight loss|fat loss|body fat|bodyfat|body composition|waist|hips|measurements?|body|physique|diet|nutrition|eating|calories|calorie intake|protein|protein intake|carbs|fats?|macros|food|meals|hydration|water intake|cardio|conditioning|endurance|running|jogging|cycling|biking|swimming|walking|steps|step count|daily steps|5k|10k|half marathon|marathon|mile|mile time|pace|program|plan|routine|split|schedule|goals?|fitness|health|progress|gains))$/;
   function parseProgressQuestion(text) {
+    const ask = parseProgressQuestionWords(text);
+    return ask && ["trend", "stall", "frequency"].includes(ask.kind) && NOT_A_LIFT.test(ask.exercise) ? null : ask;
+  }
+  function parseProgressQuestionWords(text) {
     const raw = String(text || "").trim();
     const t = normalize(raw).replace(/[.?!]+$/, "");
     if (!t || /\b(?:change|make|set|add|remove|replace|swap|move|increase|decrease|lower|raise|update|log|delete)\b/.test(t.replace(/^how (?:has|have) my /, ""))) return null;
@@ -2688,6 +2695,19 @@
     text += " This reads only your check-ins and logged feedback, not a medical judgment.";
     if (now.pain >= 2) text += " Pain that keeps coming back is worth having checked.";
     return text;
+  }
+  // "How are my legs going?": a short read of each lift in that muscle group with logged work, never one lift picked by name.
+  function describeGroupTrend(group, rows) {
+    const label = String(group).replace(/^(legs|arms)$/, m => m.slice(0, -1));
+    if (!rows?.length) return `I don’t see any ${label} lifts with finished sets in the last 12 weeks.`;
+    const say = r => r.stall === "review" ? "looks stalled" : ({higher:"is going up", lower:"has come down", steady:"has held steady",
+      effort_unknown:"has held steady", easier:"has held and felt easier lately", harder:"has held but felt harder lately",
+      mixed:"has no clear direction yet", setup:"changed setup recently, so I won’t compare its weights",
+      modified:"had a recent session cut short or adjusted, so I won’t read a trend from it"}[r.trend] || "doesn’t have enough comparable sessions yet");
+    const cap = x => x.charAt(0).toUpperCase() + x.slice(1);
+    const shown = rows.slice(0, 5).map(r => `${cap(r.name)} ${say(r)}.`).join(" ");
+    const more = rows.length > 5 ? ` ${rows.length - 5} more ${label} lift${rows.length - 5 === 1 ? "" : "s"} aren’t listed.` : "";
+    return `Here’s how each ${label} lift you trained in the last 12 weeks is going. ${shown}${more} Ask about one lift, like “how is my bench going?”, for its numbers.`;
   }
   function describeDeload(rows) {
     const list = names => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
@@ -3143,6 +3163,7 @@
   api.volumeGroup = volumeGroup;
   api.describeDeload = describeDeload;
   api.describeRecovery = describeRecovery;
+  api.describeGroupTrend = describeGroupTrend;
   api.countWorkingSets = countWorkingSets;
   api.foodAmount = foodAmount;
   api.resizeFoodEntry = resizeFoodEntry;

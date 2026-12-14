@@ -98,6 +98,13 @@ async def main():
         r = await say("Should I deload?")
         await expect(r).to_contain_text("Only one lift points that way: back squat looks stalled")
         await expect(r).to_contain_text("isn’t a strong case")
+        # A muscle group reads every lift in it, never one lift matched by a shared word ("legs" is not leg extension).
+        r = await say("How are my legs going?")
+        await expect(r).to_contain_text("Here’s how each leg lift you trained in the last 12 weeks is going")
+        await expect(r).to_contain_text("Back squat looks stalled")
+        r = await say("how is my chest going")
+        await expect(r).to_contain_text("Barbell bench press is going up")
+        await expect(r).not_to_contain_text("machine chest press")
         r = await say("How has my recovery been?")
         await expect(r).to_contain_text("you checked in before 2 of")
         await expect(r).to_contain_text("sleep was poor 2 times")

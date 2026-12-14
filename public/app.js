@@ -20490,6 +20490,15 @@ function coachLocalProgress(question){
       trend:coachStrengthTrend(P,x.id,now).trend?.status, stall:P.strengthStallReview?.(SESS,x.id,now)?.status}));
     return C.describeDeload(rows);
   }
+  const group=ask.kind!=="frequency"&&C.volumeGroup?.(ask.exercise);
+  if(group){
+    const P=window.RWProgression;
+    if(!P?.strengthTrend)return "Strength trends aren’t available right now. Open Progress to see your logged sessions.";
+    const rows=seenIds.map(id=>EXI.get(id)).filter(x=>x&&kindOf(x)==="strength"&&group.muscles.includes(muscleGroup(x.m||""))).map(x=>({
+      name:/^[A-Z][a-z]/.test(x.n)?x.n[0].toLowerCase()+x.n.slice(1):x.n,
+      trend:coachStrengthTrend(P,x.id,now).trend?.status, stall:P.strengthStallReview?.(SESS,x.id,now)?.status}));
+    return C.describeGroupTrend(group.label,rows);
+  }
   const ex=C.matchExercise(ask.exercise,EX,seenIds);
   if(!ex)return `I couldn’t match “${ask.exercise}” to an exercise. Try its full name, like “bench press”.`;
   const name=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
