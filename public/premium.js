@@ -1317,7 +1317,7 @@ window.RWPremium = (() => {
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
-      planDraft.why = window.RWBuilderQuality?.explainPlan(planDraft,cfg) || [];
+      planDraft.why = window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [];
       draftPhaseValues = {};
       if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);
       if (phaseDefaults.cooldown) draftPhaseValues.cooldown = String(phaseDefaults.cooldown);
