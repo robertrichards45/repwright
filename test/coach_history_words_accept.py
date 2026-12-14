@@ -171,6 +171,20 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("called “Upper A” again")
         check(await page.evaluate(NAME) == "Upper A", "undo put the old name back")
+        # A wrong start time: the workout moves within its day and keeps its length; undo puts the old time back
+        START = "async () => { const s = await RWDB.get('sessions','y'); const d = new Date(s.start); return [d.getHours(), d.getMinutes(), s.end - s.start, d.toDateString()]; }"
+        before_start = await page.evaluate(START)
+        r = await say("I started yesterday's workout at 6:30 am")
+        await expect(r).to_contain_text("move its set times with it, so it keeps its length")
+        check(await page.evaluate(START) == before_start, "start unchanged before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("now starts at")
+        after_start = await page.evaluate(START)
+        check(after_start[:2] == [6, 30] and after_start[2:] == before_start[2:], f"start moved to 6:30, same day and length {after_start}")
+        check(await page.evaluate(SETS) == original, "sets unchanged by the start time")
+        r = await say("undo that")
+        await expect(r).to_contain_text("starts at")
+        check(await page.evaluate(START) == before_start, "undo put the old start back")
         # "All my sets were 10 reps": every set gets the new reps and keeps its weight; undo puts the logged reps back
         r = await say("all my bench sets yesterday were 10 reps not 8")
         await expect(r).to_contain_text("I’ll change every set to 10 reps and keep the weights")
