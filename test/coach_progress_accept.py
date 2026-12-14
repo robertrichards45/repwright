@@ -1,5 +1,5 @@
 """Longitudinal questions: Coach answers "how is my bench going?", "am I plateauing on back squat?", "how often do I bench?"
-"how consistent have I been?" and "how many sets did I do for chest this week?" from saved workouts on the device, explains when evidence is too thin, and changes
+"how consistent have I been?", "how many sets did I do for chest this week?" and "how has my recovery been?" from saved workouts on the device, explains when evidence is too thin, and changes
 nothing. Synthetic records, no AI consent, all non-loopback traffic blocked."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright, expect
@@ -12,6 +12,9 @@ SEED = """async () => {
       sets:[1,2,3].map(k => ({id:id + k, t:'n', w:String(w), u:'lb', r:String(reps), rpe:'8', done:true}))}]});
   const bench = [[25, 185], [18, 185], [11, 195], [4, 200]];
   for (const [d, w] of bench) await RWDB.put('sessions', 'b' + d, lift('b' + d, d, 'barbell-bench-press', 'Barbell bench press', w, 8));
+  // Two pre-workout check-ins with poor sleep that Coach kept as planned, for the recovery question.
+  for (const d of [4, 11]) { const s = await RWDB.get('sessions', 'b' + d);
+    s.readiness = {at:s.start, answers:{sleep:'poor', energy:'ok', soreness:'some'}, level:'keep', applied:false}; await RWDB.put('sessions', s.id, s); }
   // Not evidence of bench work: a completion-only record keeping the planned exercise (from another plan, so it doesn't
   // interrupt the squat plateau review), and a session with no finished sets.
   await RWDB.put('sessions', 'bc8', {...lift('bc8', 8, 'barbell-bench-press', 'Barbell bench press', 205, 8), completionOnly:true, programId:'another-plan',
@@ -95,6 +98,10 @@ async def main():
         r = await say("Should I deload?")
         await expect(r).to_contain_text("Only one lift points that way: back squat looks stalled")
         await expect(r).to_contain_text("isn’t a strong case")
+        r = await say("How has my recovery been?")
+        await expect(r).to_contain_text("you checked in before 2 of")
+        await expect(r).to_contain_text("sleep was poor 2 times")
+        await expect(r).to_contain_text("not a medical judgment")
         r = await say("how is my deadlift going?")
         await expect(r).to_contain_text("enough comparable")
         await expect(r).to_contain_text("last 12 weeks")
