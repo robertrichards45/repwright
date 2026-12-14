@@ -14,6 +14,8 @@ async def main():
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(500)
         safe = page.locator("#libSafe")
         if await safe.count() and await safe.is_checked(): await safe.uncheck()
+        more = page.locator("details.lib-more")
+        if await more.count() and not await more.evaluate("d => d.open"): await more.locator("summary").click()
         async def shown(muscle, pattern, q):
             await page.select_option("#libM", muscle); await page.select_option("#libP", pattern)
             await page.locator("#libQ").fill(q); await page.wait_for_timeout(250)
