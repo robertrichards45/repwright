@@ -205,7 +205,7 @@
     // The exercise: "set of bench", "3 sets of 10 curls", "to yesterday's bench", "on squats".
     const STOP = String.raw`(?=,| :| at | with | @ | for | to | from | in | on | i | ${WHEN}\b| \d|$)`;
     const COUNTS = Object.keys(NUM).join("|");
-    const NAME = String.raw`(?!(?:x|at|with|for|to|on|from|in|of|reps?|log|add|record|enter|a|an|another|more|extra|${COUNTS})\b)([a-z][a-z' -]*?)`;
+    const NAME = String.raw`(?!(?:x|lb|kg|at|with|for|to|on|from|in|of|reps?|log|add|record|enter|a|an|another|more|extra|${COUNTS})\b)([a-z][a-z' -]*?)`;
     const NOT_NAME = /^(?:it|that|this|workout|session|exercise|reps?|sets?|more|extra|another|one|my|the)$|\bworkout\b|\bsession\b/;
     for (const pattern of [
       String.raw`\bsets? of (?:(?:\d+|${COUNTS}) (?:reps? )?(?:of )?)?(?:my |the |${WHEN}'s )?${NAME}${STOP}`,
@@ -302,8 +302,27 @@
     if (!name || /\b(?:workout|session|set|sets|warm[ -]?ups?|rpe)\b/.test(name)) return null;
     return {exercise:name, setList:list.map(({weight, reps}) => ({weight, reps})), unit};
   }
+  // Gym shorthand for a weight: "2 plates" on a barbell is 225 lb (a 45 lb bar and two 45s a side),
+  // and "the 30s" or "25s" means dumbbells of that weight.
+  const PLATES = {a:1, one:1, two:2, three:3, four:4, five:5, six:6};
+  const PLATE_WORDS = /\b(a|one|two|three|four|five|six|[1-6]) plates?(?: (?:a|each|per) side)?\b(?! ?(?:lb|kg))/g;
+  // A leg press, sled or machine is loaded differently, so plates there aren't turned into a barbell weight.
+  const onBar = t => !/\b(?:leg press|sled|hack|machine|smith|cable|landmine|t-?bar)\b/.test(t);
+  function weightTalk(t) {
+    const plated = onBar(t) ? t.replace(PLATE_WORDS, (m, n) => `${45 + 90 * (PLATES[n] ?? Number(n))} lb`) : t;
+    return plated
+      .replace(/\b(was|were|used|with|did|grabbed) (?:the |a pair of |pair of )?(\d{1,3}(?:\.5)?)s\b/g, (m, verb, w) => `${verb} ${w} lb`);
+  }
+  // "Bench yesterday was 2 plates": the plate count is kept, so a set logged in kilograms can be read as 20 kg plates on a 20 kg bar.
   function parseHistoryCorrection(text) {
-    const t = normalize(text);
+    const r = parseHistoryCorrectionWords(text), t = normalize(text);
+    const counts = onBar(t) ? [...t.matchAll(PLATE_WORDS)].map(m => PLATES[m[1]] ?? Number(m[1])) : [];
+    if (r && counts.length === 1 && r.unit === "lb" && r.weight === 45 + 90 * counts[0]) r.plates = counts[0];
+    if (r?.add && counts.length === 1 && r.add.unit === "lb" && r.add.weight === 45 + 90 * counts[0]) r.add.plates = counts[0];
+    return r;
+  }
+  function parseHistoryCorrectionWords(text) {
+    const t = weightTalk(normalize(text));
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
@@ -805,7 +824,7 @@
     }
     if (request.add) {
       const stop = text => ({invalid:`${text} Nothing was added.`, historyCorrectionNoWrite:true});
-      const {count, reps, weight, unit} = request.add;
+      let {count, reps, weight, unit} = request.add;
       if (!want) return stop("Name the exercise, like “add a set of 8 at 135 to yesterday’s bench”.");
       const found = matches.filter(m => m.exercise.kind === "strength");
       if (!found.length) {
@@ -836,6 +855,7 @@
       const logged = workingSets(exercise), last = logged.at(-1)?.set;
       const weighted = logged.some(({set}) => Number(set.w) > 0);
       const loggedUnit = last?.u || null;
+      if (request.add.plates && unit === "lb" && loggedUnit === "kg") { weight = 20 + 40 * request.add.plates; unit = "kg"; }
       if (weight == null && weighted) return stop(`Tell me the weight too, like “add a set of ${reps} at ${last.w} to ${exercise.name}”.`);
       if (weight != null && !(weight > 0 && weight <= 2000)) return stop("That weight doesn’t look right.");
       if (weight != null && !weighted && logged.length) return stop(`${exercise.name} was logged without weight, so open the workout in History to add a weighted set.`);
@@ -888,6 +908,8 @@
     if(!wholeExerciseFeedback && (exercise.sides===true||exercise.sets?.some(row=>row?.side!=null)))
       return sidedHistoryRefusal();
     const sets = workingSets(exercise);
+    // In a kilogram gym "2 plates" means a 20 kg bar with two 20 kg plates a side.
+    if (request.plates && request.unit === "lb" && sets.length && sets.every(({set}) => set?.u === "kg")) request = {...request, weight: 20 + 40 * request.plates, unit: "kg"};
     const sparse=hasPositions(exercise);
     let exactSparseTarget = null;
     if (sparse && !wholeExerciseFeedback) {
