@@ -3633,7 +3633,7 @@ window.RWGuidedSession = (() => {
         render();
         const message=result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
           : "That set changed or its values are invalid. Check in again.");
-        return Object.hasOwn(old,"setRir")&&result.reason==="unverified"?status(message):say(message,true,false,old.privateRead===true);
+        return ["unverified","not_saved"].includes(result.reason)?status(message,true):say(message,true,false,old.privateRead===true);
       }
       if (!enabled()) return;
       if(Object.hasOwn(old,"setRir")&&recordCompleteSetReceipt(ACTIVE,n,old,result))return;
