@@ -70,8 +70,8 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False):
-    """With Coach off, rest/cardio never steals an observed playing iPhone file."""
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False, guided=False, aged_countdown=False):
+    """Rest and cardio alarms protect observed iPhone workout music."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
     async def local(r):
@@ -111,21 +111,28 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async ([guided,countdown])=>{
       const s=window.__rw.state.S,n=Date.now();
-      s.voiceEngine='device';s.volumeBasisVersion=1;
-      Object.assign(s.settings,{coachWakeEnabled:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+      s.voiceEngine=guided&&!countdown?'coral':'device';s.volumeBasisVersion=1;
+      Object.assign(s.settings,{coachWakeEnabled:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:!guided,
         deviceVoiceFallback:true,coachMicMuted:false,guideEffort:false,intervalCountdown:true,sound:true,vibrate:true,aiConsent:false});
       await RWDB.put('kv','state',s);
       const bike={uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
         target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'round-a',t:'n',done:false},{id:'round-b',t:'n',done:false}]};
       const lift={uid:'press',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
         target:{sets:2,reps:'8',rest:90},sets:[{id:'set-a',t:'n',done:true,at:n-1000,w:'135',u:'lb',r:'8'},{id:'set-b',t:'n',done:false}]};
-      await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:true,start:n-15000,restEnd:n+90000,restFor:lift.name,
-        restSource:{exercise:'press',set:'set-a',at:n-1000},swaps:[],exercises:[lift,bike]});
-    }""")
+      const interval={clockId:'aged-countdown',work:90,recovery:60,exercise:'bike',exId:bike.exId,sets:['round-a','round-b'],index:0,phase:'work',end:n+90000};
+      const rest={restEnd:n+90000,restFor:lift.name,restSource:{exercise:'press',set:'set-a',at:n-1000}};
+      await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:!guided,start:n-15000,
+        ...(countdown?{interval}:rest),swaps:[],exercises:countdown?[bike]:[lift,bike]});
+    }""",[guided,aged_countdown])
     await page.reload()
     await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    if guided:
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).set_checked(True)
+        await page.get_by_role("button",name="Start guided workout").click()
+        await expect(page.locator("#guidedStatus")).to_be_visible()
     await page.clock.install()
     if suspended:
         await page.evaluate("""()=>{
@@ -147,7 +154,8 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await page.evaluate("()=>{window.RW_NATIVE.appleMusic=false}")
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     if apple:
-        await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")-(75000 if expired else 11000))
+        deadline=initial["interval"]["end"] if aged_countdown else initial["restEnd"]
+        await page.clock.fast_forward(deadline-await page.evaluate("()=>Date.now()")-(75000 if expired else 11000))
     await page.get_by_role("button",name="Workout music",exact=True).click()
     panel=page.get_by_role("dialog",name="Workout music",exact=True)
     if apple:
@@ -189,24 +197,46 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await ctx.close()
         print("PASS non-Coach music interruption offers deliberate same-file recovery only")
         return
+    if aged_countdown:
+        # Once the observed Apple Music state ages out, the optional numbered
+        # cues must not speak or create a new player. Only expiry may probe.
+        await page.evaluate("()=>{musicGuardVoice.length=0}")
+        await page.clock.fast_forward(deadline-await page.evaluate("()=>Date.now()")-2200)
+        await page.clock.run_for(1750)
+        assert await page.evaluate("()=>!musicGuardVoice.some(t=>/^[123]$/.test(t.trim()))"), "countdown speech could interrupt aged Apple Music playback"
+        assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
+        assert await page.evaluate("()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===1")
+        await page.clock.run_for(1500)
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active')).interval?.phase==='recovery'")
+        assert await page.evaluate("""n=>musicGuardPlayers.length===n&&musicGuardPackets.filter(m=>m.type==='appleMusic').length<=2&&
+            musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
+            !musicGuardPackets.some(m=>m.type==='guidedListen')""",num), await page.evaluate("()=>({players:musicGuardPlayers.length, packets:musicGuardPackets, voice:musicGuardVoice})")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS aged Apple Music suppresses optional short interval cues")
+        return
     if suspended:
         await page.evaluate("()=>{timerTestContext.state='suspended';}")
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
     if suspended:
-        if paused:
-            assert await page.evaluate("()=>timerContextResumes===2&&musicGuardTrack.paused")
+        if paused or expired=="paused":
+            assert await page.evaluate("()=>timerContextResumes===2&&(!musicGuardTrack||musicGuardTrack.paused)")
             assert await page.evaluate("n=>musicGuardPlayers.length>n",num), "a deliberately paused track must not block fallback audio"
         else:
-            assert await page.evaluate("()=>timerContextResumes===1&&!musicGuardTrack.paused"), "the timer must not resume a suspended context over verified music"
+            assert await page.evaluate("()=>timerContextResumes===1&&(!musicGuardTrack||!musicGuardTrack.paused)"), "the timer must not resume a suspended context over verified music"
             await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
             assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
         assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0")
         assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).restEnd")
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]==initial["exercises"]
+        if expired:
+            assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
+                musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')"""), "an aged Apple Music snapshot needs exactly one read-only status check"
         assert not outside and not errors,(outside,errors)
         await ctx.close()
-        print("PASS suspended rest chime, track already paused:", paused)
+        print("PASS suspended rest chime",{"apple":expired,"guided":guided,"paused":paused})
         return
     if expired:
         assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
@@ -2164,6 +2194,9 @@ async def run():
         await coach_off_timer_preserves_workout_music(browser,apple=True)
         for apple_state in ("playing","paused","no reply"):
             await coach_off_timer_preserves_workout_music(browser,apple=True,expired=apple_state)
+            for guided in (False,True):
+                await coach_off_timer_preserves_workout_music(browser,apple=True,expired=apple_state,guided=guided,suspended=True)
+        await coach_off_timer_preserves_workout_music(browser,apple=True,expired="playing",guided=True,aged_countdown=True)
         await coach_off_timer_preserves_workout_music(browser,unexpected=True)
         await delayed_native_wake_handoff(browser)
         await two_tab_wake_intent(browser)
