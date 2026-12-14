@@ -449,3 +449,9 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
   .lib-row{border-bottom:1px solid var(--pv-hair,var(--line))}
 }
 .ex-art figcaption a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.lib-badge.out{border-color:light-dark(rgba(150,110,0,.45),rgba(242,179,61,.45));color:light-dark(#7a5a00,#f2b33d)}
+.today-builder .seg{flex-wrap:wrap}
+.today-builder .seg button{min-height:44px;flex:1 1 auto}
+.today-preview h4{margin:0}
+.today-preview .li.row.between,.builder-phase .li.row.between{flex-wrap:nowrap;align-items:center;gap:10px}
+.today-preview .li b,.builder-phase .li>b{flex:none;font:700 17px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.02em}

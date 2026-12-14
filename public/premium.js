@@ -497,7 +497,7 @@ window.RWPremium = (() => {
     try { const saved = sessionStorage.getItem("br-builder-customize-v1"); if (saved) customizeOpen = saved === "open"; } catch {}
     const rememberCustomize = open => { customizeOpen = open; try { sessionStorage.setItem("br-builder-customize-v1", open ? "open" : "closed"); } catch {} };
     let generatedDraftGuard=null, lastRebuild=false;
-    const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6]};
+    const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6], 7:[0,1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
     const blockWeeks = [4,6,8,12];
@@ -508,7 +508,7 @@ window.RWPremium = (() => {
       const profile = state().S.profile;
       return {
         goal:metricLabels[profile.goals?.[0]] ? profile.goals[0] : "general", experience:RW.TRAINING_LEVELS[profile.experience] ? profile.experience : "new",
-        days:String(Math.max(1, Math.min(6, +profile.daysPerWeek || 3))), minutes:String(Math.max(15, Math.min(120, +profile.sessionMin || 45))),
+        days:String(Math.max(1, Math.min(7, +profile.daysPerWeek || 3))), minutes:String(Math.max(10, Math.min(120, +profile.sessionMin || 45))),
         weeks:"6", gear:[...(profile.equipment || [])], limits:[...(profile.limits || [])],
         noBodyweight:!!profile.noBodyweight, avoid:profile.avoid || "", prefer:profile.prefer || "", outcome:profile.outcome || "", weekdays:null,
         split:"auto", recovery:"unknown", trainingSex:profile.trainingSex || "", sexNotes:profile.sexNotes || "",
@@ -616,12 +616,13 @@ window.RWPremium = (() => {
         <fieldset class="fs stack"><legend>What do you enjoy doing?</legend><div class="checks">${Object.entries(RW.ACTIVITY_TYPES).map(([key,label])=>`<label><input type="checkbox" data-rw-activity value="${key}" ${cfg.activities.includes(key) ? "checked" : ""}> ${label}</label>`).join("")}</div>
           <label class="switch"><input type="checkbox" id="rwOnlyActivities" ${cfg.onlyActivities ? "checked" : ""}> Use only these activity types</label>
           <label class="switch"><input type="checkbox" id="rwNoWeights" ${cfg.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
+          <div class="row between builder-prefs"><span class="small">${(state().S.favorites||[]).length} favorite exercise${(state().S.favorites||[]).length===1?"":"s"} · ${(state().S.avoidExercises||[]).length} kept out of plans</span><button type="button" class="btn sm" data-act="exPrefs">Review exercise preferences</button></div>
           <label class="f">Tell Coach what you like or avoid<input id="rwBuildActivities" maxlength="320" placeholder="I enjoy cycling, interval workouts, and bands. I don’t like lifting weights." value="${esc(cfg.activityNotes)}"></label>
         </fieldset>
       </section>
       <section class="card stack builder-section"><h2 id="rwBuildSchedule" tabindex="-1">Schedule and time</h2><div class="grid2">
-          <label class="f">Sessions per week<select id="rwBuildDays" ${rebuild?"disabled":""}>${[1,2,3,4,5,6].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
-          <label class="f">Time per session<select id="rwBuildMinutes">${[15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
+          <label class="f">Sessions per week<select id="rwBuildDays" ${rebuild?"disabled":""}>${[1,2,3,4,5,6,7].map(n => option(String(n),String(n),cfg.days)).join("")}</select></label>
+          <label class="f">Time per session<select id="rwBuildMinutes">${[10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110,115,120].map(n => option(String(n),n+" min",cfg.minutes)).join("")}</select></label>
           <label class="f">${rebuild?"Design window":"Program length"}<select id="rwBuildWeeks" ${rebuild?"disabled":""}>${blockWeeks.map(n => option(String(n),n+" weeks",cfg.weeks)).join("")}</select></label>
           <label class="f">Longest time on one cardio machine<select id="rwBuildCardioBlock">${option("","No limit",cfg.maxCardioBlock||"")}${["10","15","20"].map(n=>option(n,`${n} min, then switch machines`,cfg.maxCardioBlock||"")).join("")}</select></label>
       </div>
@@ -701,7 +702,7 @@ window.RWPremium = (() => {
         ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
+          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>
@@ -903,9 +904,11 @@ window.RWPremium = (() => {
     function buildCandidates(cfg) {
       const prof = trainingProfile({preferences:cfg},state().S.profile);
       const preferred = cfg.prefer.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
+      // Exercise preferences: "keep out of my plans" removes an exercise; a favorite wins ties.
+      const kept = new Set(state().S.avoidExercises || []), favs = new Set(state().S.favorites || []);
       const priority = x => 4 * Number(cfg.goal === "powerlifting" && !cfg.noWeights && isPowerlift(x)) +
-        3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg));
-      return EX.filter(x => !x.custom && allowed(x,prof))
+        3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg)) + Number(favs.has(x.id));
+      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof))
         .sort((a,b) => priority(b) - priority(a));
     }
     const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
@@ -982,7 +985,9 @@ window.RWPremium = (() => {
       const volume = advanced && !limited && ["muscle","bodybuilding"].includes(cfg.goal) && +cfg.minutes >= 50 && +cfg.recentSets >= 10;
       const sets = novice || limited || +cfg.minutes < 35 ? 2 : volume && phase ? 4 : 3;
       const reps = heavy ? phase && advanced ? "3–5" : "5–8" : volume && phase ? "10–15" : "8–12";
-      return {ex:x.n, exId:x.id, kind:"strength", sets, reps, rest:heavy ? 150 : 90,
+      // Short sessions keep the main work by trimming rest, not by dropping the lift.
+      const short = +cfg.minutes <= 20;
+      return {ex:x.n, exId:x.id, kind:"strength", sets, reps, rest:heavy ? (short ? 90 : 150) : (short ? 60 : 90),
         load:novice || limited ? "Leave about 3–4 reps in reserve" : "Leave about 2–3 reps in reserve", note:""};
     }
     function validatePrescription(x, cfg, entry) {
@@ -1037,7 +1042,7 @@ window.RWPremium = (() => {
     // Recommended optional warm-up and cool-down minutes for a session length (workout-phases.js accepts 1–15).
     function recommendedPhases(cfg) {
       const m = Number(cfg.minutes) || 45;
-      let warmup = m <= 15 ? 3 : m <= 25 ? 4 : m <= 40 ? 5 : m <= 60 ? 7 : 10, cooldown = m <= 15 ? 0 : m <= 25 ? 2 : m <= 40 ? 3 : m <= 60 ? 4 : 5;
+      let warmup = m <= 10 ? 2 : m <= 15 ? 3 : m <= 25 ? 4 : m <= 40 ? 5 : m <= 60 ? 7 : 10, cooldown = m <= 15 ? 0 : m <= 25 ? 2 : m <= 40 ? 3 : m <= 60 ? 4 : 5;
       if (["strength","powerlifting"].includes(cfg.goal) && !foundational(cfg) && m > 40) warmup = Math.min(10, warmup + 2);
       return {warmup, cooldown};
     }
@@ -1071,10 +1076,14 @@ window.RWPremium = (() => {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
       const full = cfg.goal === "conditioning" ? [5,0,2,1,3,4] : index % 2 ? [3,2,1,0,4,5] : [0,1,2,3,4,5];
-      const baseRoles = split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
+      // Recovery-aware frequency: newer lifters training 5+ days alternate lifting with conditioning-and-core
+      // days, and a 7-day week always keeps one lighter day mid-week instead of lifting every day.
+      const light = cfg.split === "auto" && cfg.goal !== "conditioning" && ((+cfg.days >= 5 && foundational(cfg) && index % 2 === 1) || (+cfg.days === 7 && !foundational(cfg) && index === 3));
+      const focusRoles = {upper:[1,2,1,2,4], lower:[0,3,0,3,4], conditioning:[5,4,4], full:null}[cfg.focus];
+      const baseRoles = focusRoles ? focusRoles : light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
       // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
       const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
-      const day = {dow,name:split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
+      const day = {dow,name:cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
         ? candidates.filter(isResistance) : [];
@@ -1082,10 +1091,22 @@ window.RWPremium = (() => {
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
       const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
+      // Short sessions: pair a lift with the previous one as a superset (A then B, rest after B) when that
+      // is what makes it fit. Only two strength exercises of different patterns pair.
+      const pairedWith = exercise => {
+        const item = movementFor(exercise,cfg,phase), prev = day.items[day.items.length-1];
+        if (+cfg.minutes > 20 || !prev || prev.group || prev.kind !== "strength" || item.kind !== "strength" || exOf(prev.exId)?.p === exercise.p) return null;
+        const letter = String.fromCharCode(65 + new Set(day.items.map(i=>i.group).filter(Boolean)).size);
+        const items = [...day.items.slice(0,-1), {...prev, group:letter, rest:0, note:prev.note || "Superset: go straight to the next exercise, then rest."}, {...item, group:letter}];
+        return estMinutes({items}) <= +cfg.minutes ? items : null;
+      };
+      const fits = exercise => estMinutes({items:[...day.items,movementFor(exercise,cfg,phase)]}) <= +cfg.minutes || !!pairedWith(exercise);
       const add = exercise => {
         if (!exercise || day.items.some(item=>item.exId===exercise.id)) return;
         const item = movementFor(exercise,cfg,phase);
-        if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) day.items.push(item);
+        if (estMinutes({items:[...day.items,item]}) <= +cfg.minutes) { day.items.push(item); return; }
+        const paired = pairedWith(exercise);
+        if (paired) day.items.splice(0, day.items.length, ...paired);
       };
       if (emphasis) {
         const choices = pool.filter(x=>exerciseModes(x,cfg.gear).includes(emphasis));
@@ -1101,7 +1122,7 @@ window.RWPremium = (() => {
       }
       for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && estMinutes({items:[...day.items,movementFor(x,cfg,phase)]})<=Number(cfg.minutes));
+        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
         if (!choices.length) continue;
         const exercise = (role===5 && cfg.goal==="conditioning" && (foundational(cfg)||cfg.recovery==="limited") && choices.find(x=>!timedIntervals(x))) || (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
           choices.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choices[(index+variation)%choices.length];
@@ -1164,11 +1185,51 @@ window.RWPremium = (() => {
         }
       }
     }
+    /* Adaptive daily workout (directive §18): one session for today from the saved profile, the time
+       available, how the client feels and what they trained recently. Nothing is saved to a program. */
+    const UPPER_P = new Set(["hpush","ipush","vpush","fly","latraise","reardelt","shrug","hpull","vpull","biceps","triceps","forearm"]);
+    const LOWER_P = new Set(["squat","legpress","lunge","hinge","glute","hamcurl","legext","calf"]);
+    function recentRegions(now = Date.now()) {
+      const last = {upper:0, lower:0};
+      for (const s of state().SESS || []) for (const e of s.exercises || []) {
+        if (!e.sets?.some(z=>z.done)) continue;
+        const p = exOf(e.exId)?.p;
+        if (UPPER_P.has(p)) last.upper = Math.max(last.upper, s.start || 0);
+        if (LOWER_P.has(p)) last.lower = Math.max(last.lower, s.start || 0);
+      }
+      const hours = t => t ? (now - t) / 36e5 : Infinity;
+      return {upper:hours(last.upper), lower:hours(last.lower)};
+    }
+    function autoFocus(feeling, now) {
+      const r = recentRegions(now);
+      if (feeling === "tired" && r.upper < 48 && r.lower < 48) return {focus:"conditioning", reason:"You trained upper and lower body in the last two days and feel tired, so today is easy conditioning and core."};
+      if (r.upper < 30 && r.lower < 30) return {focus:"conditioning", reason:"You trained upper and lower body in the last 30 hours, so today is conditioning and core."};
+      if (r.lower < 48 && r.upper >= r.lower) return {focus:"upper", reason:"Your legs were trained more recently, so today is upper body."};
+      if (r.upper < 48 && r.lower > r.upper) return {focus:"lower", reason:"Your upper body was trained more recently, so today is lower body."};
+      return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
+    }
+    function todayWorkout({minutes = 30, focus = "auto", feeling = "normal", now = Date.now()} = {}) {
+      const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
+      const chosen = focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
+      const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
+        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus});
+      const candidates = buildCandidates(cfg);
+      if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
+      for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
+        const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
+        for (let v = offlineVariation; v < offlineVariation + 3; v++) {
+          const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
+          const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
+          if (day.items.length && estMinutes(withTargets) <= m) { offlineVariation += 1; return {...withTargets, focus:chosen.focus, reason:chosen.reason, minutes:m, feeling}; }
+        }
+      }
+      throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);
+    }
     function checkGeneratedIntake(cfg,profile) {
       if (profile.age!=="" && profile.age!=null && Number(profile.age)>0 && Number(profile.age)<18)
         throw new Error("Automatic program design currently supports adults only. A qualified youth fitness professional should guide programming for minors.");
-      if (!Number.isInteger(Number(cfg.days)) || Number(cfg.days)<1 || Number(cfg.days)>6 ||
-          !Number.isInteger(Number(cfg.minutes)) || Number(cfg.minutes)<15 || Number(cfg.minutes)>120 ||
+      if (!Number.isInteger(Number(cfg.days)) || Number(cfg.days)<1 || Number(cfg.days)>7 ||
+          !Number.isInteger(Number(cfg.minutes)) || Number(cfg.minutes)<10 || Number(cfg.minutes)>120 ||
           Number(cfg.minutes)%5!==0 || ![4,6,8,12].includes(Number(cfg.weeks)) ||
           !Array.isArray(cfg.weekdays) || cfg.weekdays.length!==Number(cfg.days) ||
           new Set(cfg.weekdays).size!==cfg.weekdays.length ||
@@ -1226,10 +1287,12 @@ window.RWPremium = (() => {
         const first = offlineVariation; offlineVariation += 3;
         let best = null, lastError = null;
         for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
-          const budget = {...cfg, minutes:String(Math.max(10, Number(cfg.minutes) - reserve.warmup - reserve.cooldown))};
+          const budget = {...cfg, minutes:String(Math.max(5, Number(cfg.minutes) - reserve.warmup - reserve.cooldown))};
           for (let v = first; v < first + 3; v++) {
             let candidate;
             try { candidate = make(v, budget); } catch (error) { lastError = error; continue; }
+            // A candidate whose sessions run over the client's time once warm-up and cool-down are added is not a candidate.
+            if (withPhases(candidate,reserve).some(block=>block.days.some(day=>estMinutes(day) > Number(cfg.minutes)))) { lastError = new Error("A session doesn't fit the time you chose. Choose more minutes or fewer exercises."); continue; }
             const scored = quality ? quality.score(withPhases(candidate,reserve), cfg, {lookup:exOf, estMinutes, eligible:eligibleIds,
               preferred:item=>preferredActivity(exOf(item.exId)||{},cfg)}).total : 0;
             if (!best || scored > best.score) best = {blocks:candidate, score:scored, reserve};
@@ -2831,7 +2894,7 @@ window.RWPremium = (() => {
         !appleMusicSelected&&musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&!player.paused&&!player.ended;
       return sameTrack()?sameTrack:null;
     };
-    return {openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
+    return {todayWorkout,openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
       optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,
       staleAppleTimerObservation,protectAppleMusicAtTimerFallback,refreshPhotoJournal};
   }
