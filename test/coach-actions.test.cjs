@@ -2716,6 +2716,9 @@ test("a set named after the lift and day, like \"bench yesterday set 2 should be
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
+  // The day can sit between the lift and the sets: "I also did curls yesterday, 3 sets of 12 at 30".
+  assert.deepEqual(parse("I also did curls yesterday, 3 sets of 12 at 30"), {daysAgo:1, exercise:"curls", add:{count:3, reps:12, weight:30, unit:null}});
+  assert.equal(parse("i also did hammer curls on monday, 2 sets of 10 at 25").exercise, "hammer curls");
   assert.deepEqual(parse("I also did 3x12 lateral raises at 20 yesterday"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
   assert.deepEqual(parse("add 5x5 squats at 225 to yesterday"), {daysAgo:1, exercise:"squats", add:{count:5, reps:5, weight:225, unit:null}});
   assert.deepEqual(parse("add a set of 185x10 to bench yesterday"), {daysAgo:1, exercise:"bench", add:{count:1, reps:10, weight:185, unit:null}});
