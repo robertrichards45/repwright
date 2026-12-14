@@ -194,3 +194,15 @@ A still-current Guided strength review recovered after a microphone interruption
 
 ### Ambiguous current-workout set edits · 2026-12-14 UTC
 Dot owns Guided “last set” targeting for an active workout. A tied timestamp, unknown completed-set order, or duplicate row identity must not select an arbitrary set for an undo or correction. The read used to prepare an edit and the write dispatcher both enforce the same requirement. Session/history display sorting and edits by explicitly identified set are unchanged. Verified on synthetic records with real browser storage; no native bridge or provider changes.
+
+### Cancel a Guided set review by voice · 2026-12-14 UTC
+A spoken “cancel” or “never mind” during the measured set confirmation closes that exact review before any feedback-skip logic. No write, no fresh capture, and a later confirmation cannot save the canceled set. Exercise feedback, specialized shortcut reviews, and timer cancel paths remain separate.
+
+### Verify an uncertain spoken heart-rate save · 2026-12-14 UTC
+When a Guided voice BPM write loses its acknowledgement, only an exact unchanged durable workout can justify an unsaved retry draft. Otherwise the app tells the athlete to check the round in Train without starting another capture or drafting that number for re-entry. The read-back is bounded, drafts stay scoped, and a pre-commit rejection retains the existing retry in the same round. No change to Apple Health, timers, medical interpretation, providers, or installed bridge code.
+
+### Keep uncertain Guided feedback receipts accurate · 2026-12-14 UTC
+A verified set-feedback write can commit even if its acknowledgement fails. A bounded read permits an unsaved retry only for the exact unchanged active workout; otherwise Coach directs the athlete to check the intended set in Train. Feedback combined with a report about audio keeps the audio report separate and does not turn an uncertain receipt into a known failure. No extra write, mic capture, audio provider, or native change.
+
+### Interrupted wake-set confirmation · 2026-12-14 UTC
+Dot owns the native wake result check in the existing Live Coach panel and its local spoken-set fixture. If a result includes an interruption notice, discard any accompanying partial words and close only the affected spoken set review. A late repeat of that result cannot write; a clean new review is still available. Keep the existing one-time no-speech retry and cached receipt paths. Verified with a synthetic bridge; no native implementation, provider, or production data changes.

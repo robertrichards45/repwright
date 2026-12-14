@@ -238,7 +238,11 @@ async def main():
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback || null")
         # Retrying with storage still down keeps the typed edit; no second dictation.
         await draft.fill("Last two reps slowed down near lockout.")
-        await page.locator("#liveCoachFeedbackSave").click()
+        retry = page.locator("#liveCoachFeedbackSave")
+        await retry.click()
+        # The previous retry message may still be visible while Coach checks
+        # whether the second attempted write actually reached storage.
+        await expect(retry).to_be_enabled()
         await expect(status).to_contain_text("Your answer is still here to edit or retry")
         await expect(draft).to_have_value("Last two reps slowed down near lockout.")
         # Leaving the foreground shuts down listening, not the exact recognized retry draft.

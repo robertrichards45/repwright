@@ -7342,6 +7342,20 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
     }
     return {ok:true};
   } catch {
+    if((type==="heartRate"&&options.spokenHeartRate===true)||
+       (type==="effort"&&set&&options.verifyReviewedSet===true)){
+      // A failed acknowledgement can come after the exact write. Never
+      // leave a retry unless the still-owned saved workout is unchanged.
+      let saved,timeout;
+      try{
+        saved=await Promise.race([RWDB.get("kv","active"),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),750);})]);
+      }catch{}finally{clearTimeout(timeout);}
+      if(!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&
+         guidedWorkoutKey(saved)===expected&&target.valid())return {ok:false,reason:"storage"};
+      if(saved&&ACTIVE===workout)queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified"};
+    }
     return {ok:false,reason:"storage"};
   } finally { guidedWrite = false; }
 }

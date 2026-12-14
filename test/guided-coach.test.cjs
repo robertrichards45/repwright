@@ -704,7 +704,7 @@ test("a workout equipment-limit readback is not a suggested lift",()=>{
 });
 
 test("a saved set feedback receipt keeps the selected AI voice without sending the workout note", async () => {
-  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
+  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false, unverified=false} = {}) {
     const requests=[], deviceSpeech=[], nativeMessages=[], selectedPlayback=[], incidents=[], listeners=new Map(), controls=new Map();
     const first={id:"set-1", done:true, at:Date.now()}, next={id:"set-2"};
     const exercise={uid:"exercise", name:"Private custom exercise label", kind:"strength", sets:[first,next]};
@@ -738,6 +738,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
       closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
       playWorkoutPrompt:async blob=>{selectedPlayback.push(blob.fixture);return true;},blobToB64:async blob=>blob.fixture,
       savePromptAnswer:async(target,value)=>{
+        if(unverified)return {ok:false,reason:"unverified"};
         if(failed)return {ok:false,reason:"storage"};
         target.set.feedback={note:value};return {ok:true};
       },
@@ -767,7 +768,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     }
     const status=guide.controls();
     guide.stop();
-    if(failed)assert.equal(first.feedback,undefined);
+    if(failed||unverified)assert.equal(first.feedback,undefined);
     else assert.match(first.feedback?.note||"",bundle?/^About right$/:pain?/knee felt painful/:/private marker/);
     assert.doesNotMatch(JSON.stringify(requests), /Private custom exercise label|private marker|knee|pain/);
     return {requests,deviceSpeech,clips:nativeMessages.filter(m=>m.type==="guidedCue").map(m=>m.audio),
@@ -824,6 +825,10 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.deepEqual(bundled.after,[]);
   assert.deepEqual(bundled.clips,[]);
   assert.deepEqual(bundled.incidents,["voice"]);
+  const uncertainBundle=await run({bundle:true,cached:true,unverified:true});
+  assert.match(uncertainBundle.status,/couldn’t verify whether that set feedback saved.*Check.*Train.*voice cutoff/i);
+  assert.doesNotMatch(uncertainBundle.status,/wasn’t saved|retry it/i);
+  assert.deepEqual(uncertainBundle.incidents,["voice"]);
 });
 
 

@@ -19,7 +19,21 @@ self.addEventListener("fetch", e => {
   // Artwork and fonts: cache first. Each new service worker version re-validates every one of them
   // at install, so a changed asset arrives with the release that changed it; a missing entry falls through to the network.
   if (u.pathname.startsWith("/exercise-art/")) { // exercise illustrations: cache first, fetched when first shown
-    e.respondWith(caches.open("rw-exercise-art").then(async c => (await c.match(e.request)) || fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; })));
+    e.respondWith(caches.open("rw-exercise-art").then(async c => {
+      const cached = await c.match(e.request);
+      if (cached) return cached;
+      try {
+        const response = await fetch(e.request);
+        if (response.ok) await c.put(e.request, response.clone()).catch(() => {});
+        return response;
+      } catch (error) {
+        if (!/^\/exercise-art\/[a-z0-9-]+\/[123]\.webp$/.test(u.pathname)) throw error;
+        // Never cache the placeholder: an unseen frame can load when connectivity returns.
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', {
+          headers: {"Content-Type": "image/svg+xml", "Cache-Control": "no-store", "X-Exercise-Art": "unavailable"}
+        });
+      }
+    }));
     return;
   }
   if (u.pathname.startsWith("/brand/") || u.pathname.startsWith("/fonts/")) {
