@@ -15985,6 +15985,14 @@ const COACH_UNDO = {
     if (r.ok && ["history","session","progress"].includes(route())) render();
     return r.ok ? {ok:true, message:"The effort is back to what it was."} : r;
   },
+  async history_set_drop(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:"That set is a regular working set again."} : r;
+  },
   async history_set_working(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -18172,6 +18180,17 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Saved: ${P.setIndexes.length > 1 ? `every set` : P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
       undo:{type:"history_set_rpe", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_set_drop") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], set = exercise?.sets?.[P.setIndex];
+    if (!set || exercise.exId !== P.exerciseId || set.t !== "n" || !set.done) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    set.t = "d";
+    const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
+    if (!r.ok) return r;
+    if (r.stored?.exercises?.[P.exerciseIndex]?.sets?.[P.setIndex]?.t !== "d") return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Saved: ${P.rows[0].label.toLowerCase()} of ${P.exerciseName} is now marked as a drop set. Weights and reps didn’t change.`,
+      undo:{type:"history_set_drop", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_set_working") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], set = exercise?.sets?.[P.setIndex];
