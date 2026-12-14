@@ -103,3 +103,20 @@ test("explanations are plain language and reflect experience, recovery and split
   assert.ok(lines.some(l => /no more than 10 minutes on one machine/.test(l)));
   assert.ok(lines.some(l => /never past your equipment's limits/.test(l)));
 });
+
+test("plan explanation covers volume, reps and rest, supersets, recovery, rules and kept-out exercises", () => {
+
+  const lib = {sq: {m: "quads"}, bp: {m: "chest"}, row: {m: "back"}};
+  const plan = {blocks: [{name: "Foundation", weeks: [1, 2], days: [
+    {dow: 1, name: "Full body 1", items: [{exId: "sq", kind: "strength", sets: 3, reps: "5–8", rest: 150}, {exId: "bp", kind: "strength", sets: 3, reps: "8–12", rest: 90, group: "A"}, {exId: "row", kind: "strength", sets: 3, reps: "8–12", rest: 0, group: "A"}]},
+    {dow: 3, name: "Conditioning & core 1", items: [{exId: "bike", kind: "cardio", sets: 1, reps: "12 min"}]}]}]};
+  const lines = Q.explainPlan(plan, {days: "2", limits: ["spine"], avoid: ""}, {lookup: id => lib[id], keptOut: 2});
+  const text = lines.join("\n");
+  assert.match(text, /Weekly working sets to start: quads 3, chest 3, back 3/);
+  assert.match(text, /lower reps \(5–8\)/);
+  assert.match(text, /Rest runs 90–150 s/);
+  assert.match(text, /supersets/);
+  assert.match(text, /5 rest days a week, plus 1 lighter conditioning-and-core day/);
+  assert.match(text, /Your 1 movement rule/);
+  assert.match(text, /2 exercises you kept out of your plans were never considered/);
+});

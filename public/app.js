@@ -21307,7 +21307,27 @@ function swapForToday(workout,exercise) {
       queueOtherWindowRefresh();
     }
     toast(`Swapped to ${x.n} for today`);
+    offerFutureSwap(workout, exercise.exId, x.id);
   });
+}
+// After a today-only swap, offer the same swap for the rest of the program (builder directive §11: immediate
+// vs permanent changes). The plan change is shown first and saved with the same compare-and-put write as other
+// plan edits; earlier versions stay in Edit history.
+function offerFutureSwap(workout, fromId, toId) {
+  const p = prog(); if (!p || workout.programId !== p.id || fromId === toId) return;
+  const plan = RWCoachActions.planReplace(p, {fromId, toId, scope:"program", currentWeek:curWeek()}, coachKnownExercises());
+  if (plan.invalid || !plan.count) return;
+  const from = exOf(fromId), to = exOf(toId), expected = JSON.stringify(p);
+  const dialog = sheet(`<div class="stack future-swap"><h3>Use ${esc(to.n)} from now on?</h3>
+    <p class="small mute">You swapped it in for today. ${esc(from.n)} is planned in ${plan.count} more workout${plan.count === 1 ? "" : "s"}. Sets and reps stay; the old weight isn't copied.</p>
+    <div class="list">${plan.rows.map(r => `<div class="li"><span class="grow"><b>${esc(r.label)}</b><span class="small mute">${esc(r.before)} → ${esc(r.after)}</span></span></div>`).join("")}${plan.count > plan.rows.length ? `<p class="small mute">…and ${plan.count - plan.rows.length} more.</p>` : ""}</div>
+    <div class="row"><button class="btn" data-act="close">Just today</button><button class="btn pri" id="futureSwapSave">Replace in future workouts</button></div></div>`);
+  dialog.querySelector("#futureSwapSave").onclick = async () => {
+    const r = await coachProgramWrite(p.id, expected, plan.next.blocks, `Swap: ${from.n} → ${to.n} (future workouts)`);
+    closeSheet();
+    toast(r.ok ? `${to.n} replaces ${from.n} in future workouts. Earlier versions stay in Edit history.` : (r.message || "Your plan changed, so nothing was saved. Reopen the swap to try again."));
+    if (r.ok && ["plan","today","train"].includes(route())) render();
+  };
 }
 function showProposal(P) {
   if (!P.diff.length) { sheet(`<h3>${esc(P.title)}</h3><p>${P.overLimit||P.phaseBudget ? esc(P.explain) : "No changes needed — today’s session already fits."}</p><button class="btn pri" data-act="close">OK</button>`); return; }
@@ -21878,6 +21898,7 @@ document.addEventListener("click", async e => {
     case "loadBasis": await changeActiveLoadBasis(A,A?.exercises[ei]); break;
     case "notToday": sheet(`<h3>Not today?</h3><p class="small mute">Your program and completed workouts don’t change.</p><div class="list">
       <button class="li" data-act="moveTomorrow"><span class="grow"><b>Move to another day</b><span class="small mute">Choose an open date in the next week</span></span></button>
+      <button class="li" data-act="todayWorkout"><span class="grow"><b>Something different today</b><span class="small mute">A quick workout from your time and how you feel. The planned one stays scheduled.</span></span></button>
       <button class="li" data-act="restToday"><span class="grow"><b>Rest day today</b><span class="small mute">Skip it without it counting as missed</span></span></button>
       <a class="li" href="#pause" style="color:inherit;text-decoration:none"><span class="grow"><b>Pause for travel or time off</b><span class="small mute">Nothing counts as missed while you’re away</span></span></a></div>`); break;
     case "moveTomorrow": openMoveToday(); break;
