@@ -132,6 +132,7 @@ function mergeEdits(base, mine, theirs) {
   return mine;
 }
 let activeSyncBase = null, localActiveWrites = 0;
+let pendingSetAddition = null;
 const activeWriteWaiters = [];
 const waitForLocalActiveWrites = () => localActiveWrites
   ? new Promise(resolve => activeWriteWaiters.push(resolve)) : Promise.resolve();
@@ -896,6 +897,14 @@ function restoreTrainOdometerDrafts(drafts){
     }
   }
 }
+function holdSetEntryDuringAddition() {
+  if(!pendingSetAddition||pendingSetAddition.workout!==ACTIVE||route()!=="train")return;
+  for(const field of $$("#view input[data-in],#view button[data-act=doneSet],#view button[data-act=addSet]")){
+    field.disabled=true;
+    if(field.dataset.act==="addSet"&&ACTIVE.exercises[Number(field.dataset.ei)]===pendingSetAddition.exercise)
+      field.textContent="Adding set…";
+  }
+}
 function render() {
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
@@ -927,6 +936,7 @@ function render() {
   const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
   $("#view").innerHTML = v();
+  if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
     const log = $("#chat");
     if (log) log.scrollTop = chatScroll ?? log.scrollHeight;
@@ -21781,13 +21791,23 @@ document.addEventListener("click", async e => {
     case "addSet": {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
+      if(pendingSetAddition||guidedWrite||equipmentTodayWrite)return;
+      const owner=pendingSetAddition={workout:A,exercise:e2};
+      // The saved add will replace these rows. Don't accept a weight into
+      // a field that's about to be detached or overwrite a newer input.
+      holdSetEntryDuringAddition();
       const ss=e2.sets, l=ss.at(-1)||{}, wasSingle=ss.length===1;
       if(e2.sides)ss.push(blankSet(l.u||S.settings.units,{w:l.w??"",side:"L"}),blankSet(l.u||S.settings.units,{w:l.w??"",side:"R"}));
       else ss.push({id:uid(),t:"n",w:l.w??"",u:l.u||S.settings.units,r:"",rpe:"",min:"",dist:"",done:false});
       const rest=e2.kind==="cardio"&&wasSingle&&!cardioInterval(e2.target)?manualRestDefault(e2,ss.length):
         e2.target?.rest??manualRestDefault(e2,ss.length);
       e2.target={...e2.target,sets:e2.sides?ss.filter(z=>z.t!=="w").length/2:ss.filter(z=>z.t!=="w").length,rest};
-      await saveActive();render();break;
+      try{await saveActive();}
+      finally{
+        if(pendingSetAddition===owner)pendingSetAddition=null;
+        if(route()==="train")render();
+      }
+      break;
     }
     case "exerciseRest": if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
@@ -22174,7 +22194,7 @@ document.addEventListener("input", e => {
     editBuf.phaseActivityValues[t.dataset.rwPhaseActivity]=t.value;
     return;
   }
-  if((workoutPhaseWrite||finishingWorkout)&&t.dataset.in)return;
+  if(t.dataset.in&&(workoutPhaseWrite||finishingWorkout||pendingSetAddition?.workout===ACTIVE))return;
   if (t.dataset.in && ACTIVE) {
     const exercise=ACTIVE.exercises[+t.dataset.ei], z=exercise.sets[+t.dataset.si];
     if (t.dataset.in === "hr") { t.value=t.value.replace(/\D/g,"").slice(0,3); delete z.hrSource; }
