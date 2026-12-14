@@ -500,7 +500,7 @@ window.RWPremium = (() => {
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6], 7:[0,1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
-    const blockWeeks = [4,6,8,12];
+    const blockWeeks = [4,6,8,12,16,24];
     const availableGear = Object.keys(RW.EQUIP);
     const baseFilters = {spine:"Avoid spine loading tags", knee:"Avoid knee-stress tags", shoulder:"Avoid shoulder-stress tags",
       wrist:"Avoid wrist-stress tags", impact:"Avoid impact"};
@@ -1026,6 +1026,19 @@ window.RWPremium = (() => {
     function offlinePhaseSpecs(weeks,cfg) {
       const range=(start,end)=>Array.from({length:end-start+1},(_,i)=>start+i);
       const recovery=cfg.recovery==="limited";
+      // Long programs (16+ weeks) cycle five training weeks and one recovery-and-reassessment week, then
+      // finish with a review block, for every profile: long runs without a lighter week are hard to sustain.
+      if (weeks>=16) {
+        const specs=[]; let start=1, builds=0;
+        while (start<=weeks) {
+          const left=weeks-start+1, len=left<=6?left:5, last=start+len-1>=weeks;
+          specs.push({weeks:range(start,start+len-1),mode:specs.length===0?"base":last?"review":"build",n:++builds});
+          start+=len;
+          if (start<=weeks && weeks-start>=2) { specs.push({weeks:[start],mode:"recovery",n:specs.filter(x=>x.mode==="recovery").length+1}); start++; }
+        }
+        if (specs.at(-1).mode!=="review") specs.at(-1).mode="review";
+        return specs;
+      }
       if (weeks<8 || foundational(cfg) || recovery) return phaseWeeks(weeks).map((w,i)=>({weeks:w,mode:i===0?"base":"review"}));
       const midpoint=Math.floor(weeks/2);
       return [{weeks:range(1,midpoint-1),mode:"base"},{weeks:[midpoint],mode:"recovery"},{weeks:range(midpoint+1,weeks),mode:"review"}];
@@ -1231,7 +1244,7 @@ window.RWPremium = (() => {
         throw new Error("Automatic program design currently supports adults only. A qualified youth fitness professional should guide programming for minors.");
       if (!Number.isInteger(Number(cfg.days)) || Number(cfg.days)<1 || Number(cfg.days)>7 ||
           !Number.isInteger(Number(cfg.minutes)) || Number(cfg.minutes)<10 || Number(cfg.minutes)>120 ||
-          Number(cfg.minutes)%5!==0 || ![4,6,8,12].includes(Number(cfg.weeks)) ||
+          Number(cfg.minutes)%5!==0 || ![4,6,8,12,16,24].includes(Number(cfg.weeks)) ||
           !Array.isArray(cfg.weekdays) || cfg.weekdays.length!==Number(cfg.days) ||
           new Set(cfg.weekdays).size!==cfg.weekdays.length ||
           cfg.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6))
@@ -1281,8 +1294,9 @@ window.RWPremium = (() => {
         const quality = window.RWBuilderQuality, eligibleIds = new Set(candidates.map(x=>x.id));
         const make = (variation, budget) => {
           const baseDays=cfg.weekdays.map((dow,index)=>splitCardioDay(offlineDay(candidates,budget,dow,index,0,variation),candidates,budget));
-          return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?"Recovery and reassessment":"Progression and review",weeks:spec.weeks,
-          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
+          const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
+          return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
+          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
           days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
         };
         const first = offlineVariation; offlineVariation += 3;
