@@ -194,11 +194,15 @@
     // The exercise: "set of bench", "3 sets of 10 curls", "to yesterday's bench", "on squats".
     const STOP = String.raw`(?=,| :| at | with | @ | for | to | from | in | on | i | ${WHEN}\b| \d|$)`;
     const COUNTS = Object.keys(NUM).join("|");
-    const NAME = String.raw`(?!(?:at|with|for|to|on|from|in|of|reps?|log|add|record|enter|${COUNTS})\b)([a-z][a-z' -]*?)`;
-    const named = new RegExp(String.raw`\bsets? of (?:(?:\d+|${COUNTS}) (?:reps? )?(?:of )?)?(?:my |the |${WHEN}'s )?${NAME}${STOP}`).exec(t)
-      || new RegExp(String.raw`\b(?:to|on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)${NAME}${STOP}`).exec(t);
-    const name = named?.[1]?.replace(/\b(?:reps?|sets?)\b/g, "").trim();
-    if (name && !/^(?:it|that|this|workout|session|exercise|reps?|sets?|more|extra|another|one|my|the)$/.test(name) && !/\bworkout\b|\bsession\b/.test(name)) out.exercise = name;
+    const NAME = String.raw`(?!(?:at|with|for|to|on|from|in|of|reps?|log|add|record|enter|a|an|another|more|extra|${COUNTS})\b)([a-z][a-z' -]*?)`;
+    const NOT_NAME = /^(?:it|that|this|workout|session|exercise|reps?|sets?|more|extra|another|one|my|the)$|\bworkout\b|\bsession\b/;
+    for (const pattern of [
+      String.raw`\bsets? of (?:(?:\d+|${COUNTS}) (?:reps? )?(?:of )?)?(?:my |the |${WHEN}'s )?${NAME}${STOP}`,
+      String.raw`\b(?:to|on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)${NAME}${STOP}`,
+      String.raw`(?:^(?:please |can you |could you )?(?:add|log|record|put in)|\bi (?:forgot to (?:log|add|record|enter)|didn't log|did not log|never logged)) (?:my |the |some )?(?!${WHEN}\b)${NAME}${STOP}`]) {
+      const name = new RegExp(pattern).exec(t)?.[1]?.replace(/\b(?:reps?|sets?)\b/g, "").replace(/\s+/g, " ").trim();
+      if (name && !NOT_NAME.test(name)) { out.exercise = name; break; }
+    }
     return {exercise:out.exercise, add:{count:out.count, reps:out.reps ?? null, weight:out.weight ?? null, unit:out.unit ?? null}};
   }
   function parseHistoryCorrection(text) {
@@ -444,7 +448,24 @@
       const {count, reps, weight, unit} = request.add;
       if (!want) return stop("Name the exercise, like “add a set of 8 at 135 to yesterday’s bench”.");
       const found = matches.filter(m => m.exercise.kind === "strength");
-      if (!found.length) return stop(`I couldn’t find ${want.n} in that workout. Open it in History to add a new exercise.`);
+      if (!found.length) {
+        // An exercise done but never logged: added as a new entry, after the logged ones, in the one workout that day.
+        if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to add ${want.n} to the right one.`);
+        const session = pool[0];
+        if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");
+        if (matches.some(m => m.exercise.exId === want.id)) return stop(`Open that workout in History to add to ${want.n}.`);
+        if (!(count >= 1 && count <= 10)) return stop("I can add from 1 to 10 sets at a time.");
+        if (!(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return stop(`Tell me the sets and reps too, like “add ${want.n} to that workout, 3 sets of 8 at 135”.`);
+        if (weight != null && !(weight > 0 && weight <= 2000)) return stop("That weight doesn’t look right.");
+        const date = new Date(session.start);
+        const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+        return {proposal:{kind:"history", op:"history_add_exercise", sessionId:session.id, sessionStart:session.start, exerciseId:want.id,
+          exerciseName:want.n, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+          count, reps, weight, unit, when, workoutName:session.name || "workout", others:(session.exercises || []).length,
+          title:`Add ${want.n} to ${when} workout`,
+          rows:[{label:want.n, before:"not logged", after:`${count} ${count === 1 ? "set" : "sets"}`}],
+          reason:"The new sets count as finished. Volume and personal records are recalculated; the other exercises and your plan stay the same.", major:false}};
+      }
       if (found.length > 1) return stop(`More than one logged ${found[0].exercise.name} matches that day. Open the workout in History to add the set to the right one.`);
       const {session, exercise, ei} = found[0];
       if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");

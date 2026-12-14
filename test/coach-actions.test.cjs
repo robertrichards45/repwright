@@ -2373,8 +2373,12 @@ test("a set someone did but didn't log is added to that past workout only after 
   const stop = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.match(stop("add a set of 8 to yesterday's bench").invalid, /Tell me the weight too/);
   assert.match(stop("add a set of 8 at 90 kg to yesterday's bench").invalid, /logged in pounds/);
-  assert.match(stop("add a set of 8 at 135 to yesterday's squats").invalid, /couldn’t find Barbell back squat in that workout|couldn’t find .* in that workout/);
-  assert.equal(stop("add a set of 8 at 135 to yesterday's squats").historyCorrectionNoWrite, true);
+  // An exercise that isn't in that workout yet is added as a new entry.
+  const fresh = stop("add squats to yesterday's workout, 3 sets of 5 at 225").proposal;
+  assert.equal(fresh.op, "history_add_exercise");
+  assert.deepEqual([fresh.sessionId, fresh.count, fresh.reps, fresh.weight, fresh.others], ["y", 3, 5, 225, 2]);
+  assert.match(fresh.exerciseName, /squat/i);
+  assert.match(stop("I forgot to log 3 sets of squats yesterday").invalid, /Tell me the sets and reps too/);
 });
 
 test("spelled-out counts and named logged sets keep their meaning when adding sets", () => {

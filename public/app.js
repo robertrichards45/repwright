@@ -15780,6 +15780,14 @@ const COACH_UNDO = {
     const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
     return r.ok ? {ok:true, message:"The set is back in your history."} : r;
   },
+  async history_exercise_added(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryExerciseWrite(u.sessionId, u.exId, u.basis, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:`${u.name} is gone from that workout again.`} : r;
+  },
   async history_sets_added(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17885,6 +17893,30 @@ async function coachHistory(q, request) {
     return {ok:true, message:`Removed and saved: ${P.rows[0].label.toLowerCase()} of ${P.exerciseName} is gone from that workout. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_set_removed", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
+  if (P.op === "history_add_exercise") {
+    const x = exOf(P.exerciseId), modes = x && kindOf(x) === "strength" ? setModesFor(x) : null;
+    const stop = text => { coachChangeQuestion = null; return coachPost(null, `${text} Nothing was added.`, {movementNoWriteAt:Date.now()}); };
+    if (!modes || modes.timed || modes.assisted || modes.sides) return stop(`${P.exerciseName} is logged with timed, assisted or per-side sets, so open the workout in History to add it.`);
+    // The library's B flag marks bodyweight lifts, including ones that need a bar or rings to hang from.
+    const bodyweight = /B/.test(x.f || "") || !(x.e || "").split("|")[0].split("+").some(k => k && k !== "bw");
+    if (P.weight == null && !bodyweight) return stop(`Tell me the weight too, like “add ${P.exerciseName} to ${P.when} workout, ${P.count} sets of ${P.reps} at 135”.`);
+    const basis = P.weight == null ? null : loadBasisFor(x), unit = P.unit || S.settings.units;
+    const shown = P.weight == null ? `${P.reps} reps` : `${P.weight} ${unit}${basis === "each" ? " per dumbbell" : basis === "total" ? " total" : ""} × ${P.reps}`;
+    const sets = `${P.count === 1 ? "1 set" : P.count + " sets"} of ${shown}`;
+    P.rows = [{label:P.exerciseName, before:"not logged", after:sets}];
+    return offerCoachChange(q, P, async () => {
+      const draft = JSON.parse(P.expected);
+      if (!Array.isArray(draft.exercises) || draft.exercises.some(e => e.exId === x.id)) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+      draft.exercises.push({uid:uid(), exId:x.id, name:x.n, kind:"strength", ...(basis ? {loadBasis:basis} : {}), target:{sets:P.count, reps:String(P.reps)},
+        sets:Array.from({length:P.count}, () => ({id:uid(), t:"n", w:P.weight == null ? "" : String(P.weight), u:unit, r:String(P.reps), rpe:"", done:true}))});
+      if (Number.isSafeInteger(draft.setCount)) draft.setCount += P.count;
+      const r = await coachHistoryExerciseWrite(P.sessionId, x.id, basis || "", P.expected, draft);
+      if (!r.ok) return r;
+      if (["history","session","progress"].includes(route())) render();
+      return {ok:true, message:`Added and saved: ${P.exerciseName}, ${sets}, is now in ${P.when} workout. Volume and records were recalculated; your plan didn’t change.`,
+        undo:{type:"history_exercise_added", sessionId:P.sessionId, exId:x.id, basis:basis || "", name:P.exerciseName, before:P.expected, after:JSON.stringify(r.stored)}};
+    }, `I found ${P.when} ${P.workoutName} with ${P.others} logged ${P.others === 1 ? "exercise" : "exercises"}. I’ll add ${P.exerciseName} after them: ${sets}. Is that right?`);
+  }
   if (P.op === "history_add_sets") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex];
     if (!exercise || exercise.exId !== P.exerciseId) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
