@@ -405,6 +405,9 @@
       const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
     }
     const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);
+    // "My last bench set yesterday was RPE 9": how hard a logged set felt, on the 1–10 effort scale.
+    const effort = /\brpe(?: of| was| at| =| is)? (10|[1-9](?:\.5)?)\b/.exec(t) || /\b(10|[1-9](?:\.5)?) rpe\b/.exec(t);
+    if (effort) out.rpe = Number(effort[1]);
     // "Yesterday's workout took 45 minutes", "my last session was an hour and 10 minutes, not 2 hours": the whole workout's length.
     const lengthWords = String.raw`(an hour and a half|half an hour|an hour(?: and (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:hours?|hrs?)(?: and)?(?: (\d+) ?(?:minutes?|mins?))?|(\d+) ?(?:minutes?|mins?))`;
     const length = new RegExp(String.raw`\b(?:workout|session|training|gym session)(?: time| length)?(?: ${WHEN})? (?:was|took|lasted|went|ran)(?: for)?(?: about| around| only| just)? ${lengthWords}`).exec(t)
@@ -442,6 +445,17 @@
       if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|${WU})\b`).test(exercise) && (many ? Number.isInteger(count) && count >= 1 : out.set))
         return {...dayIn(t), exercise, ...(many ? {warmupSets:count} : {warmupSet:out.set})};
     }
+    // "My first bench set yesterday wasn't a warm-up", "the warm-up set of squats yesterday was a working set": a warm-up that should count.
+    if (!measurements && !out.feedback && !out.workoutNote && new RegExp(String.raw`\b${WU}\b`).test(t)
+        && (new RegExp(String.raw`\b(?:wasn't|was not|weren't|were not|isn't|is not) (?:(?:a|an|really|actually|just) )*${WU}\b`).test(t)
+          || /\b(?:was|were|is|should (?:be|count as)|counts? as) (?:(?:actually|really|a|an) )*working sets?\b/.test(t))) {
+      const named = new RegExp(String.raw`\b${WU} (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+        || new RegExp(String.raw`\b(?:my |the |${WHEN}'s )([a-z][a-z' -]*?) ${WU}\b`).exec(t);
+      const tidy = name => clean(name.replace(new RegExp(String.raw`(?: ${WU}| (?:was|is|wasn't|should).*)$`), ""));
+      const exercise = out.exercise ? tidy(out.exercise) : named ? tidy(named[1]) : "";
+      if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|working|${WU})\b`).test(exercise) && out.set !== -1)
+        return {...dayIn(t), exercise, toWorking:true, ...(out.set ? {set:out.set} : {})};
+    }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
     // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
@@ -454,7 +468,7 @@
         || new RegExp(String.raw`^i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
       if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
     }
-    return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise?out:null;
+    return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise||out.rpe!=null&&out.exercise?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -808,7 +822,39 @@
           before:(target ? target.set.feedback?.note : exercise.feedback?.note) || "none", after:request.feedback.slice(0, 300)}],
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
+    if (request.toWorking) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and change the set type there.");
+      const done = (exercise.sets || []).map((set, index) => ({set, index})).filter(({set}) => set.done);
+      const warm = done.filter(({set}) => set.t === "w");
+      if (!warm.length) return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} has no warm-up sets logged.`);
+      const target = request.set ? done[request.set - 1] : warm.length === 1 ? warm[0] : null;
+      if (!target) return {question:request.set ? `${exercise.name} only has ${done.length} logged sets. Which warm-up should count?` : `${exercise.name} has ${warm.length} warm-ups logged. Which one should count as a working set, like “the first set”?`};
+      if (target.set.t !== "w") return stop(`Set ${request.set} of ${exercise.name} is already a working set.`);
+      const {set} = target, w = Number(set.w), r = Number(set.r);
+      if (!Number.isInteger(r) || r < 1 || set.w !== "" && set.w != null && !(w > 0 && ["lb", "kg"].includes(set.u)))
+        return stop(`That warm-up doesn’t have weight and reps I can count. Open the workout in History to fix it.`);
+      const shown = set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r} reps`, n = done.indexOf(target) + 1;
+      return {proposal:{...base, op:"history_set_working", setIndex:target.index,
+        title:`Count set ${n} of ${when} ${exercise.name} as a working set`,
+        rows:[{label:`Set ${n}`, before:`${shown}, warm-up`, after:"working set"}],
+        reason:"Working sets count toward volume and personal records, so both are recalculated. Your plan doesn’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll count the warm-up (${shown}) as a working set, so it adds to volume and records. Is that right?`}};
+    }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    if (request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk && !request.feedback) {
+      const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
+      const target = exactSparseTarget || (index == null ? null : sets[index]);
+      if (!target) return {question:index == null ? `${exercise.name} has ${sets.length} logged sets. Which set was RPE ${request.rpe}?` : `${exercise.name} only has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}. Which set was RPE ${request.rpe}?`};
+      const set = target.set, n = exactSparseTarget?.label ?? index + 1, value = String(request.rpe);
+      if (Number(set.rpe) === request.rpe) return {invalid:`Set ${n} of ${exercise.name} already shows RPE ${value}. Nothing changed.`, historyCorrectionNoWrite:true};
+      const shown = set.w !== "" && set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      return {proposal:{...base, op:"history_set_rpe", setIndex:target.index, rpe:value,
+        title:`Record effort for set ${n} of ${when} ${exercise.name}`,
+        rows:[{label:`Set ${n} RPE`, before:set.rpe !== "" && set.rpe != null ? String(set.rpe) : "not recorded", after:value}],
+        reason:"Coach uses how hard your sets felt when it suggests your next weights. Weights, reps and records stay as logged.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for set ${n} (${shown}). Is that right?`}};
+    }
     if (request.warmupSet != null || Number.isInteger(request.warmupSets)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and change the set type there.");

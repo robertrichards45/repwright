@@ -763,12 +763,17 @@ window.RWLiveCoach = (() => {
       current.listening = false;
       const assistanceLease=current.assistanceLease;
       delete current.assistanceLease;
-      if (!event.detail.text && event.detail.notice) {
+      if (event.detail.notice) {
+        // A bridge failure can carry partial words. It is never a command
+        // or confirmation, and cannot leave this interrupted review armed.
+        const interruptedSet=setDraft?.kind==="wake-ordinary"&&
+          (current.shortcutDraft===setDraft||current.deliberate&&!current.feedbackKey&&!current.feedbackCandidate);
+        if(interruptedSet)clearSetDraft();
         // Older installed builds can end on short initial silence. Try once
         // on that exact unrecognized-command result, never on an interruption,
         // permission problem, timeout, route change, or deliberate mic stop.
         const wakeAge=Date.now()-current.openedAt;
-        if(current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
+        if(!event.detail.text&&current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
            event.detail.notice==="I didn’t hear a clear command. Check in again or type it."&&wakeCaptureVisible()){
           status.textContent="Trying the microphone once more…";
           current.timeout=setTimeout(()=>{
@@ -780,7 +785,7 @@ window.RWLiveCoach = (() => {
           },700);
           return;
         }
-        status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
+        status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : interruptedSet ? event.detail.notice + " The set wasn’t logged. Say the set again to start a new review." : event.detail.notice;
         speech = null;
         controls();
         return;

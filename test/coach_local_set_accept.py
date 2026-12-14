@@ -2628,6 +2628,18 @@ async def wake_ordinary_set_receipt(browser,mode):
             return
         await shortcut()
         await page.wait_for_function("()=>sameMic.filter(x=>x.type==='guidedListen').length===2")
+        if mode=="natural-interrupted":
+            second=await token()
+            await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
+              id,text:'Confirm this set',notice:'The microphone was interrupted.'}}))""",second)
+            await expect(status).to_contain_text("The microphone was interrupted.")
+            await expect(save).not_to_be_visible()
+            await reply(second,"Confirm this set")
+            await page.clock.run_for(250)
+            assert await read()==before and await count()==2 and not posts and not errors
+            await ctx.close()
+            print("PASS a native interruption cannot confirm a spoken wake set")
+            return
         await reply(await token(),"yes" if mode=="natural-yes" else "Confirm this set")
         if mode=="natural-yes":
             await expect(status).to_contain_text("Nothing was logged")
@@ -5727,7 +5739,7 @@ async def main():
         for mode in ("voice","legacy","button","optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
             await wake_ordinary_set_receipt(browser,mode)
-        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
+        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale","natural-interrupted",
                      "natural-question","natural-same","natural-compound","natural-previous",
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight",
                      "natural-dumbbell-each","natural-dumbbell-missing","natural-dumbbell-wrong"):
