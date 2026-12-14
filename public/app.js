@@ -5274,7 +5274,8 @@ function tickFn() {
             // Some fallback playback surfaces never report ended. They
             // release ownership by 1.1s; the handoff still checks all audio.
             setTimeout(afterChime,1300);
-          }else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
+          }else if(outcome==="musicProtected"&&stillOwned())handoff?.({musicProtected:true});
+          else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
         };
         void timerSignal(660,controller.signal,false,stillOwned,afterChime,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
       }

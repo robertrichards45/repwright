@@ -1756,8 +1756,9 @@ window.RWGuidedSession = (() => {
       const local=cooldown?"Cool-down timer’s up. Review your time when you’re ready to finish.":prefix+"Next, "+libraryName+".";
       const exact=cooldown?local:prefix+describe(next);
       const selectedKey=clipKey(local,scope);
+      const mixLease=api.captureDeviceVoiceOverLocalMusic?.();
       let consumed=false;
-      return ()=>{
+      return ({musicProtected=false}={})=>{
         if(consumed)return;
         consumed=true;
         if(!agrees()||scope.conversation||scope.pending||currentPrompt()||scope.listening)return;
@@ -1770,17 +1771,20 @@ window.RWGuidedSession = (() => {
         if(!audioAllowed()||naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending)return;
         const selectedAllowed=()=>selectedEffortCacheAllowed(scope)&&clipKey(local,scope)===selectedKey;
         // The cool-down cue doesn't add automatic provider requests.
-        const lookupAllowed=()=>!cooldown&&selectedAllowed()&&preloadAllowed();
-        const selected=selectedAllowed()&&clipCache.get(selectedKey);
+        const lookupAllowed=()=>!musicProtected&&!cooldown&&selectedAllowed()&&preloadAllowed();
+        const selected=!musicProtected&&selectedAllowed()&&clipCache.get(selectedKey);
         // No extra synthesis call just because a timer expired. The coach's
         // selected audio is used only if already cached; installed speech
         // requires an explicit routine-readback setting.
         const localAllowed=()=>restPhoneReadbackEnabled()||state().S.voiceEngine==="device"&&state().S.settings.deviceVoiceFallback!==false;
-        if(!selected&&!lookupAllowed()&&!localAllowed())return;
+        // A written cue still advances when we suppress the chime. Audible
+        // mixing here requires the explicit Device voice and the same track.
+        const stillMixing=()=>!musicProtected||typeof mixLease==="function"&&mixLease();
+        if(!stillMixing()||!selected&&!lookupAllowed()&&!localAllowed())return;
         const controller=naturalRestHandoffAudio=new AbortController();
-        const ready=()=>audioAllowed()&&!controller.signal.aborted;
+        const ready=()=>audioAllowed()&&stillMixing()&&!controller.signal.aborted;
         const selectedReady=()=>ready()&&selectedAllowed();
-        const watchdog=setInterval(()=>{if(!audioAllowed())controller.abort();},100);
+        const watchdog=setInterval(()=>{if(!ready())controller.abort();},100);
         void (async()=>{
           try{
             if(!ready())return;
