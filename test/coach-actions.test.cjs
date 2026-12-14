@@ -2389,3 +2389,29 @@ test("spelled-out counts and named logged sets keep their meaning when adding se
   assert.equal(fix.add, undefined);
   assert.deepEqual([fix.set, fix.reps, fix.weight], [-1, 8, 135]);
 });
+
+test("a past workout logged in the wrong unit keeps its numbers and changes only the unit, after review", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday's bench was kilos not pounds"), {daysAgo:1, unitTo:"kg", exercise:"bench"});
+  assert.deepEqual(parse("I logged yesterday's bench in lb but it was kg"), {daysAgo:1, unitTo:"kg", exercise:"bench"});
+  assert.deepEqual(parse("change yesterday's bench to kg"), {daysAgo:1, unitTo:"kg", exercise:"bench"});
+  assert.deepEqual(parse("i did bench in kg yesterday not lb"), {daysAgo:1, unitTo:"kg", exercise:"bench"});
+  assert.deepEqual(parse("my squat on monday was in kg not lb"), {weekday:1, unitTo:"kg", exercise:"squat"});
+  assert.deepEqual(parse("yesterday's workout should be in kg"), {daysAgo:1, unitTo:"kg"});
+  // A new weight is still a weight correction, and plans and settings aren't history.
+  assert.equal(parse("the bench yesterday was 100 kg").unitTo, undefined);
+  assert.equal(parse("change tomorrow's bench to kg"), null);
+  assert.deepEqual(parse("delete yesterday's workout"), {daysAgo:1, deleteWorkout:true});
+
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const one = plan("yesterday's bench was kilos not pounds").proposal;
+  assert.equal(one.op, "history_unit");
+  assert.deepEqual([one.sessionId, one.from, one.to, one.changes.length], ["y", "lb", "kg", 3]);
+  assert.ok(one.changes.every(c => c.ei === one.changes[0].ei));
+  assert.match(one.confirm, /3 sets logged in pounds\. I’ll change them to kilograms and keep the numbers, so 205 lb × \d+ becomes 205 kg × \d+/);
+  const all = plan("yesterday's workout should be in kg").proposal;
+  assert.equal(all.op, "history_unit");
+  assert.ok(all.changes.length >= one.changes.length);
+  assert.match(plan("yesterday's bench was lb not kg").invalid, /already logged in lb\. Nothing changed\./);
+  assert.match(plan("delete yesterday's workout").invalid, /open it in History/);
+});

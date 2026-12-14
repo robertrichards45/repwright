@@ -205,6 +205,31 @@
     }
     return {exercise:out.exercise, add:{count:out.count, reps:out.reps ?? null, weight:out.weight ?? null, unit:out.unit ?? null}};
   }
+  // "Yesterday's squats were kg, not lb", "I logged Monday's bench in lb but it was kg", "yesterday's workout should be in kg":
+  // the numbers are right and only the unit is wrong. Returns {unitTo, exercise?} or null.
+  function historyUnitFix(t, WHEN) {
+    if (/\d(?:\.\d+)? ?(?:lb|kg)\b/.test(t) || /\b(?:tomorrow|next|plan|program|settings?|always|from now on)\b/.test(t)) return null;
+    const units = t.match(/\b(?:lb|kg)\b/g);
+    if (!units) return null;
+    let to = null, m;
+    if ((m = new RegExp(String.raw`\b(lb|kg)(?: ${WHEN})? not (?:in )?(lb|kg)\b`).exec(t)) && m[1] !== m[2]) to = m[1];
+    else if ((m = /\bin (lb|kg) (?:but|when|and|though) (?:it|they|that|those|these|the weights?) (?:was|were|should (?:have been|be)|are|is)(?: actually| really)? (?:in )?(lb|kg)\b/.exec(t)) && m[1] !== m[2]) to = m[2];
+    else if (new Set(units).size === 1 && (m = /\b(?:was|were|should (?:have been|be)|is|are|meant)(?: actually| really| all)? (?:in )?(lb|kg)$|\b(?:change|switch|convert|make|set|fix|mark)\b.* (?:to|into|as|in) (lb|kg)$/.exec(t))) to = m[1] || m[2];
+    if (!to) return null;
+    const NAME = String.raw`([a-z][a-z' -]*?)`;
+    const FILLER = /^(?:it|that|this|those|these|they|them|everything|all|weights?|the weights?|sets?|my sets|workout|session|my workout|the workout|lifts?|all of it)$/;
+    let exercise = null;
+    for (const pattern of [
+      String.raw`\b${WHEN}'s ${NAME}(?: weights?| sets?)? (?:was|were|should|is|are|in|to|i )`,
+      String.raw`^(?:please |can you |could you )?(?:change|switch|convert|make|set|fix|mark) (?:my |the |all )?(?:${WHEN}'s )?${NAME}(?: (?:from|on) ${WHEN}| ${WHEN})? (?:to|into|as|in|from) `,
+      String.raw`\blogged (?:my |the |${WHEN}'s )?${NAME}(?: (?:on )?${WHEN})? in `,
+      String.raw`^(?:${WHEN},? )?i (?:did|lifted|used) (?:my |the |${WHEN}'s )?${NAME}(?: (?:on )?${WHEN})? in `,
+      String.raw`^(?:${WHEN},? )?(?:my |the )?${NAME}(?: (?:from |on )?${WHEN})? (?:was|were|should|is|are) `]) {
+      const name = new RegExp(pattern).exec(t)?.[1]?.replace(new RegExp(String.raw` (?:from |on )?${WHEN}$`), "").replace(/^(?:my|the) /, "").trim();
+      if (name) { exercise = FILLER.test(name) || /\b(?:workout|session|lb|kg)\b/.test(name) ? null : name; break; }
+    }
+    return {unitTo:to, ...(exercise ? {exercise} : {})};
+  }
   function parseHistoryCorrection(text) {
     const t = normalize(text);
     if (scopeOf(t) !== "history") return null;
@@ -225,6 +250,11 @@
     // "I forgot to log a set of squats on Monday: 5 reps at 225": a finished set that was never logged.
     const added = historyAddition(t, WHEN);
     if (added) return {...dayIn(t), ...added};
+    const unitFix = historyUnitFix(t, WHEN);
+    if (unitFix) return {...dayIn(t), ...unitFix};
+    // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
+    if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
+      return {...dayIn(t), deleteWorkout:true};
     // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.
     const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const move = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|change|shift|put|fix|correct|update)(?: the (?:date|day) (?:of|for|on))? (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from )?${WHEN})?(?:'s (?:date|day))? to (?:the )?${TARGET}()$`).exec(t)
@@ -250,7 +280,7 @@
     if (swap) {
       const tidy = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
       const [from, to] = swap.map(tidy);
-      const notAName = new RegExp(String.raw`\b(?:workout|session|it|that|this|date|day|time|set|sets|reps?|weight|${WHEN})\b`);
+      const notAName = new RegExp(String.raw`\b(?:workout|session|it|that|this|date|day|time|set|sets|reps?|weight|lb|kg|${WHEN})\b`);
       if (from && to && from !== to && !notAName.test(from) && !notAName.test(to))
         return {...dayIn(t), replaceFrom:from, replaceWith:to};
     }
@@ -442,6 +472,43 @@
     for (const session of pool) for (const [ei, exercise] of session.exercises.entries()) {
       if (exercise.skipped) continue;
       if (want ? exercise.exId === want.id : true) matches.push({session, exercise, ei});
+    }
+    if (request.deleteWorkout) return {invalid:"To delete a whole workout, open it in History, where you can see it before it goes. Nothing changed.", historyCorrectionNoWrite:true};
+    if (request.unitTo) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      const to = request.unitTo, from = to === "kg" ? "lb" : "kg", word = u => u === "kg" ? "kilograms" : "pounds";
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to fix the right one.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");
+      const picked = matches.filter(m => m.session === session && m.exercise.kind === "strength");
+      if (want && !picked.length) return {question:`I couldn’t find ${want.n} in that workout. Which exercise was it?`};
+      const weighted = z => z && ["number", "string"].includes(typeof z.w) && Number(z.w) > 0;
+      const changes = [], rows = [];
+      let sample = null;
+      for (const {exercise, ei} of picked) {
+        const sets = exercise.sets || [];
+        if (sets.some(z => weighted(z) && !["lb", "kg"].includes(z.u))) return stop(`Some ${exercise.name} sets don’t say which unit they’re in, so open the workout in History to fix them.`);
+        const hit = sets.map((z, si) => ({z, si})).filter(({z}) => weighted(z) && z.u === from);
+        if (!hit.length) continue;
+        for (const {si} of hit) changes.push({ei, si});
+        sample = sample || hit[0].z;
+        rows.push({label:exercise.name, before:`${hit.length} ${hit.length === 1 ? "set" : "sets"} in ${from}`, after:`same numbers in ${to}`});
+      }
+      const name = want ? picked[0].exercise.name : "That workout";
+      if (!changes.length) return stop(`${name} is already logged in ${to}.`);
+      if (rows.length > 8) return stop("That workout has too many exercises to change at once. Open it in History.");
+      const date = new Date(session.start), n = changes.length;
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      const example = `${sample.w} ${from} × ${sample.r}`, after = `${sample.w} ${to} × ${sample.r}`;
+      const what = rows.length === 1 ? `${when} ${rows[0].label}` : `${when} ${session.name || "workout"}`;
+      return {proposal:{kind:"history", op:"history_unit", sessionId:session.id, sessionStart:session.start, changes, from, to,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+        exerciseName:rows.length === 1 ? rows[0].label : null,
+        title:`Change ${what} from ${from} to ${to}`, rows,
+        reason:"Only the unit changes; the numbers and reps stay as logged. Volume and personal records are recalculated. Your plan doesn’t change.", major:false,
+        confirm:rows.length === 1
+          ? `I found ${what} with ${n} ${n === 1 ? "set" : "sets"} logged in ${word(from)}. I’ll change ${n === 1 ? "it" : "them"} to ${word(to)} and keep the numbers, so ${example} becomes ${after}. Is that right?`
+          : `I found ${what}: ${n} sets across ${rows.length} exercises were logged in ${word(from)}. I’ll change them to ${word(to)} and keep the numbers, so ${example} becomes ${after}. Is that right?`}};
     }
     if (request.add) {
       const stop = text => ({invalid:`${text} Nothing was added.`, historyCorrectionNoWrite:true});
