@@ -2351,3 +2351,28 @@ test("progress questions about body, food, cardio and plans aren't matched to a 
   const many = g("back", Array.from({length:7}, (_, i) => ({name:`row ${i}`, trend:"steady"})));
   assert.match(many, /2 more back lifts aren’t listed/);
 });
+
+test("a set someone did but didn't log is added to that past workout only after review", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("add a set of 8 at 135 to yesterday's bench"), {daysAgo:1, exercise:"bench", add:{count:1, reps:8, weight:135, unit:null}});
+  assert.deepEqual(parse("I did one more set of bench yesterday, 8 reps at 135"), {daysAgo:1, exercise:"bench", add:{count:1, reps:8, weight:135, unit:null}});
+  assert.deepEqual(parse("I forgot to log my last set of squats on Monday: 5 reps at 225"), {weekday:1, exercise:"squats", add:{count:1, reps:5, weight:225, unit:null}});
+  assert.deepEqual(parse("add 2 sets of 10 at 50 lb to my curls from yesterday"), {daysAgo:1, exercise:"curls", add:{count:2, reps:10, weight:50, unit:"lb"}});
+  assert.deepEqual(parse("I also did 3 sets of 10 curls at 30 yesterday"), {daysAgo:1, exercise:"curls", add:{count:3, reps:10, weight:30, unit:null}});
+  assert.deepEqual(parse("add one more set to yesterday's squats, 5 at 225"), {daysAgo:1, exercise:"squats", add:{count:1, reps:5, weight:225, unit:null}});
+  // Corrections and removals keep their meaning.
+  assert.equal(parse("I actually did 10 reps on my last set of bench yesterday").add, undefined);
+  assert.equal(parse("delete the last set of bench from yesterday").remove, true);
+  assert.equal(parse("add a set to bench tomorrow"), null);
+
+  const plan = C.planHistoryCorrection(SESSIONS, parse("add a set of 8 at 205 to yesterday's bench"), LIB, NOW).proposal;
+  assert.equal(plan.op, "history_add_sets");
+  assert.equal(plan.sessionId, "y");
+  assert.deepEqual([plan.count, plan.reps, plan.weight, plan.total], [1, 8, 205, 4]);
+  assert.match(plan.confirm, /with 3 logged sets\. I’ll add a set of 205 lb × 8 after them/);
+  const stop = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.match(stop("add a set of 8 to yesterday's bench").invalid, /Tell me the weight too/);
+  assert.match(stop("add a set of 8 at 90 kg to yesterday's bench").invalid, /logged in pounds/);
+  assert.match(stop("add a set of 8 at 135 to yesterday's squats").invalid, /couldn’t find Barbell back squat in that workout|couldn’t find .* in that workout/);
+  assert.equal(stop("add a set of 8 at 135 to yesterday's squats").historyCorrectionNoWrite, true);
+});
