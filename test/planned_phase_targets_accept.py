@@ -18,6 +18,7 @@ async def main():
         page.on("pageerror",lambda e:errors.append(str(e)))
         await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
         await page.goto(BASE+"/#build")
+        if await page.locator("#rwBuildCustomize:not([open])").count(): await page.locator("#rwBuildCustomize > summary").click()  # Quick Build folds the full form
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await page.reload()
         await ctx.set_offline(True)
