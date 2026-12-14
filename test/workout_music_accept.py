@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False):
     """With Coach off, rest/cardio never steals an observed playing iPhone file."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -127,6 +127,20 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await page.reload()
     await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
     await page.clock.install()
+    if suspended:
+        await page.evaluate("""()=>{
+          window.timerContextResumes=0;
+          window.AudioContext=class {
+            constructor(){window.timerTestContext=this;this.state="suspended";}
+            resume(){timerContextResumes++;this.state="running";
+              if(musicGuardTrack&&!musicGuardTrack.paused)musicGuardTrack.pause();
+              return Promise.resolve();
+            }
+            close(){this.state="closed";return Promise.resolve();}
+          };
+        }""")
+        await page.locator("#elapsed").click()
+        assert await page.evaluate("()=>timerContextResumes===1&&timerTestContext.state==='running'")
     await page.evaluate("source=>localStorage.setItem('br-workout-music-source-v1',source)","apple" if apple else "auto")
     if not apple:
         # Keep explicit file tests out of the Apple Music bridge.
@@ -175,9 +189,25 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await ctx.close()
         print("PASS non-Coach music interruption offers deliberate same-file recovery only")
         return
+    if suspended:
+        await page.evaluate("()=>{timerTestContext.state='suspended';}")
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    if suspended:
+        if paused:
+            assert await page.evaluate("()=>timerContextResumes===2&&musicGuardTrack.paused")
+            assert await page.evaluate("n=>musicGuardPlayers.length>n",num), "a deliberately paused track must not block fallback audio"
+        else:
+            assert await page.evaluate("()=>timerContextResumes===1&&!musicGuardTrack.paused"), "the timer must not resume a suspended context over verified music"
+            await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+            assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
+        assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0")
+        assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).restEnd")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS suspended rest chime, track already paused:", paused)
+        return
     if expired:
         assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
           musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
@@ -2122,6 +2152,8 @@ async def run():
         await quiet_launch_and_music_controls(browser)
         await coach_off_timer_preserves_workout_music(browser)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
+        await coach_off_timer_preserves_workout_music(browser,suspended=True)
+        await coach_off_timer_preserves_workout_music(browser,suspended=True,paused=True)
         await coach_off_timer_preserves_workout_music(browser,apple=True)
         for apple_state in ("playing","paused","no reply"):
             await coach_off_timer_preserves_workout_music(browser,apple=True,expired=apple_state)

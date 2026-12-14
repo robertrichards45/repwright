@@ -1,0 +1,159 @@
+/* BeyondRep · Forged Performance — premium layer (v2).
+   Loaded after every inline style block. It restyles the shared components (cards, buttons, fields, lists, tags,
+   toggles, disclosures, empty states, header, tab bar) so every screen moves together; screen-specific polish lives
+   in the sections at the end. Only presentation changes here: no layout that scripts or tests depend on is removed.
+   Dark is the primary identity; light mode is a deliberate platinum theme through light-dark(). */
+
+:root{
+  /* spacing and shape */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;
+  --r:18px;--r-sm:12px;--r-xs:9px;
+  /* surfaces: graphite plates with a lit top edge */
+  --pv-plate:light-dark(linear-gradient(180deg,#ffffff 0%,#f1f3f5 100%),linear-gradient(180deg,#1a1c20 0%,#131417 100%));
+  --pv-plate-2:light-dark(linear-gradient(180deg,#f3f4f6,#e7e9ec),linear-gradient(180deg,#22252a,#1a1c20));
+  --pv-rim:light-dark(linear-gradient(180deg,rgba(20,21,24,.14),rgba(20,21,24,.07)),linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.035) 38%,rgba(255,255,255,.02)));
+  --pv-hair:light-dark(rgba(20,21,24,.1),rgba(255,255,255,.07));
+  --pv-shadow:light-dark(0 1px 2px rgba(20,21,24,.06),0 10px 30px -12px rgba(20,21,24,.18)),
+              light-dark(0 0 0 transparent,0 1px 1px rgba(0,0,0,.5)),
+              light-dark(0 0 0 transparent,0 16px 40px -18px rgba(0,0,0,.75));
+  /* crimson */
+  --pv-acc-grad:linear-gradient(180deg,#ec2139 0%,#c80f28 55%,#a70b20 100%);
+  --pv-acc-soft:light-dark(rgba(194,13,38,.09),rgba(226,24,52,.13));
+  --pv-acc-text:light-dark(#a80c22,#ff5d71);
+  --pv-focus:0 0 0 2px var(--bg),0 0 0 4px light-dark(#c20d26,#ff4a60);
+  /* type */
+  --pv-mute2:light-dark(#6b7179,#7d848d);
+  --pv-ease:cubic-bezier(.2,.7,.2,1);
+}
+
+/* ---------- canvas ---------- */
+body{background:
+  light-dark(radial-gradient(110% 50% at 50% -10%,#ffffff 0%,transparent 60%),radial-gradient(90% 40% at 50% -6%,rgba(160,14,36,.16) 0%,transparent 62%)) fixed,
+  light-dark(linear-gradient(180deg,#eef0f2,#e3e6e9),linear-gradient(180deg,#0d0d0f,#09090a)) fixed;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+::selection{background:light-dark(rgba(194,13,38,.2),rgba(226,24,52,.45))}
+:focus-visible{outline:2.5px solid light-dark(#c20d26,#ff4a60);outline-offset:2px}
+
+/* ---------- type ---------- */
+main h1:not(:has(*)){letter-spacing:-.015em;background:light-dark(linear-gradient(180deg,#15161a,#3a3e45),linear-gradient(180deg,#ffffff 20%,#b9bec6));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+main .card h2,main .fp-card h2{font-size:calc(19px * var(--ts,1));letter-spacing:-.005em}
+main .card h3{font-size:calc(16px * var(--ts,1))}
+.small{line-height:1.5}
+.small.mute,p.mute{color:var(--pv-mute2)}
+main p.small.mute,main .card>p.small{max-width:62ch}
+.num,.kpi .v{font-variant-numeric:tabular-nums lining-nums}
+
+/* ---------- surfaces ---------- */
+.card,.fp-card{border:1px solid transparent;border-radius:var(--r);box-shadow:var(--pv-shadow)}
+.card:not(.today-photo-surface,.today-welcome,.hero),.fp-card:not(.today-photo-surface,.today-welcome,.hero){background:var(--pv-plate) padding-box,var(--pv-rim) border-box}
+/* screen heroes: the same plate with a crimson light in the top corner */
+.card:is(.progress-overview,.library-overview,.fuel-dashboard,.planning-hero,.camera-coach-hero),.fp-card.fp-coach-hero{
+  background:radial-gradient(120% 90% at 100% 0%,light-dark(rgba(194,13,38,.10),rgba(226,24,52,.18)),transparent 58%) padding-box,var(--pv-plate) padding-box,
+  linear-gradient(200deg,light-dark(rgba(194,13,38,.35),rgba(255,74,96,.38)),var(--pv-hair) 45%) border-box}
+.card.ai{background:var(--pv-plate) padding-box,linear-gradient(180deg,rgba(236,33,57,.55),rgba(236,33,57,.12) 45%,var(--pv-hair)) border-box}
+.stack{gap:var(--sp-4)}
+/* a card inside a card reads as an inset well, not a second plate */
+.card .card{background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.025));border:1px solid var(--pv-hair);box-shadow:none}
+
+/* ---------- buttons ---------- */
+.btn,.fp-btn{border-radius:var(--r-sm);font-weight:600;letter-spacing:.005em;
+  background:var(--pv-plate-2) padding-box,var(--pv-rim) border-box;border:1px solid transparent;
+  box-shadow:light-dark(0 1px 2px rgba(20,21,24,.08),inset 0 1px 0 rgba(255,255,255,.06),0 1px 2px rgba(0,0,0,.4));
+  transition:transform .12s var(--pv-ease),filter .15s,box-shadow .2s var(--pv-ease),background-color .2s}
+.btn:hover:not(:disabled),.fp-btn:hover:not(:disabled){filter:brightness(1.08)}
+.btn.pri,.fp-btn.pri{color:#fff;background:var(--pv-acc-grad) padding-box,linear-gradient(180deg,#ff5468,#b30c23) border-box;
+  text-shadow:0 1px 0 rgba(0,0,0,.25);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.35),0 10px 24px -8px rgba(226,24,52,.6)}
+.btn.pri:hover:not(:disabled),.fp-btn.pri:hover:not(:disabled){box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 1px 2px rgba(0,0,0,.35),0 14px 30px -8px rgba(226,24,52,.75)}
+.btn.ghost,.fp-btn.ghost{background:transparent;border:1px solid var(--pv-hair);box-shadow:none;color:var(--ink)}
+.btn.ghost:hover:not(:disabled){background:var(--pv-acc-soft);filter:none}
+.btn:active:not(:disabled),.fp-btn:active:not(:disabled){transform:translateY(1px) scale(.985);filter:brightness(.94)}
+.btn:disabled,.fp-btn:disabled{opacity:.42;box-shadow:none}
+.btn svg{flex:none}
+
+/* ---------- fields ---------- */
+input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=tel],input[type=url],
+input[type=date],input[type=time],input[type=password],select,textarea{
+  background:light-dark(#ffffff,#0f1012);border:1px solid light-dark(#cdd1d6,#2a2d32);border-radius:var(--r-sm);color:var(--ink);
+  box-shadow:light-dark(inset 0 1px 2px rgba(20,21,24,.05),inset 0 1px 3px rgba(0,0,0,.45));
+  transition:border-color .15s,box-shadow .15s}
+input::placeholder,textarea::placeholder{color:light-dark(#8a9098,#5f656e)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:light-dark(#c20d26,#e2213a);
+  box-shadow:light-dark(inset 0 1px 2px rgba(20,21,24,.05),inset 0 1px 3px rgba(0,0,0,.45)),0 0 0 3px light-dark(rgba(194,13,38,.16),rgba(226,33,58,.22))!important}
+select{appearance:none;-webkit-appearance:none;padding-right:32px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a0a6ae' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 12px center}
+.f{gap:7px;font-size:calc(13px * var(--ts,1));font-weight:600;color:light-dark(#3a3f46,#b4bac2);letter-spacing:.01em}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
+
+/* iOS-style toggle for every settings switch */
+label.switch input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:50px;height:30px;margin:0;border-radius:999px;cursor:pointer;
+  background:light-dark(#d4d8dd,#2c2f35);box-shadow:inset 0 1px 2px rgba(0,0,0,.35);transition:background .2s var(--pv-ease)}
+label.switch input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;
+  background:linear-gradient(180deg,#ffffff,#e4e6e9);box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .22s var(--pv-ease)}
+label.switch input[type=checkbox]:checked{background:linear-gradient(180deg,#e8243b,#bd0e26)}
+label.switch input[type=checkbox]:checked::after{transform:translateX(20px)}
+label.switch input[type=checkbox]:disabled{opacity:.45}
+
+/* ---------- lists, tags, segments, disclosures ---------- */
+.li{border-bottom-color:var(--pv-hair);border-radius:var(--r-xs);transition:background .15s}
+button.li:hover,a.li:hover{background:light-dark(rgba(20,21,24,.035),rgba(255,255,255,.03))}
+button.li:active,a.li:active{background:var(--pv-acc-soft)}
+.li b{letter-spacing:-.003em}
+.tag{border:1px solid var(--pv-hair);background:light-dark(#eceef1,#1d2024);color:light-dark(#4f555d,#a9afb7);font-weight:600;letter-spacing:.02em}
+.tag.ok,.tag.warn,.tag.bad,.tag.gold{border-color:currentColor;border-color:color-mix(in srgb,currentColor 35%,transparent)}
+.seg{gap:4px}
+.seg button{border:1px solid var(--pv-hair);background:light-dark(#eef0f2,#16181b);color:light-dark(#4f555d,#aab0b8);transition:all .18s var(--pv-ease)}
+.seg button.on{color:#fff;border-color:transparent;background:var(--pv-acc-grad);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 16px -6px rgba(226,24,52,.6)}
+.checks label{border:1px solid var(--pv-hair);background:light-dark(#f6f7f8,#16181b);transition:border-color .15s,background .15s}
+.checks label:has(input:checked){border-color:color-mix(in srgb,var(--acc) 55%,transparent);background:var(--pv-acc-soft)}
+details>summary{list-style:none}
+details>summary:not(:has(svg)){position:relative;padding-right:28px}
+details>summary::-webkit-details-marker{display:none}
+details>summary:not(:has(svg))::after{content:"";position:absolute;right:6px;top:50%;width:8px;height:8px;margin-top:-6px;
+  border-right:2px solid var(--pv-mute2);border-bottom:2px solid var(--pv-mute2);transform:rotate(45deg);transition:transform .2s var(--pv-ease)}
+details[open]>summary:not(:has(svg))::after{transform:rotate(-135deg);margin-top:-2px}
+
+/* ---------- empty states ---------- */
+.empty{display:grid;justify-items:center;gap:10px;padding:34px 16px;font-size:calc(14px * var(--ts,1));line-height:1.5}
+.empty::before{content:"";width:44px;height:44px;border-radius:50%;
+  background:radial-gradient(circle at 50% 40%,rgba(226,33,58,.35),rgba(226,33,58,.06) 60%,transparent 70%),light-dark(#eceef1,#191b1f);
+  border:1px solid var(--pv-hair);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+
+/* ---------- numbers ---------- */
+.kpi .v:not(:has(*)){letter-spacing:-.02em;background:light-dark(linear-gradient(180deg,#15161a,#454a52),linear-gradient(180deg,#ffffff,#aeb4bc));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.kpi .l{color:var(--pv-mute2);font-size:calc(12px * var(--ts,1));letter-spacing:.03em;text-transform:uppercase;font-weight:600}
+
+/* ---------- chrome: header and tab bar ---------- */
+header.top{background:light-dark(rgba(238,240,242,.82),rgba(11,11,12,.78));-webkit-backdrop-filter:saturate(150%) blur(18px);backdrop-filter:saturate(150%) blur(18px);
+  border-bottom:1px solid var(--pv-hair)}
+header.top .chip,header.top .iconbtn{background:light-dark(rgba(255,255,255,.8),rgba(28,30,34,.8));border:1px solid var(--pv-hair);color:var(--ink);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+nav.tabs{background:light-dark(rgba(246,247,248,.94),rgba(12,12,14,.93));-webkit-backdrop-filter:saturate(150%) blur(20px);backdrop-filter:saturate(150%) blur(20px);
+  border-top:1px solid var(--pv-hair)}
+nav.tabs a{transition:color .18s,background .18s;letter-spacing:.02em}
+nav.tabs a.on{color:var(--pv-acc-text);background:light-dark(linear-gradient(180deg,#fbe8eb,#f6dde1),linear-gradient(180deg,#2a1218,#1e0f13));
+  box-shadow:inset 0 0 0 1px light-dark(rgba(194,13,38,.18),rgba(255,74,96,.16))}
+nav.tabs a.on svg{filter:drop-shadow(0 0 6px rgba(226,33,58,.55))}
+
+/* ---------- motion ---------- */
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- accessibility: high contrast and forced colors ---------- */
+@media (prefers-contrast:more){.small.mute,p.mute,.kpi .l{color:var(--ink)}.card,.fp-card{border-color:var(--line);background:var(--card)}}
+@media (forced-colors:active){.card,.btn,.seg button,label.switch input{border:1px solid CanvasText}.kpi .v,main h1{color:CanvasText;background:none}}
+
+/* ---------- content links and lists ---------- */
+main a:not([class]){color:var(--pv-acc-text);text-decoration:none;font-weight:600;
+  background:linear-gradient(currentColor,currentColor) 0 100%/0 1px no-repeat;transition:background-size .2s var(--pv-ease)}
+main a:not([class]):hover{background-size:100% 1px}
+main a:not([class]) b{color:inherit}
+main ul.small{padding-left:0;list-style:none;display:grid;gap:6px}
+main ul.small>li{position:relative;padding-left:16px}
+main ul.small>li::before{content:"";position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:2px;transform:rotate(45deg);
+  background:linear-gradient(135deg,#ff5d71,#b30c23)}
+/* title-over-description rows (release notes, help) */
+.li.stack{display:grid;gap:3px;justify-items:start;cursor:default}
+.li.stack>a:not([class]){display:inline-flex;align-items:center;min-height:44px}

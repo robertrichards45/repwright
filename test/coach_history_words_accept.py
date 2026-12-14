@@ -1,7 +1,8 @@
 """Historical corrections: Coach understands everyday ways of fixing a logged workout ("yesterday's bench was 215 not
 205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
 from yesterday", "remove bench from yesterday's workout", "yesterday's workout took 45 minutes",
-"yesterday's workout was actually 6 days ago", "change yesterday's bench to incline bench press"). It restates the
+"yesterday's workout was actually 6 days ago", "change yesterday's bench to incline bench press", "I did one more set of
+bench yesterday, 6 reps at 205"). It restates the
 record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
 every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
 consent, all non-loopback traffic blocked."""
@@ -88,6 +89,25 @@ async def main():
         r = await say("no")
         await expect(r).to_contain_text("didn’t change anything")
         check(await page.evaluate(SETS) == original, "no saves nothing")
+        # A set done but never logged: added after the logged sets on yes, volume recalculated, undo takes it out
+        r = await say("I did one more set of bench yesterday, 6 reps at 205")
+        await expect(r).to_contain_text("I’ll add a set of 205 lb × 6 after them")
+        check(await page.evaluate(SETS) == original, "nothing added before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Added and saved")
+        check(await page.evaluate(SETS) == original + [["205", "6"]], "one finished set added after the logged ones")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 30, f"volume recalculated with the added set {vol}")
+        check(await page.evaluate(OLD) == older, "the older workout didn't change")
+        r = await say("undo that")
+        await expect(r).to_contain_text("The set I added is gone")
+        check(await page.evaluate(SETS) == original, "undo took the added set out")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24, f"volume back after undo {vol}")
+        r = await say("add a set of 8 to yesterday's bench")
+        await expect(r).to_contain_text("Tell me the weight too")
+        check(await page.evaluate(SETS) == original, "a set with no weight isn't guessed")
+
         # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
         r = await say("delete the last set of bench from yesterday")
         await expect(r).to_contain_text("I’ll remove that set")

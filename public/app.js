@@ -5549,6 +5549,10 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   if(away())return "hidden";
   if(!S.settings.sound)return "disabled";
   if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
+  // An already-running oscillator is welcome. But even resuming a
+  // suspended context can take audio focus before any fallback player
+  // starts. Leave verified iPhone workout music alone in that case.
+  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -15776,6 +15780,14 @@ const COACH_UNDO = {
     const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
     return r.ok ? {ok:true, message:"The set is back in your history."} : r;
   },
+  async history_sets_added(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:u.count === 1 ? "The set I added is gone from that workout." : `The ${u.count} sets I added are gone from that workout.`} : r;
+  },
   async history_duration(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17483,9 +17495,9 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
-  // Removing a set or exercise from a past workout, or fixing its time, date or exercise, changes the record, not the program.
+  // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17872,6 +17884,18 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Removed and saved: ${P.rows[0].label.toLowerCase()} of ${P.exerciseName} is gone from that workout. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_set_removed", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_add_sets") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex];
+    if (!exercise || exercise.exId !== P.exerciseId) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    for (let k = 0; k < P.count; k++)
+      exercise.sets.push({id:uid(), t:"n", w:P.weight == null ? "" : String(P.weight), ...(P.unit ? {u:P.unit} : {}), r:String(P.reps), done:true});
+    if (Number.isSafeInteger(draft.setCount)) draft.setCount += P.count;
+    const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Added and saved: ${P.count === 1 ? "a set" : P.count + " sets"} of ${P.shown} on ${P.exerciseName}, which now has ${P.total} logged sets. Volume and records were recalculated; your plan didn’t change.`,
+      undo:{type:"history_sets_added", sessionId:P.sessionId, ei:P.exerciseIndex, count:P.count, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_replace_exercise") {
     const logged = JSON.parse(P.expected).exercises?.[P.exerciseIndex];
