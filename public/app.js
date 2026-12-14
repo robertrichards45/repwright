@@ -18330,12 +18330,14 @@ async function coachHistory(q, request) {
     const session = SESS.find(s => s.id === P.sessionId), sets = session?.exercises?.[P.exerciseIndex]?.sets;
     if (!sets) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
     const weight = Number.isFinite(P.weight) ? P.weight : null, reps = Number.isInteger(P.reps) ? P.reps : null;
-    if (weight == null && reps == null) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
-    const r = await coachHistorySetsWrite(P.sessionId, P.exerciseIndex, P.setIndexes.map(si => ({si, w:weight ?? Number(sets[si]?.w), r:reps ?? Number(sets[si]?.r)})), P.expected);
+    // "205x8, 215x6, 225x4": one weight and rep count for each set, in order.
+    const values = Array.isArray(P.values) && P.values.length === P.setIndexes.length && P.values.every(v => Number.isFinite(v?.w) && Number.isInteger(v?.r)) ? P.values : null;
+    if (!values && weight == null && reps == null) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    const r = await coachHistorySetsWrite(P.sessionId, P.exerciseIndex, P.setIndexes.map((si, i) => ({si, w:values ? values[i].w : weight ?? Number(sets[si]?.w), r:values ? values[i].r : reps ?? Number(sets[si]?.r)})), P.expected);
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
-    const now = weight != null && reps != null ? `${weight} ${P.unit} × ${reps}` : weight != null ? `${weight} ${P.unit}, with the same reps` : `${reps} reps, with the same weights`;
-    return {ok:true, message:`Corrected and saved: all ${P.setIndexes.length} sets of ${P.exerciseName} are now ${now}. Volume and records were recalculated; your plan didn’t change.`,
+    const now = values ? values.map(v => `${v.w} ${P.unit} × ${v.r}`).join(", ") : weight != null && reps != null ? `${weight} ${P.unit} × ${reps}` : weight != null ? `${weight} ${P.unit}, with the same reps` : `${reps} reps, with the same weights`;
+    return {ok:true, message:`Corrected and saved: ${values ? `${P.exerciseName} is now` : `all ${P.setIndexes.length} sets of ${P.exerciseName} are now`} ${now}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength_sets", sessionId:P.sessionId, ei:P.exerciseIndex, unit:P.unit, before:r.before, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_cardio") return offerCoachChange(q, P, async () => {

@@ -2568,6 +2568,20 @@ test("other equipment for a past lift names one matching exercise, or nothing", 
   assert.equal(parse("yesterday's workout was with dumbbells"), null);
 });
 
+test("every set of a past lift can be given in full, in order", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my bench sets yesterday were 205x8, 215x6, 225×4"),
+    {daysAgo:1, exercise:"bench", setList:[{weight:205, reps:8}, {weight:215, reps:6}, {weight:225, reps:4}], unit:null});
+  assert.deepEqual(parse("Yesterday I did bench at 205 for 8, 8, and 6").setList.map(v => v.reps), [8, 8, 6]);
+  assert.deepEqual(parse("bench yesterday was 3 sets of 8 at 205").setList, [{weight:205, reps:8}, {weight:205, reps:8}, {weight:205, reps:8}]);
+  const p = plan("my bench sets yesterday were 205x8, 215x6, 225x4").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.values], ["history_strength_sets", [0, 1, 2], [{w:205, r:8}, {w:215, r:6}, {w:225, r:4}]]);
+  assert.match(p.confirm, /logged as 205 lb × 8, 205 lb × 8, 205 lb × 7\. I’ll change it to 205 lb × 8, 215 lb × 6, 225 lb × 4\. Is that right\?/);
+  assert.match(plan("my bench sets yesterday were 205x8 215x6").invalid, /shows 3 logged sets .* and you gave 2/);
+  assert.match(plan("yesterday i did bench at 205 for 8, 8 and 7").invalid, /already shows/);
+  assert.match(plan("my bench sets yesterday were 90 kg x 8, 95 kg x 6, 100 kg x 4").question, /logged in lb/);
+});
+
 test("a past working set can be marked as a drop set, and notes find the lift", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("the last set of bench yesterday was a drop set"), {daysAgo:1, exercise:"bench", dropSet:true, set:-1});

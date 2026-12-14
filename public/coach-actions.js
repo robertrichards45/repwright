@@ -257,6 +257,38 @@
     if (m) return {text:t.replace(m[0], (m[1] || "") + m[2]).replace(/ {2,}/g, " ").trim(), name:clean(m[2])};
     return null;
   }
+  function historySetList(t, WHEN) {
+    const UNIT = String.raw`(?: ?(lb|kg|lbs|pounds|kilos))?`, unitOf = u => !u ? null : /^(?:lb|lbs|pounds)$/.test(u) ? "lb" : "kg";
+    const PAIR = String.raw`(\d+(?:\.\d+)?)${UNIT} ?(?:x|×|for) ?(\d+)(?: reps?)?`;
+    let list = null, unit = null, at = -1;
+    const pairs = new RegExp(String.raw`${PAIR}(?:(?: and| then)? ${PAIR})+$`).exec(t);
+    if (pairs) {
+      at = pairs.index;
+      list = [...pairs[0].matchAll(new RegExp(PAIR, "g"))].map(m => ({weight:Number(m[1]), reps:Number(m[3]), unit:unitOf(m[2])}));
+      const units = new Set(list.map(v => v.unit).filter(Boolean));
+      if (units.size > 1) return null;
+      unit = [...units][0] || null;
+    } else {
+      const same = new RegExp(String.raw`(?:at |with )?(\d+(?:\.\d+)?)${UNIT} (?:for|x) (\d+)((?:(?: and| then)? \d+)+)(?: reps?)?$`).exec(t);
+      const count = new RegExp(String.raw`(\d+|two|three|four|five|six|seven|eight|nine|ten) sets? of (\d+)(?: reps?)? (?:at|with) (\d+(?:\.\d+)?)${UNIT}$`).exec(t);
+      if (same) {
+        at = same.index; unit = unitOf(same[2]);
+        list = [Number(same[3]), ...same[4].match(/\d+/g).map(Number)].map(reps => ({weight:Number(same[1]), reps}));
+      } else if (count && num(count[1]) >= 2 && num(count[1]) <= 12) {
+        at = count.index; unit = unitOf(count[4]);
+        list = Array.from({length:num(count[1])}, () => ({weight:Number(count[3]), reps:Number(count[2])}));
+      }
+    }
+    if (!list || list.length < 2) return null;
+    const name = t.slice(0, at)
+      .replace(new RegExp(String.raw`\b${WHEN}(?:'s)?\b`, "g"), " ")
+      .replace(/^\s*(?:i\s+)?(?:did|logged|had|lifted)?\s*/, "")
+      .replace(/^\s*(?:my|the)\s+/, "")
+      .replace(/\s+(?:(?:sets?|was|were|is|are|at|with|for)\s*)+$/, "")
+      .replace(/\s+/g, " ").trim();
+    if (!name || /\b(?:workout|session|set|sets|warm[ -]?ups?|rpe)\b/.test(name)) return null;
+    return {exercise:name, setList:list.map(({weight, reps}) => ({weight, reps})), unit};
+  }
   function parseHistoryCorrection(text) {
     const t = normalize(text);
     if (scopeOf(t) !== "history") return null;
@@ -377,6 +409,10 @@
       if (from && to && from !== to && !notAName.test(from) && !notAName.test(to))
         return {...dayIn(t), replaceFrom:from, replaceWith:to};
     }
+    // "My bench sets yesterday were 205x8 215x6 225x4", "yesterday I did bench at 205 for 8, 8 and 7",
+    // "bench yesterday was 3 sets of 8 at 205": every set of one lift, given in full.
+    const listed = historySetList(t, WHEN);
+    if (listed) return {...dayIn(t), ...listed};
     const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
@@ -943,6 +979,28 @@
         confirm:`I found ${when} ${exercise.name}. Set ${n} shows ${shown.replace(" × ", " for ")} reps. I’ll remove that set from the record, and your other ${sets.length - 1 === 1 ? "set stays" : sets.length - 1 + " sets stay"}. Is that right?`}};
     }
     // "All my bench sets yesterday were 10 reps": the person named every set, so each one gets the new weight or reps.
+    if (Array.isArray(request.setList) && !cardioAsk) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify every recorded set. Open the workout in History and correct the sets there.");
+      const unit0 = sets[0].set.u;
+      if (!sets.every(({set}) => set.u === unit0)) return stop(`${exercise.name} has sets in more than one unit. Open the workout in History and correct the sets there.`);
+      if (request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weights in ${unit0}.`};
+      const list = request.setList;
+      if (list.some(({weight, reps}) => !(weight > 0 && weight <= 2000) || !(Number.isInteger(reps) && reps >= 1 && reps <= 200)))
+        return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+      const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, logged = sets.map(shown).join(", ");
+      if (list.length !== sets.length)
+        return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} (${logged}), and you gave ${list.length}. Add or remove a set first, then give me the numbers again.`);
+      const after = list.map(({weight, reps}) => `${weight} ${unit0} × ${reps}`);
+      if (sets.every((row, i) => Number(row.set.w) === list[i].weight && Number(row.set.r) === list[i].reps))
+        return stop(`${exercise.name} already shows ${after.join(", ")}.`);
+      return {proposal:{...base, op:"history_strength_sets", setIndexes:sets.map(({index}) => index), weight:null, reps:null, unit:unit0,
+        values:list.map(({weight, reps}) => ({w:weight, r:reps})),
+        title:`Correct ${when} ${exercise.name}, all ${sets.length} sets`,
+        rows:sets.map((row, i) => ({label:`Set ${i + 1}`, before:shown(row), after:after[i]})),
+        reason:"Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name} logged as ${logged}. I’ll change it to ${after.join(", ")}. Is that right?`, label:`Sets 1–${sets.length}`}};
+    }
     if (request.allSets && request.set == null && !cardioAsk) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify every recorded set. Open the workout in History and correct the sets there.");
