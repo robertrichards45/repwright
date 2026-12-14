@@ -200,3 +200,6 @@ A spoken “cancel” or “never mind” during the measured set confirmation c
 
 ### Verify an uncertain spoken heart-rate save · 2026-12-14 UTC
 When a Guided voice BPM write loses its acknowledgement, only an exact unchanged durable workout can justify an unsaved retry draft. Otherwise the app tells the athlete to check the round in Train without starting another capture or drafting that number for re-entry. The read-back is bounded, drafts stay scoped, and a pre-commit rejection retains the existing retry in the same round. No change to Apple Health, timers, medical interpretation, providers, or installed bridge code.
+
+### Keep uncertain Guided feedback receipts accurate · 2026-12-14 UTC
+A verified set-feedback write can commit even if its acknowledgement fails. A bounded read permits an unsaved retry only for the exact unchanged active workout; otherwise Coach directs the athlete to check the intended set in Train. Feedback combined with a report about audio keeps the audio report separate and does not turn an uncertain receipt into a known failure. No extra write, mic capture, audio provider, or native change.

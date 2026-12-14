@@ -1640,6 +1640,7 @@ async def default_music_source_in_settings(browser):
     default=page.get_by_role("combobox",name="Default music source",exact=True)
     await expect(default).to_have_value("auto")
     await default.press("ArrowDown")
+    await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='apple'")
     await page.reload()
     await expect(default).to_have_value("apple")
     await page.goto(BASE+"/#train")
@@ -1660,6 +1661,7 @@ async def default_music_source_in_settings(browser):
     await expect(panel).to_have_count(0)
     await expect(default).to_have_value("apple")
     await default.press("End")
+    await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='files'")
     await page.goto(BASE+"/#train")
     await page.get_by_role("button",name="Workout music",exact=True).click()
     await expect(panel.get_by_role("button",name="Play",exact=True)).to_be_disabled()
@@ -1681,6 +1683,7 @@ async def default_music_source_in_settings(browser):
     await panel.get_by_role("button",name="Done",exact=True).click()
     await page.goto(BASE+"/#settings")
     await default.press("ArrowUp")
+    await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='apple'")
     assert await page.evaluate("()=>fileAudio.find(a=>a.src.startsWith('blob:'))?.paused===false")
     assert await page.evaluate("()=>mockAppleCommands.length===1&&opens===0")
     assert await page.evaluate("()=>RWDB.get('kv','active')")==before
