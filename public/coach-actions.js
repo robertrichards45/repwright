@@ -351,14 +351,14 @@
     }
     return null;
   }
-  // "Set 2 of bench yesterday was 6 reps and set 3 was 5": two sets, each with its own fix.
+  // "Set 2 of bench yesterday was 6 reps and set 3 was 5", "… and the third was 5": two sets, each with its own fix.
   // When the second fix can't be read, Coach asks for one set at a time rather than changing only the first.
   function twoSetChanges(t) {
     const SW = "\\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
-    const m = new RegExp(String.raw`^(.*\b(?:sets? (?:${SW})|(?:${SW}) set)\b.*?),? and (?:then )?(?:the |my )?(?:set (${SW})|(${SW}) (?:one|set))(?:(?: was| were| is| should(?:'ve| have)? be(?:en)?)?(?: only| just| actually| really)? (.+))?$`).exec(t);
+    const m = new RegExp(String.raw`^(.*\b(?:sets? (?:${SW})|(?:${SW}) set)\b.*?),? and (?:then )?(?:the |my )?(?:set (${SW})|(${SW}) (?:one|set)|(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final)(?= (?:was|were|is|should)\b))(?:(?: was| were| is| should(?:'ve| have)? be(?:en)?)?(?: only| just| actually| really)? (.+))?$`).exec(t);
     if (!m) return null;
     // "Remove set 3 of bench yesterday and set 2": a second set with no fix of its own.
-    if (!m[4]) { const f = parseHistoryCorrection(m[1]); return f && f.exercise ? {...["daysAgo", "weekday", "last"].filter(k => k in f).reduce((o, k) => ({...o, [k]:f[k]}), {}), exercise:f.exercise, oneSetAtATime:true} : null; }
+    if (!m[5]) { const f = parseHistoryCorrection(m[1]); return f && f.exercise ? {...["daysAgo", "weekday", "last"].filter(k => k in f).reduce((o, k) => ({...o, [k]:f[k]}), {}), exercise:f.exercise, oneSetAtATime:true} : null; }
     const first = parseHistoryCorrection(m[1]);
     const ok = first && Number.isInteger(first.set) && first.exercise && (Number.isFinite(first.weight) || Number.isInteger(first.reps))
       && Object.keys(first).every(k => ["daysAgo", "weekday", "last", "set", "exercise", "weight", "unit", "reps", "bareWeight"].includes(k));
@@ -366,9 +366,9 @@
     const day = ["daysAgo", "weekday", "last"].filter(k => k in first).reduce((o, k) => ({...o, [k]:first[k]}), {});
     const ask = {...day, exercise:first.exercise, oneSetAtATime:true};
     if (!ok) return ask;
-    const w = m[2] || m[3], second = /^(?:last|final)$/.test(w) ? -1 : ORD[w] ?? NUM[w] ?? Number(w);
+    const w = m[2] || m[3] || m[4], second = /^(?:last|final)$/.test(w) ? -1 : ORD[w] ?? NUM[w] ?? Number(w);
     const U = String.raw`(?: ?(lb|lbs|pounds?|kg|kgs|kilos?|kilograms?))?`, unitOf = u => !u ? null : /^(?:lb|lbs|pound)/.test(u) ? "lb" : "kg";
-    const v = m[4].trim();
+    const v = m[5].trim();
     let fix = null, x;
     if ((x = new RegExp(String.raw`^(\d+) reps?(?:,? (?:at|@|with) (\d+(?:\.\d+)?)${U})?$`).exec(v))) fix = {reps:Number(x[1]), ...(x[2] ? {weight:Number(x[2]), unit:unitOf(x[3])} : {})};
     else if ((x = new RegExp(String.raw`^(\d+(?:\.\d+)?)${U}(?: (?:for|x|×) (\d+)(?: reps?)?)?$`).exec(v))) {

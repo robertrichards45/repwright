@@ -2806,6 +2806,7 @@ test("two sets with their own fixes in one message change both, or Coach asks fo
   assert.deepEqual([p.op, p.setIndexes, p.values, p.picked], ["history_strength_sets", [1, 2], [{w:205, r:6}, {w:205, r:5}], "sets 2 and 3"]);
   assert.match(p.confirm, /change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
   assert.deepEqual(plan("the second set of bench yesterday was 6 reps and the last set was 5").proposal.setIndexes, [1, 2]);
+  assert.deepEqual(P("the second set of bench yesterday was 6 reps and the third was 5"), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]});
   assert.deepEqual(plan("set 2 of bench yesterday was 210 and set 3 was 215").proposal.values, [{w:210, r:8}, {w:215, r:7}]);
   assert.deepEqual(plan("set 2 of bench yesterday was 210 lb for 6 and set 3 was 215 for 5").proposal.values, [{w:210, r:6}, {w:215, r:5}]);
   assert.match(plan("set 2 of bench yesterday was 60 and set 3 was 5").question, /weight or the reps for set 2/);
