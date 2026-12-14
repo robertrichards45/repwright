@@ -1944,7 +1944,9 @@ async def main():
         await expect(page.locator("#coachIn")).to_be_visible()
         feedback_plan_before=await prog()
         r=await say("I think my current program is too easy")
-        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r and "only" in r, "16 uses two comparable completed sessions to review one exact upcoming bench")
+        next_scope = page.locator("#chat .msg.a").last.locator(".cc-head .tag").filter(has_text=re.compile(r"\bonly$", re.I))
+        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r and await next_scope.is_visible(),
+              f"16 uses two comparable completed sessions to review one exact upcoming bench: {r}")
         check(await prog()==feedback_plan_before, "16 reviewing the increase doesn't save it")
         await page.evaluate("""()=>{
           window.realProgressionWrite=RWDB.compareAndPutFeedbackProgram;
