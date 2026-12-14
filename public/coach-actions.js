@@ -283,21 +283,33 @@
       unit = [...units][0] || null;
     } else {
       const same = new RegExp(String.raw`(?:at |with )?(\d+(?:\.\d+)?)${UNIT} (?:for|x) (\d+)((?:(?: and| then)? \d+)+)(?: reps?)?$`).exec(t);
-      const count = new RegExp(String.raw`(\d+|two|three|four|five|six|seven|eight|nine|ten) sets? of (\d+)(?: reps?)? (?:at|with) (\d+(?:\.\d+)?)${UNIT}$`).exec(t);
+      // "3 sets of 8 at 215", and the gym shorthand "3x8 at 215" (sets × reps, with the weight after "at").
+      // "I did 3x8 at 215 on bench yesterday": the lift may follow the sets.
+      const count = new RegExp(String.raw`(?:(\d+|two|three|four|five|six|seven|eight|nine|ten) sets? of (\d+)|\b(\d+) ?[x×] ?(\d+))(?: reps?)? (?:at|with|@) (\d+(?:\.\d+)?)${UNIT}(?: (?:on|for) ((?:my |the )?[a-z][a-z' -]*?)(?: (?:on |from )?${WHEN})?)?$`).exec(t);
+      const sets = count && num(count[1] || count[3]), reps = count && Number(count[2] || count[4]);
       if (same) {
         at = same.index; unit = unitOf(same[2]);
         list = [Number(same[3]), ...same[4].match(/\d+/g).map(Number)].map(reps => ({weight:Number(same[1]), reps}));
-      } else if (count && num(count[1]) >= 2 && num(count[1]) <= 12) {
-        at = count.index; unit = unitOf(count[4]);
-        list = Array.from({length:num(count[1])}, () => ({weight:Number(count[3]), reps:Number(count[2])}));
+      } else if (count && sets >= 2 && sets <= 12 && reps >= 1 && reps <= 100) {
+        at = count.index; unit = unitOf(count[6]);
+        list = Array.from({length:sets}, () => ({weight:Number(count[5]), reps}));
+        if (count[7]) {
+          const lead = t.slice(0, at).replace(new RegExp(String.raw`\b${WHEN}(?:'s)?\b`, "g"), " ").replace(/[,\s]+/g, " ").trim();
+          // A day must be named: "I did 3x8 at 215 on bench" with no day may be today's live workout.
+          if (!/^i (?:only |just |actually |really )?(?:did|had|logged|lifted|went|got)$/.test(lead) || !new RegExp(String.raw`\b${WHEN}\b`).test(t)) return null;
+          const name = count[7].replace(/^(?:my|the) /, "").trim();
+          if (!name || /\b(?:workout|session|set|sets|warm[ -]?ups?|rpe|it|that)\b/.test(name)) return null;
+          return {exercise:name, setList:list.map(({weight, reps}) => ({weight, reps})), unit};
+        }
       }
     }
     if (!list || list.length < 2) return null;
     const name = t.slice(0, at)
+      .replace(/^\s*(?:please |can you |could you )?(?:change|set|fix|correct|update|edit|make)\s+/, "")
       .replace(new RegExp(String.raw`\b${WHEN}(?:'s)?\b`, "g"), " ")
       .replace(/^\s*(?:i\s+)?(?:did|logged|had|lifted)?\s*/, "")
       .replace(/^\s*(?:my|the)\s+/, "")
-      .replace(/\s+(?:(?:sets?|was|were|is|are|at|with|for)\s*)+$/, "")
+      .replace(/\s+(?:(?:sets?|was|were|is|are|at|with|for|to|should(?:'ve| have)?(?: be(?:en)?)?|actually|really)\s*)+$/, "")
       .replace(/\s+/g, " ").trim();
     if (!name || /\b(?:workout|session|set|sets|warm[ -]?ups?|rpe)\b/.test(name)) return null;
     return {exercise:name, setList:list.map(({weight, reps}) => ({weight, reps})), unit};
