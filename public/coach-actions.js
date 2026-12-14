@@ -529,12 +529,18 @@
         || /\b(?:change|fix|correct|update|edit) .+? (?:from \d+(?:\.\d+)? ?(?:lb|kg)? )?to (\d+(?:\.\d+)?) ?(lb|kg)?$/.exec(t)
         || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t)
         || (verb ? new RegExp(String.raw`\bi ${verb[1]} (\d+(?:\.\d+)?) ?(lb|kg)?\b`).exec(t) : null);
-      if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) { out.weight = Number(w[1]); out.unit = w[2] || null; }
+      if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) {
+        out.weight = Number(w[1]); out.unit = w[2] || null;
+        // "Set 3 of bench was 6 not 7": a bare number after "was" or "to" may be the reps, so the planner checks the logged set.
+        if (!w[2] && out.set && /^(?:was|were|change|fix|correct|update|edit)\b/.test(w[0])) out.bareWeight = true;
+      }
       // With one set named, "set 2 should be 210" or "the second set was 225 lb" gives its weight;
       // a small bare number could be reps, so it stays unread.
       else if (out.set) {
         const said = /\b(?:was|were|is|should(?:'ve| have)? be(?:en)?) (\d+(?:\.\d+)?) ?(lb|kg)?\b(?! ?(?:reps?|x|times|for|not)\b)/.exec(t);
-        if (said && (said[2] || Number(said[1]) > 30)) { out.weight = Number(said[1]); out.unit = said[2] || null; }
+        if (said && (said[2] || Number(said[1]) > 30)) { out.weight = Number(said[1]); out.unit = said[2] || null; if (!said[2]) out.bareWeight = true; }
+        // "My last bench set yesterday was only 6": a small bare number; the planner reads it against that set.
+        else if (said && Number(said[1]) >= 1) { out.weight = Number(said[1]); out.unit = null; out.bareWeight = true; }
       }
       const r = /\b(?:did|got|was|were|is|to|should(?:'ve| have)? be(?:en)?) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
       // "I got 6 on my last set of bench": with one set named, a small number someone got is its reps.
@@ -1242,6 +1248,19 @@
       return {proposal:{...base, op:"history_cardio", setIndex:target.index, changes, title:`Correct ${when} ${exercise.name}${scopeRow ? ", " + scopeRow.toLowerCase() : ""}`, rows,
         reason:"Corrects the logged reading. Plans and future targets don’t change.", major:false,
         confirm:`I found ${when} ${exercise.name}${scopeRow ? ", " + scopeRow.toLowerCase() : ""}. I’ll change ${rows.map(r => `${r.label.toLowerCase()} from ${r.before} to ${r.after}`).join(" and ")}. Is that right?`}};
+    }
+    // A bare number for one set: reps when it matches how the set reads, the weight when it's near the logged weight.
+    if (request.bareWeight && !Number.isInteger(request.reps) && Number.isFinite(request.weight)) {
+      const n = request.weight, w = Number(set.w), r = Number(set.r);
+      let asReps;
+      if (request.was != null && request.was === r && request.was !== w) asReps = true;
+      else if (request.was != null && request.was === w && request.was !== r) asReps = false;
+      else {
+        const reps = Number.isInteger(n) && n >= 1 && n <= 30 && !(w > 0 && n >= w / 2), weight = w > 0 && n >= w / 2 && n <= w * 2;
+        if (reps === weight) return {question:`Is ${n} the weight or the reps for that set? Say “${n} ${set.u || "lb"}” or “${n} reps”.`};
+        asReps = reps;
+      }
+      if (asReps) { const {weight, unit, bareWeight, ...rest} = request; request = {...rest, reps:n}; }
     }
     const unit = request.unit || set.u || "lb";
     const weight = Number.isFinite(request.weight) ? request.weight : Number(set.w);
