@@ -2799,6 +2799,23 @@ test("a named set with no verb, or with the day before the lift, still fixes tha
   assert.deepEqual(C.planHistoryCorrection(SESSIONS, P("yesterday bench set 3 6 reps"), LIB, NOW).proposal.rows, [{label:"Set 3", before:"205 lb × 7", after:"205 lb × 6"}]);
 });
 
+test("two sets with their own fixes in one message change both, or Coach asks for one at a time", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("set 2 of bench yesterday was 6 reps and set 3 was 5 reps"), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]});
+  const p = plan("yesterday's bench set 2 was 6 reps and set 3 was 5").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.values, p.picked], ["history_strength_sets", [1, 2], [{w:205, r:6}, {w:205, r:5}], "sets 2 and 3"]);
+  assert.match(p.confirm, /change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
+  assert.deepEqual(plan("the second set of bench yesterday was 6 reps and the last set was 5").proposal.setIndexes, [1, 2]);
+  assert.deepEqual(plan("set 2 of bench yesterday was 210 and set 3 was 215").proposal.values, [{w:210, r:8}, {w:215, r:7}]);
+  assert.deepEqual(plan("set 2 of bench yesterday was 210 lb for 6 and set 3 was 215 for 5").proposal.values, [{w:210, r:6}, {w:215, r:5}]);
+  assert.match(plan("set 2 of bench yesterday was 60 and set 3 was 5").question, /weight or the reps for set 2/);
+  assert.match(plan("set 2 of bench yesterday was 6 reps and set 7 was 5 reps").question, /Which sets/);
+  for (const q of ["set 2 of bench yesterday was 6 reps and set 3 felt hard", "remove set 3 of bench yesterday and set 2"])
+    assert.match(plan(q).question, /one set at a time/, q);
+  assert.equal(P("set 2 was 6 reps and set 3 was 5"), null);
+  assert.deepEqual(P("sets 2 and 3 of bench yesterday were 6 reps").pick, {from:2, to:3});
+});
+
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});

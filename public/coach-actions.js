@@ -351,7 +351,43 @@
     }
     return null;
   }
+  // "Set 2 of bench yesterday was 6 reps and set 3 was 5": two sets, each with its own fix.
+  // When the second fix can't be read, Coach asks for one set at a time rather than changing only the first.
+  function twoSetChanges(t) {
+    const SW = "\\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const m = new RegExp(String.raw`^(.*\b(?:sets? (?:${SW})|(?:${SW}) set)\b.*?),? and (?:then )?(?:the |my )?(?:set (${SW})|(${SW}) (?:one|set))(?:(?: was| were| is| should(?:'ve| have)? be(?:en)?)?(?: only| just| actually| really)? (.+))?$`).exec(t);
+    if (!m) return null;
+    // "Remove set 3 of bench yesterday and set 2": a second set with no fix of its own.
+    if (!m[4]) { const f = parseHistoryCorrection(m[1]); return f && f.exercise ? {...["daysAgo", "weekday", "last"].filter(k => k in f).reduce((o, k) => ({...o, [k]:f[k]}), {}), exercise:f.exercise, oneSetAtATime:true} : null; }
+    const first = parseHistoryCorrection(m[1]);
+    const ok = first && Number.isInteger(first.set) && first.exercise && (Number.isFinite(first.weight) || Number.isInteger(first.reps))
+      && Object.keys(first).every(k => ["daysAgo", "weekday", "last", "set", "exercise", "weight", "unit", "reps", "bareWeight"].includes(k));
+    if (!first || !first.exercise) return null;
+    const day = ["daysAgo", "weekday", "last"].filter(k => k in first).reduce((o, k) => ({...o, [k]:first[k]}), {});
+    const ask = {...day, exercise:first.exercise, oneSetAtATime:true};
+    if (!ok) return ask;
+    const w = m[2] || m[3], second = /^(?:last|final)$/.test(w) ? -1 : ORD[w] ?? NUM[w] ?? Number(w);
+    const U = String.raw`(?: ?(lb|lbs|pounds?|kg|kgs|kilos?|kilograms?))?`, unitOf = u => !u ? null : /^(?:lb|lbs|pound)/.test(u) ? "lb" : "kg";
+    const v = m[4].trim();
+    let fix = null, x;
+    if ((x = new RegExp(String.raw`^(\d+) reps?(?:,? (?:at|@|with) (\d+(?:\.\d+)?)${U})?$`).exec(v))) fix = {reps:Number(x[1]), ...(x[2] ? {weight:Number(x[2]), unit:unitOf(x[3])} : {})};
+    else if ((x = new RegExp(String.raw`^(\d+(?:\.\d+)?)${U}(?: (?:for|x|×) (\d+)(?: reps?)?)?$`).exec(v))) {
+      if (x[2] || x[3]) fix = {weight:Number(x[1]), unit:unitOf(x[2]), ...(x[3] ? {reps:Number(x[3])} : {})};
+      // A bare number takes the kind of the first fix: "6 reps and set 3 was 5" is 5 reps.
+      else if (first.bareWeight) fix = {bare:Number(x[1])};
+      else if (Number.isInteger(first.reps) && !Number.isFinite(first.weight)) fix = {reps:Number(x[1])};
+      else if (Number.isFinite(first.weight) && !Number.isInteger(first.reps)) fix = {weight:Number(x[1]), unit:first.unit ?? null};
+    }
+    if (!fix || !Number.isInteger(second)) return ask;
+    // "Set 2 was 210 and set 3 was 215": bare numbers are read against each logged set, as for one set.
+    if (first.bareWeight && !("bare" in fix)) return ask;
+    const a = first.bareWeight ? {set:first.set, bare:first.weight}
+      : {set:first.set, ...(Number.isFinite(first.weight) ? {weight:first.weight, unit:first.unit ?? null} : {}), ...(Number.isInteger(first.reps) ? {reps:first.reps} : {})};
+    return {...day, exercise:first.exercise, perSet:[a, {set:second, ...fix}]};
+  }
   function parseHistoryCorrection(text) {
+    const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
+    if (two) return two;
     const picked = pickedSets(normalize(text));
     if (picked) {
       let r = parseHistoryCorrectionWords(picked.text);
@@ -1059,6 +1095,40 @@
         reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
         confirm:`I found ${when} ${exercise.name} with ${sets.length} logged sets (${sets.map(shown).join(", ")}). I’ll change ${names} to ${what}. Is that right?`,
         label:`Sets ${start}–${end}`}};
+    }
+    // "Set 2 was 6 reps and set 3 was 5": each named set gets its own fix, reviewed together.
+    if (request.perSet || request.oneSetAtATime) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (request.oneSetAtATime || cardioAsk) return {question:"Tell me one set at a time for that, like “set 2 of bench yesterday was 6 reps”."};
+      if (sparse || !sets.length || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify those recorded sets. Open the workout in History and correct the sets there.");
+      const picks = request.perSet.map(p => ({...p, n:p.set === -1 ? sets.length : p.set})).sort((x, y) => x.n - y.n);
+      if (picks.some(p => !(p.n >= 1 && p.n <= sets.length)) || picks[0].n === picks[1].n)
+        return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} that day. Which sets should I correct?`};
+      const chosen = picks.map(p => ({...p, row:sets[p.n - 1]})), unit0 = chosen[0].row.set.u;
+      for (const p of chosen) {
+        if (p.bare == null) continue;
+        // The same reading as one set: a small whole number well under the weight is reps; near the weight it is the weight.
+        const n = p.bare, w = Number(p.row.set.w);
+        const asReps = Number.isInteger(n) && n >= 1 && n <= 30 && n < w / 2, asWeight = w > 0 && n >= w / 2 && n <= w * 2;
+        if (asReps === asWeight) return {question:`Is ${n} the weight or the reps for set ${p.n}? Say “${n} ${unit0}” or “${n} reps”.`};
+        if (asReps) p.reps = n; else p.weight = n;
+      }
+      if (!chosen.every(({row}) => row.set.u === unit0)) return stop(`Those sets of ${exercise.name} are in more than one unit. Open the workout in History and correct them there.`);
+      if (chosen.some(p => Number.isFinite(p.weight) && p.unit && p.unit !== unit0)) return {question:`Those sets were logged in ${unit0}. Give the corrected weights in ${unit0}.`};
+      if (chosen.some(p => Number.isFinite(p.weight) && !(p.weight > 0 && p.weight <= 2000) || Number.isInteger(p.reps) && !(p.reps >= 1 && p.reps <= 200)))
+        return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+      const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`;
+      const fixed = chosen.map(p => ({...p, w:Number.isFinite(p.weight) ? p.weight : Number(p.row.set.w), r:Number.isInteger(p.reps) ? p.reps : Number(p.row.set.r)}));
+      const after = p => `${p.w} ${unit0} × ${p.r}`;
+      if (fixed.every(p => shown(p.row) === after(p))) return stop(`Sets ${fixed[0].n} and ${fixed[1].n} of ${exercise.name} already show that.`);
+      const names = `sets ${fixed[0].n} and ${fixed[1].n}`;
+      return {proposal:{...base, op:"history_strength_sets", setIndexes:fixed.map(p => p.row.index), weight:null, reps:null, unit:unit0, picked:names,
+        values:fixed.map(p => ({w:p.w, r:p.r})),
+        title:`Correct ${when} ${exercise.name}, ${names}`,
+        rows:fixed.map(p => ({label:`Set ${p.n}`, before:shown(p.row), after:after(p)})),
+        reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll change ${fixed.map(p => `set ${p.n} from ${shown(p.row)} to ${after(p)}`).join(" and ")}. Is that right?`,
+        label:`Sets ${fixed[0].n} and ${fixed[1].n}`}};
     }
     if (request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) && !cardioAsk) {
       const target = exactSparseTarget || (request.set ? sets[request.set === -1 ? sets.length - 1 : request.set - 1] : null);

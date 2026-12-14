@@ -234,6 +234,16 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing changed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the sets as logged")
+        # Two sets, each with its own fix, in one message
+        r = await say("set 2 of bench yesterday was 6 reps and set 3 was 5 reps")
+        await expect(r).to_contain_text("change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 8 to 205 lb × 5")
+        check(await page.evaluate(SETS) == original, "nothing changed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("are now 205 lb × 6, 205 lb × 5")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "6"], ["205", "5"]], "only sets 2 and 3 changed")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Those sets are back")
+        check(await page.evaluate(SETS) == original, "undo put both sets back")
         # A note for the whole workout goes in its workout notes, shown in History
         NOTE = "async () => { const s = await RWDB.get('sessions','y'); return [Object.hasOwn(s, 'workoutNote'), s.workoutNote || '', s.exercises[0].feedback || null]; }"
         before_note = await page.evaluate(NOTE)
