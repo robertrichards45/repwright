@@ -228,6 +228,12 @@ async def main():
         r = await say("all my bench sets yesterday were 60")
         await expect(r).to_contain_text("Is 60 the weight or the reps?")
         check(await page.evaluate(SETS) == original, "an unclear number changes nothing")
+        # Gym shorthand for sets × reps at a weight
+        r = await say("change yesterday's bench to 3x8 at 215")
+        await expect(r).to_contain_text("I’ll change it to 215 lb × 8, 215 lb × 8, 215 lb × 8")
+        check(await page.evaluate(SETS) == original, "nothing changed before yes")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps the sets as logged")
         # A note for the whole workout goes in its workout notes, shown in History
         NOTE = "async () => { const s = await RWDB.get('sessions','y'); return [Object.hasOwn(s, 'workoutNote'), s.workoutNote || '', s.exercises[0].feedback || null]; }"
         before_note = await page.evaluate(NOTE)

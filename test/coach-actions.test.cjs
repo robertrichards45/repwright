@@ -2700,6 +2700,14 @@ test("every set of a past lift can be given in full, in order", () => {
   assert.match(plan("yesterday i did bench at 205 for 8, 8 and 7").invalid, /already shows/);
   assert.match(plan("my bench sets yesterday were 90 kg x 8, 95 kg x 6, 100 kg x 4").question, /logged in lb/);
   assert.equal(plan("add a note to bench yesterday: 205x8, 215x6, 225x4").proposal.op, "history_feedback");
+  // Sets × reps at a weight, the way people say it in a gym
+  const three = [{weight:215, reps:8}, {weight:215, reps:8}, {weight:215, reps:8}];
+  for (const words of ["change yesterday's bench to 3x8 at 215", "yesterday's bench was actually 3x8 at 215", "bench yesterday was 3 x 8 @ 215",
+    "my bench yesterday should be 3 sets of 8 at 215", "i did 3x8 at 215 on bench yesterday", "yesterday i did 3 sets of 8 at 215 on bench"])
+    assert.deepEqual(parse(words)?.setList, three, words);
+  assert.equal(parse("i did 3x8 at 215 on bench"), null);
+  assert.deepEqual(plan("change yesterday's bench to 3x8 at 215").proposal.values, [{w:215, r:8}, {w:215, r:8}, {w:215, r:8}]);
+  assert.equal(parse("add 3x8 at 215 to bench yesterday").add.count, 3);
 });
 
 test("a past working set can be marked as a drop set, and notes find the lift", () => {
