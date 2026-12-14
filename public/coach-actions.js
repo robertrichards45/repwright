@@ -423,11 +423,15 @@
     if (listed) return {...dayIn(t), ...listed};
     const out = dayIn(t);
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const SETN = String.raw`\d+|one|two|three|four|five|six`;
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | ${WHEN}\b|$)`;
     const setWord = new RegExp(String.raw`\b(${ORDS}) set (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
       || new RegExp(String.raw`\b(${ORDS}) ([a-z][a-z' -]*?) set\b`).exec(t)
-      || new RegExp(String.raw`\bset (\d+) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
-      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`\b(?:${WHEN}'s |my |the )([a-z][a-z' -]*?) set (\d+)\b`).exec(t));
+      || new RegExp(String.raw`\bset (${SETN}) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`\b(?:${WHEN}'s |my |the )([a-z][a-z' -]*?) set (${SETN})\b`).exec(t))
+      // "Bench yesterday set 2 should be 210", "my squat on monday, set three was 230"
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the )?set (${SETN})\b`).exec(t))
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the |my )?(${ORDS}) set\b`).exec(t));
     const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
     if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
     else {
@@ -443,6 +447,8 @@
     }
     // "Yesterday I benched 215 for 7 on the last set": the set is named after the numbers.
     if (!setWord) { const trailing = new RegExp(String.raw`\b(?:on|for|in) (?:the|my) (${ORDS}) set$`).exec(t); if (trailing) out.set = ORD[trailing[1]]; }
+    // "On bench yesterday the second set was 210": the set is named before what it was.
+    if (!setWord && !out.set) { const named = new RegExp(String.raw`\b(?:the|my) (${ORDS}) set (?=was |were |is |should )`).exec(t); if (named) out.set = ORD[named[1]]; }
     // "I benched 215", "I squatted 225 for 5 yesterday": the verb names the lift.
     const VERBS = {benched:"bench", squatted:"squat", deadlifted:"deadlift", curled:"curl", rowed:"row", "overhead pressed":"overhead press"};
     const verb = /\bi (benched|squatted|deadlifted|curled|rowed|overhead pressed)\b/.exec(t);
@@ -461,6 +467,12 @@
         || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t)
         || (verb ? new RegExp(String.raw`\bi ${verb[1]} (\d+(?:\.\d+)?) ?(lb|kg)?\b`).exec(t) : null);
       if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) { out.weight = Number(w[1]); out.unit = w[2] || null; }
+      // With one set named, "set 2 should be 210" or "the second set was 225 lb" gives its weight;
+      // a small bare number could be reps, so it stays unread.
+      else if (out.set) {
+        const said = /\b(?:was|were|is|should(?:'ve| have)? be(?:en)?) (\d+(?:\.\d+)?) ?(lb|kg)?\b(?! ?(?:reps?|x|times|for|not)\b)/.exec(t);
+        if (said && (said[2] || Number(said[1]) > 30)) { out.weight = Number(said[1]); out.unit = said[2] || null; }
+      }
       const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
     }
     const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);

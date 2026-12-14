@@ -2677,3 +2677,16 @@ test("a past workout's start time changes only after review, keeping its day and
   const today = [{...SESSIONS[0], id:"t", start:NOW - 2 * 3600e3, end:NOW - 3600e3}];
   assert.match(C.planHistoryCorrection(today, parse("I started my last workout at 11:30 am"), LIB, NOW).invalid, /in the future/);
 });
+
+test("a set named after the lift and day, like \"bench yesterday set 2 should be 210\", fixes that set's weight", () => {
+  for (const text of ["bench yesterday set 2 should be 210", "bench yesterday set two should've been 210", "set 2 of bench yesterday should be 210",
+    "on bench yesterday the second set was 210", "yesterday set 2 on bench was 210", "bench yesterday the second set was 210 lb"]) {
+    const request = C.parseHistoryCorrection(text);
+    assert.deepEqual({set:request?.set, ex:request?.exercise, w:request?.weight}, {set:2, ex:"bench", w:210}, text);
+    const {proposal} = C.planHistoryCorrection(SESSIONS, request, LIB, NOW);
+    assert.deepEqual(proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"210 lb × 8"}], text);
+  }
+  // A small bare number could be reps, so it isn't read as a weight.
+  assert.equal(C.parseHistoryCorrection("bench yesterday set 2 was 6")?.weight, undefined);
+  assert.equal(C.parseHistoryCorrection("the second set of bench yesterday was 10 reps").reps, 10);
+});
