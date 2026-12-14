@@ -157,3 +157,32 @@ main ul.small>li::before{content:"";position:absolute;left:2px;top:.62em;width:6
 /* title-over-description rows (release notes, help) */
 .li.stack{display:grid;gap:3px;justify-items:start;cursor:default}
 .li.stack>a:not([class]){display:inline-flex;align-items:center;min-height:44px}
+
+/* ===================== batch 3: screen-level polish ===================== */
+/* Stacked cards: the grid gap is the spacing, so headings and paragraphs carry no margins of their own.
+   Empty status lines (role=status, filled later) leave the layout but stay in the accessibility tree. */
+.stack>:is(p,h2,h3,h4,ul,ol){margin-block:0}
+.stack>p:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.stack{position:relative}
+
+/* Screen intros: lead copy under a page title reads as a subtitle, not body text */
+:is(.library-overview,.progress-overview,.planning-hero,.camera-coach-hero,.fuel-dashboard)>p,
+:is(.library-overview,.progress-overview,.planning-hero,.camera-coach-hero,.fuel-dashboard)>header>p{font-size:calc(14px * var(--ts,1));line-height:1.5;color:var(--pv-mute2);max-width:60ch}
+
+/* List rows: status tags are quiet outlines so names stay the first thing you read */
+.li .tag{background:transparent;font-size:calc(11px * var(--ts,1));padding:2px 8px}
+.li .tag.ok{color:light-dark(#1f7a55,#56c99a)}
+.li b,.li strong{font-size:calc(15.5px * var(--ts,1))}
+
+/* Today shortcuts: one line each */
+.today-shortcuts a{letter-spacing:-.005em;line-height:1.15}
+
+/* Help & status: service rows */
+.li .tag:is(.ok,.warn){min-width:38px;justify-content:center}
+
+/* Settings section grid: tiles with the icon lit */
+main a.btn svg,main button.btn svg{transition:filter .2s}
+main a.btn:hover svg,main button.btn:hover svg{filter:drop-shadow(0 0 6px rgba(226,33,58,.55))}
+
+/* Thumb bar (bottom of the active workout): a raised console */
+.thumbbar{background:light-dark(rgba(246,247,248,.95),rgba(16,17,20,.95));-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-top:1px solid var(--pv-hair)}
