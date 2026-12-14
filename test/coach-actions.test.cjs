@@ -2771,8 +2771,11 @@ test("a set named after the lift and day, like \"bench yesterday set 2 should be
     const {proposal} = C.planHistoryCorrection(SESSIONS, request, LIB, NOW);
     assert.deepEqual(proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"210 lb × 8"}], text);
   }
-  // A small bare number could be reps, so it isn't read as a weight.
-  assert.equal(C.parseHistoryCorrection("bench yesterday set 2 was 6")?.weight, undefined);
+  // A small bare number is read against the logged set: 6 on a 205 lb set is the reps, 60 could be either, so Coach asks.
+  for (const text of ["bench yesterday set 2 was 6", "set 2 of bench yesterday was 6 not 8", "my second bench set yesterday was only 6", "change set 2 of bench yesterday to 6"])
+    assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(text), LIB, NOW).proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"205 lb × 6"}], text);
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("set 2 of bench yesterday was 60"), LIB, NOW).question, /weight or the reps/);
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("set 2 of bench yesterday was 215 not 205"), LIB, NOW).proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"215 lb × 8"}]);
   assert.equal(C.parseHistoryCorrection("the second set of bench yesterday was 10 reps").reps, 10);
 });
 
