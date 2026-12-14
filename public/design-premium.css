@@ -359,7 +359,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .lib-clear{position:absolute;right:4px;width:44px;height:44px;border:0;background:none;color:var(--mute);font-size:24px;line-height:1;border-radius:12px}
 .lib-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -4px;padding:2px 4px;scroll-snap-type:x proximity}
 .lib-chips::-webkit-scrollbar{display:none}
-.lib-chip{flex:none;min-height:40px;padding:0 15px;border-radius:999px;border:1px solid var(--pv-hair,var(--line));background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.04));color:inherit;font:600 14px/1 "Inter",sans-serif;scroll-snap-align:start;white-space:nowrap}
+.lib-chip{flex:none;min-height:44px;padding:0 15px;border-radius:999px;border:1px solid var(--pv-hair,var(--line));background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.04));color:inherit;font:600 14px/1 "Inter",sans-serif;scroll-snap-align:start;white-space:nowrap}
 .lib-chip[aria-pressed=true]{background:var(--pv-acc-grad,var(--acc));border-color:transparent;color:#fff;box-shadow:0 4px 14px rgba(194,13,38,.35)}
 .lib-more>summary{min-height:44px;display:flex;align-items:center;font-weight:600}
 .lib-more>.grid3{margin-top:8px}
