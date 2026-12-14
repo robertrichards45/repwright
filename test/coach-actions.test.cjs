@@ -2690,3 +2690,16 @@ test("a set named after the lift and day, like \"bench yesterday set 2 should be
   assert.equal(C.parseHistoryCorrection("bench yesterday set 2 was 6")?.weight, undefined);
   assert.equal(C.parseHistoryCorrection("the second set of bench yesterday was 10 reps").reps, 10);
 });
+
+test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
+  assert.deepEqual(parse("I also did 3x12 lateral raises at 20 yesterday"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
+  assert.deepEqual(parse("add 5x5 squats at 225 to yesterday"), {daysAgo:1, exercise:"squats", add:{count:5, reps:5, weight:225, unit:null}});
+  assert.deepEqual(parse("add a set of 185x10 to bench yesterday"), {daysAgo:1, exercise:"bench", add:{count:1, reps:10, weight:185, unit:null}});
+  assert.deepEqual(parse("add a set of 185 x 10 to bench yesterday"), {daysAgo:1, exercise:"bench", add:{count:1, reps:10, weight:185, unit:null}});
+  const {proposal} = C.planHistoryCorrection(SESSIONS, parse("add a set of 185x10 to bench yesterday"), LIB, NOW);
+  assert.match(proposal.confirm, /add a set of 185 lb × 10/);
+  // A weight × reps correction on a named set is still a correction, not an addition.
+  assert.equal(parse("squat yesterday 225x5 on the second set").add, undefined);
+});
