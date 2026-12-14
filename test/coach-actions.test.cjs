@@ -2444,6 +2444,11 @@ test("a past workout is renamed only after review, and a day name stays a date m
   assert.deepEqual(parse("change yesterday's workout name to Upper B"), {daysAgo:1, renameTo:"Upper B"});
   assert.deepEqual(parse("move yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
   assert.equal(parse("rename yesterday's workout to monday"), null);
+  // A bare weekday names the logged workout to rename; other requests about that day aren't history edits.
+  assert.deepEqual(parse("call Monday's workout leg day"), {weekday:1, renameTo:"Leg day"});
+  assert.deepEqual(parse("rename Monday's workout to Push Day"), {weekday:1, renameTo:"Push Day"});
+  assert.deepEqual(parse("change Monday's workout name to Push Day"), {weekday:1, renameTo:"Push Day"});
+  assert.equal(C.scopeOf("make Monday's workout harder"), null);
   const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   const p = plan("rename yesterday's workout to Push Day").proposal;
   assert.equal(p.op, "history_rename");

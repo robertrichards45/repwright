@@ -69,6 +69,8 @@
     const t = normalize(text);
     if (/\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
+    // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
+    if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
     if (/\b(?:next|on) (?:sun|mon|tues|wednes|thurs|fri|satur)day\b|\bon the \d{1,2}(?:st|nd|rd|th)\b/.test(t)) return "date";
     if (/\b(?:this|next|one|that|for (?:the|a)) week\b|\bweek \d+\b|\bweek only\b/.test(t)) return "week";
@@ -277,7 +279,9 @@
         const at = raw.toLowerCase().lastIndexOf(name);
         const shown = at >= 0 && at + name.length === raw.length ? raw.slice(at) : name;
         const words = t.slice(0, rename.index + rename[0].lastIndexOf(rename[1]));
-        return {...dayIn(words), renameTo:/[A-Z]/.test(shown) ? shown : shown[0].toUpperCase() + shown.slice(1)};
+        // "Call Monday's workout leg day": a bare weekday names the workout here.
+        const bare = /\b(sun|mon|tues|wednes|thurs|fri|satur)day's\b/.exec(words), from = dayIn(words);
+        return {...(from.last && bare ? {weekday:DAYS.findIndex(d => d.startsWith(bare[1]))} : from), renameTo:/[A-Z]/.test(shown) ? shown : shown[0].toUpperCase() + shown.slice(1)};
       }
     }
     // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.

@@ -15680,6 +15680,22 @@ async function coachHistoryTimeWrite(sessionId, expected, nextSession) {
   if (JSON.stringify(stored) !== JSON.stringify(nextSession)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
   return {ok:true, stored};
 }
+// A past workout's name only: nothing else in the session or any other session changes, so saved
+// Coach reviews and records stay as they were.
+async function coachHistoryNameWrite(sessionId, expected, nextSession) {
+  const session = SESS.find(s => s.id === sessionId);
+  if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
+  const {name:_old, ...rest} = session, {name:_new, ...nextRest} = nextSession || {};
+  if (nextSession?.id !== sessionId || JSON.stringify(rest) !== JSON.stringify(nextRest) || (nextSession.name != null && typeof nextSession.name !== "string"))
+    return {ok:false, stale:true, message:"That workout can’t be changed from Coach. Open it in History."};
+  const result = await RWDB.correctCompletedSet(sessionId, expected, () => [nextSession]);
+  if (!result.saved) { otherWindowChanged = true; return {ok:false, stale:true, message:"That workout changed in another window. Ask me again."}; }
+  const index = SESS.findIndex(row => row.id === sessionId);
+  if (index >= 0 && JSON.stringify(SESS[index]) === expected) SESS[index] = nextSession; else queueOtherWindowRefresh();
+  const stored = await RWDB.get("sessions", sessionId);
+  if (JSON.stringify(stored) !== JSON.stringify(nextSession)) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+  return {ok:true, stored};
+}
 async function coachHistoryMoveWrite(sessionId, expected, nextSession, alsoRebuild = []) {
   const session = SESS.find(s => s.id === sessionId);
   if (!session || JSON.stringify(session) !== expected) return {ok:false, stale:true, message:"That workout changed since I suggested this. Ask me again."};
@@ -15827,7 +15843,7 @@ const COACH_UNDO = {
     if (!session || JSON.stringify(session) !== u.after || session.name !== u.name) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
     const draft = JSON.parse(u.after);
     if (u.hadName) draft.name = u.before; else delete draft.name;
-    const r = await coachHistoryMoveWrite(u.sessionId, u.after, draft);
+    const r = await coachHistoryNameWrite(u.sessionId, u.after, draft);
     if (r.ok && ["history","session","progress"].includes(route())) render();
     return r.ok ? {ok:true, message:`That workout is called “${u.before}” again.`} : r;
   },
@@ -17966,7 +17982,7 @@ async function coachHistory(q, request) {
     const draft = JSON.parse(P.expected);
     if (String(draft.name || "Workout") !== P.before) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
     draft.name = P.name;
-    const r = await coachHistoryMoveWrite(P.sessionId, P.expected, draft);
+    const r = await coachHistoryNameWrite(P.sessionId, P.expected, draft);
     if (!r.ok) return r;
     if (r.stored?.name !== P.name) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
     if (["history","session","progress"].includes(route())) render();
