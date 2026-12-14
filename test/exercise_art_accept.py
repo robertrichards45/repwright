@@ -19,13 +19,17 @@ async def main():
         page = await ctx.new_page(); page.set_default_timeout(8000)
         page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#library"); await page.wait_for_timeout(800)
+        # Let the service worker take control first, so illustrations land in its cache (checked offline below).
+        await page.wait_for_function("() => navigator.serviceWorker && navigator.serviceWorker.ready", timeout=30000)
+        if not await page.evaluate("() => !!navigator.serviceWorker.controller"):
+            await page.reload(); await page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=30000)
 
         # Library thumbnails come from the illustrations.
         if await page.locator("#libSafe").is_checked(): await page.locator("#libSafe").uncheck()
         await page.locator("#libQ").fill("barbell bench press")
         thumb = page.locator('#libList [data-ex="barbell-bench-press"] .lib-art img')
         await expect(thumb).to_have_attribute("src", "exercise-art/bench-press/1.webp")
-        await thumb.scroll_into_view_if_needed(); await page.wait_for_function("() => document.querySelector('#libList [data-ex=\"barbell-bench-press\"] .lib-art img')?.naturalWidth > 0")
+        await thumb.scroll_into_view_if_needed(); await page.wait_for_function(timeout=20000, expression="() => document.querySelector('#libList [data-ex=\"barbell-bench-press\"] .lib-art img')?.naturalWidth > 0")
 
         # Exercise screen: frames cycle, Pause holds, a number shows one position, credit is visible.
         await page.locator('#libList .lib-item[data-ex="barbell-bench-press"]').click()
@@ -34,7 +38,7 @@ async def main():
         await expect(stage).to_be_visible()
         frames = stage.locator("img")
         await expect(frames).to_have_count(3)
-        for i in range(3): await page.wait_for_function(f"() => document.querySelectorAll('#sheet .ex-art-frame')[{i}].naturalWidth > 0")
+        for i in range(3): await page.wait_for_function(timeout=20000, expression=f"() => document.querySelectorAll('#sheet .ex-art-frame')[{i}].naturalWidth > 0")
         seen = set()
         for _ in range(16):
             seen.add(await page.evaluate("() => [...document.querySelectorAll('#sheet .ex-art-frame')].map(f => +getComputedStyle(f).opacity).indexOf(Math.max(...[...document.querySelectorAll('#sheet .ex-art-frame')].map(f => +getComputedStyle(f).opacity)))"))
@@ -61,7 +65,7 @@ async def main():
         await page.wait_for_timeout(800)
         await ctx.set_offline(True)
         await page.evaluate("() => exDetail('barbell-bench-press')")
-        await page.wait_for_function("() => document.querySelector('#sheet .ex-art-frame.f1')?.naturalWidth > 0")
+        await page.wait_for_function(timeout=20000, expression="() => document.querySelector('#sheet .ex-art-frame.f1')?.naturalWidth > 0")
         await ctx.set_offline(False)
         await page.evaluate("() => closeSheet()")
 
