@@ -390,9 +390,9 @@ window.RWLiveCoach = (() => {
         stopSpeech(); controls();
         status.textContent = "Mic off. Tap to speak when you’re ready.";
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
-      // A second capture explicitly opened by the wake shortcut should
+      // A follow-up capture explicitly opened by a workout shortcut should
       // keep iPhone's mixing route, without becoming an initial wake turn.
-      const preserveMusic=fromWake||!!shortcutDraft;
+      const preserveMusic=fromWake||!!shortcutDraft||!!feedbackShortcut;
       try{if(native({type:"guidedListen", id:current.id,...(preserveMusic?{source:"wake"}:{})})===false)throw Error("Microphone bridge unavailable");}
       catch{clearTimeout(current.timeout);current.controller.abort();speech=null;controls();status.textContent="Microphone unavailable. Try Tap to speak or type your command.";}
     }

@@ -2104,7 +2104,11 @@ async def guided_remaining_counts_voice(browser,mode):
         await expect(status).to_contain_text("Private fixture lift")
     await page.clock.run_for(250)
     if mode in ("saved","rest","paused-rest","active-interval","paused-interval","interval-cutoff","peer-off-after"):
-        assert await words()==[expected],await words()
+        # Status renders before the durable voice-policy reread finishes.
+        # Wait for the expected cue, then still require exactly one utterance.
+        await page.wait_for_function("()=>remainingWords.length>0")
+        spoken=await words()
+        assert spoken==[expected],(mode,spoken)
     else:
         assert await words()==[],(mode,await words())
     assert await read()==before and await count()==1 and not unexpected and not errors,(mode,unexpected,errors)
@@ -2508,6 +2512,7 @@ async def wake_ordinary_set_receipt(browser,mode):
                             assert await count()==2 and await read()==saved
                         else:
                             await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===3")
+                            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source") == "wake"
                             answer_id=await token()
                             assert answer_id not in (ident,fresh)
                             await reply(fresh,"This set felt hard, and I had zero reps left")
