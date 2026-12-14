@@ -262,9 +262,15 @@
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
-      const r = parseHistoryCorrection(allSets.text);
+      let r = parseHistoryCorrection(allSets.text);
+      // "All 3 sets of bench yesterday were 185": a bare number may be the weight or the reps, so the planner decides from the log.
+      const bare = !r || !(Number.isFinite(r.weight) || Number.isInteger(r.reps)) ? /\b(?:was|were) (\d+(?:\.\d+)?)$/.exec(allSets.text) : null;
+      if (bare) {
+        const b = parseHistoryCorrection(allSets.text + " lb");
+        r = b && b.weight === Number(bare[1]) && b.unit === "lb" && b.reps == null ? (({weight, unit, ...rest}) => ({...rest, bare:Number(bare[1])}))(b) : null;
+      }
       // Keep the exercise the person named, even when the shorter wording parses without it.
-      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps)) && !r.add && !r.remove
+      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps) || r.bare != null) && !r.add && !r.remove
         ? {...r, ...(!r.exercise && allSets.name ? {exercise:allSets.name} : {}), allSets:true} : null;
     }
     // Which day the words name: {daysAgo}, {weekday} or {last}.
@@ -772,7 +778,16 @@
       if (sparse || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify every recorded set. Open the workout in History and correct the sets there.");
       const unit0 = sets[0].set.u;
       if (!sets.every(({set}) => set.u === unit0)) return stop(`${exercise.name} has sets in more than one unit. Open the workout in History and correct the sets there.`);
-      const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
+      let weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
+      if (request.bare != null && weight == null && reps == null) {
+        // Read a bare number as the weight or the reps only when the logged sets make it plain; otherwise ask.
+        const n = request.bare, ws = sets.map(({set}) => Number(set.w)), rs = sets.map(({set}) => Number(set.r));
+        const weighted = ws.every(w => w > 0), maxReps = Math.max(...rs);
+        const asWeight = weighted && n >= Math.min(...ws) / 2 && n <= Math.max(...ws) * 2 && n > maxReps * 3;
+        const asReps = Number.isInteger(n) && n >= 1 && n <= Math.max(maxReps * 3, 30) && (!weighted || n < Math.min(...ws) / 2);
+        if (asWeight === asReps) return {question:`Is ${n} the weight or the reps? Say “${n} ${unit0}” or “${n} reps”.`};
+        if (asWeight) weight = n; else reps = n;
+      }
       if (weight != null && !(weight > 0 && weight <= 2000) || reps != null && !(reps >= 1 && reps <= 200)) return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
       if (weight != null && request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weight in ${unit0}.`};
       const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, after = ({set}) => `${weight ?? set.w} ${set.u} × ${reps ?? set.r}`;
