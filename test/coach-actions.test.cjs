@@ -2568,6 +2568,15 @@ test("other equipment for a past lift names one matching exercise, or nothing", 
   assert.equal(parse("yesterday's workout was with dumbbells"), null);
 });
 
+test("a name that fits two lifts in the workout asks which one", () => {
+  const row = (exId, name) => ({exId, name, kind:"strength", sets:[{t:"n", w:"135", u:"lb", r:"8", done:true}]});
+  const day = [{...SESSIONS[0], exercises:[row("barbell-bent-over-row", "Barbell bent-over row"), row("seated-cable-row", "Seated cable row")]}];
+  const plan = words => C.planHistoryCorrection(day, C.parseHistoryCorrection(words), LIB, NOW);
+  assert.match(plan("yesterday's rows were 135x10").question, /Barbell bent-over row and Seated cable row\. Which one do you mean\?/);
+  assert.match(plan("change yesterday's rows to pendlay rows").question, /Which one do you mean\?/);
+  assert.equal(plan("my seated cable row yesterday was 120 for 10").proposal.exerciseName, "Seated cable row");
+});
+
 test("short ways of naming a past lift find the lift", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("bench yesterday should be 215 for 8"), {daysAgo:1, exercise:"bench", weight:215, unit:null, reps:8});

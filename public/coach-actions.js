@@ -692,8 +692,19 @@
         confirm:`I found ${when} ${name}. It shows ${before == null ? "no recorded time" : show(before)}. I’ll change it to ${show(minutes)}. Is that right?`}};
     }
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
+    // "Rows" in a workout with both bent-over and cable rows: ask rather than pick one.
+    const twoFit = name => {
+      const want = name ? tokens(name) : [];
+      if (!want.length) return null;
+      const names = [...new Set(pool.flatMap(s => s.exercises.filter(e => !e.skipped).map(e => e.name)).filter(Boolean))];
+      const fits = names.filter(n => want.every(w => tokens(n).includes(w)));
+      if (fits.length < 2 || fits.some(n => tokens(n).length === want.length)) return null;
+      const list = fits.slice(0, 4);
+      return {question:`That workout has ${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}. Which one do you mean?`};
+    };
     if (request.replaceWith || request.equipment) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      const unclear = twoFit(request.replaceFrom); if (unclear) return unclear;
       const from = matchExercise(request.replaceFrom, library, context);
       const found = from ? pool.flatMap(session => session.exercises.flatMap((exercise, ei) =>
         !exercise.skipped && exercise.exId === from.id ? [{session, exercise, ei}] : [])) : [];
@@ -722,6 +733,7 @@
         reason:"The weights and reps stay as logged. Records for both exercises are recalculated; your plan stays the same.", major:false,
         confirm:`I found ${exercise.name} in ${when} workout with ${count} logged set${count === 1 ? "" : "s"}. I’ll change it to ${to.n} and keep the weights and reps as logged. Is that right?`}};
     }
+    const unclear = twoFit(request.exercise); if (unclear) return unclear;
     const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
     if(request.exercise&&!want)return {invalid:"I couldn’t match the exercise you named. Open History and choose the exact exercise and set. No set was changed.",historyCorrectionNoWrite:true};
     const matches = [];
