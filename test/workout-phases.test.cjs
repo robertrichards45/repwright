@@ -83,7 +83,7 @@ test('planned-day preview is optional, sanitized and shares mixed-workout cues w
  assert.match(preview,/Do not start with a hard interval/);
  assert.match(preview,/ease the pace/);
  assert.match(preview,/reported limitations/);
- assert.match(preview,/not logged activity or part of the workout estimate/);
+ assert.match(preview,/Saved phase times contribute to the workout estimate/);
  assert.doesNotMatch(preview,/<script>|reported limitation<\/li>/);
  assert.equal(JSON.stringify(day),before);
  assert.equal(P.renderPlannedDay({items:[{kind:'warmup'}]}),'');

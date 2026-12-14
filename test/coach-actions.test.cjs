@@ -323,6 +323,39 @@ test("shortens workouts by trimming accessories, never the main lifts", () => {
   assert.equal(C.parseTime("I only have 45 minutes to exercise now").minutes, 45);
 });
 
+
+test("length estimates include explicit phase time and every interval recovery", () => {
+  const day={items:[
+    {kind:"cardio",sets:4,reps:"45 sec brisk",rest:90},
+    {kind:"warmup",ex:"Easy bike",reps:"6 min"}
+  ],phaseTargets:{version:1,warmup:7,cooldown:5},
+  phaseRoutines:{version:1,warmup:[{id:"spin-bike-steady",minutes:5},{id:"elliptical-steady",minutes:4}]}};
+  assert.equal(C.estimateDayMinutes(day),25);
+  assert.equal(C.estimateDayMinutes(day,{includePhases:false}),11);
+  assert.equal(C.estimateDayMinutes({items:[{kind:"cardio",sets:1,reps:"2:30",rest:0}]}),4);
+  const lift={kind:"main",sets:3,reps:"6",rest:150,exercisePhaseRoutines:{version:1,
+    warmup:[{id:"spin-bike-steady",minutes:2},{id:"elliptical-steady",minutes:2}]}};
+  assert.equal(C.estimateDayMinutes({items:[lift]}),13);
+});
+
+test("shortening generated plans preserves the primary lift and cannot approve an impossible total", () => {
+  const lift={exId:"barbell-bench-press",kind:"strength",sets:4,reps:"5–8",rest:150};
+  const accessory={exId:"dumbbell-curl",kind:"strength",sets:4,reps:"10–12",rest:90};
+  const interval={exId:"spin-bike-intervals",kind:"cardio",sets:8,reps:"45 sec brisk",rest:90};
+  const day={dow:1,name:"Upper body",items:[lift,accessory,interval],
+    phaseTargets:{version:1,warmup:8,cooldown:5}};
+  const input={id:"p",weeksTotal:1,blocks:[{weeks:[1],days:[day]}]};
+  const shortened=C.planShorten(input,{minutes:30,currentWeek:1},LIB);
+  const resultingDay=shortened.next.blocks[0].days[0];
+  assert.deepEqual(resultingDay.items[0],lift);
+  assert.deepEqual(resultingDay.phaseTargets,day.phaseTargets);
+  assert.ok(C.estimateDayMinutes(resultingDay)<=30);
+  const impossible=C.planShorten(input,{minutes:15,currentWeek:1},LIB);
+  assert.match(impossible.invalid,/Upper body.*15 minutes/);
+  assert.equal(impossible.next,undefined);
+  assert.deepEqual(input.blocks[0].days[0].items,[lift,accessory,interval]);
+});
+
 test("turns a five-day program into four days and keeps every main lift", () => {
   assert.deepEqual(C.parseDays("Change my five-day workout program to four days"), {days:4, from:5});
   const four = C.planDays(program(), {days:4, currentWeek:1}, LIB);

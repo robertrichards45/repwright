@@ -11,6 +11,10 @@ Use this log to reserve overlapping changes and hand off verified work. Keep it 
 
 Before editing, fetch current `main`, check open PRs and this log, and record your scope and files. If scopes overlap, use one implementation owner or agree boundaries before editing. Do not reset or overwrite someone else's work. Link tests and handoffs to the exact candidate. Distinguish mocked/browser verification, deployed verification, and physical-device verification. Do not run paid AI tests without approval.
 
+## Workout Builder handoff · 2026-12-14
+
+Codex owns the progression and planned-duration regression work. [#737](https://github.com/robertrichards45/repwright/pull/737) covers compatible regeneration and equipment-cap rep progression in Plan Studio. The duration branch covers the shared planned-workout estimate and Coach's shortening proposal. Claude owns the Builder experience. Dot owns live voice, Guided workout state, phase-timer operation and music. [Program Builder release register](PROGRAM_BUILDER_REGISTER.md)
+
 ## Current work · 2026-12-11 UTC
 
 | Lead / lane | Scope and files | Handoff / status |

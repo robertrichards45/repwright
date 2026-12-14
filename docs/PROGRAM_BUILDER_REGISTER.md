@@ -38,16 +38,22 @@ Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`
 
 The current master directive assigns the Builder experience to Claude, live voice and Guided workouts to Dot, and backend behavior, integrations and verification to Codex. The progression changes exercise the existing Studio review and Builder handoff. Plan edits still use the confirmed IndexedDB revision path. Completed, current, rescheduled, recovery and locked workouts retain their established protections.
 
-### Progression targets and regeneration
+### Progression targets and regeneration · [#737](https://github.com/robertrichards45/repwright/pull/737)
 
 - Reproduced two defects. A rebuild discarded approved targets for the same compatible movement, and strength reviews made no rep proposal when available load reached a verified ceiling.
 - A compatible, unique exercise on the same occurrence can retain its approved work sets, load or steady-cardio duration. The draft keeps its sequencing and rest. Incompatible prescriptions retain their prior version for restoration. The preview shows the carried targets. Gear, load basis, time, current restrictions and locks remain part of the checks.
 - Strength rep progression needs two comparable complete sessions at the saved ceiling, with an explicit RPE of 1–7 on each set. The proposed minimum increases by one rep within the existing range and requires review before saving. These thresholds are BeyondRep rules. The guidance on gradual progression is grounded in the [ACSM healthy-adult resistance training position stand](https://pubmed.ncbi.nlm.nih.gov/41843416/).
-- Local regression covers absent effort, low reps, conflicting caps, fresh evidence, changed prescriptions, duplicate movements, time pressure, locks, revision history and opening a rebuilt workout with the approved sets.
+- Local regression covers absent effort, low reps, conflicting caps, fresh evidence, changed prescriptions, duplicate movements, time pressure, locks, revision history and opening a rebuilt workout with the approved sets. Chromium and WebKit verified the review, save and launch on a phone-sized viewport.
 
+### Shared workout time and protected primary exercises
+
+- Coach previously estimated the sample 25-minute workout at 14 minutes. Its separate calculation omitted saved phase time and misread timed interval rounds. It could also offer a change below the time needed for the protected work.
+- The Builder, Plan Studio, calendar and typed Coach now share the same estimate for a planned workout. It counts explicit interval work and recovery, includes saved phase time, and avoids treating a whole-phase timer and its activity steps as two separate phases.
+- Shortening a generated workout preserves its primary lift. It also keeps grouped movements and authored set prescriptions. If the chosen total still cannot fit, Coach states the remaining estimate without offering a save.
+- Local verification includes 827 passing Node tests and one platform-specific skip, the 1,004-profile matrix, and phone-sized browser tests for the Builder, Plan Studio and dated Coach changes. The timer and interval tests verify counting rules without recording activity.
 
 1. Verify broader natural-language follow-ups, multi-day changes, and stored readback on an installed iPhone. Preserve the scoped actions in [#672](https://github.com/robertrichards45/repwright/pull/672). Claude owns the separate recovery readback in [#723](https://github.com/robertrichards45/repwright/pull/723). Dot owns microphone, phase, and music work, including [#702](https://github.com/robertrichards45/repwright/pull/702) and [#722](https://github.com/robertrichards45/repwright/pull/722).
-2. Verify that shared planning and Coach time estimates count all explicit phases and rounds. Expand reviewed adaptation to intervals, event preparation and controlled changes within explicitly scheduled recovery.
+2. Extend reviewed adaptation to intervals, event preparation and controlled changes within explicitly scheduled recovery. Derive time bounds for distance-based work from verified pacing and test very short training windows.
 3. Complete independent professional comparison against reference plans, wider sports and population coverage, and review of each rule revision. [Scientific validation plan](PROGRAM_SCIENCE.md)
 4. Verify native voice, notifications, phase completion and data continuity on a physical iPhone. Simulated voice and clock tests remain browser evidence.
 
