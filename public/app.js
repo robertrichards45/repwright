@@ -17935,6 +17935,16 @@ async function coachChangeTurn(q, stage = "all") {
   const intensity=C.parseIntensity(q);
   if(intensity){await coachIntensity(q,intensity);return true;}
   const dayMove=C.parseDayMove(q)||C.parseDayCopy(q);
+  if(dayMove?.fromName){
+    const p=prog();
+    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+    const hit=C.namedPlanDay(p,dayMove.fromName,curWeek()),kind=dayMove.fromName;
+    if(!hit){await coachPost(q,`I couldn’t find ${/^[aeiou]/.test(kind)?"an":"a"} ${kind} day in this part of your plan. Say which weekday it’s on, for example “move my Tuesday workout to ${DOWL[dayMove.to]}.” Nothing changed.`);return true;}
+    if(hit.ambiguous){await coachPost(q,`You have more than one ${kind} day: ${hit.ambiguous.map(d=>`${d.name} on ${DOWL[d.dow]}`).join(", ")}. Say which weekday to move, for example “move my ${DOWL[hit.ambiguous[0].dow]} workout to ${DOWL[dayMove.to]}.” Nothing changed.`);return true;}
+    if(hit.dow===dayMove.to){await coachPost(q,`${hit.name} is already on ${DOWL[dayMove.to]}. Nothing changed.`);return true;}
+    const {fromName,...rest}=dayMove;
+    await coachDayMove(q,{...rest,from:hit.dow});return true;
+  }
   if(dayMove){await coachDayMove(q,dayMove);return true;}
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
@@ -18176,6 +18186,8 @@ async function coachChangeTurn(q, stage = "all") {
     const exercise = coachActiveExercise(null, text);
     if (exercise) { await coachOfferSubstitutes(q, exercise, "busy"); return true; }
   }
+  const easier = !ACTIVE && C.parseEasierToday(q);
+  if (easier) { await coachEasierToday(q, easier); return true; }
   const want = C.intent(q);
   if (!want) return false;
   if (want.dislike && ACTIVE) { const exercise = coachActiveExercise(null); if (exercise) { await coachOfferSubstitutes(q, exercise, "dislike"); return true; } }
@@ -18188,7 +18200,37 @@ async function coachChangeTurn(q, stage = "all") {
   if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
 }
+// "Give me something easier because I barely slept": today only. Nothing changes here; the person picks today's
+// planned workout through the check-in (answers filled in, changes reviewed there) or a short adaptive workout.
+async function coachEasierToday(q, feel) {
+  const p = prog(), nx = p && !S.pause ? nextPlanned(p) : null, planned = nx && nx.inDays === 0 ? nx : null;
+  const why = feel.sleep === "poor" ? "after a short night" : feel.energy === "low" ? "while you’re low on energy" : feel.soreness ? "while you’re sore" : "today";
+  const choices = [...(planned ? [["planned", `Easier ${planned.day.name}`]] : []), ["short", "Short, easy workout"], ["rest", "Rest today"]];
+  return coachAsk(q, planned
+    ? `Let’s keep it easier ${why}. I can make today’s ${planned.day.name} easier: you’ll see each change before anything starts, and your program stays as planned. Or I can make a short, easy workout instead.`
+    : `Let’s keep it easier ${why}. You have no planned workout left today, so I can make a short, easy workout, or you can rest.`,
+    {kind:"easierToday", feel, said:String(q).slice(0, 200), wk:planned?.wk, dow:planned?.day.dow}, choices);
+}
+async function coachEasierTodayPick(q, asked, pick) {
+  if (pick === "rest") return coachPost(q, "Rest is a good call. Nothing changed, and your plan is ready when you are.");
+  if (pick === "short") {
+    todayPick = {...todayPick, minutes:Math.min(todayPick.minutes || 30, 30), feeling:"tired"}; todayDraft = null;
+    await coachPost(q, "Here’s a short, easy workout. Review it before you start; nothing is saved until you do.");
+    return openTodayWorkout();
+  }
+  if (ACTIVE) return coachPost(q, "You already have a workout in progress. Nothing changed.");
+  const p = prog(), nx = p && nextPlanned(p);
+  if (!nx || nx.inDays !== 0 || nx.wk !== asked.wk || nx.day.dow !== asked.dow) return coachPost(q, "Today’s workout changed since I asked. Nothing changed; ask me again.");
+  // The check-in starts from how they said they feel; they still review the lighter version before it starts.
+  const before = S.readinessToday?.date === ymd() ? S.readinessToday.answers : {};
+  S.readinessToday = {date:ymd(), answers:{...before, ...asked.feel, text:[before.text, asked.said].filter(Boolean).join(". ")}};
+  await saveState();
+  await coachPost(q, `Opening ${nx.day.name}. Check how you feel, then review the easier version before you start.`);
+  const draft = buildScheduledWorkout(p, nx.day, nx.wk, nx.day.dow), expected = JSON.stringify(p);
+  return readinessCheckIn(draft, {commit:view => persistManualWorkoutStart(draft, view, {id:p.id, expected})});
+}
 async function coachResume(q, asked, scope) {
+  if (asked.kind === "easierToday") return coachEasierTodayPick(q, asked, scope);
   if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "cardioSectionScope") return coachCardioSection(q,{...asked.request,splitScope:scope},{key:asked.key,i:asked.i});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);

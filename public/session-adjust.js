@@ -63,6 +63,8 @@
     if (affirmed(t, /\b(?:very|really|super|extremely) sore\b|\bsore (?:everywhere|all over)\b/) && affirmed(t, SORE)) out.soreness = "high";
     else if (/\bnot (?:very|super|extremely|too|that) sore\b/.test(t) || affirmed(t, SORE)) out.soreness = "some";
     else if (denied(t, SORE) || /\bno soreness\b/.test(t)) out.soreness = "none";
+    // "Give me something easier": an explicit ask for an easier day is its own signal (never a harder one).
+    if (/\b(?:something |an? )?(?:easier|lighter)(?: (?:one|day|session|workout|today))?\b|\bgo easy\b|\btake it easy\b/.test(t) && !/\bnot (?:any )?(?:easier|lighter)\b/.test(t)) out.askedEasier = true;
     if (/\bnot (?:feeling )?(?:motivated|into it)\b|\bdon'?t feel like\b|\bunmotivated\b|\bno motivation\b/.test(t)) out.motivation = "low";
     else if (affirmed(t, /\b(?:motivated|pumped|fired up|excited)\b/)) out.motivation = "high";
     // Pain is reported unless every mention is directly denied ("doesn't hurt", "not in pain", "no pain").
@@ -93,6 +95,7 @@
     if (a.soreness === "high") s.push("you’re very sore");
     if (a.motivation === "low") s.push("motivation is low");
     if (a.hardLastSession) s.push("your last session was hard");
+    if (a.askedEasier) s.push("you asked for an easier session");
     return s;
   }
 

@@ -1992,6 +1992,23 @@
     }
     return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
   }
+  // What a day trains, as people say it, and how to find it among the planned day names.
+  const DAY_KIND_WORDS = "legs?|lower body|lower|upper body|upper|push|pull|chest|back|arms?|shoulders?|full body|cardio|conditioning|core";
+  const DAY_KIND_NAME = {leg:/\b(?:legs?|lower)\b/i, lower:/\b(?:legs?|lower)\b/i, upper:/\bupper\b/i, push:/\bpush\b/i, pull:/\bpull\b/i,
+    chest:/\bchest\b/i, back:/\bback\b/i, arm:/\barms?\b/i, shoulder:/\bshoulders?\b/i, full:/\bfull[- ]?body\b/i,
+    cardio:/\b(?:cardio|conditioning)\b/i, conditioning:/\b(?:cardio|conditioning)\b/i, core:/\b(?:core|abs?)\b/i};
+  // The weekday of the planned day whose name matches "leg", "upper body" and so on, in the block holding week.
+  // {dow, name} for one match, {ambiguous:[{dow, name}]} for several, null for none.
+  function namedPlanDay(program, words, week) {
+    const key = String(words || "").toLowerCase().split(/\s+/)[0].replace(/s$/, "");
+    const re = DAY_KIND_NAME[key];
+    if (!re) return null;
+    const blocks = program?.blocks || [];
+    const block = blocks.find(b => (b.weeks || []).includes(week)) || blocks[0];
+    const found = [];
+    for (const d of block?.days || []) if (re.test(d.name || "") && !found.some(f => f.dow === d.dow)) found.push({dow:d.dow, name:d.name});
+    return !found.length ? null : found.length === 1 ? found[0] : {ambiguous:found};
+  }
   // "Move my Tuesday workout to Wednesday", "swap my Monday and Thursday workouts every week".
   // Whole planned days only, by weekday name; scope is null when unsaid.
   function parseDayMove(text) {
@@ -2011,7 +2028,15 @@
     } else if ((m = new RegExp(`^(?:swap|switch|trade|flip) ${own}(${WD})${thing}? (?:and|with|for) ${own}(${WD})${thing}?$`).exec(body)) ||
                (m = new RegExp(`^(?:swap|switch|trade|flip) ${own}(?:workouts|sessions|training days|days) (?:on |for )?(${WD}) and (${WD})$`).exec(body))) {
       [from, to] = [m[1], m[2]]; swap = true;
-    } else return null;
+    } else {
+      // "Move leg day to Thursday", "push my upper body workout to Friday": a planned day named by what it trains.
+      const named = new RegExp(`^(?:move|shift|reschedule|push) ${own}(${DAY_KIND_WORDS})(?: day| workout| session| training)s? to (?:a |on )?(${WD})${thing}?$`).exec(body);
+      if (!named) return null;
+      const b = listDayRef(named[2]);
+      if (!b || typeof b.dow !== "number") return null;
+      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : b.scope === "program" ? "program" : b.scope === "date" ? "week" : null;
+      return {fromName:named[1], to:b.dow, swap:false, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
+    }
     const a = listDayRef(from), b = listDayRef(to);
     if (!a || !b || typeof a.dow !== "number" || typeof b.dow !== "number" || a.dow === b.dow) return null;
     const every = [a.scope, b.scope].includes("program"), dated = [a.scope, b.scope].includes("date");
@@ -2110,6 +2135,24 @@
     if (when === "this week") return {direction, scope:"week", week:"this"};
     if (when === "next week") return {direction, scope:"week", week:"next"};
     return {direction, scope:"program"};
+  }
+  // "Give me something easier because I barely slept", "go easy on me today, I'm wiped": today only, never the
+  // program. Returns how the person feels so the workout check-in can start from it, or null. Program-wide wording
+  // ("make my workouts easier", "from now on") belongs to parseIntensity.
+  function parseEasierToday(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?")) return null;
+    if (/\b(?:program|plan|workouts|sessions|from now on|going forward|every|next week|this week|phase|block)\b/.test(t)) return null;
+    const easier = /\b(?:easier|lighter|go easy|take it easy|easy one|easy day|less intense|dial (?:it|things) back|tone (?:it|things) down)\b/.test(t);
+    if (!easier) return null;
+    const ask = /^(?:give me|i (?:need|want)|can (?:i|we|you)|let'?s|lets|make|go|take|i'?d like|please|just|something|today)\b/.test(t) ||
+      /\b(?:today|this workout|today'?s workout|right now|because|cause|since|slept|tired|exhausted|wiped|drained|sore|beat|fatigued|rough night)\b/.test(t);
+    if (!ask) return null;
+    const out = {};
+    if (/\b(?:barely slept|didn'?t sleep|did not sleep|couldn'?t sleep|no sleep|slept (?:badly|poorly|bad|terribly|like crap)|bad sleep|poor sleep|rough night)\b/.test(t)) out.sleep = "poor";
+    if (/\b(?:tired|exhausted|wiped|drained|beat|fatigued|no energy|low energy)\b/.test(t)) out.energy = "low";
+    if (/\bsore\b/.test(t)) out.soreness = "some";
+    return out;
   }
   // One working set more (up to 6) or fewer (main lifts keep 2, others 1) on every lift and accessory in the
   // weeks of the scope. Weights, reps, warm-ups and cardio stay as planned. Deload weeks are left alone, and so
@@ -4048,7 +4091,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDayRemove, planDayRemove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
