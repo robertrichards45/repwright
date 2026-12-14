@@ -28,7 +28,8 @@ async def main():
         before=await page.evaluate("()=>Promise.all([RWDB.get('programs','schedule-a'),RWDB.all('sessions'),RWDB.get('kv','active')])")
         await preview.locator("summary").click()
         await expect(preview).to_contain_text("For schedule-a Monday")
-        await expect(preview).to_contain_text("not logged activity")
+        await expect(preview).to_contain_text("Saved phase times contribute to the workout estimate.")
+        await expect(preview.get_by_role("region",name="Plan warm-up note")).to_be_visible()
         after=await page.evaluate("()=>Promise.all([RWDB.get('programs','schedule-a'),RWDB.all('sessions'),RWDB.get('kv','active')])")
         assert before==after
         await page.get_by_role("button",name="Not today?").click()
