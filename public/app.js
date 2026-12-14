@@ -18084,8 +18084,12 @@ async function coachChangeTurn(q, stage = "all") {
     }
   }
   if (asked && asked.kind !== "scopedDuration") {
+    // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
+    // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseCardioSplit","parseExerciseListChange"]
+      .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
-      asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
+      !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
         (value === "program" && /\b(?:all|every|future|permanent|going forward|from now on|whole)\b/.test(text)));
     if (choice) { coachChangeQuestion = null; return (await coachResume(q, asked, choice[0])) !== false; }
     if(asked.kind==="cardioSectionScope") {
