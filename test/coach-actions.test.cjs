@@ -122,6 +122,24 @@ test("everyday wording for a set's reps: actually, only, I got, should be", () =
   assert.match(plan.confirm, /6 reps at 205 pounds/);
 });
 
+test("a run of sets changes only those sets: the last two, sets 2 and 3, the first and second", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("the last two sets of bench yesterday were 6 reps"), {daysAgo:1, exercise:"bench", reps:6, pick:{last:2}});
+  assert.deepEqual(parse("sets 2 and 3 of bench yesterday were 195"), {daysAgo:1, exercise:"bench", weight:195, unit:null, pick:{from:2, to:3}});
+  assert.deepEqual(parse("my last 2 bench sets yesterday were 195 lb"), {daysAgo:1, exercise:"bench", weight:195, unit:"lb", pick:{last:2}});
+  // Before, "first and second set" changed set 2 only.
+  assert.deepEqual(parse("first and second set of bench yesterday were 6 reps").pick, {from:1, to:2});
+  // A small bare number could be reps or weight, so it isn't guessed.
+  assert.equal(parse("the last two sets of bench yesterday were 6"), null);
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const two = plan("the last two sets of bench yesterday were 6 reps").proposal;
+  assert.equal(two.op, "history_strength_sets");
+  assert.deepEqual(two.setIndexes, [1, 2]);
+  assert.match(two.confirm, /I’ll change sets 2 and 3 to 6 reps and keep the weights/);
+  assert.deepEqual(two.rows.map(r => r.label), ["Set 2", "Set 3"]);
+  assert.match(plan("last 4 sets of bench yesterday were 6 reps").question, /3 logged sets/);
+});
+
 test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
   assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
   assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");

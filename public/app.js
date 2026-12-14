@@ -18482,7 +18482,7 @@ async function coachHistory(q, request) {
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
     const now = values ? values.map(v => `${v.w} ${P.unit} × ${v.r}`).join(", ") : weight != null && reps != null ? `${weight} ${P.unit} × ${reps}` : weight != null ? `${weight} ${P.unit}, with the same reps` : `${reps} reps, with the same weights`;
-    return {ok:true, message:`Corrected and saved: ${values ? `${P.exerciseName} is now` : `all ${P.setIndexes.length} sets of ${P.exerciseName} are now`} ${now}. Volume and records were recalculated; your plan didn’t change.`,
+    return {ok:true, message:`Corrected and saved: ${values ? `${P.exerciseName} is now` : P.picked ? `${P.picked[0].toUpperCase() + P.picked.slice(1)} of ${P.exerciseName} are now` : `all ${P.setIndexes.length} sets of ${P.exerciseName} are now`} ${now}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength_sets", sessionId:P.sessionId, ei:P.exerciseIndex, unit:P.unit, before:r.before, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_cardio") return offerCoachChange(q, P, async () => {
