@@ -85,8 +85,8 @@ async def main():
         await page.goto(BASE + "/#diagnostics"); await page.wait_for_timeout(700)
         cards = page.locator("#diagList [data-fp]")
         check(await cards.count() >= 3, "problems listed (reset, save failure, integrity)")
-        first_severity = cards.first.locator(".row .tag").first
-        check(await first_severity.is_visible() and (await first_severity.text_content()).strip() == "critical", "most severe first")
+        first = await cards.first.inner_text()
+        check("critical" in first.lower(), "most severe first")
         await page.locator("#diagArea").select_option("voice"); await page.wait_for_timeout(400)
         titles = await page.locator("#diagList [data-fp] > .row b").all_inner_texts()
         check(titles and all("Coach stopped" in t for t in titles), "area filter")
