@@ -333,6 +333,16 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(SETS) == original, "undo put the last set back")
+        # A run of sets: only the last two change
+        r = await say("the last two sets of bench yesterday were 6 reps")
+        await expect(r).to_contain_text("change sets 2 and 3 to 6 reps")
+        check(await page.evaluate(SETS) == original, "nothing changed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Sets 2 and 3 of Barbell bench press are now 6 reps")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "6"], ["205", "6"]], "only sets 2 and 3 changed")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put sets 2 and 3 back")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
