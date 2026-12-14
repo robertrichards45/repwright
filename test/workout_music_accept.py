@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False):
     """With Coach off, rest/cardio never steals an observed playing iPhone file."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -127,6 +127,20 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     await page.reload()
     await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
     await page.clock.install()
+    if suspended:
+        await page.evaluate("""()=>{
+          window.timerContextResumes=0;
+          window.AudioContext=class {
+            constructor(){window.timerTestContext=this;this.state="suspended";}
+            resume(){timerContextResumes++;this.state="running";
+              if(musicGuardTrack&&!musicGuardTrack.paused)musicGuardTrack.pause();
+              return Promise.resolve();
+            }
+            close(){this.state="closed";return Promise.resolve();}
+          };
+        }""")
+        await page.locator("#elapsed").click()
+        assert await page.evaluate("()=>timerContextResumes===1&&timerTestContext.state==='running'")
     await page.evaluate("source=>localStorage.setItem('br-workout-music-source-v1',source)","apple" if apple else "auto")
     if not apple:
         # Keep explicit file tests out of the Apple Music bridge.
@@ -175,9 +189,25 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await ctx.close()
         print("PASS non-Coach music interruption offers deliberate same-file recovery only")
         return
+    if suspended:
+        await page.evaluate("()=>{timerTestContext.state='suspended';}")
     await page.clock.fast_forward(initial["restEnd"]-await page.evaluate("()=>Date.now()")+400)
     await page.clock.run_for(1600)
     await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+    if suspended:
+        if paused:
+            assert await page.evaluate("()=>timerContextResumes===2&&musicGuardTrack.paused")
+            assert await page.evaluate("n=>musicGuardPlayers.length>n",num), "a deliberately paused track must not block fallback audio"
+        else:
+            assert await page.evaluate("()=>timerContextResumes===1&&!musicGuardTrack.paused"), "the timer must not resume a suspended context over verified music"
+            await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+            assert await page.evaluate("n=>musicGuardPlayers.length===n",num)
+        assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')&&musicGuardVoice.length===0")
+        assert await page.evaluate("async()=>!(await RWDB.get('kv','active')).restEnd")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS suspended rest chime, track already paused:", paused)
+        return
     if expired:
         assert await page.evaluate("""()=>musicGuardPackets.filter(m=>m.type==='appleMusic').length===2&&
           musicGuardPackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')&&
@@ -289,7 +319,7 @@ async def music_started_before_workout_recovery(browser, deliberate_pause=False)
     print("PASS music started before workout recovery",{"deliberate_pause":deliberate_pause})
 
 
-async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False, wake_failures=False):
+async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False, working_rest=False, effort_music=False, journey=False, cooldown=False, chosen_without_device=False, background_effort=False, timed_out_effort=False, late_phase_tick=False, retry_near_rest_end=False, native_effort_timeout=False, retry_selected_voice=False, early_guided_retry=False, next_identity=False, interval_identity=False, finish_music=False, shortcut_mix=False, wake_failures=False, protected_rest=False):
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -321,6 +351,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         if(m.type==='guidedStop'&&window.simulateIOSRecordingRoute)window.openEffortMic=null;
         wakeGuidedTrace.push(m);
       }};""")
+    if protected_rest:
+        await ctx.add_init_script("""window.AudioContext=undefined;window.webkitAudioContext=undefined;""")
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
@@ -463,9 +495,16 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await page.clock.fast_forward(left+150)
         await page.clock.run_for(1800)
         await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+        if protected_rest:
+            await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+            assert await page.evaluate("()=>musicFiles.length===1"),"an alternate player could interrupt the user's track"
+
         await expect(page.locator("#guidedStatus")).to_contain_text("set 2")
-        await page.wait_for_function("()=>musicWarmupSpeech.length>0",timeout=6000)
-        assert await page.evaluate("()=>musicWarmupSpeech")==["Rest is over. Time to get back to work."]
+        if protected_rest and chosen_without_device:
+            assert await page.evaluate("()=>musicWarmupSpeech")==[],"never substitute the phone voice for the chosen Coach"
+        else:
+            await page.wait_for_function("()=>musicWarmupSpeech.length>0",timeout=6000)
+            assert await page.evaluate("()=>musicWarmupSpeech")==["Rest is over. Time to get back to work."]
         assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='haptic'&&m.style==='success').length")==1
         assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0")
         assert not await page.evaluate("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
@@ -2113,6 +2152,8 @@ async def run():
         await quiet_launch_and_music_controls(browser)
         await coach_off_timer_preserves_workout_music(browser)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
+        await coach_off_timer_preserves_workout_music(browser,suspended=True)
+        await coach_off_timer_preserves_workout_music(browser,suspended=True,paused=True)
         await coach_off_timer_preserves_workout_music(browser,apple=True)
         for apple_state in ("playing","paused","no reply"):
             await coach_off_timer_preserves_workout_music(browser,apple=True,expired=apple_state)
@@ -2148,6 +2189,8 @@ async def run():
         await guided_wake_while_music_plays(browser,warmup=True)
         await guided_wake_while_music_plays(browser,warmup=True,leave_train=True)
         await guided_wake_while_music_plays(browser,working_rest=True)
+        await guided_wake_while_music_plays(browser,working_rest=True,protected_rest=True)
+        await guided_wake_while_music_plays(browser,working_rest=True,protected_rest=True,chosen_without_device=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,journey=True)
         for shortcut_mode in (True,"silence","set","paused","receipt"):

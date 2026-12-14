@@ -616,8 +616,35 @@ async def main():
         await practice_reply(current,"I did eight reps at one hundred thirty-five pounds.")
         await expect(status).to_contain_text("Practice phrase understood: 8 reps at 135 pounds. Nothing was saved.")
         await expect(stop).to_be_hidden()
+        confirm_practice=region.get_by_role("button",name="Practice saying confirm",exact=True)
+        await expect(confirm_practice).to_be_visible()
+        # A practice result does not reopen the mic. Only another tap may
+        # test the separate confirmation capture; no actual save is offered.
+        assert await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")==count+1
+        await confirm_practice.evaluate("button=>button.click()")
+        assert await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")==count+1
+        await confirm_practice.click()
+        confirmation=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
+        assert confirmation["source"]=="wake" and confirmation["id"]!=current["id"]
+        await practice_reply(current,"confirm")
+        await expect(status).to_have_text("Opening the microphone…")
+        await page.evaluate("""({id,readyToken})=>dispatchEvent(new CustomEvent('rw-guided-capture-ready',
+            {detail:{id,token:readyToken}}))""",confirmation)
+        await expect(status).to_contain_text("Say “confirm” once")
+        await practice_reply(confirmation,"Confirm.")
+        await expect(status).to_contain_text("Both practice phrases were understood. Nothing was saved.")
+        await expect(confirm_practice).to_be_hidden()
+        current=await begin_practice()
+        await practice_reply(current,"I did 8 reps at 135 pounds.")
+        await expect(confirm_practice).to_be_visible()
+        await confirm_practice.click()
+        confirmation=await page.evaluate("()=>bridge.findLast(x=>x.type==='guidedListen')")
+        await practice_reply(confirmation,"Confirm?")
+        await expect(status).to_contain_text("No practice confirmation was detected")
+        await expect(confirm_practice).to_be_hidden()
         current=await begin_practice()
         await practice_reply(current,"I did 8 reps at 135 pounds?")
+        await expect(confirm_practice).to_be_hidden()
         await expect(status).to_contain_text("didn’t match the sample set")
         current=await begin_practice()
         await practice_reply(current,"A PRIVATE SAMPLE PHRASE")
@@ -628,6 +655,26 @@ async def main():
         await expect(status).to_have_text("Microphone check cancelled. Nothing was saved.")
         await practice_reply(current,"I did 8 reps at 135 pounds.")
         await expect(status).to_have_text("Microphone check cancelled. Nothing was saved.")
+        await page.clock.install()
+        current=await begin_practice()
+        await practice_reply(current,"I did 8 reps at 135 pounds.")
+        await expect(confirm_practice).to_be_visible()
+        prior=await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")
+        await page.clock.run_for(45100)
+        await expect(confirm_practice).to_be_hidden()
+        await expect(status).to_contain_text("The practice review expired")
+        assert await page.evaluate("()=>bridge.filter(x=>x.type==='guidedListen').length")==prior
+        current=await begin_practice()
+        await practice_reply(current,"I did 8 reps at 135 pounds.")
+        await expect(confirm_practice).to_be_visible()
+        await page.evaluate("""()=>{
+            const descriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+            Object.defineProperty(document,"hidden",{value:true,configurable:true});
+            document.dispatchEvent(new Event("visibilitychange"));
+            if(descriptor)Object.defineProperty(document,"hidden",descriptor);else delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""")
+        await expect(confirm_practice).to_be_hidden()
         assert await page.evaluate("()=>bridge.every(x=>!['appleMusic','guidedCue','coachWakePoll'].includes(x.type))")
         assert await page.evaluate("()=>[micCheckAlarmContexts,micCheckAlarmResumes]")==[0,0]
         assert snapshot==await page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")

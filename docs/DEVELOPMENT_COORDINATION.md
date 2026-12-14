@@ -154,3 +154,15 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Verify phase timer completion by voice · 2026-12-13 UTC
 - Dot owns the read-only named warm-up/cool-down completion question and existing Coach clock fixture (`public/guided-coach.js`, `public/app.js`, `test/coach_local_read_accept.py`, `test/guided-coach.test.cjs`). Never turn a clock reaching zero into logged activity. A verified explicit answer may use the existing opted-in local voice after the finish cue's window. Timer scheduling, notification/audio ownership, and phase writes remain unchanged.
+
+### Lifting-rest speech after a music-protected chime · 2026-12-13 UTC
+- Dot owns the exact natural lifting-rest fallback in `public/app.js`, `public/guided-session.js` and the existing music fixture. If the chime is skipped to protect the same verified in-app audio track, allow the explicit on-device voice through the existing same-track lease. No selected premium voice substitution, new player, provider request, capture, Apple Music assumption, or workout mutation. The simulated bridge is not evidence of physical audio mixing.
+
+### Missed ordinary set confirmation recovery · 2026-12-14 UTC
+- Dot owns the exact read-only replay eligibility after a current ordinary set confirmation microphone closes from a timeout or silence (`public/guided-session.js`, `test/coach_local_set_accept.py`). Show that nothing was saved, do not open another microphone, and let a fresh deliberate check-in request the still-valid review. Existing stored workout, target, expiry, opt-in, mute, and replay checks still apply. No general conversation, native bridge, or new data write path.
+
+### Two-step spoken practice in Help · 2026-12-14 UTC
+- Dot owns only the separate, no-workout sample set and confirmation diagnostic in `public/app.js` and `test/device_readiness_accept.py`. A correctly recognized sample enables a second, deliberately tapped on-device confirmation test. The 45-second practice expires or clears when leaving the foreground, never opens the microphone automatically, and never saves a workout, retains a transcript, requests AI, or evaluates external music playback.
+
+### Suspended timer audio while verified workout music plays · 2026-12-14 UTC
+- Dot owns the foreground fallback in `public/app.js` and the existing Coach-off music regression. A running local tone remains eligible. If iPhone workout playback is verified, the timer does not resume a suspended audio engine or open another media player. Haptics and timing stay in place, and a deliberately paused track does not block chimes. This browser test models audio focus; physical iPhone output is unverified.
