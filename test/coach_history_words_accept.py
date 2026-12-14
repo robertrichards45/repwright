@@ -124,6 +124,12 @@ async def main():
         check(await page.evaluate(EXS) == before_ex, "undo took the squats out")
         check(await page.evaluate(OLD) == older, "the older workout didn't change")
 
+        # A bodyweight lift that hangs from a bar needs no weight
+        r = await say("add pull-ups to yesterday's workout, 3 sets of 8")
+        await expect(r).to_contain_text("I’ll add Pull-up after them: 3 sets of 8 reps")
+        r = await say("no")
+        check(await page.evaluate(EXS) == before_ex, "no saves nothing")
+
         # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
         r = await say("delete the last set of bench from yesterday")
         await expect(r).to_contain_text("I’ll remove that set")

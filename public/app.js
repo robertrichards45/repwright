@@ -17875,7 +17875,8 @@ async function coachHistory(q, request) {
     const x = exOf(P.exerciseId), modes = x && kindOf(x) === "strength" ? setModesFor(x) : null;
     const stop = text => { coachChangeQuestion = null; return coachPost(null, `${text} Nothing was added.`, {movementNoWriteAt:Date.now()}); };
     if (!modes || modes.timed || modes.assisted || modes.sides) return stop(`${P.exerciseName} is logged with timed, assisted or per-side sets, so open the workout in History to add it.`);
-    const bodyweight = !(x.e || "").split("|")[0].split("+").some(k => k && k !== "bw");
+    // The library's B flag marks bodyweight lifts, including ones that need a bar or rings to hang from.
+    const bodyweight = /B/.test(x.f || "") || !(x.e || "").split("|")[0].split("+").some(k => k && k !== "bw");
     if (P.weight == null && !bodyweight) return stop(`Tell me the weight too, like “add ${P.exerciseName} to ${P.when} workout, ${P.count} sets of ${P.reps} at 135”.`);
     const basis = P.weight == null ? null : loadBasisFor(x), unit = P.unit || S.settings.units;
     const shown = P.weight == null ? `${P.reps} reps` : `${P.weight} ${unit}${basis === "each" ? " per dumbbell" : basis === "total" ? " total" : ""} × ${P.reps}`;
