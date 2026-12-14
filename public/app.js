@@ -132,6 +132,7 @@ function mergeEdits(base, mine, theirs) {
   return mine;
 }
 let activeSyncBase = null, localActiveWrites = 0;
+let pendingSetAddition = null;
 const activeWriteWaiters = [];
 const waitForLocalActiveWrites = () => localActiveWrites
   ? new Promise(resolve => activeWriteWaiters.push(resolve)) : Promise.resolve();
@@ -896,6 +897,14 @@ function restoreTrainOdometerDrafts(drafts){
     }
   }
 }
+function holdSetEntryDuringAddition() {
+  if(!pendingSetAddition||pendingSetAddition.workout!==ACTIVE||route()!=="train")return;
+  for(const field of $$("#view input[data-in],#view button[data-act=doneSet],#view button[data-act=addSet]")){
+    field.disabled=true;
+    if(field.dataset.act==="addSet"&&ACTIVE.exercises[Number(field.dataset.ei)]===pendingSetAddition.exercise)
+      field.textContent="Adding set…";
+  }
+}
 function render() {
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
@@ -927,6 +936,7 @@ function render() {
   const chatScroll = priorChat && priorChat.scrollHeight - priorChat.scrollTop - priorChat.clientHeight > 24 ? priorChat.scrollTop : null;
   const odometerDrafts=r==="train"&&lastRoute==="train"?trainOdometerDrafts():null;
   $("#view").innerHTML = v();
+  if(r==="train")holdSetEntryDuringAddition();
   if (r === "coach") {
     const log = $("#chat");
     if (log) log.scrollTop = chatScroll ?? log.scrollHeight;
@@ -5274,7 +5284,8 @@ function tickFn() {
             // Some fallback playback surfaces never report ended. They
             // release ownership by 1.1s; the handoff still checks all audio.
             setTimeout(afterChime,1300);
-          }else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
+          }else if(outcome==="musicProtected"&&stillOwned())handoff?.({musicProtected:true});
+          else if(["disabled","pausedPeer","unavailable"].includes(outcome))afterChime();
         };
         void timerSignal(660,controller.signal,false,stillOwned,afterChime,workoutChimePeerPolicy).then(settle,()=>settle("unavailable"));
       }
@@ -5453,7 +5464,7 @@ function intervalCountdown(timer, now, stop) {
   const receipt=intervalCountdownCue={controller,owns};
   // Plain cardio can use the athlete's existing sound preference without
   // starting Guided Coach. Honor an explicit in-workout Coach Off choice.
-  const cue=!workout.guidanceOff&&!protectWorkoutMusicFromTimerMedia()?passiveWorkoutPhoneCue(String(left)):null;
+  const cue=!workout.guidanceOff&&!protectWorkoutMusicFromTimerMedia()&&!staleWorkoutAppleMusic()?passiveWorkoutPhoneCue(String(left)):null;
   if(cue){try{window.speechSynthesis.speak(cue);return;}catch{}}
   const ownsTick=()=>owns()&&!peerWorkoutChimeMuted&&!peerWorkoutChimeProbe;
   if(S.settings.sound&&ownsTick()&&!playLocalTimerTone(actx,660,.2,.13,controller.signal))
@@ -5480,6 +5491,9 @@ function localTimerWave(frequency,shortTick=false) {
 function protectWorkoutMusicFromTimerMedia(){
   return window.RW_NATIVE?.platform==="ios"&&premiumBridge?.workoutMusicObservedPlaying?.()===true;
 }
+function staleWorkoutAppleMusic(){
+  return window.RW_NATIVE?.platform==="ios"&&Boolean(premiumBridge?.staleAppleTimerObservation?.());
+}
 let timerMedia=null;
 function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=false,onComplete,onMediaStart,appleStatusChecked=false) {
   if(signal?.aborted||stillOwned?.()===false||document.hidden||!S.settings.sound||typeof window.Audio!=="function"||!URL.createObjectURL)
@@ -5488,7 +5502,7 @@ function playTimerMedia(frequency,signal,diagnostic=false,stillOwned,shortTick=f
   // Don't compete with a previously observed Apple Music track merely
   // because its snapshot aged out. Short ticks cannot wait; on expiry
   // prefer the armed oscillator, then bound a read-only refresh before media.
-  if(!diagnostic&&!appleStatusChecked&&window.RW_NATIVE?.platform==="ios"&&premiumBridge?.staleAppleTimerObservation?.()){
+  if(!diagnostic&&!appleStatusChecked&&staleWorkoutAppleMusic()){
     if(shortTick)return Promise.resolve("musicProtected");
     return premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned).then(protectedMusic=>
       protectedMusic?"musicProtected":playTimerMedia(frequency,signal,diagnostic,stillOwned,shortTick,onComplete,onMediaStart,true));
@@ -5549,6 +5563,26 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   if(away())return "hidden";
   if(!S.settings.sound)return "disabled";
   if(playLocalTimerTone(actx,frequency,undefined,undefined,signal,onComplete))return "started";
+  // An already-running oscillator is welcome. But even resuming a
+  // suspended context can take audio focus before any fallback player
+  // starts. Leave verified iPhone workout music alone in that case.
+  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  // Refresh an aged, same-workout Apple Music observation before doing
+  // anything that may claim audio focus, including resuming this context.
+  // An unresponsive snapshot is not permission to interrupt the track.
+  const appleStatusChecked=!diagnostic&&staleWorkoutAppleMusic();
+  if(appleStatusChecked){
+    const protectedMusic=await premiumBridge.protectAppleMusicAtTimerFallback(signal,stillOwned);
+    if(away())return "hidden";
+    if(!S.settings.sound)return "disabled";
+    if(protectedMusic||protectWorkoutMusicFromTimerMedia())return "musicProtected";
+    const refreshed=soundPolicy?.()??true;
+    const refreshedPermission=refreshed===true?true:await refreshed;
+    if(refreshedPermission!==true)return refreshedPermission;
+    if(away())return "hidden";
+    if(!S.settings.sound)return "disabled";
+    if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  }
   // A suspended audio engine can leave resume() pending. Give it a short
   // chance, leaving time for the independent media player to start instead.
   if(actx && actx.state!=="running"){
@@ -5568,7 +5602,7 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
   // when we cannot tell whether the listener has external music playing.
   if((diagnostic&&route()==="help"&&window.RW_NATIVE?.platform==="ios")||
      protectWorkoutMusicFromTimerMedia())return "musicProtected";
-  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart);
+  const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart,appleStatusChecked);
   if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
   return away() ? "hidden" : S.settings.sound ? "unavailable" : "disabled";
@@ -5648,6 +5682,7 @@ function restDone(inApp=true,natural=false) {
     receipt.outcome=peerWorkoutChimeMuted&&!["started","media"].includes(outcome)?"pausedPeer":outcome;
     drawRestCompletion();
     if(["disabled","pausedPeer","unavailable"].includes(receipt.outcome))afterSound?.();
+    else if(receipt.outcome==="musicProtected")afterSound?.({musicProtected:true});
     // A media player may successfully start but never fire ended in a
     // WebView. Give it its bounded lease before attempting Coach's cue.
     else if(afterSound&&["started","media"].includes(receipt.outcome))
@@ -6869,6 +6904,25 @@ async function dispatchGuidedAction(action) {
          guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now())
         return {ok:false,reason:"storage",retryVerified:true};
       return {ok:false,reason:"unverified",message:"I couldn’t verify the save. Check Train before logging this set again."};
+    }
+    // A plain Guided set can reach durable storage even if its write
+    // acknowledgement is lost. Only an exact unchanged readback permits
+    // telling the athlete nothing saved; never suggest logging twice.
+    if(action.type==="log_set"&&action.fromGuided===true&&action.workoutTarget===expected&&
+       action.setEffort===undefined&&action.repeatSameLoad!==true&&
+       !action.guidedAssistanceLease&&!action.guidedSameLoadLease&&!action.wakeOrdinarySetLease&&
+       next?.e.kind==="strength"&&!next.e.assisted&&!next.e.timed&&!next.e.sides&&!next.e.group&&
+       set?.t==="n"&&error.message!=="guided_stale"){
+      let saved, timeout;
+      try{
+        saved=await Promise.race([RWDB.get("kv","active"),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),750);})]);
+      }catch{}finally{clearTimeout(timeout);}
+      if(!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&guidedWorkoutKey(saved)===expected&&
+         guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now())
+        return {ok:false,reason:"not_saved",message:"The set wasn’t saved. Start a fresh check-in to try again."};
+      if(saved&&ACTIVE===workout)queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the set save. Check Train before logging it again."};
     }
     if(action.type==="record_set_rir")return {ok:false,reason:"unverified",message:rirUnverified};
     if(action.type==="record_cardio_metric_pair")return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
@@ -9887,7 +9941,8 @@ async function refreshHealth() {
   catch { SERVER.health = null; SERVER.healthAt = Date.now(); }
 }
 let deviceWakeCheck=null, deviceWakeStatus="";
-let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="",deviceMicReadyToken=null,deviceMicWithMusic=false,deviceMicPracticeSet=false;
+let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus="",deviceMicReadyToken=null,deviceMicWithMusic=false,deviceMicPracticeMode=null;
+let devicePracticeReviewEnd=0,devicePracticeReviewTimeout=null;
 const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
 function deviceTimerCheckMarkup(){
@@ -9961,6 +10016,7 @@ function deviceVoiceCard(){
     <p class="small mute">${esc(description)}</p>${enabled?`<button class="btn sm" data-act="deviceMicCheck" ${deviceMicCheck||deviceWakeCheck?'disabled':''}>Test microphone</button>
     ${window.RW_NATIVE?.platform==="ios"?`<button class="btn sm" data-act="deviceMicMusicCheck" aria-describedby="deviceMicMusicHelp" ${deviceMicCheck||deviceWakeCheck?'disabled':''}>Test microphone with music</button>
     <button class="btn sm" data-act="deviceMicPracticeSet" aria-describedby="deviceMicPracticeHelp" ${deviceMicCheck||deviceWakeCheck?'disabled':''}>Practice a spoken set</button>
+    <button class="btn sm" data-act="deviceMicPracticeConfirm" ${devicePracticeReviewEnd>Date.now()&&!deviceMicCheck&&!deviceWakeCheck?'':'hidden'}>Practice saying confirm</button>
     <p id="deviceMicPracticeHelp" class="small mute">Try a sample weight and reps using the same iPhone microphone mode. It checks what Coach understood without logging a workout or using AI credits.</p>
     <p id="deviceMicMusicHelp" class="small mute">Start music in your usual app, then return here. This uses Coach’s music-friendly workout microphone mode. It does not test the wake phrase or log a workout.</p>`:""}`:""}
     <button class="btn sm ghost" data-act="deviceMicCancel" ${deviceMicCheck?'':'hidden'}>Cancel microphone check</button>
@@ -9972,10 +10028,19 @@ function deviceVoiceCard(){
     ${deviceTimerCheckMarkup()}
     <a class="btn sm" href="#settings/coach">Coach settings</a></section>`;
 }
-function stopDeviceMicCheck(message="",stopNative=true){
+function clearDevicePracticeReview(){
+  clearTimeout(devicePracticeReviewTimeout);devicePracticeReviewTimeout=null;devicePracticeReviewEnd=0;
+}
+function stopDeviceMicCheck(message="",stopNative=true,offerPracticeReview=false){
   if(deviceMicCheck){deviceMicCheck=null;deviceMicReadyToken=null;clearTimeout(deviceMicCheckTimeout);if(stopNative)native({type:"guidedStop"});}
   deviceMicWithMusic=false;
-  deviceMicPracticeSet=false;
+  deviceMicPracticeMode=null;
+  clearDevicePracticeReview();
+  if(offerPracticeReview){
+    devicePracticeReviewEnd=Date.now()+45000;
+    devicePracticeReviewTimeout=setTimeout(()=>stopDeviceMicCheck(
+      "The practice review expired. Start the sample set again. Nothing was saved.",false),45000);
+  }
   deviceMicStatus=message;
   const output=$("#deviceMicStatus");
   if(output)output.textContent=message;
@@ -9983,19 +10048,24 @@ function stopDeviceMicCheck(message="",stopNative=true){
 }
 function setDeviceMicButtons(pending){
   $$('[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"]').forEach(button=>button.disabled=pending||!!deviceWakeCheck);
+  const confirm=$('[data-act="deviceMicPracticeConfirm"]');
+  if(confirm)confirm.hidden=pending||!!deviceWakeCheck||devicePracticeReviewEnd<=Date.now();
   const cancel=$('[data-act="deviceMicCancel"]');
   if(cancel)cancel.hidden=!pending;
   const wake=$('[data-act="deviceWakeCheck"]');
   if(wake)wake.disabled=pending||!!deviceWakeCheck;
 }
 function deviceMicInstruction(){
-  return deviceMicPracticeSet?'Say “I did eight reps at one hundred thirty-five pounds.”':'Say “Coach check” once.';
+  if(deviceMicPracticeMode==="confirm")return 'Say “confirm” once.';
+  return deviceMicPracticeMode==="set"?'Say “I did eight reps at one hundred thirty-five pounds.”':'Say “Coach check” once.';
 }
-function startDeviceMicCheck(withMusic=false,practiceSet=false){
+function startDeviceMicCheck(withMusic=false,practiceMode=null){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck||deviceWakeCheck)return;
   if(withMusic&&window.RW_NATIVE?.platform!=="ios")return;
+  if(practiceMode==="confirm"&&devicePracticeReviewEnd<=Date.now()){setDeviceMicButtons(false);return;}
+  clearDevicePracticeReview();
   deviceMicWithMusic=withMusic;
-  deviceMicPracticeSet=withMusic&&practiceSet;
+  deviceMicPracticeMode=withMusic?practiceMode:null;
   const id=deviceMicCheck=`help:${deviceMicDocument}:${++deviceMicCheckId}`;
   const token=deviceMicReadyToken=window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.guidedCaptureReady===true
     ? window.crypto?.randomUUID?.()??null:null;
@@ -10034,6 +10104,7 @@ function startDeviceWakeCheck(){
     showDeviceWakeStatus("The wake check can’t start right now. Make sure Hey Coach is on and the microphone is available.");
     return;
   }
+  clearDevicePracticeReview();
   stopCoachWakeBridge();
   const name=coachWakeName(),visit=coachWakeVisit,epoch=coachWakePermissionEpoch;
   const check=deviceWakeCheck={name,visit,epoch,timer:setTimeout(()=>{
@@ -21353,7 +21424,7 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
@@ -21425,7 +21496,8 @@ document.addEventListener("click", async e => {
     case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
     case "deviceMicCheck": startDeviceMicCheck();break;
     case "deviceMicMusicCheck": if(e.isTrusted)startDeviceMicCheck(true);break;
-    case "deviceMicPracticeSet": if(e.isTrusted)startDeviceMicCheck(true,true);break;
+    case "deviceMicPracticeSet": if(e.isTrusted)startDeviceMicCheck(true,"set");break;
+    case "deviceMicPracticeConfirm": if(e.isTrusted)startDeviceMicCheck(true,"confirm");break;
     case "deviceMicCancel": if(e.isTrusted&&deviceMicCheck)stopDeviceMicCheck("Microphone check cancelled. Nothing was saved.");break;
     case "deviceWakeCheck": if(e.isTrusted)startDeviceWakeCheck();break;
     case "deviceWakeCancel": if(e.isTrusted)stopDeviceWakeCheck("Wake phrase check cancelled.");break;
@@ -21739,13 +21811,23 @@ document.addEventListener("click", async e => {
     case "addSet": {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
+      if(pendingSetAddition||guidedWrite||equipmentTodayWrite)return;
+      const owner=pendingSetAddition={workout:A,exercise:e2};
+      // The saved add will replace these rows. Don't accept a weight into
+      // a field that's about to be detached or overwrite a newer input.
+      holdSetEntryDuringAddition();
       const ss=e2.sets, l=ss.at(-1)||{}, wasSingle=ss.length===1;
       if(e2.sides)ss.push(blankSet(l.u||S.settings.units,{w:l.w??"",side:"L"}),blankSet(l.u||S.settings.units,{w:l.w??"",side:"R"}));
       else ss.push({id:uid(),t:"n",w:l.w??"",u:l.u||S.settings.units,r:"",rpe:"",min:"",dist:"",done:false});
       const rest=e2.kind==="cardio"&&wasSingle&&!cardioInterval(e2.target)?manualRestDefault(e2,ss.length):
         e2.target?.rest??manualRestDefault(e2,ss.length);
       e2.target={...e2.target,sets:e2.sides?ss.filter(z=>z.t!=="w").length/2:ss.filter(z=>z.t!=="w").length,rest};
-      await saveActive();render();break;
+      try{await saveActive();}
+      finally{
+        if(pendingSetAddition===owner)pendingSetAddition=null;
+        if(route()==="train")render();
+      }
+      break;
     }
     case "exerciseRest": if(A)manualWorkoutRestSheet(A,A.exercises[ei]);break;
     case "setOptions": { const e2 = A.exercises[ei]; if (e2) setOptionsSheet(e2); break; }
@@ -22132,7 +22214,7 @@ document.addEventListener("input", e => {
     editBuf.phaseActivityValues[t.dataset.rwPhaseActivity]=t.value;
     return;
   }
-  if((workoutPhaseWrite||finishingWorkout)&&t.dataset.in)return;
+  if(t.dataset.in&&(workoutPhaseWrite||finishingWorkout||pendingSetAddition?.workout===ACTIVE))return;
   if (t.dataset.in && ACTIVE) {
     const exercise=ACTIVE.exercises[+t.dataset.ei], z=exercise.sets[+t.dataset.si];
     if (t.dataset.in === "hr") { t.value=t.value.replace(/\D/g,"").slice(0,3); delete z.hrSource; }
@@ -22342,14 +22424,22 @@ window.addEventListener("rw-guided-result",event=>{
   if(!deviceMicCheck||event.detail?.id!==deviceMicCheck)return;
   if(document.hidden||route()!=="help"||S.settings.coachMicMuted||ACTIVE){stopDeviceMicCheck();return;}
   const captured=typeof event.detail.text==="string"?event.detail.text.trim().toLowerCase().replace(/[.!?]+$/,""):"";
-  if(deviceMicPracticeSet){
+  if(deviceMicPracticeMode==="confirm"){
+    const ok=!event.detail.notice&&typeof event.detail.text==="string"&&/^confirm[.!]?$/i.test(event.detail.text.trim());
+    stopDeviceMicCheck((ok?"Both practice phrases were understood. Nothing was saved.":
+      "No practice confirmation was detected. Nothing was saved. Start the sample set again.")+
+      " Only you can tell whether your music kept playing.");
+    return;
+  }
+  if(deviceMicPracticeMode==="set"){
     const parsed=!event.detail.notice&&RWGuided.parseExactUnnumberedWakeSet?.(event.detail.text);
     const matched=parsed?.type==="set"&&parsed.reps===8&&parsed.load===135&&parsed.unit==="lb"&&!parsed.basis;
     const result=matched?"Practice phrase understood: 8 reps at 135 pounds. Nothing was saved.":
       deviceMicFailures.get(event.detail.notice)??(captured?
         "Dictation heard speech but didn’t match the sample set. Nothing was saved.":
         "Dictation didn’t return the sample set. Nothing was saved.");
-    stopDeviceMicCheck(result+" Only you can tell whether your music kept playing.");
+    stopDeviceMicCheck(result+(matched?" Tap Practice saying confirm to check the second phrase.":"")+
+      " Only you can tell whether your music kept playing.",true,matched);
     return;
   }
   const result=captured==="coach check"?"Microphone check passed. On-device dictation heard the test phrase.":
@@ -22359,7 +22449,7 @@ window.addEventListener("rw-guided-result",event=>{
 });
 window.addEventListener("hashchange",()=>{if(route()!=="help")stopDeviceMicCheck();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceMicCheck();});
-window.addEventListener("pagehide",()=>{if(deviceMicCheck)stopDeviceMicCheck();});
+window.addEventListener("pagehide",()=>{if(deviceMicCheck||devicePracticeReviewEnd)stopDeviceMicCheck();});
 
 // A wake event only opens the existing Coach surface; it never commits a
 // workout action. A generation invalidates delayed native events on rename,

@@ -259,7 +259,7 @@ async def live_emergency_pause(browser,mode):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
-        guideSpoken:false,guideEffort:false,guideAutoStart:false,coachMicMuted:false});
+        guideSpoken:false,guideEffort:false,guideAutoStart:false,coachMicMuted:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'budget-workout',name:'Keep the workout',start:now-60000,restEnd:0,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',target:{sets:2,reps:'8',rest:90},
@@ -267,7 +267,7 @@ async def live_emergency_pause(browser,mode):
     }""")
     await page.reload()
     peer_mode=mode.startswith("peer-")
-    if mode in ("peer-music","peer-unverified"):
+    if mode in ("peer-music","peer-unverified","music-route","music-route-finished","music-route-paused","music-route-paused"):
         await page.get_by_role("button",name="Workout music",exact=True).first.click()
         music=page.get_by_role("dialog",name="Workout music",exact=True)
         clip=io.BytesIO()
@@ -277,6 +277,8 @@ async def live_emergency_pause(browser,mode):
         await music.locator("#rwAudioFile").set_input_files({"name":"Peer mute track.wav","mimeType":"audio/wav","buffer":clip.getvalue()})
         await music.get_by_role("button",name="Play",exact=True).click()
         await expect(music.get_by_role("status")).to_have_text("Playing: Peer mute track.wav")
+        if mode=="music-route-paused":
+            await music.get_by_role("button",name="Pause",exact=True).click()
         await music.get_by_role("button",name="Done",exact=True).click()
         await page.evaluate("""()=>{const a=window.ownedMusic=fixtureMusic.find(a=>a.src.startsWith('blob:'));
           window.ownedMusicSrc=a.src; a.currentTime=3;window.ownedMusicPlays=0;
@@ -317,6 +319,42 @@ async def live_emergency_pause(browser,mode):
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     health_start=len(health)
     try:
+        if mode in ("music-route","music-route-finished","music-route-paused"):
+            held=await page.evaluate("()=>ownedMusic.currentTime")
+            assert await page.evaluate("()=>ownedMusic.paused&&ownedMusicPlays===0")
+            await page.evaluate("()=>{location.hash='today';}")
+            await expect(panel).to_have_count(0)
+            await page.wait_for_function("()=>fixtureTracks[0].stops===1&&fixturePeers[0].closed===1")
+            assert await page.evaluate("at=>ownedMusic.paused&&ownedMusicPlays===0&&ownedMusic.currentTime===at",held)
+            await page.evaluate("()=>{location.hash='train';}")
+            resume=page.get_by_role("button",name="Resume workout music",exact=True)
+            if mode=="music-route-paused":
+                await expect(resume).to_have_count(0)
+                assert await page.evaluate("()=>ownedMusic.paused&&ownedMusicPlays===0")
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+                assert len(calls)==1 and not unexpected and not errors,(calls,unexpected,errors)
+                print("PASS deliberately paused file stays paused when leaving Live Coach")
+                return
+            await expect(resume).to_be_visible()
+            assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            if mode=="music-route-finished":
+                await page.get_by_role("button",name="Finish",exact=True).first.click()
+                await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
+                assert not await page.evaluate("()=>RWDB.get('kv','active')")
+                await page.get_by_role("dialog").get_by_role("button",name="Done",exact=True).click()
+                await page.evaluate("()=>{location.hash='today';}")
+                await page.get_by_role("button",name="Start blank workout",exact=True).click()
+                await page.wait_for_function("async id=>{const w=await RWDB.get('kv','active');return !!w?.id&&w.id!==id}",arg=before["id"])
+                await expect(resume).to_have_count(0)
+                assert await page.evaluate("()=>ownedMusic.paused&&ownedMusicPlays===0")
+            else:
+                await resume.click()
+                await page.wait_for_function("()=>!ownedMusic.paused&&ownedMusic.src===ownedMusicSrc&&ownedMusicPlays===1")
+                assert 0<=await page.evaluate("()=>ownedMusic.currentTime")-held<1
+                await expect(resume).to_have_count(0)
+            assert len(calls)==1 and not unexpected and not errors,(calls,unexpected,errors)
+            print("PASS file playback when leaving Live Coach:",mode)
+            return
         if mode.startswith("consent-"):
             settings_page=await ctx.new_page()
             await settings_page.goto(BASE+"/#settings")
@@ -1042,7 +1080,7 @@ async def main():
         await direct_coach_entry_focus(browser)
         await delayed_health_enables_explicit_start(browser)
         for mode in ("observed","poll","stale","coalesced","failed","malformed","route",
-                     "peer-connected","peer-connecting","peer-music","peer-reopen","peer-unverified",
+                     "peer-connected","peer-connecting","peer-music","peer-reopen","peer-unverified","music-route","music-route-finished",
                      "consent-active","consent-reopen","consent-live-grant"):
             await live_emergency_pause(browser,mode)
         await selected_reply_voice_outage(browser)
@@ -2091,10 +2129,11 @@ async def foreground_dismissal(page):
     await page.evaluate("()=>{location.hash='history';}")
     await expect_release(snapshot,False)
     await page.goto(BASE + "/#train")
-    await music_button.click()
-    await music.get_by_role("button",name="Resume",exact=True).click()
-    await expect(music.get_by_role("status")).to_have_text("Playing: Dismissal fixture.wav")
-    await music.get_by_role("button",name="Done",exact=True).click()
+    recover=page.get_by_role("button",name="Resume workout music",exact=True)
+    await expect(recover).to_be_visible()
+    await recover.click()
+    await page.wait_for_function("()=>!fixtureDismissPlayer.paused")
+    await expect(recover).to_have_count(0)
     snapshot=await hold()
     await page.evaluate("""()=>{
       Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});

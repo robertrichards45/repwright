@@ -10,9 +10,36 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await page.get_by_role("button",name="Add exercise",exact=True).click()
     await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
     await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.evaluate("""()=>{
+      const put=RWDB.put;
+      RWDB.put=async(store,key,data)=>{
+        if(store==="kv"&&key==="active"&&data?.exercises[0]?.sets.length===2&&!window.releaseFixtureAddSet){
+          await new Promise(resolve=>{window.releaseFixtureAddSet=resolve});
+        }
+        return put(store,key,data);
+      };
+    }""")
     await page.get_by_role("button",name="Add set",exact=True).click()
-    await page.locator('[data-in=w][data-ei="0"][data-si="0"]').fill("135")
+    await page.wait_for_function("()=>typeof window.releaseFixtureAddSet==='function'")
+    first_load=page.locator('[data-in=w][data-ei="0"][data-si="0"]')
+    await expect(first_load).to_be_disabled()
+    await expect(page.get_by_role("button",name="Adding set…",exact=True)).to_be_disabled()
+    assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets.length")==1
+    await page.evaluate("()=>{location.hash='today';}")
+    await expect(first_load).to_have_count(0)
+    await page.evaluate("()=>{location.hash='train';}")
+    await expect(first_load).to_be_disabled()
+    await page.evaluate("()=>window.releaseFixtureAddSet()")
+    # Add set writes asynchronously and then replaces the logger rows.
+    # Wait for the second row before entering data in the already-visible first row.
+    await expect(page.locator('[data-in=w][data-ei="0"][data-si="1"]')).to_be_visible()
+    await expect(first_load).to_be_enabled()
+    await first_load.fill("135")
     await page.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
+    await page.wait_for_function("""async()=>{
+      const set=(await RWDB.get('kv','active'))?.exercises[0]?.sets[0];
+      return set?.w==='135'&&set?.r==='8'&&set?.u==='lb'&&!set?.done;
+    }""")
     await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
     await page.get_by_role("button",name="Equipment busy",exact=True).click()

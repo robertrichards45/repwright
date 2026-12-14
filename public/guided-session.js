@@ -1756,8 +1756,9 @@ window.RWGuidedSession = (() => {
       const local=cooldown?"Cool-down timer’s up. Review your time when you’re ready to finish.":prefix+"Next, "+libraryName+".";
       const exact=cooldown?local:prefix+describe(next);
       const selectedKey=clipKey(local,scope);
+      const mixLease=api.captureDeviceVoiceOverLocalMusic?.();
       let consumed=false;
-      return ()=>{
+      return ({musicProtected=false}={})=>{
         if(consumed)return;
         consumed=true;
         if(!agrees()||scope.conversation||scope.pending||currentPrompt()||scope.listening)return;
@@ -1770,17 +1771,20 @@ window.RWGuidedSession = (() => {
         if(!audioAllowed()||naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending)return;
         const selectedAllowed=()=>selectedEffortCacheAllowed(scope)&&clipKey(local,scope)===selectedKey;
         // The cool-down cue doesn't add automatic provider requests.
-        const lookupAllowed=()=>!cooldown&&selectedAllowed()&&preloadAllowed();
-        const selected=selectedAllowed()&&clipCache.get(selectedKey);
+        const lookupAllowed=()=>!musicProtected&&!cooldown&&selectedAllowed()&&preloadAllowed();
+        const selected=!musicProtected&&selectedAllowed()&&clipCache.get(selectedKey);
         // No extra synthesis call just because a timer expired. The coach's
         // selected audio is used only if already cached; installed speech
         // requires an explicit routine-readback setting.
         const localAllowed=()=>restPhoneReadbackEnabled()||state().S.voiceEngine==="device"&&state().S.settings.deviceVoiceFallback!==false;
-        if(!selected&&!lookupAllowed()&&!localAllowed())return;
+        // A written cue still advances when we suppress the chime. Audible
+        // mixing here requires the explicit Device voice and the same track.
+        const stillMixing=()=>!musicProtected||typeof mixLease==="function"&&mixLease();
+        if(!stillMixing()||!selected&&!lookupAllowed()&&!localAllowed())return;
         const controller=naturalRestHandoffAudio=new AbortController();
-        const ready=()=>audioAllowed()&&!controller.signal.aborted;
+        const ready=()=>audioAllowed()&&stillMixing()&&!controller.signal.aborted;
         const selectedReady=()=>ready()&&selectedAllowed();
-        const watchdog=setInterval(()=>{if(!audioAllowed())controller.abort();},100);
+        const watchdog=setInterval(()=>{if(!ready())controller.abort();},100);
         void (async()=>{
           try{
             if(!ready())return;
@@ -1844,13 +1848,19 @@ window.RWGuidedSession = (() => {
           live?.e===n?.e&&live?.e?.sets[live.si]===row&&phaseCue(live)?.message===phaseMessage;
       };
       if(synth?.speaking||synth?.pending||!current())return null;
+      // When the alternate chime would interrupt music, reuse only the
+      // explicit Device voice and a verified, unchanged in-app audio track.
+      // Never open another player, ask for synthesis, or assume Apple Music
+      // or other external playback will mix with the voice.
+      const mixLease=!selected&&strengthCue&&api.captureDeviceVoiceOverLocalMusic?.();
       let used=false;
-      return ()=>{
+      return ({musicProtected=false}={})=>{
         if(used)return;
         used=true;
-        if(naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending||!current())return;
+        const ready=()=>current()&&(!musicProtected||typeof mixLease==="function"&&mixLease());
+        if(naturalRestHandoffAudio||steadyHandoffAudio||synth?.speaking||synth?.pending||!ready())return;
         const controller=naturalRestHandoffAudio=new AbortController();
-        const watchdog=setInterval(()=>{if(!current())controller.abort();},120);
+        const watchdog=setInterval(()=>{if(!ready())controller.abort();},120);
         void (async()=>{
           try {
             if(!selected)await speakOnDevice(phoneCue,controller.signal,scope.style,true);
@@ -2538,6 +2548,10 @@ window.RWGuidedSession = (() => {
         session.listening = null;
         native({type:"guidedStop"});
         if(keepFinalFeedbackAfterMiss(prompt,undefined,mixEffort&&automaticEffort?id:null))return;
+        if(rememberInterruptedSetReview(prompt)){
+          endPrompt(prompt,false);
+          return status(timedOutSetReviewHint);
+        }
         const written=mixEffort?"Mic off. I didn’t hear your feedback. Nothing was saved. "+effortRetryHint():
           preserveWakeMusic?"I didn’t hear a command. Say your wake phrase again or tap Voice check-in.":"Mic off. Check in again or type it.";
         status(written);
@@ -2655,6 +2669,13 @@ window.RWGuidedSession = (() => {
       const load=values.w===""?" at bodyweight":` at ${values.w} ${values.u==="kg"?"kilograms":"pounds"}${basis}`;
       return `Reviewed: ${values.r} reps${load}.`;
     }
+    const timedOutSetReviewHint="Mic off. Nothing was saved. Start a fresh check-in and say “repeat the current review,” or use the review buttons.";
+    function rememberInterruptedSetReview(prompt){
+      const scope=session,pending=scope?.pending;
+      if(!scope||prompt?.type!=="confirmation"||!currentPrompt(prompt)||!interruptedSetReview(scope,pending))return false;
+      scope.interruptedSetReview={scope,pending,workout:state().ACTIVE,visit:routeEpoch,epoch:privateReviewEpoch};
+      return true;
+    }
     async function repeatInterruptedSetReview(owner, recognized){
       const noChange="There’s no current interrupted set review I can repeat. Nothing was logged.";
       if(!owner)return status(noChange,true);
@@ -2750,11 +2771,23 @@ window.RWGuidedSession = (() => {
         return;
       }
       if(!recoveryBpmRetry&&!text&&preserveWakeMusic&&!prompt&&retryBriefInitialWakeSilence(wakeFirstAt,recognizedCapture,scopedReviewOrigin,notice))return;
-      if(!text&&notice==="Voice check-in was interrupted. Try again or type it."&&
-         prompt?.type==="confirmation"&&currentPrompt(prompt)&&
-         interruptedSetReview(session,session.pending))
-        session.interruptedSetReview={scope:session,pending:session.pending,workout:state().ACTIVE,
-          visit:routeEpoch,epoch:privateReviewEpoch};
+      if(notice&&prompt?.type==="confirmation"&&prompt.standardSetVoice&&
+         (text||nativeWakeFailureNotices.has(notice))){
+        // An interrupted capture is never an approval, even if a bridge
+        // supplies partial words. Keep only an exact current review.
+        const repeatable=rememberInterruptedSetReview(prompt);
+        endPrompt(prompt,false);
+        const cause=nativeWakeFailureNotices.has(notice)?notice:"Voice check-in was interrupted.";
+        return status(cause+" Nothing was saved. "+(repeatable
+          ? "Start a fresh check-in and say “repeat the current review,” or use the review buttons."
+          : "Review the set in Train before confirming."),true);
+      }
+      if(!text&&notice==="Voice check-in was interrupted. Try again or type it.")rememberInterruptedSetReview(prompt);
+      if(!text&&["Mic off. Check in again when you’re ready.","I didn’t hear a clear command. Check in again or type it."].includes(notice)&&
+         rememberInterruptedSetReview(prompt)){
+        endPrompt(prompt,false);
+        return status(timedOutSetReviewHint);
+      }
       if(!notice&&!prompt&&repeatInterruptedSetWords(text)){
         void repeatInterruptedSetReview(repeatOwner,recognizedCapture);
         return;
@@ -3611,7 +3644,7 @@ window.RWGuidedSession = (() => {
         render();
         const message=result.message||(result.reason === "storage" ? "That set couldn’t be saved. Check in again to retry."
           : "That set changed or its values are invalid. Check in again.");
-        return Object.hasOwn(old,"setRir")&&result.reason==="unverified"?status(message):say(message,true,false,old.privateRead===true);
+        return ["unverified","not_saved"].includes(result.reason)?status(message,true):say(message,true,false,old.privateRead===true);
       }
       if (!enabled()) return;
       if(Object.hasOwn(old,"setRir")&&recordCompleteSetReceipt(ACTIVE,n,old,result))return;

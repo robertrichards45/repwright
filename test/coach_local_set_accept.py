@@ -4331,7 +4331,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     assert len(await listens())==6 and not posted,posted
     await ctx.close()
 
-async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,retry_hint=None):
+async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,retry_hint=None,plain_save_failure=None):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -4407,6 +4407,60 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:start.id,text}}));
             }""",text)
         listens=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='guidedListen')")
+        if plain_save_failure:
+            async def native_reply(id,text):
+                await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+            await request("Second set done: seven reps at 135 pounds")
+            await expect(confirm).to_be_visible()
+            await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('135'))")
+            await page.evaluate("""mode=>{
+              const put=RWDB.compareAndPutActive;window.affectedWriteAttempts=0;window.stalledFollowupReads=0;
+              RWDB.compareAndPutActive=async(...args)=>{
+                if(++affectedWriteAttempts===1){
+                  if(mode==="committed")await put(...args);
+                  if(mode==="hung-readback"){
+                    const get=RWDB.get;
+                    RWDB.get=(store,key)=>{
+                      if(store==="kv"&&key==="active"){
+                        RWDB.get=get;
+                        stalledFollowupReads++;
+                        return new Promise(()=>{});
+                      }
+                      return get(store,key);
+                    };
+                  }
+                  throw Error("fixture unavailable acknowledgement");
+                }
+                return put(...args);
+              };
+            }""",plain_save_failure)
+            await page.evaluate("()=>window.finishPrivateSummary()")
+            await page.wait_for_function("()=>atomicRestBridge.filter(m=>m.type==='guidedListen').length===2")
+            confirmation=(await listens())[-1]["id"]
+            await native_reply(confirmation,"confirm")
+            if plain_save_failure!="unchanged":
+                await expect(status).to_contain_text("I couldn’t verify the set save")
+                await expect(status).to_contain_text("Check Train before logging it again")
+            else:
+                await expect(status).to_contain_text("The set wasn’t saved")
+                await expect(status).to_contain_text("Start a fresh check-in")
+            await expect(confirm).to_have_count(0)
+            await native_reply(confirmation,"confirm")
+            assert await page.evaluate("()=>affectedWriteAttempts")==1
+            assert len(await listens())==2 and not await rest_events()
+            assert await page.evaluate("()=>stalledFollowupReads")==int(plain_save_failure=="hung-readback")
+            stored=await read()
+            if plain_save_failure=="committed":
+                rows=stored[0]["exercises"][0]["sets"]
+                assert rows[1]["done"] and (rows[1]["r"],rows[1]["w"],rows[1]["u"])==("7","135","lb")
+                assert rows[::2]==baseline[0]["exercises"][0]["sets"][::2] and stored[1]==baseline[1]
+            else:
+                assert stored==baseline
+            assert not await page.evaluate("()=>privateSetSpeech.some(x=>/^(Set saved|Set logged|I couldn’t verify|Retry saving)/i.test(x))")
+            assert not posted,posted
+            await ctx.close()
+            print("PASS ordinary spoken save acknowledgement:",plain_save_failure)
+            return
         if retry_hint:
             async def native_reply(id,text):
                 await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
@@ -5080,9 +5134,31 @@ async def guided_superset_set_order(browser, voice_case=None):
             await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
             confirm_id=(await ids())[-1]
             await page.evaluate("()=>pairedSpeech.length=0")
-            if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route"):
-                await page.evaluate("id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Voice check-in was interrupted. Try again or type it.'}}))",confirm_id)
-                await expect(status).to_contain_text("interrupted")
+            if voice_case=="interrupted-partial":
+                await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"confirm",
+                  notice:"Voice check-in was interrupted. Try again or type it."}}))""",confirm_id)
+                await expect(status).to_contain_text("Nothing was saved.")
+                await expect(status).to_contain_text("repeat the current review")
+                await say(confirm_id,"confirm")
+                assert await read()==before and len(await ids())==count+expected_captures
+                await expect(confirm).to_be_visible()
+                await confirm.click()
+                await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[0].sets[i].done",arg=index)
+                return await read()
+            if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route", "repeat-native-timeout", "repeat-web-timeout"):
+                if voice_case=="repeat-web-timeout":
+                    await page.clock.run_for(18300)
+                else:
+                    notice="Mic off. Check in again when you’re ready." if voice_case=="repeat-native-timeout" else "Voice check-in was interrupted. Try again or type it."
+                    await page.evaluate("([id,notice])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice}}))",[confirm_id,notice])
+                if voice_case in ("repeat-native-timeout","repeat-web-timeout"):
+                    await expect(status).to_contain_text("Mic off. Nothing was saved.")
+                    await expect(status).to_contain_text("repeat the current review")
+                    assert len(await ids())==count+expected_captures,"timeout must not reopen the microphone"
+                    assert not await page.evaluate("()=>pairedSpeech")
+                else:
+                    await expect(status).to_contain_text("interrupted")
+                    await expect(status).to_contain_text("Nothing was saved.")
                 await say(confirm_id,"confirm")
                 assert await read()==before
                 if voice_case=="repeat-expired":
@@ -5112,21 +5188,21 @@ async def guided_superset_set_order(browser, voice_case=None):
                 untouched=await read()
                 cancels=await page.evaluate("()=>pairedCancels")
                 await say(repetition,"repeat the current review")
-                if voice_case in ("repeat","repeat-busy"):
+                if voice_case in ("repeat","repeat-busy","repeat-native-timeout","repeat-web-timeout"):
                     await expect(status).to_contain_text("Reviewed: 8 reps at 95 pounds.")
                 elif voice_case=="repeat-off":
                     await expect(status).to_contain_text("The exact review is still on screen.")
                 else:
                     await expect(status).to_contain_text("Nothing was logged.")
-                if voice_case=="repeat":
+                if voice_case in ("repeat","repeat-native-timeout","repeat-web-timeout"):
                     await page.wait_for_function("()=>pairedSpeech.length===1")
                 else:
                     await page.clock.run_for(700)
-                assert await page.evaluate("()=>pairedSpeech")==(["Reviewed: 8 reps at 95 pounds."] if voice_case=="repeat" else [])
+                assert await page.evaluate("()=>pairedSpeech")==(["Reviewed: 8 reps at 95 pounds."] if voice_case in ("repeat","repeat-native-timeout","repeat-web-timeout") else [])
                 assert await page.evaluate("()=>pairedCancels")==cancels
                 await say(repetition,"confirm")
                 assert await read()==untouched and len(await ids())==count+expected_captures
-                if voice_case!="repeat":
+                if voice_case not in ("repeat","repeat-native-timeout","repeat-web-timeout"):
                     return
                 await page.evaluate("()=>pairedSpeech.length=0")
                 await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
@@ -5172,6 +5248,10 @@ async def guided_superset_set_order(browser, voice_case=None):
             heard=await page.evaluate("()=>pairedSpeech")
             if voice_case in ("normal","repeat"):
                 assert heard==[f"Set logged. Next lifting set: Barbell bent-over row, set {index+1}."],heard
+            elif voice_case in ("repeat-native-timeout","repeat-web-timeout"):
+                assert heard in (["Set logged."],[f"Set logged. Next lifting set: Barbell bent-over row, set {index+1}."]),heard
+                assert actual[0]["exercises"][0]["sets"][index]["w"]=="95"
+                assert actual[0]["exercises"][0]["sets"][index]["r"]=="8"
             elif voice_case in ("busy","music","peer"):
                 assert heard==[] and await page.evaluate("()=>pairedCancels")==cancel_count,heard
             else:
@@ -5320,7 +5400,7 @@ async def main():
         await guided_superset_set_order(browser)
         for voice_case in ("normal","off","custom","unavailable","busy","music","peer","typed-origin","selected-failure"):
             await guided_superset_set_order(browser,voice_case)
-        for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route"):
+        for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route","repeat-native-timeout","repeat-web-timeout"):
             await guided_superset_set_order(browser,mode)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
@@ -5590,6 +5670,8 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="native")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="typed")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
+        for mode in ("unchanged","committed","hung-readback"):
+            await numbered_set_once_rest(browser,spoken=True,plain_save_failure=mode)
         for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             await named_earlier_set_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","pain","phase","custom","unverified"):
@@ -5651,6 +5733,7 @@ async def main():
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
+        await guided_superset_set_order(browser,voice_case="interrupted-partial")
         await written_preview_is_not_spoken_echo(browser)
         for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",
                      "wrong-mode","wrong-unit","changed","replaced-review"):

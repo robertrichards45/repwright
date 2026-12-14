@@ -154,3 +154,33 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Verify phase timer completion by voice · 2026-12-13 UTC
 - Dot owns the read-only named warm-up/cool-down completion question and existing Coach clock fixture (`public/guided-coach.js`, `public/app.js`, `test/coach_local_read_accept.py`, `test/guided-coach.test.cjs`). Never turn a clock reaching zero into logged activity. A verified explicit answer may use the existing opted-in local voice after the finish cue's window. Timer scheduling, notification/audio ownership, and phase writes remain unchanged.
+
+### Lifting-rest speech after a music-protected chime · 2026-12-13 UTC
+- Dot owns the exact natural lifting-rest fallback in `public/app.js`, `public/guided-session.js` and the existing music fixture. If the chime is skipped to protect the same verified in-app audio track, allow the explicit on-device voice through the existing same-track lease. No selected premium voice substitution, new player, provider request, capture, Apple Music assumption, or workout mutation. The simulated bridge is not evidence of physical audio mixing.
+
+### Missed ordinary set confirmation recovery · 2026-12-14 UTC
+- Dot owns the exact read-only replay eligibility after a current ordinary set confirmation microphone closes from a timeout or silence (`public/guided-session.js`, `test/coach_local_set_accept.py`). Show that nothing was saved, do not open another microphone, and let a fresh deliberate check-in request the still-valid review. Existing stored workout, target, expiry, opt-in, mute, and replay checks still apply. No general conversation, native bridge, or new data write path.
+
+### Two-step spoken practice in Help · 2026-12-14 UTC
+- Dot owns only the separate, no-workout sample set and confirmation diagnostic in `public/app.js` and `test/device_readiness_accept.py`. A correctly recognized sample enables a second, deliberately tapped on-device confirmation test. The 45-second practice expires or clears when leaving the foreground, never opens the microphone automatically, and never saves a workout, retains a transcript, requests AI, or evaluates external music playback.
+
+### Suspended timer audio while verified workout music plays · 2026-12-14 UTC
+- Dot owns the foreground fallback in `public/app.js` and the existing Coach-off music regression. A running local tone remains eligible. If iPhone workout playback is verified, the timer does not resume a suspended audio engine or open another media player. Haptics and timing stay in place, and a deliberately paused track does not block chimes. This browser test models audio focus; physical iPhone output is unverified.
+
+### Music-protected warm-up and cool-down handoffs · 2026-12-14 UTC
+- Dot owns the existing phase guidance output after a music-protected chime (`public/app.js`, `public/guided-session.js`, `test/workout_music_accept.py`). Preserve the written next step. Speak only in the explicit Device voice if the exact current in-app track remains active under the music lease. No voice fallback for a selected Coach, extra media player, microphone, provider, or phase write. Existing phase timing and transition rules are unchanged.
+
+### Aged Apple Music protection during guided timers · 2026-12-14 UTC
+Dot owns the timer audio checks in `public/app.js` and same-workout Apple Music observation in `public/premium.js`. Where a currently running oscillator cannot play, a single bounded read-only status refresh now comes before resuming a suspended context or starting a fallback player. Playing or unanswered observations protect playback with Coach on or off, and a verified pause still permits the timer sound. Short countdowns never start speech over an aged same-workout observation. The mocked bridge tests cover both Coach states and don't verify iPhone playback.
+
+### Local file recovery after leaving Live Coach · 2026-12-14 UTC
+Dot owns the local-file playback lease in `public/premium.js`. When Live Coach paused an in-app file and the conversation is disposed by navigation, the same workout can now show Resume without opening the music panel or restarting audio automatically. A finished/replaced workout, deliberately paused track, or changed source does not acquire that recovery. Explicit foreground dismissals retain the existing automatic restore, and no Apple Music controls or native behavior change. Mocked Live/IndexedDB browser case only; external music and physical iPhone playback remain unverified.
+
+### Lost save acknowledgement for an ordinary Guided strength set · 2026-12-14 UTC
+Dot owns the ordinary Guided set error outcome in `public/app.js` and `public/guided-session.js`. A failed acknowledgement no longer implies the reviewed weight and reps were not saved. Only an unchanged durable readback permits an explicit no-save reply; otherwise the screen tells the athlete to check Train before logging the set again. The readback is bounded and never replays a write or the confirmation mic. Compound RIR/effort, dedicated Wake approvals, assisted and paired reviews retain their existing behavior. Synthetic storage and speech fixtures only.
+
+### Manual set entry while Add set is saving · 2026-12-14 UTC
+Dot owns the narrow manual workout logger window in `public/app.js` and `test/workout_phases_accept.py`. Wait before accepting set fields while the newly added row is being saved and the logger is about to be replaced; ensure a foreground redraw cannot reopen the previous fields. After the save settles, entry is available again. The offline fixture delays the Add set write, leaves and returns to Train, then verifies exact weight and reps through completion, partial skip, History and cool-down. No change to the recorded set numbers, timer defaults, voice logging, phone bridge, or provider traffic.
+
+### Interrupted spoken set confirmation · 2026-12-14 UTC
+Dot owns the foreground Guided confirmation reply handler. It never treats a failed microphone result as approval, even if a partial transcript contains “confirm”. Tell the athlete nothing saved and keep an exact current review for deliberate recovery; never automatically re-open the microphone. Verified using a simulated single-use capture, stale duplicate and written confirmation, with no provider or native-build changes.

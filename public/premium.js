@@ -2030,18 +2030,12 @@ window.RWPremium = (() => {
         if(released)return;
         released=true;
         if(musicEpoch!==epoch||musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
-        if(reason==="background"){
-          if(workout?.id){
-            interruptedMusic=recoveryOffer(epoch);
-            updateMusicRecovery();
-          }
-          return;
-        }
-        if(reason==="coach-settings"){
+        if(reason==="background"||reason==="coach-settings"||reason==="sheet-closed"||document.hidden){
+          // A passive exit must not restart sound over another view or
+          // dialog. Keep the exact paused file recoverable in its workout.
           offerPausedMusic(workout);
           return;
         }
-        if(reason==="sheet-closed"||document.hidden)return;
         musicNotice="";
         const start=playWorkoutFile(undefined,undefined,()=>{
           // The foreground resume may still be pending at backgrounding.
@@ -2209,7 +2203,7 @@ window.RWPremium = (() => {
     }
     function staleAppleTimerObservation(){
       const proof=appleMusicMixProof, workout=state().ACTIVE;
-      return proof&&Date.now()-proof.at>=60000&&workout?.guidanceOff===true&&
+      return proof&&Date.now()-proof.at>=60000&&workout?.id&&
         proof.workout===workout.id&&proof.start===workout.start&&route()==="train"&&!document.hidden&&
         proof.source===defaultMusicSource()&&proof.source!=="files"&&appleMusicAvailable()&&
         proof.bridge===window.ReactNativeWebView ? proof : null;
