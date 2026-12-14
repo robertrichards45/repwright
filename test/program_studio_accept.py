@@ -140,6 +140,44 @@ async def check_interval_progression(page):
     assert (target["sets"],target["reps"],target["rest"])==(6,"32 s brisk",45)
 
 
+async def check_home_leg_press_limit(page):
+    await page.clock.set_fixed_time(datetime(2026,12,7,15,tzinfo=timezone.utc))
+    await page.goto(BASE+"/#plan")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S, id="home-leg-press", exId="leg-press-standard-stance";
+      const press={exId,ex:"Leg press — standard stance",kind:"strength",sets:3,reps:"8-10",rest:120,load:"275 lb"};
+      const rows=[{t:"w",w:"300",u:"lb",r:"8"},{t:"n",w:"250",u:"lb",r:"8"},{t:"n",w:"115",u:"kg",r:"8"}];
+      const perSet={...press,setTargets:{version:1,base:{exId,reps:press.reps,load:press.load},rows}};
+      const days=[{name:"Home lower body",dow:1,items:[perSet]},
+        {name:"Home lower body again",dow:3,items:[{...press,load:"275 pounds"}]}];
+      await RWDB.put("programs",id,{id,name:"Home press fixture",weeksTotal:1,blocks:[{name:"Base",weeks:[1],days}]});
+      await RWDB.put("kv","state",{...state,activeProgramId:id,startDate:"2026-12-07",
+        profile:{...state.profile,experience:"intermediate",equipment:["lp","db"],limitNotes:"I have back problems."},
+        settings:{...state.settings,units:"lb",readinessCheckIn:false,guideAutoStart:false}});
+      await RWDB.put("kv","gymProfiles",[{id:"home",label:"Home",equipment:["lp","db"],
+        loadLimits:[{exerciseId:exId,basis:"",weight:250,unit:"lb"}]}]);
+    }""")
+    await page.reload()
+    plan=lambda:page.evaluate("()=>RWDB.get('programs','home-leg-press')")
+    active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
+    before=await plan()
+    batches=[]
+    for weekday in (1,3):
+        await page.locator(f'[data-act="startDay"][data-wk="1"][data-dow="{weekday}"]').click()
+        await page.wait_for_url("**/#train")
+        workout=await active()
+        exercise=workout["exercises"][0]
+        batches.append((exercise["target"].get("load"),[r["w"] for r in exercise["sets"]]))
+        assert await plan()==before
+        assert await page.evaluate("()=>RWDB.all('sessions')")==[]
+        if weekday==1:
+            await page.evaluate("()=>RWDB.del('kv','active')")
+            await page.goto(BASE+"/#plan")
+            await page.reload()
+    assert batches==[("",["","250",""]),("",["","",""])],batches
+
+
 async def main():
     async with async_playwright() as playwright:
         engine = getattr(playwright, os.environ.get("REPWRIGHT_STUDIO_BROWSER", "chromium"))
@@ -259,6 +297,11 @@ async def main():
                                                      service_workers="block",timezone_id="America/New_York")
         await interval_context.route("**/*",route)
         await check_interval_progression(await interval_context.new_page())
+        await interval_context.close()
+        home_context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                                service_workers="block",timezone_id="America/New_York")
+        await home_context.route("**/*",route)
+        await check_home_leg_press_limit(await home_context.new_page())
         assert not posts, posts
         await browser.close()
     print("PASS Plan studio: verified strength and interval targets, protected rebuild, stale locks, history and revisions")

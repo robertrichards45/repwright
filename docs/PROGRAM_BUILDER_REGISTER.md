@@ -2,6 +2,8 @@
 
 Initial architecture reviewed at `062a7b6`. This register records implementation and release evidence for the Program Builder. See the shared [development coordination](DEVELOPMENT_COORDINATION.md), [QA release register](QA_RELEASE_REGISTER.md), and [scientific validation plan](PROGRAM_SCIENCE.md).
 
+See the [trainer-level acceptance review](TRAINER_PROGRAM_ACCEPTANCE.md) for the ten representative prescriptions, Home leg-press reproduction, and remaining suitability gaps.
+
 ## Architecture and remaining work
 
 | Stage | Current implementation | Remaining release work |

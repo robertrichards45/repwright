@@ -900,15 +900,18 @@ window.RWPremium = (() => {
     const isPowerlift = exercise => /^(?:back squat|barbell bench press|conventional deadlift)$/i.test(exercise.n);
     const {withActivityPreferences, exerciseModes} = RW;
     function preferredActivity(x,cfg) { return exerciseModes(x,cfg.gear).some(mode=>cfg.activities.includes(mode)); }
-    function buildCandidates(cfg) {
+    const higherSkillLifts = new Set(["sissy-squat","nordic-hamstring-curl","glute-ham-raise","handstand-push-up"]);
+    function buildCandidates(cfg,{automatic=false}={}) {
       const prof = trainingProfile({preferences:cfg},state().S.profile);
       const preferred = cfg.prefer.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
       const priority = x => 4 * Number(cfg.goal === "powerlifting" && !cfg.noWeights && isPowerlift(x)) +
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg));
-      return EX.filter(x => !x.custom && allowed(x,prof))
+      const foundationalDraft=automatic&&foundational(cfg);
+      return EX.filter(x => !x.custom && allowed(x,prof) &&
+        (!foundationalDraft||(x.p!=="olympic"&&!higherSkillLifts.has(x.id))))
         .sort((a,b) => priority(b) - priority(a));
     }
-    const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
+    const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting","fatloss"].includes(cfg.goal);
     const isResistance = x => x.p !== "cardio" && x.p !== "mobility";
     function activityTradeoffs(cfg,candidates,scheduled = candidates) {
       const notes = [];
@@ -1078,7 +1081,8 @@ window.RWPremium = (() => {
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
         ? candidates.filter(isResistance) : [];
-      const pool = favorites.length && cfg.goal !== "powerlifting" ? favorites : candidates;
+      const preferredPool=cfg.goal==="fatloss"?[...favorites,...supplemental]:favorites;
+      const pool=favorites.length&&cfg.goal!=="powerlifting"?preferredPool:candidates;
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
       const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
@@ -1095,9 +1099,13 @@ window.RWPremium = (() => {
         day.name = `${RW.ACTIVITY_TYPES[emphasis]} ${index+1}`;
       }
       if (supplemental.length) {
-        const optional = supplemental.find(x=>!day.items.some(item=>item.exId===x.id) && roles.some(role=>patternsByRole[role].includes(x.p)) &&
-          estMinutes({items:[...day.items,movementFor(x,cfg,phase)]}) <= +cfg.minutes);
-        if (optional) add(optional);
+        const matches=supplemental.filter(x=>!day.items.some(item=>item.exId===x.id)&&
+          roles.some(role=>patternsByRole[role].includes(x.p))&&
+          estMinutes({items:[...day.items,movementFor(x,cfg,phase)]})<=Number(cfg.minutes));
+        const role=roles.find(role=>matches.some(x=>patternsByRole[role].includes(x.p)));
+        const choices=role==null?[]:matches.filter(x=>patternsByRole[role].includes(x.p));
+        if(choices.length)add(choices.find(x=>priority.some(term=>x.n.toLowerCase().includes(term)))||
+          choices[(index+variation)%choices.length]);
       }
       for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
@@ -1189,7 +1197,7 @@ window.RWPremium = (() => {
       if (cfg.recentSets !== "" && (!Number.isInteger(+cfg.recentSets) || +cfg.recentSets < 0 || +cfg.recentSets > 40)) throw new Error("Enter 0 to 40 recent working sets or leave that field blank.");
       cfg.weekdays.sort((a,b)=>(a+6)%7-(b+6)%7);
       if (cfg.onlyActivities && !cfg.activities.length) throw new Error("Select at least one activity type to use in your plan.");
-      const candidates = buildCandidates(cfg);
+      const candidates = buildCandidates(cfg,{automatic:true});
       if (!candidates.length) throw new Error("No exercises match your activity choices, equipment and exclusions. Check which equipment you can use or broaden your activity choices.");
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
