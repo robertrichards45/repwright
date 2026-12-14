@@ -2,7 +2,7 @@
 205", "I did 6 reps on my last set of bench yesterday", "change yesterday's bench set 2 to 7 reps", "delete the last set of bench
 from yesterday", "remove bench from yesterday's workout", "yesterday's workout took 45 minutes",
 "yesterday's workout was actually 6 days ago", "change yesterday's bench to incline bench press", "I did one more set of
-bench yesterday, 6 reps at 205"). It restates the
+bench yesterday, 6 reps at 205", "add squats to yesterday's workout, 3 sets of 5 at 225"). It restates the
 record and the change before saving, saves only on yes, changes only that workout, and "undo that" puts it back. When
 every set had the same weight, the new weight applies to all of them and the reps stay. Synthetic records, no AI
 consent, all non-loopback traffic blocked."""
@@ -107,6 +107,22 @@ async def main():
         r = await say("add a set of 8 to yesterday's bench")
         await expect(r).to_contain_text("Tell me the weight too")
         check(await page.evaluate(SETS) == original, "a set with no weight isn't guessed")
+
+        # A whole exercise done but never logged: added after the logged ones on yes, undo takes it out
+        EXS = "async () => (await RWDB.get('sessions','y')).exercises.map(e => [e.exId, e.sets.map(z => [z.w, z.r, z.done])])"
+        before_ex = await page.evaluate(EXS)
+        r = await say("add squats to yesterday's workout, 3 sets of 5 at 225")
+        await expect(r).to_contain_text("I’ll add Back squat after them: 3 sets of 225 lb × 5")
+        check(await page.evaluate(EXS) == before_ex, "nothing added before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("Added and saved")
+        check(await page.evaluate(EXS) == before_ex + [["back-squat", [["225", "5", True]] * 3]], "back squat added with three finished sets")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 24 + 225 * 15, f"volume includes the added squats {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Back squat is gone from that workout again")
+        check(await page.evaluate(EXS) == before_ex, "undo took the squats out")
+        check(await page.evaluate(OLD) == older, "the older workout didn't change")
 
         # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
         r = await say("delete the last set of bench from yesterday")
