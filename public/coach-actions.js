@@ -502,7 +502,7 @@
         || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
         || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t)
         // "My squat yesterday was 225 for 5", "my bench on Monday was 215, not 205"
-        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt)\b`).exec(t)
+        || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt|should)\b`).exec(t)
         // "Bench yesterday should be 205 for 8", "squat yesterday 225x5"
         || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t);
       if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
@@ -553,13 +553,23 @@
         : hours != null ? Math.round(Number(hours) * 60) + (Number(hourMinutes) || 0) : Number(minutes);
       if (Number.isFinite(total)) { out.durationMin = total; delete out.was; delete out.exercise; }
     }
+    // "My run yesterday was 25 minutes", "change the treadmill yesterday to 25 minutes, not 20": one cardio exercise's time.
+    else if (out.exercise && !/\b(?:rest|breaks?|pause)\b/.test(out.exercise)) {
+      const time = new RegExp(String.raw`\b(?:was|were|is|took|lasted|to|should(?:'ve| have)? be(?:en)?)(?: for)?(?: about| around| only| just| actually| really)? ${lengthWords}(?! ?(?:pace|per|rest|break)\b)`).exec(t);
+      if (time) {
+        const [, words, anHourPlus, hours, hourMinutes, minutes] = time;
+        const total = words === "an hour and a half" ? 90 : words === "half an hour" ? 30 : /^an hour/.test(words) ? 60 + (Number(anHourPlus) || 0)
+          : hours != null ? Math.round(Number(hours) * 60) + (Number(hourMinutes) || 0) : Number(minutes);
+        if (Number.isFinite(total)) { out.cardioMin = total; delete out.weight; delete out.unit; delete out.reps; }
+      }
+    }
     const dist = /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m)\b(?! ?(?:in|per))/.exec(t);
     if (dist && !/\breps?\b/.test(t)) { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
     const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
     // "Note for bench set 2 yesterday: …", "note on set 2 of bench yesterday: …"
     const feel = (m => m && [m[0], m[2], m[1] || m[3], m[4]])(/\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:set (\d+) of (?:yesterday's |my |the )?)?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: (?:yesterday|today|(?:on|from|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day))?(?: :| that | - )(.+)$/.exec(t));
-    const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate)||Number.isFinite(out.durationMin);
+    const measurements=Number.isFinite(out.weight)||Number.isInteger(out.reps)||Number.isFinite(out.distance)||Number.isFinite(out.heartRate)||Number.isFinite(out.durationMin)||Number.isFinite(out.cardioMin);
     if (feel) {
       out.feedback=feel[3].trim();
       // A named note in the request wins over words such as "on the
@@ -933,8 +943,10 @@
         reason:"Volume and personal records are recalculated. The other exercises and your plan don’t change.", major:false,
         confirm:`I found ${exercise.name} in ${when} workout with ${logged}. I’ll remove it from the record, and the other ${others === 1 ? "exercise stays" : others + " exercises stay"}. Is that right?`}};
     }
-    const cardioAsk = Number.isFinite(request.distance) || Number.isFinite(request.heartRate);
+    const cardioAsk = Number.isFinite(request.distance) || Number.isFinite(request.heartRate) || Number.isFinite(request.cardioMin);
     const relevant = cardioAsk ? matches.filter(m => m.exercise.kind === "cardio") : matches.filter(m => request.feedback && !Number.isFinite(request.weight) && !Number.isInteger(request.reps) ? true : m.exercise.kind === "strength");
+    if (!relevant.length && Number.isFinite(request.cardioMin) && !Number.isFinite(request.distance) && !Number.isFinite(request.heartRate) && matches.some(m => m.exercise.kind === "strength"))
+      return {invalid:`${matches.find(m => m.exercise.kind === "strength").exercise.name} is logged as sets and reps, so it has no time to change. Nothing changed.`};
     if (!relevant.length) return {question: want ? `I couldn’t find ${want.n} in that workout. Which exercise was it?` : "Which exercise should I correct?"};
     const wholeExerciseFeedback=request.feedback&&!request.set&&!Number.isFinite(request.weight)&&!Number.isInteger(request.reps)&&!cardioAsk;
     const hasPositions=exercise=>exercise.sets?.some(row=>row&&Object.hasOwn(row,"recordedPosition"));
@@ -1196,6 +1208,16 @@
         if (!(request.distance > 0 && request.distance <= 500)) return {invalid:"That distance isn’t realistic. Check the number."};
         changes.distance = {value:request.distance, unit:request.distanceUnit};
         rows.push({label:"Distance", before:set.dist ? String(set.dist) : "not recorded", after:`${request.distance} ${request.distanceUnit}`});
+      }
+      if (Number.isFinite(request.cardioMin)) {
+        if (set.interval) return {question:`${exercise.name} was timed in rounds, so its time comes from each round. Open it in History to change a round.`};
+        if (!(request.cardioMin >= 1 && request.cardioMin <= 600 && Number.isInteger(request.cardioMin * 2))) return {invalid:"A cardio time needs to be between 1 minute and 10 hours, in whole or half minutes."};
+        const shown = Number(set.min) > 0 ? Math.round(Number(set.min) * 100) / 100 : null;
+        if (request.was != null && shown != null && Math.round(shown) !== request.was && !Number.isFinite(request.distance))
+          return {question:`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${shown} min, not ${request.was}. Should it be ${request.cardioMin} min?`};
+        if (shown === request.cardioMin) return {invalid:`${exercise.name} already shows ${shown} min.`};
+        changes.minutes = request.cardioMin;
+        rows.push({label:"Time", before:shown != null ? `${shown} min` : "not recorded", after:`${request.cardioMin} min`});
       }
       if (Number.isFinite(request.heartRate)) {
         if (!(request.heartRate >= 30 && request.heartRate <= 240)) return {invalid:"Heart rate must be between 30 and 240 bpm."};
