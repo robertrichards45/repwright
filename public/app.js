@@ -4783,7 +4783,7 @@ async function liftingRestReadback() {
   }catch{return "I couldn’t verify the current rest timer. Check Train.";}
 }
 const workoutTimerReadIntent=type=>type==="get_rest_timer"||type==="get_workout_countdown";
-async function activeWorkoutCountdown(timerScope){
+async function activeWorkoutCountdown(timerScope,completionCheck=false){
   const active=ACTIVE, expected=guidedWorkoutKey(active);
   const unknown="I couldn’t verify one current workout countdown. Check Train for the timer you mean.";
   const text=message=>({message});
@@ -4814,9 +4814,21 @@ async function activeWorkoutCountdown(timerScope){
   }
   if(saved.outdoorRun)return text("The outdoor tracker counts time up, not down. Check the tracker in Train.");
   if(saved.phaseTimer){
-    const t=window.RWWorkoutPhases?.timerView(saved,now);
+    const engine=window.RWWorkoutPhases,t=engine?.timerView(saved,now);
     if(!t||t.status==="running"&&t.startedAt>now)return text(unknown);
     const label=t.phase==="warmup"?"Warm-up timer":"Cool-down timer";
+    if(completionCheck===true){
+      if(timerScope!==t.phase||!engine.canChange(saved,t.phase)||saved.prePost?.[t.phase]||
+         saved.readiness?.level==="urgent"||saved.exercises.some(exerciseReportedPain))return text(unknown);
+      if(t.left===0&&t.status==="running"){
+        if(!engine.timerReached(saved,t))return text(unknown);
+        const original=engine.timer(saved), since=now-original.startedAt-(original.target-original.elapsed)*1000;
+        const phase=t.phase==="warmup"?"warm-up":"cool-down";
+        // Deliberate readback only. At expiry let the actual cue have the
+        // audio window; this answer neither replays the chime nor logs time.
+        return {message:`${label} reached zero. That doesn’t log the ${phase}.`,voiceSafe:since>=4000,stillCurrent:current};
+      }
+    }
     return t.status==="review"?text(`${label} is waiting for review, not counting down. Open Train.`):
       clock(label,t.left*1000,t.status==="paused");
   }
@@ -5335,7 +5347,11 @@ async function playCountdownChime(frequency=880,signal,diagnostic=false,stillOwn
     if(performance.now()-issued>1250)return "unavailable";
     if(context && context===actx && playLocalTimerTone(context,frequency,undefined,undefined,signal,onComplete))return "started";
   }
-  if(protectWorkoutMusicFromTimerMedia())return "musicProtected";
+  // Help has no current workout playback observation. On installed iPhone
+  // its test may use the armed tone, but must not take a second audio route
+  // when we cannot tell whether the listener has external music playing.
+  if((diagnostic&&route()==="help"&&window.RW_NATIVE?.platform==="ios")||
+     protectWorkoutMusicFromTimerMedia())return "musicProtected";
   const result=await playTimerMedia(frequency,signal,diagnostic,stillOwned,false,onComplete,onMediaStart);
   if(result==="busy"||result==="musicProtected")return result;
   if(result)return "media";
@@ -6243,7 +6259,7 @@ async function dispatchGuidedAction(action) {
   if(action?.type==="preview_numbered_timed_set"||action?.type==="log_timed_set")
     return dispatchNumberedTimedSet(workout,action);
   if(action?.type==="get_rest_timer")return {ok:true,message:await liftingRestReadback()};
-  if(action?.type==="get_workout_countdown")return {ok:true,...await activeWorkoutCountdown(action.timerScope)};
+  if(action?.type==="get_workout_countdown")return {ok:true,...await activeWorkoutCountdown(action.timerScope,action.completionCheck)};
   if(action?.type==="workout_phase_receipt")return {ok:true,...await savedWorkoutPhaseReceipt(action.phase)};
   if(action?.type==="pause_rest_timer"||action?.type==="resume_rest_timer"){
     if(typeof action.target!=="string")return {ok:false,message:"The rest timer changed. Review it in Train."};
@@ -9696,9 +9712,10 @@ function tickDeviceTimerCheck(){
         disabled:"Timer chimes are turned off in Settings → Logger.",
         hidden:"The chime didn’t play while BeyondRep was away or paused. Keep this screen open and try again.",
         unavailable:"BeyondRep couldn’t start the chime. Tap Play a short audio test, then retry the timer.",
-        busy:"A workout alarm took priority. Try the check again after the alarm finishes."
+        busy:"A workout alarm took priority. Try the check again after the alarm finishes.",
+        musicProtected:"Skipped the alternate chime to avoid interrupting music. With music off, try Play a short audio test."
       }[outcome];
-      deviceTimerMessage=resultPrefix+" "+detail;
+      deviceTimerMessage=resultPrefix+" "+(detail??"BeyondRep couldn’t verify that the chime started.");
       drawDeviceTimerCheck();
     });
     return;
@@ -17249,7 +17266,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(parsed.type==="get_rest_timer"&&!nextSetTargetRequest(q)){await coachPost(q,await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
   if(parsed.type==="get_workout_countdown"){
     retirePendingCoachRestReviews({includeIntervals:true});
-    const result=await activeWorkoutCountdown(parsed.timerScope);
+    const result=await activeWorkoutCountdown(parsed.timerScope,parsed.completionCheck);
     await coachPost(q,result.message,{restNoWriteAt:Date.now()});
     return true;
   }

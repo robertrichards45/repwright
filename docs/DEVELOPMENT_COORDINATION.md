@@ -148,3 +148,9 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Previous partial strength work in Train · 2026-12-13 UTC
 - Dot owns the read-only Train display for the latest ordinary strength set verified from a workout partly skipped for equipment, with a repeat-workout regression (`public/app.js`, `test/workout_phases_accept.py`). The reference does not suggest, copy, or log a load, and omits any weight whose recorded convention is not known. Coach progression and equipment-cap changes remain independent.
+
+### Safe installed iPhone Help timer check · 2026-12-13 UTC
+- Dot owns the Help-only fallback and actual timer-check fixture (`public/app.js`, `test/device_readiness_accept.py`). Keep a usable armed local tone. When unavailable in the installed iPhone app, tell the user the alternate chime was skipped rather than opening a second media player over music that Help cannot observe. No Apple Music command, provider, native change, or active-workout timer change.
+
+### Verify phase timer completion by voice · 2026-12-13 UTC
+- Dot owns the read-only named warm-up/cool-down completion question and existing Coach clock fixture (`public/guided-coach.js`, `public/app.js`, `test/coach_local_read_accept.py`, `test/guided-coach.test.cjs`). Never turn a clock reaching zero into logged activity. A verified explicit answer may use the existing opted-in local voice after the finish cue's window. Timer scheduling, notification/audio ownership, and phase writes remain unchanged.

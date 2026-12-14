@@ -1874,6 +1874,14 @@ test("named workout countdown reads are scoped and never approve another action"
     "How much time is left until my cardio timer tomorrow"])
     assert.notEqual(G.parse(text).type,"get_workout_countdown");
 });
+test("phase timer completion requests are exact reads, not activity reports",()=>{
+  const G=require("../public/guided-coach.js");
+  for(const [words,timerScope] of [["Did my warm-up timer finish?","warmup"],
+    ["Has the cool-down timer ended?","cooldown"],["Is this warmup timer done?","warmup"]])
+    assert.deepEqual(G.parse(words),{type:"get_workout_countdown",timerScope,completionCheck:true});
+  for(const words of ["Did my warm-up timer finish and log it?", "Did my warm-up timer finish; log it","I finished the warm-up"])
+    assert.notEqual(G.parse(words).type,"get_workout_countdown");
+});
 test("exact unnumbered wake reports require actual reps, load and explicit unit",()=>{
   const G=require("../public/guided-coach.js");
   const expected={type:"set",reps:8,load:135,unit:"lb",bodyweight:false};
