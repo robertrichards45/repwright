@@ -159,6 +159,18 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("That set is back in your history")
         check(await page.evaluate(SETS) == original, "undo put the set back")
+        # Renaming a past workout changes only its name; undo puts the old name back
+        NAME = "async () => (await RWDB.get('sessions','y')).name"
+        r = await say("rename yesterday's workout to Push Day")
+        await expect(r).to_contain_text("I’ll rename it “Push Day”")
+        check(await page.evaluate(NAME) == "Upper A", "name unchanged before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("now called “Push Day”")
+        check(await page.evaluate(NAME) == "Push Day", "workout renamed")
+        check(await page.evaluate(SETS) == original, "sets unchanged by the rename")
+        r = await say("undo that")
+        await expect(r).to_contain_text("called “Upper A” again")
+        check(await page.evaluate(NAME) == "Upper A", "undo put the old name back")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
