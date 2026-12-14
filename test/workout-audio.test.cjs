@@ -378,3 +378,55 @@ test('Coach routes explicit named music requests without misreading workout comm
   for(const words of ['Play a workout video','Start my workout','Play song X and then log 8 reps','Play song X?','Change bench press to 95 pounds'])assert.equal(parse(words),null,words);
 });
 
+
+test('Help listening stops a pending diagnostic timer and tone without touching workout audio', async () => {
+  const code=app.slice(app.indexOf('let deviceWakeCheck=null'),app.indexOf('VIEWS.help ='));
+  const elements=new Map(), messages=[], signalRequests=[];
+  const find=key=>{
+    if(!elements.has(key))elements.set(key,{textContent:'',isConnected:true,disabled:false,hidden:false});
+    return elements.get(key);
+  };
+  let time=1000, closeCount=0, unlockTone, nowTone=null;
+  class DiagnosticTone {
+    resume(){return new Promise(resolve=>{unlockTone=resolve;});}
+    close(){closeCount++;return Promise.resolve();}
+    createOscillator(){nowTone='started';throw Error('cancelled tone should never start');}
+  }
+  let resolveAlarm;
+  const state={settings:{coachMicMuted:false}};
+  const h=runInNewContext(code+`;({
+      startTimer:startDeviceTimerCheck, tick:tickDeviceTimerCheck, tone:playDeviceToneCheck,
+      voice:startDeviceMicCheck, stopVoice:stopDeviceMicCheck,
+      snapshot:()=>({timer:deviceTimerEnd, voice:!!deviceMicCheck})
+    })`,{
+    window:{RW_NATIVE:{platform:'ios',guidedCoach:true},AudioContext:DiagnosticTone,addEventListener(){}},
+    document:{hidden:false,addEventListener(){}},route:()=>'help',S:state,ACTIVE:null,AbortController,
+    Date:{now:()=>time},setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
+    $:find,$$:()=>[],runClock:String,esc:String,
+    native:x=>{messages.push({...x});return true;},
+    timerSignal:(frequency,signal)=>{
+      signalRequests.push(signal);
+      return new Promise(resolve=>{resolveAlarm=resolve;});
+    }
+  });
+  const tone = h.tone();
+  h.startTimer(); time+=10000;h.tick();
+  assert.equal(signalRequests.length,1);
+  h.voice(true);
+  assert.equal(signalRequests[0].aborted,true);
+  assert.equal(closeCount,1);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].type,'guidedListen');
+  assert.equal(messages[0].source,'wake');
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  unlockTone();resolveAlarm('started');await tone;
+  assert.equal(nowTone,null);
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  await h.tone();h.startTimer();
+  assert.equal(h.snapshot().timer,0);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,true);
+  h.stopVoice('',false);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,false);
+  h.startTimer();
+  assert.equal(h.snapshot().timer,time+10000);
+});

@@ -10187,10 +10187,15 @@ let deviceMicCheck=null,deviceMicCheckId=0,deviceMicCheckTimeout,deviceMicStatus
 let devicePracticeReviewEnd=0,devicePracticeReviewTimeout=null;
 const deviceMicDocument=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 let deviceTimerEnd=0,deviceTimerHandle=null,deviceTimerMessage="",deviceTimerGeneration=0,deviceTimerAudio=null;
+function deviceVoiceTestActive(){return !!(deviceMicCheck||deviceWakeCheck);}
+function cancelDeviceAudioForVoice(){
+  if(deviceTimerEnd||deviceTimerAudio)stopDeviceTimerCheck("Timer check cancelled so it won’t play over the voice check.");
+  if(deviceToneCheck){stopDeviceToneCheck();const out=$("#deviceToneStatus");if(out)out.textContent="Audio test cancelled for the voice check.";}
+}
 function deviceTimerCheckMarkup(){
   return `<div class="stack"><h4>Local timer check</h4>
     <p class="small mute">Try a 10-second countdown without starting a workout or using AI. Keep BeyondRep open to check the foreground chime. This check does not send a notification.</p>
-    <div class="row wrap"><button class="btn sm" data-act="startDeviceTimerCheck" ${deviceTimerEnd?"disabled":""}>Start 10-second timer check</button>
+    <div class="row wrap"><button class="btn sm" data-act="startDeviceTimerCheck" ${deviceTimerEnd||deviceVoiceTestActive()?"disabled":""}>Start 10-second timer check</button>
     <button class="btn sm" data-act="cancelDeviceTimerCheck" ${deviceTimerEnd?"":"disabled"}>Cancel timer check</button></div>
     <p id="deviceTimerCount" aria-hidden="true" class="num">${deviceTimerEnd?esc(runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000)))):""}</p>
     <p id="deviceTimerStatus" role="status" class="small">${esc(deviceTimerMessage)}</p></div>`;
@@ -10199,7 +10204,7 @@ function drawDeviceTimerCheck(){
   const count=$("#deviceTimerCount"),status=$("#deviceTimerStatus"),start=$('[data-act="startDeviceTimerCheck"]'),cancel=$('[data-act="cancelDeviceTimerCheck"]');
   if(count)count.textContent=deviceTimerEnd?runClock(Math.max(0,Math.ceil((deviceTimerEnd-Date.now())/1000))):"";
   if(status&&status.textContent!==deviceTimerMessage)status.textContent=deviceTimerMessage;
-  if(start)start.disabled=!!deviceTimerEnd;
+  if(start)start.disabled=!!deviceTimerEnd||deviceVoiceTestActive();
   if(cancel)cancel.disabled=!deviceTimerEnd;
 }
 function stopDeviceTimerCheck(message=""){
@@ -10219,6 +10224,7 @@ function tickDeviceTimerCheck(){
     const signal=late?Promise.resolve("hidden"):timerSignal(660,deviceTimerAudio.signal,true);
     void signal.then(outcome=>{
       if(generation!==deviceTimerGeneration||route()!=="help")return;
+      deviceTimerAudio=null;
       const detail={
         started:"BeyondRep started the chime. If you didn’t hear it, check your media volume and audio output.",
         media:"BeyondRep started the chime with its alternate audio player. If you didn’t hear it, check your media volume and audio output.",
@@ -10236,7 +10242,7 @@ function tickDeviceTimerCheck(){
   drawDeviceTimerCheck();
 }
 function startDeviceTimerCheck(){
-  if(route()!=="help"||document.hidden||deviceTimerEnd)return;
+  if(route()!=="help"||document.hidden||deviceTimerEnd||deviceVoiceTestActive())return;
   deviceTimerGeneration++;
   deviceTimerAudio?.abort();deviceTimerAudio=null;
   deviceTimerEnd=Date.now()+10000;deviceTimerMessage="Timer check running for 10 seconds.";
@@ -10266,7 +10272,7 @@ function deviceVoiceCard(){
     ${wakeEnabled?`<button class="btn sm" data-act="deviceWakeCheck" ${deviceWakeCheck||deviceMicCheck?'disabled':''}>Check the wake phrase</button>
     <button class="btn sm ghost" data-act="deviceWakeCancel" ${deviceWakeCheck?'':'hidden'}>Cancel wake check</button>`:""}
     <p id="deviceWakeStatus" role="status" class="small">${esc(deviceWakeStatus)}</p>
-    <button class="btn sm" data-act="deviceToneCheck">Play a short audio test</button><p id="deviceToneStatus" role="status" class="small"></p>
+    <button class="btn sm" data-act="deviceToneCheck" ${deviceVoiceTestActive()?"disabled":""}>Play a short audio test</button><p id="deviceToneStatus" role="status" class="small"></p>
     ${deviceTimerCheckMarkup()}
     <a class="btn sm" href="#settings/coach">Coach settings</a></section>`;
 }
@@ -10296,6 +10302,9 @@ function setDeviceMicButtons(pending){
   if(cancel)cancel.hidden=!pending;
   const wake=$('[data-act="deviceWakeCheck"]');
   if(wake)wake.disabled=pending||!!deviceWakeCheck;
+  const tone=$('[data-act="deviceToneCheck"]');
+  if(tone)tone.disabled=deviceVoiceTestActive()||!!deviceToneCheck;
+  drawDeviceTimerCheck();
 }
 function deviceMicInstruction(){
   if(deviceMicPracticeMode==="confirm")return 'Say “confirm” once.';
@@ -10305,6 +10314,7 @@ function startDeviceMicCheck(withMusic=false,practiceMode=null){
   if(route()!=="help"||!window.RW_NATIVE?.guidedCoach||S.settings.coachMicMuted||ACTIVE||document.hidden||deviceMicCheck||deviceWakeCheck)return;
   if(withMusic&&window.RW_NATIVE?.platform!=="ios")return;
   if(practiceMode==="confirm"&&devicePracticeReviewEnd<=Date.now()){setDeviceMicButtons(false);return;}
+  cancelDeviceAudioForVoice();
   clearDevicePracticeReview();
   deviceMicWithMusic=withMusic;
   deviceMicPracticeMode=withMusic?practiceMode:null;
@@ -10346,6 +10356,7 @@ function startDeviceWakeCheck(){
     showDeviceWakeStatus("The wake check can’t start right now. Make sure Hey Coach is on and the microphone is available.");
     return;
   }
+  cancelDeviceAudioForVoice();
   clearDevicePracticeReview();
   stopCoachWakeBridge();
   const name=coachWakeName(),visit=coachWakeVisit,epoch=coachWakePermissionEpoch;
@@ -10365,13 +10376,13 @@ function stopDeviceToneCheck(check=deviceToneCheck){
   check.controller.abort();
   const context=check.context;
   try{void Promise.resolve(context?.close()).catch(()=>{});}catch{}
-  if(check.button.isConnected)check.button.disabled=false;
+  if(check.button.isConnected)check.button.disabled=deviceVoiceTestActive();
 }
 window.addEventListener("hashchange",()=>stopDeviceToneCheck());
 window.addEventListener("pagehide",()=>stopDeviceToneCheck());
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDeviceToneCheck();});
 async function playDeviceToneCheck(){
-  if(route()!=="help"||document.hidden)return;
+  if(route()!=="help"||document.hidden||deviceVoiceTestActive())return;
   const out=$("#deviceToneStatus"),button=$('[data-act="deviceToneCheck"]'),Audio=window.AudioContext||window.webkitAudioContext;
   if(!out||!button||button.disabled)return;
   if(!Audio){out.textContent="This browser can’t play the local test tone.";return;}
@@ -21839,7 +21850,7 @@ const armAudioOnInteraction=event=>{
   // These surfaces own their own audio or mic intent. A trusted tap to
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
-  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-act="deviceToneCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
