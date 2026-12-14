@@ -2517,3 +2517,22 @@ test("every logged set of a past exercise gets new reps or weight when the perso
   // Without "all", a mixed-rep exercise still asks which set.
   assert.match(plan("yesterday's bench was 10 reps").question, /Which set/);
 });
+
+test("a past workout's start time changes only after review, keeping its day and length", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});
+  assert.deepEqual(parse("change the start time of yesterday's workout to 18:15"), {daysAgo:1, startAt:{hour:18, minute:15}});
+  assert.deepEqual(parse("yesterday's workout was at 7 in the evening"), {daysAgo:1, startAt:{hour:19, minute:0}});
+  assert.deepEqual(parse("yesterday's workout was on tuesday"), {daysAgo:1, moveTo:{weekday:2}});
+  const p = plan("I started yesterday's workout at 6:30 am").proposal;
+  assert.equal(p.op, "history_start");
+  const to = new Date(SESSIONS[0].start + p.delta);
+  assert.deepEqual([to.getDate(), to.getHours(), to.getMinutes()], [new Date(SESSIONS[0].start).getDate(), 6, 30]);
+  assert.match(p.confirm, /I’ll change the start to 6:30.AM and move its set times with it, so it keeps its length/);
+  const moved = C.shiftSessionTime(SESSIONS[0], p.delta);
+  assert.equal(moved.end - moved.start, SESSIONS[0].end - SESSIONS[0].start);
+  assert.match(plan("I started yesterday's workout at 7").invalid, /with am or pm/);
+  assert.match(plan("yesterday's workout started at 9 am").invalid, /already starts at 9:00.AM/);
+  const today = [{...SESSIONS[0], id:"t", start:NOW - 2 * 3600e3, end:NOW - 3600e3}];
+  assert.match(C.planHistoryCorrection(today, parse("I started my last workout at 11:30 am"), LIB, NOW).invalid, /in the future/);
+});
