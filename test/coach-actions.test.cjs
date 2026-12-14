@@ -2333,3 +2333,21 @@ test("recovery questions read check-ins and logged feedback, not lifts", () => {
   assert.match(r({...z, workouts:4, checked:3}, z), /None of them showed poor sleep/);
   assert.doesNotMatch(r({...z, workouts:4, checked:3, pain:1}, z), /keeps coming back/);
 });
+
+test("progress questions about body, food, cardio and plans aren't matched to a lift; muscle groups get a group read", () => {
+  const {parseProgressQuestion:p, describeGroupTrend:g} = C;
+  for (const q of ["how is my weight going", "how has my body weight been trending", "how is my diet going", "how is my protein going",
+    "how are my macros going", "how is my cardio going", "how is my running going", "how are my steps going", "how is my program going",
+    "how is my waist going", "how is my progress", "am I plateauing on weight loss", "how often do I do cardio"])
+    assert.equal(p(q), null, q);
+  assert.deepEqual(p("how often do I run"), {kind:"frequency", exercise:"run"});
+  assert.deepEqual(p("how is my bench going"), {kind:"trend", exercise:"bench"});
+  assert.deepEqual(p("how are my legs going"), {kind:"trend", exercise:"legs"});
+  assert.match(g("chest", []), /don’t see any chest lifts/);
+  const text = g("legs", [{name:"back squat", trend:"insufficient", stall:"review"}, {name:"leg press", trend:"higher"}, {name:"lunge", trend:"setup"}]);
+  assert.match(text, /^Here’s how each leg lift you trained in the last 12 weeks is going\./);
+  assert.match(text, /Back squat looks stalled\. Leg press is going up\. Lunge changed setup recently/);
+  assert.match(text, /like “how is my bench going\?”/);
+  const many = g("back", Array.from({length:7}, (_, i) => ({name:`row ${i}`, trend:"steady"})));
+  assert.match(many, /2 more back lifts aren’t listed/);
+});
