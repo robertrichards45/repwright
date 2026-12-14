@@ -119,7 +119,22 @@
       time: Math.round(15 * Math.max(0, 1 - Math.abs(0.85 - use) / 0.85)),
       variety: Math.min(10, variety),
       preference: Math.min(10, preferred * 2),
-      structure: 5 - 5 * r.warnings.filter(w => /^(warmup|cardio)/.test(w.key)).length
+      structure: 5 - 5 * r.warnings.filter(w => /^(warmup|cardio)/.test(w.key)).length,
+      // Goal alignment: does the plan contain the kind of work the goal calls for?
+      goal: (() => {
+        const items = days.flatMap(d => d.items || []), str = items.filter(i => i.kind === "strength");
+        const cardio = items.some(i => i.kind === "cardio"), heavy = str.some(i => /^(?:3–5|5–8)$/.test(String(i.reps)));
+        const moderate = str.filter(i => /^(?:6–10|8–12|10–15)$/.test(String(i.reps))).length;
+        switch (cfg.goal) {
+          case "strength": case "powerlifting": return heavy ? 10 : 4;
+          case "fatloss": return cardio && str.length ? 10 : cardio || str.length ? 5 : 0;
+          case "muscle": case "bodybuilding": return str.length && moderate >= str.length / 2 ? 10 : 5;
+          case "conditioning": return cardio ? 10 : 3;
+          default: return str.length ? 10 : 6;
+        }
+      })(),
+      // Sustainability: sessions that leave a little slack are easier to keep doing week after week.
+      sustainability: days.length && days.every(d => est(d) <= minutes) ? (days.some(d => est(d) > minutes * 0.97) ? 3 : 5) : 0
     };
     for (const k of Object.keys(parts)) parts[k] = Math.max(0, parts[k]);
     return {total: Object.values(parts).reduce((a, b) => a + b, 0), parts, review: r};
