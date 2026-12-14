@@ -3829,7 +3829,6 @@ function exCard(e, ei) {
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${esc(e.name)}</button>
     <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
-    ${DEMO()?.assign(exOf(e.exId)) ? `<button class="btn sm ghost demo-show" data-act="exDemo" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" aria-label="Show me how to do ${esc(e.name)}">Show me</button>` : ""}
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
@@ -9207,7 +9206,7 @@ VIEWS.library.after = () => {
   const draw = () => {
     const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
     const list = EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD) && (!libFav || S.favorites.includes(x.id)) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
-    $("#libList").innerHTML = list.length ? list.slice(0, 200).map(x => `<button class="li" data-act="exDetail" data-ex="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b><span class="small mute">${esc(x.m)} · ${esc(PATTERNS[x.p] || "custom")} · ${difficulty(x)}${guideOf(x) ? " · full guide" : ""}</span></span>${DEMO()?.assign(x) ? '<span class="tag demo-tag">Demo</span>' : ""}${riskTag(x)}</button>`).join("") + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Narrow your search.</div>` : "") : `<div class="empty">Nothing matches. Try turning off the equipment filter.</div>`;
+    $("#libList").innerHTML = list.length ? list.slice(0, 200).map(x => `<button class="li" data-act="exDetail" data-ex="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b><span class="small mute">${esc(x.m)} · ${esc(PATTERNS[x.p] || "custom")} · ${difficulty(x)}${guideOf(x) ? " · full guide" : ""}</span></span>${riskTag(x)}</button>`).join("") + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Narrow your search.</div>` : "") : `<div class="empty">Nothing matches. Try turning off the equipment filter.</div>`;
   };
   $("#libQ").addEventListener("input", e => { libQ = e.target.value; draw(); });
   [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); draw(); }));
@@ -9232,83 +9231,8 @@ function returnFromWrittenGuide(button){
     title.focus({preventScroll:true});
   }
 }
-/* ================= EXERCISE DEMONSTRATIONS (RW-P55.02/03) =================
-   Animated 3D figure from exercise-demo.js plus one instruction record per exercise.
-   Opening a demonstration never touches the active workout, its sets or timers. */
-const DEMO = () => window.RWExerciseDemo || null;
-const DEMO_UNILATERAL = /single|one-arm|one arm|split|lunge|step-up|suitcase|kickback|single-arm|single-leg|bulgarian|side plank|bird dog|dead bug/i;
-function exerciseRecord(id){
-  const x = exOf(id), g = guideOf(x), D = DEMO(), notes = D?.PATTERN_NOTES?.[x.p || x.pf] || null;
-  const aliases = Object.entries(RW.ALIASES || {}).filter(([, n]) => n === x.n).map(([a]) => a);
-  const same = EX.filter(y => !y.reference && y.p === x.p && y.id !== x.id && !y.custom);
-  const rank = {beginner: 0, intermediate: 1, advanced: 2}, lvl = rank[difficulty(x)] ?? 0;
-  const fits = y => x.r == null || allowed(y);
-  const regressions = same.filter(y => (rank[difficulty(y)] ?? 0) < lvl && fits(y)).slice(0, 3);
-  const progressions = same.filter(y => (rank[difficulty(y)] ?? 0) > lvl && fits(y)).slice(0, 3);
-  const r = x.r == null ? null : riskFor(x);
-  const contraindications = r === "bad" ? ["Excluded by your avoidance rules (heavy spinal loading, loaded spinal bending, or impact)."]
-    : r === "warn" ? ["Partly conflicts with your avoidance rules. Check with your doctor or physical therapist first."] : [];
-  const equipment = x.reference ? x.equipment || "" : (x.e || "").split("|").map(o => o.split("+").map(k => RW.EQUIP[k] || k).join(" + ")).join(" or ");
-  const status = D ? D.status(x) : {state: "missing", label: "No demonstration yet"};
-  return {id: x.id, name: x.n, aliases, primary: [x.m].filter(Boolean), secondary: String(x.s || "").split(",").map(t => t.trim()).filter(Boolean),
-    stabilizers: notes?.stabilizers || [], movement: notes?.movement || PATTERNS[x.p] || "", joints: notes?.joints || "", equipment, level: difficulty(x),
-    setup: g?.setup || [], steps: x.reference ? x.instructions || [] : g ? g.cues : (RW.CUE_OVERRIDE[x.n] || RW.CUES[x.p] || []),
-    breathing: notes?.breath || "", tempo: notes?.tempo || "", mistakes: g?.mistakes || [], safety: notes?.safety || [], contraindications,
-    substitutions: (g?.subs || []).map(n => byName(n)).filter(Boolean).map(y => y.id), progressions: progressions.map(y => y.id), regressions: regressions.map(y => y.id),
-    unilateral: DEMO_UNILATERAL.test(x.n), demo: status, written: g ? "full" : x.reference ? "reference" : "basic"};
-}
-function demoStatusLine(rec){
-  return rec.demo.state === "missing" ? `<p class="small mute demo-none">No demonstration yet for this exercise. Follow the written steps.</p>`
-    : `<p class="small mute demo-note">${rec.demo.state === "verified" ? esc(rec.demo.label) : "Original BeyondRep animation · awaiting expert review. Follow the written steps if they differ."}</p>`;
-}
-function mountDemos(root){
-  const D = DEMO(); if (!D || !root) return [];
-  return [...root.querySelectorAll(".demo-host[data-demo-ex]")].map(host => D.mount(host, exOf(host.dataset.demoEx))).filter(Boolean);
-}
-function exDemo(id, workoutContext = null, opts = {}){
-  const x = exOf(id), rec = exerciseRecord(x.id);
-  const cues = rec.steps.slice(0, 3);
-  const dialog = sheet(`<div class="exercise-guide-content demo-quick">
-    <header class="demo-quick-head"><span class="demo-kicker">Show me</span><h2>${esc(x.n)}</h2></header>
-    ${rec.demo.state !== "missing" ? `<div class="demo-host" data-demo-ex="${esc(x.id)}"></div>` : ""}
-    ${demoStatusLine(rec)}
-    ${cues.length ? `<section class="card exercise-guide-section"><h3>Key points</h3><ul>${cues.map(c => `<li>${esc(c)}</li>`).join("")}</ul>
-      ${rec.breathing ? `<p class="small"><b>Breathing.</b> ${esc(rec.breathing)}</p>` : ""}</section>` : ""}
-    ${workoutContext ? '<p class="small mute">Your workout, sets and timer keep running while this is open.</p>' : ""}
-  </div>
-  <footer class="exercise-guide-actions">
-    <button class="btn" data-act="exDetail" data-ex="${esc(x.id)}">Full instructions</button>
-    ${workoutContext ? '<button class="btn pri" data-act="returnWrittenGuide">Back to workout</button>' : '<button class="btn pri" data-act="close">Close</button>'}
-  </footer>`);
-  dialog.firstElementChild.classList.add("exercise-guide-sheet");
-  if (workoutContext) guideWorkoutContext.set(dialog, workoutContext);
-  const [player] = mountDemos(dialog);
-  if (player) { if (opts.view) player.view(opts.view); if (opts.speed) player.speed(opts.speed); }
-  return player || null;
-}
-/* Coach and other features open demonstrations through this one entry point (see docs/EXERCISE_DEMONSTRATIONS.md). */
-function currentWorkoutExercise(){
-  if (!ACTIVE?.exercises?.length) return null;
-  return ACTIVE.exercises.find(e => e.sets?.some(z => z.t === "n" && !z.done)) || ACTIVE.exercises[ACTIVE.exercises.length - 1];
-}
-window.RWDemo = {
-  open(ref, opts = {}) {
-    let x = ref ? (EXI.get(ref) || byName(ref) || byName(RW.ALIASES?.[String(ref).toLowerCase()])) : null, context = null;
-    const cur = currentWorkoutExercise();
-    if (!x && cur) x = exOf(cur.exId);
-    if (!x) return {ok: false, reason: "no-exercise"};
-    if (cur && route() === "train" && ACTIVE) context = {workoutId: ACTIVE.id, uid: (ACTIVE.exercises.find(e => e.exId === x.id) || cur).uid};
-    if (opts.focus && opts.focus !== "demo") { exDetail(x.id, context, {focus: opts.focus, view: opts.view, speed: opts.speed}); return {ok: true, exercise: x.n, view: "full", focus: opts.focus, demo: exerciseRecord(x.id).demo.state}; }
-    const player = exDemo(x.id, context, opts);
-    return {ok: true, exercise: x.n, view: "quick", demo: player ? "playing" : "none"};
-  },
-  record: id => exerciseRecord(id),
-  intent: text => DEMO()?.intent(text) || null,
-  current: () => { const p = document.querySelector("#sheet .demo-host")?.__demo; return p ? {exercise: p.exercise.n, motion: p.motion} : null; },
-  control(cmd, value) { const p = document.querySelector("#sheet .demo-host")?.__demo; if (!p) return false; if (cmd === "view") p.view(value); else if (cmd === "speed") p.speed(value); else if (cmd === "pause") p.pause(); else if (cmd === "play") p.play(); else if (cmd === "restart") p.restart(); else return false; return true; }
-};
-function exDetail(id,workoutContext=null,opts={}) {
-  const x = exOf(id); const rec = exerciseRecord(x.id); const g = guideOf(x); const best = bestOf(x.id); const r = x.r == null ? null : riskFor(x);
+function exDetail(id,workoutContext=null) {
+  const x = exOf(id); const g = guideOf(x); const best = bestOf(x.id); const r = x.r == null ? null : riskFor(x);
   const why = r === "bad" ? "Excluded by your avoidance rules (heavy spinal loading, loaded spinal bending, or impact)." : r === "warn" ? "Partly conflicts with your avoidance rules. Check with your doctor or physical therapist before using it." : r === "ok" ? "Doesn't conflict with your avoidance rules. That's not a guarantee it's right for your condition — stop if anything hurts." : "";
   const alts = (g && g.subs ? g.subs.map(n => byName(n)).filter(Boolean) : []).concat(EX.filter(y => y.p === x.p && y.id !== x.id && allowed(y))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 6);
   const cues = g ? g.cues : (RW.CUE_OVERRIDE[x.n] || RW.CUES[x.p] || []);
@@ -9325,27 +9249,20 @@ function exDetail(id,workoutContext=null,opts={}) {
         ${x.s ? `<div><dt>Also works</dt><dd>${esc(x.s)}</dd></div>` : ""}
       </dl>
     </header>
-    ${rec.demo.state !== "missing" ? `<section class="exercise-demo" aria-label="Demonstration"><div class="demo-host" data-demo-ex="${esc(x.id)}"></div></section>` : ""}
-    ${demoStatusLine(rec)}
     ${workoutContext ? '<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>' : ""}
     ${why ? `<p class="exercise-guide-note" data-risk="${r}">${esc(why)}</p>` : ""}
     ${x.reference ? `<section class="card exercise-guide-section"><h3>Reference instructions</h3>
       <ol>${x.instructions.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
       <p class="small mute">This entry has no reviewed limitation tags. <a href="https://github.com/yuhonas/free-exercise-db" rel="noreferrer">Free Exercise DB</a></p>
     </section>` : ""}
-    ${g ? `<section class="card exercise-guide-section" id="guideSetup"><h3>Setup</h3><ol>${g.setup.map(step => `<li>${esc(step)}</li>`).join("")}</ol></section>` : ""}
+    ${g ? `<section class="card exercise-guide-section"><h3>Setup</h3><ol>${g.setup.map(step => `<li>${esc(step)}</li>`).join("")}</ol></section>` : ""}
     ${cues.length ? `<section class="card exercise-guide-section"><h3>${g ? "Execution" : "Key cues"}</h3>
       <ul>${cues.map(cue => `<li>${esc(cue)}</li>`).join("")}</ul></section>` : ""}
-    ${g ? `<section class="card exercise-guide-section" id="guideMistakes"><h3>Common mistakes</h3><ul>${g.mistakes.map(mistake => `<li>${esc(mistake)}</li>`).join("")}</ul></section>` : ""}
-    ${rec.breathing ? `<section class="card exercise-guide-section" id="guideBreathing"><h3>Breathing and tempo</h3><p>${esc(rec.breathing)}</p>${rec.tempo ? `<p class="small mute">${esc(rec.tempo)}</p>` : ""}</section>` : ""}
-    ${rec.primary.length ? `<section class="card exercise-guide-section" id="guideMuscles"><h3>Muscles</h3>${DEMO() ? DEMO().muscleMap(rec.primary, rec.secondary) : ""}
-      <dl class="exercise-guide-facts">${rec.stabilizers.length ? `<div><dt>Stabilizers</dt><dd>${esc(rec.stabilizers.join(", "))}</dd></div>` : ""}${rec.movement ? `<div><dt>Movement</dt><dd>${esc(rec.movement)}${rec.unilateral ? " · one side at a time" : ""}</dd></div>` : ""}${rec.joints ? `<div><dt>Joint action</dt><dd>${esc(rec.joints)}</dd></div>` : ""}</dl></section>` : ""}
-    ${rec.safety.length || rec.contraindications.length ? `<section class="card exercise-guide-section" id="guideSafety"><h3>Safety</h3><ul>${rec.contraindications.concat(rec.safety).map(t => `<li>${esc(t)}</li>`).join("")}</ul><p class="small mute">General guidance, not medical advice. Stop if anything hurts.</p></section>` : ""}
-    ${rec.regressions.length || rec.progressions.length ? `<section class="card exercise-guide-section" id="guideVariations"><h3>Easier and harder versions</h3><div class="list">${rec.regressions.map(i => ["Easier", exOf(i)]).concat(rec.progressions.map(i => ["Harder", exOf(i)])).map(([k, a]) => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b><span class="small mute">${k}</span></span>${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
+    ${g ? `<section class="card exercise-guide-section"><h3>Common mistakes</h3><ul>${g.mistakes.map(mistake => `<li>${esc(mistake)}</li>`).join("")}</ul></section>` : ""}
     ${best.e1 ? `<section class="card exercise-guide-section"><h3>Best estimated 1RM</h3><div class="kpi">
       <span class="v">~${Math.round(S.settings.units === "kg" ? best.e1 * KG : best.e1)} ${esc(S.settings.units)}</span>
       <span class="l">${esc(fmtW(best.w,best.u))} × ${esc(best.r)}, ${esc(fmtDate(best.date))}</span></div></section>` : ""}
-    ${alts.length ? `<section class="card exercise-guide-section" id="guideSubs"><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
+    ${alts.length ? `<section class="card exercise-guide-section"><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
   </div>
   <footer class="exercise-guide-actions">
     <button class="btn" data-act="fav" data-ex="${esc(x.id)}" aria-pressed="${fav}">${fav ? "★ Favorited" : "☆ Favorite"}</button>
@@ -9354,11 +9271,6 @@ function exDetail(id,workoutContext=null,opts={}) {
   </footer>`);
   dialog.firstElementChild.classList.add("exercise-guide-sheet");
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
-  const [player] = mountDemos(dialog);
-  if (player) { if (opts.view) player.view(opts.view); if (opts.speed) player.speed(opts.speed); }
-  const focusId = {muscles: "guideMuscles", breathing: "guideBreathing", mistakes: "guideMistakes", alternatives: "guideSubs", setup: "guideSetup", safety: "guideSafety"}[opts.focus];
-  const target = focusId && dialog.querySelector("#" + focusId);
-  if (target) target.scrollIntoView({block: "start", behavior: "auto"});
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
@@ -22103,7 +22015,7 @@ document.addEventListener("click", async e => {
     case "coachFeedbackPick": void coachFeedbackPick(b.dataset.kind); break;
     case "editLiftPhase": editLiftPhase(A,A?.exercises[ei],b.dataset.phase); break;
     case "showLiftPhase": if(!showLiftPhase(A,A?.exercises[ei],b.dataset.phase))toast("Those steps aren’t available right now.");break;
-    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list">${DEMO()?.assign(exOf(e2.exId)) ? `<button class="li" data-act="exDemo" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">Show me how (demonstration)</button>` : ""}<button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button>${["warmup","cooldown"].filter(phase=>liftPhaseReady(A,e2,phase)).map(phase=>`<button class="li" data-act="editLiftPhase" data-phase="${phase}" data-ei="${ei}">Edit optional ${liftPhaseLabel(phase)} steps</button>`).join("")}<button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
+    case "exMenu": { const e2 = A.exercises[ei]; sheet(`<h3>${esc(e2.name)}</h3><div class="list"><button class="li" data-act="exDetail" data-ex="${esc(e2.exId)}" data-guide-from="${esc(e2.uid)}">How to do it</button><button class="li" data-act="busy" data-ei="${ei}">Equipment busy (later / swap / skip)</button><button class="li" data-act="exSetup" data-ex="${esc(e2.exId)}">Machine setup & weight jumps</button>${["warmup","cooldown"].filter(phase=>liftPhaseReady(A,e2,phase)).map(phase=>`<button class="li" data-act="editLiftPhase" data-phase="${phase}" data-ei="${ei}">Edit optional ${liftPhaseLabel(phase)} steps</button>`).join("")}<button class="li" data-act="notes" data-ex="${esc(e2.exId)}">Notes${notesFor(e2.exId).length ? ` (${notesFor(e2.exId).length})` : ""}</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="-1">Move up</button><button class="li" data-act="moveEx" data-ei="${ei}" data-d="1">Move down</button>${S.guidedLoads?.[A.programId || "__custom__"]?.[e2.exId] ? `<button class="li" data-act="guideForget" data-ei="${ei}">Forget saved guided load</button>` : ""}<button class="li" data-act="superset" data-ei="${ei}">${e2.group ? "Remove from superset" : "Superset with next exercise"}</button><button class="li" data-act="pain" data-ei="${ei}" style="color:var(--acc)">This hurts — stop this exercise</button><button class="li" data-act="rmEx" data-ei="${ei}">Remove from today</button></div>`); break; }
     case "moveEx": { const j = ei + +b.dataset.d; if (j >= 0 && j < A.exercises.length) [A.exercises[ei], A.exercises[j]] = [A.exercises[j], A.exercises[ei]]; await saveActive(); closeSheet(); render(); break; }
     case "superset": { const e2 = A.exercises[ei]; if (e2.group) { const g = e2.group; A.exercises.forEach(x => { if (x.group === g) x.group = ""; }); } else { const nx = A.exercises[ei + 1]; if (!nx) { toast("No exercise after this one"); break; } const used = new Set(A.exercises.map(x => x.group).filter(Boolean)); const g = nx.group || ["A","B","C","D","E"].find(l => !used.has(l)); e2.group = g; nx.group = g; } await saveActive(); closeSheet(); render(); break; }
     case "rmEx": { const [rm] = A.exercises.splice(ei, 1); await saveActive(); closeSheet(); render(); toast(`Removed ${rm.name}`, async () => { A.exercises.splice(ei, 0, rm); await saveActive(); render(); }); break; }
@@ -22154,7 +22066,6 @@ document.addEventListener("click", async e => {
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
-    case "exDemo": exDemo(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "fav": {
       const id = b.dataset.ex;
       S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];
