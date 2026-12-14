@@ -701,7 +701,7 @@ window.RWPremium = (() => {
         ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>`<div class="li row between"><span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`).join("")}
+          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${esc(item.load)}${item.rest?` · ${item.rest}s rest`:""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>

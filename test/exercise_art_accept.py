@@ -65,6 +65,19 @@ async def main():
         await ctx.set_offline(False)
         await page.evaluate("() => closeSheet()")
 
+        # Active workout: the exercise name carries its illustration and still opens the guide by name.
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Add exercise", exact=True).click()
+        await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
+        await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click(); await page.wait_for_timeout(300)
+        name = page.get_by_role("button", name="Barbell bench press", exact=True)
+        await expect(name.locator("img.nm-art")).to_have_attribute("src", "exercise-art/bench-press/1.webp")
+        await name.click()
+        await expect(page.get_by_role("dialog", name="Barbell bench press").locator(".ex-art")).to_be_visible()
+        await page.get_by_role("button", name="Back to workout").click()
+        await expect(name).to_be_focused()
+
         # Reduced motion starts paused on the first position.
         rctx = await browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce", service_workers="block")
         await rctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
