@@ -100,6 +100,7 @@ jobs:
             test/weekly_progression_equipment_accept.py \
             test/records_accept.py \
             test/program_lifecycle_accept.py \
+            test/program_studio_accept.py \
             test/schedule_accept.py \
             test/session_adjust_accept.py \
             test/set_types_accept.py \

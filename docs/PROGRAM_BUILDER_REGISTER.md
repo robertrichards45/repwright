@@ -34,6 +34,8 @@ Railway deployment `2917729e-5e5a-4e27-a8cd-b43c4cd5be67` succeeded at `7432df1`
 
 ## Coordination and priority
 
+Plan studio uses guarded plan revisions for two flows. The Coach review proposes bounded changes to upcoming strength and steady cardio after two comparable logged sessions. Rebuild replaces eligible workouts on the existing calendar using the verified Builder preview and preserves completed, current, rescheduled, recovery, and locked work. Both use the same IndexedDB snapshot check as existing evidence-based edits. This lane owns the Studio screen and its builder handoff. Dot's Guided microphone, Train timer, and native audio paths remain independent.
+
 1. Recheck previously accepted defaults when opening a workout after its equipment changes, and coordinate that start path with Dot. Weekly review and Train suggestions have separate checks for the equipment information available at review time.
 2. Verify profile and evidence context, natural-language ambiguity, multi-day changes, and stored readback across typed and installed Coach. Preserve the scoped actions in [#672](https://github.com/robertrichards45/repwright/pull/672) and existing Coach drafts. Dot owns Quick Log, microphone capture, and current phase and music work, including [#702](https://github.com/robertrichards45/repwright/pull/702), [#709](https://github.com/robertrichards45/repwright/pull/709), and [#710](https://github.com/robertrichards45/repwright/pull/710).
 3. Build locked-occurrence-aware regeneration and reviewable multi-week progression from verified recovery, comparable performance, goals, and constraints. Include cardio, scheduled recovery, and undo.
