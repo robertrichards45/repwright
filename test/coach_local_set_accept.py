@@ -5142,7 +5142,15 @@ async def guided_superset_set_order(browser, voice_case=None):
                 await say(confirm_id,"confirm")
                 assert await read()==before and len(await ids())==count+expected_captures
                 await expect(confirm).to_be_visible()
-                await confirm.click()
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures+1)
+                await say((await ids())[-1],"yes")
+                await expect(status).to_contain_text("Say confirm or use the review buttons. Nothing was saved.")
+                assert await read()==before and len(await ids())==count+expected_captures+1
+                await expect(confirm).to_be_visible()
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures+2)
+                await say((await ids())[-1],"confirm")
                 await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[0].sets[i].done",arg=index)
                 return await read()
             if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route", "repeat-native-timeout", "repeat-web-timeout"):
