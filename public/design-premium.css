@@ -248,3 +248,48 @@ details.builder-customize[open]>summary{margin-bottom:var(--sp-4)}
 .builder-why>summary{font-weight:600;color:var(--pv-acc-text);padding-block:8px}
 .builder-why ul.small{margin:4px 0 0}
 .builder-checks h4{margin:0}
+
+/* ===================== super-premium: brand typography, material, rhythm ===================== */
+/* Forged grain: one fixed, tiled noise layer behind all content (cheap: painted once, never per card). */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:light-dark(.05,.07);mix-blend-mode:light-dark(multiply,overlay);
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* Page titles lean forward like the wordmark */
+main h1{font-family:var(--fd);font-style:italic;font-weight:700;letter-spacing:-.01em}
+/* Card titles: display face with a crimson forge tick */
+main :is(.card,.fp-card)>h2:first-child,main :is(.card,.fp-card)>header>h2:first-child,main .card>.row>h2:first-child,main .card>.row.between>div>h2:first-child{
+  font-family:var(--fd);font-weight:700;letter-spacing:.005em;position:relative;padding-left:12px}
+main :is(.card,.fp-card)>h2:first-child::before,main :is(.card,.fp-card)>header>h2:first-child::before,main .card>.row>h2:first-child::before,main .card>.row.between>div>h2:first-child::before{
+  content:"";position:absolute;left:0;top:.18em;bottom:.18em;width:3px;border-radius:2px;background:linear-gradient(180deg,#ff4a60,#a70b20);box-shadow:0 0 8px rgba(226,33,58,.55)}
+/* Athletic numerals for stats, timers and set targets */
+.kpi .v,.builder-metrics dd,.qb-chip b:only-child:not(:has(*)),main .li>b:last-child,.thumbbar b,.timer,.rest-timer,[class*="timer"] .v{
+  font-family:"Barlow Condensed",var(--ft);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.kpi .v{font-size:calc(34px * var(--ts,1));line-height:1}
+main .li>b:last-child{font-size:calc(18px * var(--ts,1))}
+/* Condensed uppercase labels */
+.kpi .l,.builder-metrics dt,.qb-chip span,.qb-eyebrow,.thumbbar .small,.tag{font-family:"Barlow Condensed",var(--ft);letter-spacing:.08em;text-transform:uppercase}
+.tag{font-size:calc(12.5px * var(--ts,1));font-weight:600}
+/* Header: crimson light along its lower edge */
+header.top{box-shadow:0 1px 0 var(--pv-hair),0 10px 30px -18px rgba(226,33,58,.55)}
+header.top::after{content:"";position:absolute;left:12%;right:12%;bottom:-1px;height:1px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(255,74,96,.7),transparent)}
+/* Brand titles everywhere the rebrand set them in Inter with the font shorthand */
+.today-heading h1,.fp-coach-top h1,.fp-sess h1,.hero:not(.fp-work) h1,main>.stack>h1:first-child,main>.stack>.row.between:first-child h1,.train-heading h1,.plan-overview h1{
+  font-family:var(--fd);font-style:italic;font-weight:700;letter-spacing:-.005em}
+/* Stat tiles: scoreboard numerals */
+.fp-tile>b,.checkin-totals>div>b{font-family:"Barlow Condensed",var(--ft);font-weight:700;font-variant-numeric:tabular-nums;font-size:calc(34px * var(--ts,1));line-height:1;letter-spacing:.01em}
+.today-photo-surface :is(h1,h2):not(:has(*)){font-family:var(--fd);font-style:italic;font-weight:700;letter-spacing:-.005em}
+
+/* ===================== iPhone refinements ===================== */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* No double-tap zoom delay on controls; no text selection or callout on long-press of chrome */
+button,a,.btn,.fp-btn,label,select,summary,input[type=checkbox],input[type=radio]{touch-action:manipulation}
+nav.tabs,header.top,.btn,.fp-btn,.seg,.tag,.thumbbar{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* Scrolling inside a sheet never drags the page behind it */
+.sheet{overscroll-behavior:contain}
+/* Momentum-friendly horizontal rails (week chips, quick actions) */
+.week-strip,.wk-strip,[class*="chips"],[class*="rail"]{scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+/* Landscape iPhone: keep content clear of the notch / Dynamic Island side */
+@media (orientation:landscape) and (max-height:500px){
+  header.top{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+}
