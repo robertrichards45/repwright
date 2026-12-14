@@ -2549,18 +2549,31 @@ function showReadiness(draft, proposal, start) {
 /* Workout for today (adaptive daily workout): one session from the time available, a focus (or Auto from
    what was trained recently) and how the athlete feels. Uses the Workout Builder engine; nothing is saved to a
    program, and nothing starts until the athlete taps Start. */
-let todayPick = {minutes:30, focus:"auto", feeling:"normal"}, todayDraft = null;
+let todayPick = {minutes:30, focus:"auto", feeling:"normal", where:"usual"}, todayDraft = null, todayGyms = [];
+// Where are you training: the usual profile equipment, a saved gym (travel, a second gym) or bodyweight only.
+// The choice applies to this one workout; the fitness profile and saved gyms are not changed.
+async function openTodayWorkout() {
+  try { todayGyms = RWNamedGyms.normalize((await RWDB.get("kv","gymProfiles")) ?? null, Object.keys(RW.EQUIP)); } catch { todayGyms = []; }
+  if (todayPick.where !== "usual" && todayPick.where !== "bodyweight" && !todayGyms.some(g => g.id === todayPick.where)) todayPick.where = "usual";
+  todayDraft = null; todayWorkoutSheet();
+}
+function todayGear() {
+  if (todayPick.where === "bodyweight") return [];
+  return todayGyms.find(g => g.id === todayPick.where)?.equipment || null;
+}
 function todayWorkoutSheet(generate = false) {
   if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); return; }
   let error = "";
-  if (generate) { try { todayDraft = premiumBridge.todayWorkout(todayPick); } catch (e) { todayDraft = null; error = e.message; } }
-  const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" data-act="todayPick" data-key="${key}" data-val="${v}" class="${String(todayPick[key]) === String(v) ? "on" : ""}" aria-pressed="${String(todayPick[key]) === String(v)}">${l}</button>`).join("")}</div>`;
+  if (generate) { try { todayDraft = premiumBridge.todayWorkout({...todayPick, gear:todayGear()}); } catch (e) { todayDraft = null; error = e.message; } }
+  const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" data-act="todayPick" data-key="${key}" data-val="${esc(String(v))}" class="${String(todayPick[key]) === String(v) ? "on" : ""}" aria-pressed="${String(todayPick[key]) === String(v)}">${esc(l)}</button>`).join("")}</div>`;
   const d = todayDraft;
   sheet(`<div class="today-builder stack"><header><span class="lib-kicker">Adaptive workout</span><h3>Workout for today</h3>
       <p class="small mute">Built from your fitness profile's equipment and exclusions. Nothing changes in your plan.</p></header>
     <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
     <fieldset class="fs"><legend>Focus</legend>${seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}</fieldset>
     <fieldset class="fs"><legend>How do you feel?</legend>${seg("feeling", [["fresh","Fresh"],["normal","Normal"],["tired","Tired"]], "How you feel")}</fieldset>
+    <fieldset class="fs"><legend>Where are you training?</legend>${seg("where", [["usual","Usual equipment"], ...todayGyms.map(g => [g.id, g.label]), ["bodyweight","Bodyweight only"]], "Where you're training")}
+      <p class="small mute">For this workout only. Your fitness profile and saved gyms don't change.</p></fieldset>
     <button class="btn pri" data-act="todayBuild">${d ? "Build another" : "Build my workout"}</button>
     ${error ? `<p class="small" role="alert">${esc(error)}</p>` : ""}
     ${d ? `<section class="card stack today-preview" aria-label="Today's workout"><div class="row between"><h4>${esc(d.name)}</h4><span class="small mute">about ${estMinutes(d)} min</span></div>
@@ -2571,7 +2584,7 @@ function todayWorkoutSheet(generate = false) {
 }
 async function startTodayWorkout() {
   const d = todayDraft; if (!d || ACTIVE) return;
-  const draft = {id:uid(), name:`Today · ${d.name}`, start:Date.now(), exercises:d.items.map(makeExercise), swaps:[], adaptive:{focus:d.focus, minutes:d.minutes, feeling:d.feeling}};
+  const draft = {id:uid(), name:`Today · ${d.name}`, start:Date.now(), exercises:d.items.map(makeExercise), swaps:[], adaptive:{focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where === "usual" || todayPick.where === "bodyweight" ? todayPick.where : "gym"}};
   const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
   if (planned) draft.phaseTargets = planned;
   prefillCoachLoads(draft);
@@ -21981,7 +21994,7 @@ document.addEventListener("click", async e => {
     }
     case "trackRun": trackRun(A.exercises[ei]); break;
     case "startEmpty": if (ACTIVE) { go("train"); break; } startBlank(); break;
-    case "todayWorkout": todayDraft = null; todayWorkoutSheet(); break;
+    case "todayWorkout": await openTodayWorkout(); break;
     case "loadCheckDismiss": S.loadCheckDismissed = Date.now(); await saveState(); render(); break;
     case "lighterWeek": {
       // Coach's deload change shows a review card; nothing is saved until the athlete confirms there.
