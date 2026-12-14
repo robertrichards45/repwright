@@ -267,6 +267,19 @@
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
       return {...dayIn(t), deleteWorkout:true};
+    // "Rename yesterday's workout to Push day", "call Monday's workout leg day": only the workout's name changes.
+    const rename = new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|call|name|retitle|change the name of|change the title of) (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from |on )?${WHEN})?(?: to| as)? "?([^"]+?)"?$`).exec(t)
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:change|set|make) (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from |on )?${WHEN})?(?:'s)? (?:name|title) (?:to|as) "?([^"]+?)"?$`).exec(t);
+    if (rename) {
+      const name = rename[1].trim();
+      if (name && name.length <= 60 && /^[a-z0-9][a-z0-9 '&+./-]*$/.test(name) && !new RegExp(String.raw`^(?:${WHEN}|tomorrow|it|that|something else)$`).test(name)) {
+        const raw = String(text || "").normalize("NFKC").replace(/[‘’]/g, "'").replace(/["“”]/g, "").replace(/[?!.]+\s*$/, "").trim();
+        const at = raw.toLowerCase().lastIndexOf(name);
+        const shown = at >= 0 && at + name.length === raw.length ? raw.slice(at) : name;
+        const words = t.slice(0, rename.index + rename[0].lastIndexOf(rename[1]));
+        return {...dayIn(words), renameTo:/[A-Z]/.test(shown) ? shown : shown[0].toUpperCase() + shown.slice(1)};
+      }
+    }
     // "Yesterday's workout was actually on Tuesday", "move my last workout to Monday": the whole workout's date.
     const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const move = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|change|shift|put|fix|correct|update)(?: the (?:date|day) (?:of|for|on))? (?:my |the |that )?(?:${WHEN}'s )?(?:last |previous )?(?:workout|session)(?: (?:from )?${WHEN})?(?:'s (?:date|day))? to (?:the )?${TARGET}()$`).exec(t)
@@ -404,6 +417,21 @@
     const candidates = sessionForDay(sessions, request, now);
     if (!candidates.length) return {question: request.last ? "I couldn’t find a completed workout to correct." : "I couldn’t find a completed workout on that day. Which date was it?"};
     const pool = request.last ? candidates.slice(0, 1) : candidates;
+    if (request.renameTo) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to rename the right one.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it keeps that app’s name.");
+      const before = String(session.name || "Workout"), name = request.renameTo;
+      if (before.toLowerCase() === name.toLowerCase()) return stop(`That workout is already called “${before}”.`);
+      const date = new Date(session.start);
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      return {proposal:{kind:"history", op:"history_rename", sessionId:session.id, sessionStart:session.start, name, before,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${before} · ${date.toDateString()}`,
+        title:`Rename ${when} workout`, rows:[{label:"Name", before, after:name}],
+        reason:"Only the name changes. Sets, volume, records and your plan stay the same.", major:false,
+        confirm:`I found ${when} workout, called “${before}”. I’ll rename it “${name}” and leave everything else as logged. Is that right?`}};
+    }
     if (request.moveTo) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to move the right one.`);

@@ -15822,6 +15822,15 @@ const COACH_UNDO = {
     const r = await coachHistorySetWrite(u.sessionId, u.ei, u.si, Number(u.before.w), Number(u.before.r), u.after);
     return r.ok ? {ok:true, message:`The set is back to ${u.before.w} × ${u.before.r}.`} : r;
   },
+  async history_rename(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after || session.name !== u.name) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const draft = JSON.parse(u.after);
+    if (u.hadName) draft.name = u.before; else delete draft.name;
+    const r = await coachHistoryMoveWrite(u.sessionId, u.after, draft);
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:`That workout is called “${u.before}” again.`} : r;
+  },
   async history_sets_trimmed(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -17576,7 +17585,7 @@ async function coachChangeTurn(q, stage = "all") {
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastRemoval&&(Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
+  if(pastRemoval&&(pastRemoval.renameTo||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
@@ -17952,6 +17961,17 @@ async function coachHistory(q, request) {
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Corrected and saved: ${P.exerciseName} set ${P.rows[0].label.replace(/^Set /, "")} is now ${P.weight} ${P.unit} × ${P.reps}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength", sessionId:P.sessionId, ei:P.exerciseIndex, si:P.setIndex, before:r.before, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_rename") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected);
+    if (String(draft.name || "Workout") !== P.before) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    draft.name = P.name;
+    const r = await coachHistoryMoveWrite(P.sessionId, P.expected, draft);
+    if (!r.ok) return r;
+    if (r.stored?.name !== P.name) return {ok:false, message:"I couldn’t confirm the change saved. Check History before trying again."};
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Renamed and saved: that workout is now called “${P.name}”. Sets, volume and records didn’t change.`,
+      undo:{type:"history_rename", sessionId:P.sessionId, name:P.name, before:P.before, hadName:Object.hasOwn(JSON.parse(P.expected), "name"), after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_trim_sets") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), sets = draft.exercises?.[P.exerciseIndex]?.sets;
