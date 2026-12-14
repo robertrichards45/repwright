@@ -108,6 +108,20 @@ test("plates in a kilogram gym are 20 kg plates on a 20 kg bar, and a weight wit
   assert.equal(C.parseHistoryCorrection("add a set of 100 kg for 5 to squat yesterday").exercise, "squat");
 });
 
+test("everyday wording for a set's reps: actually, only, I got, should be", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("My last set of bench yesterday was actually 7 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:7});
+  assert.deepEqual(parse("yesterday's bench set 3 was only 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(parse("I only got 6 on my last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(parse("bench yesterday set 3 should be 7 reps"), {daysAgo:1, set:3, exercise:"bench", reps:7});
+  assert.deepEqual(parse("bench yesterday was actually 215 not 205"), {daysAgo:1, exercise:"bench", weight:215, unit:null, was:205});
+  // "3 plates not 2": the old weight is plates too.
+  assert.equal(parse("yesterday's squats were 3 plates not 2").was, 225);
+  const plan = C.planHistoryCorrection(SESSIONS, parse("I only got 6 on my last set of bench yesterday"), LIB, NOW).proposal;
+  assert.match(plan.confirm, /set 3/);
+  assert.match(plan.confirm, /6 reps at 205 pounds/);
+});
+
 test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
   assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
   assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");
