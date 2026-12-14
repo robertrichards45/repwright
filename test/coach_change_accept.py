@@ -1820,6 +1820,9 @@ async def main():
         async def tap(act):
             await page.locator(f"[data-act={act}]").last.click(); await page.wait_for_timeout(700)
             return await page.evaluate("()=>{const m=[...document.querySelectorAll('#chat .msg.a')].at(-1);return m?m.innerText.replace(/\\s+/g,' '):''}")
+        async def has_scope(label):
+            badges = page.locator("#chat .msg.a").last.locator(".cc-head .tag")
+            return await badges.filter(has_text=re.compile(rf"^\s*{re.escape(label)}\s*$")).is_visible()
         db = lambda expr: page.evaluate(f"async()=>{{{expr}}}")
         prog = lambda: db("return (await RWDB.get('programs','cp'))")
 
@@ -2244,7 +2247,7 @@ async def main():
         check(await prog()==plan_original and await db("return await RWDB.get('kv','active')")==original,"unnamed future request changes nothing")
         for mode in ("stale","apply"):
             review=await say(request)
-            check("Change only Elliptical" in review and f"Future {weekday} workouts only" in review and "12:00" in review,
+            check("Change only Elliptical" in review and await has_scope(f"Future {weekday} workouts only") and "12:00" in review,
                   f"future review shows the exact timing and leaves today's workout alone: {review}")
             check("this workout only" not in review.lower() and await approval.count()==1,
                   "explicit named future timing shows one plan approval, not a today's workout approval")
@@ -2294,7 +2297,7 @@ async def main():
               "an interval request with a steady duration cannot turn rounds into one long block")
         check(await approval.count()==0 and await prog()==intervals_before,"conversion request makes no edit")
         preview=await say(f"Set {weekday}'s bike intervals to 40 seconds hard and 80 seconds recovery going forward")
-        check(f"Future {weekday} workouts only" in preview and "40 sec work / 80 sec recovery" in preview,"exact future work and recovery are previewed")
+        check(await has_scope(f"Future {weekday} workouts only") and "40 sec work / 80 sec recovery" in preview,"exact future work and recovery are previewed")
         await tap("coachChangeConfirm")
         intervals_after=await prog()
         old_day=intervals_before["blocks"][0]["days"][0]
@@ -2414,7 +2417,7 @@ async def main():
             check("weekday" in missing.lower() and await save_plan.count()==0 and await prog()==weekday_plan,
                   f"a recurring request with no weekday cannot edit the plan: {missing}")
             preview=await say(req)
-            check("Future Monday workouts only" in preview and all(x in preview.lower() for x in ("elliptical","bike","row")) and
+            check(await has_scope("Future Monday workouts only") and all(x in preview.lower() for x in ("elliptical","bike","row")) and
                   "7 min" in preview and "6 min" in preview and await save_plan.count()==1 and await prog()==weekday_plan,
                   f"Monday-only dry review names all three portions without writing: {preview}")
             check(await db("return await RWDB.get('kv','active')")==scoped_active,"Monday preview never changes today's active workout")

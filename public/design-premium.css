@@ -327,3 +327,18 @@ nav.tabs,header.top,.btn,.fp-btn,.seg,.tag,.thumbbar{-webkit-user-select:none;us
 .sheet ul:not([class])>li,main .card ul:not([class])>li{position:relative;padding-left:18px}
 .sheet ul:not([class])>li::before,main .card ul:not([class])>li::before{content:"";position:absolute;left:3px;top:.6em;width:6px;height:6px;border-radius:2px;transform:rotate(45deg);
   background:linear-gradient(135deg,#ff5d71,#b30c23)}
+
+/* ===================== Grouped fields, section titles, tour ===================== */
+/* Fieldsets become inset wells with a condensed label instead of a browser border with a floating legend */
+fieldset.fs,:is(main,.sheet) fieldset:has(>legend){border:1px solid var(--pv-hair);border-radius:14px;padding:14px;background:light-dark(rgba(20,21,24,.025),rgba(255,255,255,.02));
+  box-shadow:inset 0 1px 2px light-dark(rgba(20,21,24,.04),rgba(0,0,0,.35))}
+fieldset.fs>legend,:is(main,.sheet) fieldset:has(>legend)>legend{float:left;width:100%;margin:0 0 10px;padding:0;font-family:"Barlow Condensed",var(--ft);font-weight:700;
+  font-size:calc(14px * var(--ts,1));letter-spacing:.1em;text-transform:uppercase;color:var(--pv-acc-text)}
+fieldset.fs>legend+*,:is(main,.sheet) fieldset>legend+*{clear:both}
+/* Section titles one level down (Settings groups) share the forge tick */
+main :is(.card,.fp-card)>h3:first-child{font-family:var(--fd);font-weight:700;position:relative;padding-left:12px}
+main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;left:0;top:.18em;bottom:.18em;width:3px;border-radius:2px;
+  background:linear-gradient(180deg,#ff4a60,#a70b20);box-shadow:0 0 8px rgba(226,33,58,.55)}
+/* Tour */
+.fp-tour h3{font-family:var(--fd);font-style:italic;font-weight:700;font-size:calc(26px * var(--ts,1))}
+.fp-tour .fp-kicker{font-family:"Barlow Condensed",var(--ft);font-weight:700;letter-spacing:.14em}
