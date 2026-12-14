@@ -309,8 +309,12 @@
   // A leg press, sled or machine is loaded differently, so plates there aren't turned into a barbell weight.
   const onBar = t => !/\b(?:leg press|sled|hack|machine|smith|cable|landmine|t-?bar)\b/.test(t);
   function weightTalk(t) {
-    const plated = onBar(t) ? t.replace(PLATE_WORDS, (m, n) => `${45 + 90 * (PLATES[n] ?? Number(n))} lb`) : t;
-    return plated
+    // "Was actually 7 reps", "I only got 6": the filler word doesn't change the number.
+    // "Only did 2 sets" stays as it is, because there "only" says some sets were never done.
+    t = t.replace(/\b(was|were|is|got|be|been) (?:(?:actually|really|only|just) )+/g, "$1 ").replace(/\b(?:only|just|actually) got\b/g, "got");
+    const bar = onBar(t), plated = bar ? t.replace(PLATE_WORDS, (m, n) => `${45 + 90 * (PLATES[n] ?? Number(n))} lb`) : t;
+    // "3 plates not 2": the old number is plates too.
+    return (bar && plated !== t ? plated.replace(/(\d+ lb),? not (one|two|three|four|five|six|[1-6])\b(?! ?(?:lb|kg|reps?|sets?)\b)/g, (m, now, n) => `${now} not ${45 + 90 * (PLATES[n] ?? Number(n))}`) : plated)
       .replace(/\b(was|were|used|with|did|grabbed) (?:the |a pair of |pair of )?(\d{1,3}(?:\.5)?)s\b/g, (m, verb, w) => `${verb} ${w} lb`);
   }
   // "Bench yesterday was 2 plates": the plate count is kept, so a set logged in kilograms can be read as 20 kg plates on a 20 kg bar.
@@ -497,7 +501,9 @@
         const said = /\b(?:was|were|is|should(?:'ve| have)? be(?:en)?) (\d+(?:\.\d+)?) ?(lb|kg)?\b(?! ?(?:reps?|x|times|for|not)\b)/.exec(t);
         if (said && (said[2] || Number(said[1]) > 30)) { out.weight = Number(said[1]); out.unit = said[2] || null; }
       }
-      const r = /\b(?:did|got|was|were|to) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
+      const r = /\b(?:did|got|was|were|is|to|should(?:'ve| have)? be(?:en)?) (\d+|[a-z]+) reps?\b/.exec(t); if (r) out.reps = num(r[1]);
+      // "I got 6 on my last set of bench": with one set named, a small number someone got is its reps.
+      else if (out.set && out.reps == null) { const got = /\bi got (\d{1,2})\b(?! ?(?:lb|kg|sets?|x)\b)/.exec(t); if (got && Number(got[1]) >= 1 && Number(got[1]) <= 30) out.reps = Number(got[1]); }
     }
     const was = /\bnot (\d+(?:\.\d+)?)\b/.exec(t); if (was) out.was = Number(was[1]);
     // "My last bench set yesterday was RPE 9": how hard a logged set felt, on the 1–10 effort scale.
@@ -909,7 +915,10 @@
       return sidedHistoryRefusal();
     const sets = workingSets(exercise);
     // In a kilogram gym "2 plates" means a 20 kg bar with two 20 kg plates a side.
-    if (request.plates && request.unit === "lb" && sets.length && sets.every(({set}) => set?.u === "kg")) request = {...request, weight: 20 + 40 * request.plates, unit: "kg"};
+    if (request.plates && request.unit === "lb" && sets.length && sets.every(({set}) => set?.u === "kg")) {
+      const wasPlates = request.was != null && Number.isInteger((request.was - 45) / 90) && request.was > 45 ? (request.was - 45) / 90 : null;
+      request = {...request, weight: 20 + 40 * request.plates, unit: "kg", ...(wasPlates ? {was: 20 + 40 * wasPlates} : {})};
+    }
     const sparse=hasPositions(exercise);
     let exactSparseTarget = null;
     if (sparse && !wholeExerciseFeedback) {

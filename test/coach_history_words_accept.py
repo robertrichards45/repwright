@@ -325,6 +325,14 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(SETS) == original, "undo put the plates set back")
+        # Everyday wording: "I only got 6 on my last set"
+        r = await say("I only got 6 on my last set of bench yesterday")
+        await expect(r).to_contain_text("6 reps at 205 pounds")
+        r = await say("yes")
+        check(await page.evaluate(SETS) == [["205", "8"], ["205", "8"], ["205", "6"]], "the last set became 6 reps")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(SETS) == original, "undo put the last set back")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
