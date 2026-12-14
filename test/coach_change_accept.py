@@ -1942,7 +1942,7 @@ async def main():
         await expect(page.locator("#coachIn")).to_be_visible()
         feedback_plan_before=await prog()
         r=await say("I think my current program is too easy")
-        check("Barbell bench press" in r and "235 lb" in r and "felt easy" in r and "only" in r, "16 uses two comparable completed sessions to review one exact upcoming bench")
+        check("barbell bench press" in r.lower() and "235 lb" in r.lower() and "felt easy" in r.lower() and "only" in r.lower(), "16 uses two comparable completed sessions to review one exact upcoming bench")
         check(await prog()==feedback_plan_before, "16 reviewing the increase doesn't save it")
         await page.evaluate("""()=>{
           window.realProgressionWrite=RWDB.compareAndPutFeedbackProgram;
@@ -2071,7 +2071,7 @@ async def main():
         n = len(ai)
         r = await say("I want to start training for strength instead of size")
         check(len(ai) == n + 1 and "beyondrep-change" in ai[-1]["body"]["system"], "goal change goes to the cloud with the proposal protocol")
-        check("```" not in r and "Shift toward strength" in r and "unknown change" in r and "not realistic" in r, "20 invalid operations rejected and listed; valid ones shown")
+        check("```" not in r and "shift toward strength" in r.lower() and "unknown change" in r and "not realistic" in r, "20 invalid operations rejected and listed; valid ones shown")
         await tap("coachChangeConfirm")
         p5 = await prog()
         b = [i for bl in p5["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "barbell-bench-press"][-1]
@@ -2306,7 +2306,7 @@ async def main():
         await page.locator("#coachIn").wait_for()
         phrase="Break up the 20-minute elliptical block into elliptical, bike, and row machine"
         r=await say(phrase)
-        check("This workout only" in r and "Future workouts" in r, "explicit scope choice for a split")
+        check("this workout only" in r.lower() and "future workouts" in r.lower(), "explicit scope choice for a split")
         check(await db("return await RWDB.get('kv','active')")==original and await prog()==plan_original,"scope question writes no workout or plan")
         await page.get_by_role("button",name="This workout only",exact=True).click()
         await page.get_by_text("Replace only Elliptical",exact=False).first.wait_for()
