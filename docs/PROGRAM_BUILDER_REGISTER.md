@@ -38,6 +38,7 @@ Initial architecture reviewed at `062a7b6`. This register records implementation
 | Fuller “Why this plan” | The plan-level explanation now also states starting weekly working sets per muscle, the rep ranges and rest used and why, any supersets, rest and lighter days per week, how many movement rules shaped exercise choice, and how many kept-out exercises were never considered. Per-exercise reasons are unchanged and the whole section stays folded. | `test/builder-quality.test.cjs` |
 | Training load and recovery check | `public/training-load.js` compares hard sets (completed working sets, warm-ups excluded) in the last 7 days with the athlete’s usual week (average of the previous three, needing two weeks of data), and reads their own check-ins that asked for an easier session, sets marked painful, and sets logged at 0 reps in reserve. Progress shows a Training load card (four weeks, usual line, reasons). A sharp rise (50%+ and 20+ sets), three eased check-ins in 10 days, a rise with two eased check-ins, or three painful sets shows a Recovery check on Today, hidden for a week by Not now. “Make next week lighter” hands the request to Coach’s reviewed deload change, so nothing is saved until confirmed. No health metrics are used or inferred; it is labelled a training suggestion, not a medical assessment. | `test/training-load.test.cjs`, `test/recovery_check_accept.py` |
 | 16- and 24-week programs | Program length now offers 4, 6, 8, 12, 16 and 24 weeks. Programs of 16 weeks or more, for every profile, cycle five training weeks with one recovery-and-reassessment week (half the sets, easy effort, shorter cardio) and end with a progression-and-review block; a final stretch of six weeks or less becomes that review block. Exercises stay the same across phases so logged performance carries forward. Shorter programs are unchanged. | `test/program_length_accept.py` |
+| Internal quality score: goal and sustainability | The internal score that picks the best of several candidate plans now also weighs goal alignment (heavy main lifts for strength, cardio plus strength for fat loss, mostly moderate reps for muscle, cardio for conditioning) and sustainability (sessions that leave a little time to spare). It stays internal, is never shown as a scientific rating, and any critical safety or eligibility failure still scores zero. | `test/builder-quality.test.cjs` |
 
 Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`, including the workout start recheck. Production browser tests passed for Coach's typed and direct command entry points, the lock-aware rebuild, and the equipment guard. Chromium and WebKit exercised the deployed Studio using synthetic workout data and blocked provider requests. The combined Windows run against current main passed 818 Node tests with one platform-specific skip. The profile matrix passed 1,000 eligible profiles and four expected refusals.
 
@@ -80,3 +81,24 @@ The profile suite runs the shared Workout Builder score, lists common programmin
 4. Verify native voice, notifications, phase completion and data continuity on a physical iPhone. Simulated voice and clock tests remain browser evidence.
 
 The synthetic matrix establishes structural fit for the tested inputs. Release still requires the full create, review, modify, execute and adapt cycle plus independent professional review. Automated tests use synthetic logs and simulated model responses.
+
+## Mandatory scenarios (directive §25)
+
+`test/builder_scenarios_accept.py` builds each profile offline through the real builder UI (no AI requests) and
+checks that every planned exercise passes the app's own equipment and avoidance-rule check, plus what that
+client needs:
+
+| Scenario | Checked in |
+|---|---|
+| Inexperienced beginner (no Olympic lifts, no 3–5 rep work) · experienced strength athlete (heavy main lifts, squat or hinge) · fat loss (cardio present) · hypertrophy (mostly moderate reps) · recomposition (strength and cardio) · home · commercial gym · limited dumbbells · no equipment (bodyweight only) · lower-back, shoulder and knee limitations · dislikes weightlifting (no barbell, dumbbell, kettlebell or machine work) · low-impact cardio (no running, jumps or burpees) · rotating night shift (only the chosen days) · 15 minutes (every session ≤ 15 min) · multiple objectives · no outdoor exercises · shorter cardio segments (no block over 10 min) | `test/builder_scenarios_accept.py` |
+| Random combinations of goals, restrictions, equipment and schedules | `test/program_builder_profile_matrix.py` (1,004 profiles) |
+| Equipment resistance ceiling | `test/coach_equipment_limits_accept.py`, `test/named_gym_presets_accept.py` |
+| Missed workouts | `test/coach_change_accept.py` |
+| Poor recovery | `test/recovery_check_accept.py`, `test/training-load.test.cjs` |
+| Multiple simultaneous workout changes | `test/coach_change_accept.py`, `test/plan_edit_atomic_accept.py` |
+| Permanent exercise preferences | `test/exercise_preferences_accept.py` |
+| Regenerating with progression history | `test/program_studio_accept.py`, `test/program_provenance_accept.py` |
+| Switching home and commercial gym | `test/named_gym_presets_accept.py`, `test/session_equipment_accept.py`, `test/today_workout_accept.py` |
+| Editing an active workout | `test/substitution_accept.py`, `test/pre_workout_edit_accept.py` |
+| Modifying all future workouts | `test/future_swap_accept.py`, `test/coach_change_accept.py` |
+| Long programs, 7-day weeks, 10-minute sessions | `test/program_length_accept.py`, `test/exercise_preferences_accept.py` |

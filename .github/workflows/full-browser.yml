@@ -73,6 +73,7 @@ jobs:
             test/future_swap_accept.py \
             test/recovery_check_accept.py \
             test/program_length_accept.py \
+            test/builder_scenarios_accept.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \
