@@ -2516,6 +2516,14 @@ test("every logged set of a past exercise gets new reps or weight when the perso
   assert.ok(!C.planHistoryCorrection(onlySquat, parse("all my bench sets yesterday were 10 reps"), LIB, NOW).proposal);
   // Without "all", a mixed-rep exercise still asks which set.
   assert.match(plan("yesterday's bench was 10 reps").question, /Which set/);
+  // A bare number is read from the log: far above the reps is the weight, near the reps is the reps, otherwise Coach asks.
+  assert.deepEqual(parse("all 3 sets of bench yesterday were 185"), {daysAgo:1, bare:185, exercise:"bench", allSets:true});
+  const heavier = plan("all three sets of bench yesterday were 185").proposal;
+  assert.deepEqual([heavier.weight, heavier.reps, heavier.rows.map(r => r.after)], [185, null, ["185 lb × 8", "185 lb × 8", "185 lb × 7"]]);
+  const more = plan("all my bench sets yesterday were 10").proposal;
+  assert.deepEqual([more.weight, more.reps], [null, 10]);
+  assert.equal(plan("all my bench sets yesterday were 60").question, "Is 60 the weight or the reps? Say “60 lb” or “60 reps”.");
+  assert.equal(parse("my bench yesterday was 185"), null);
 });
 
 test("a past workout's start time changes only after review, keeping its day and length", () => {
