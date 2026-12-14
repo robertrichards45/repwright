@@ -3,6 +3,7 @@ import argparse
 import asyncio
 from collections import Counter
 from itertools import product
+from statistics import mean
 import json
 import os
 from urllib.parse import urlparse
@@ -20,6 +21,21 @@ EQUIPMENT = (
 )
 AVAILABILITY = ((1, 15), (2, 30), (3, 45), (4, 60), (6, 90))
 
+def quality_report(results):
+    samples = [row for row in results if row["status"]=="valid" and "quality" in row]
+    weakest = sorted(samples,key=lambda row:(row["quality"]["score"],row["id"]))[:5]
+    by_goal = {}
+    for goal in sorted({row["goal"] for row in samples}):
+        rows = [row for row in samples if row["goal"]==goal]
+        by_goal[goal] = {"programs":len(rows), "average":round(mean(row["quality"]["score"] for row in rows),1)}
+    def entry(row):
+        return {"id":row["id"],"goal":row["goal"],**row["quality"]}
+    return {"rated":len(samples), "excluded":len(results)-len(samples), "by_goal":by_goal,
+            "warnings":Counter(warning.split("-")[0] for row in samples for warning in row["quality"]["warnings"]),
+            "lowest":[entry(row) for row in weakest],
+            "scenarios":[entry(row) for row in samples if row["id"].startswith("quality-")]}
+
+
 INSTALL = """() => {
   const {S,PROGS}=window.__rw.state;
   const profile=structuredClone(S.profile);
@@ -36,14 +52,39 @@ INSTALL = """() => {
     proposed=structuredClone(value);
     return Promise.resolve();
   };
-  window.runProgramCases=async cases=>{
+  const strengthGoals=new Set(['strength','muscle','bodybuilding','powerlifting']);
+  const bigThree=['back-squat','barbell-bench-press','conventional-deadlift'];
+  const fraction=(list,check)=>list.filter(check).length/list.length;
+  function diagnose(plan,fixture,rules){
+    const items=plan.blocks.flatMap(block=>block.days.flatMap(day=>day.items));
+    const exercises=items.map(item=>catalog.get(item.exId));
+    const tokens=fixture.prefer.split(',').map(text=>text.trim().toLowerCase()).filter(Boolean);
+    const modes=x=>RW.exerciseModes(x,fixture.gear);
+    const eligible=new Set(exercises.filter(x=>allowed(x,rules)).map(x=>x.id));
+    const result=RWBuilderQuality.score(plan.blocks,plan.preferences,{lookup:id=>catalog.get(id),estMinutes,eligible,
+      preferred:item=>{
+        const x=catalog.get(item.exId);
+        return x&&(fixture.activities.some(mode=>modes(x).includes(mode))||
+          tokens.some(token=>x.n.toLowerCase().includes(token)));
+      }});
+    const choices=[...fixture.activities.map(mode=>exercises.some(x=>modes(x).includes(mode))),
+      ...tokens.map(token=>exercises.some(x=>x.n.toLowerCase().includes(token)))];
+    let goal=null;
+    if(fixture.goal==='powerlifting')goal=fraction(bigThree,id=>eligible.has(id));
+    else if(strengthGoals.has(fixture.goal))goal=Number(exercises.some(x=>x.p!=='cardio'&&x.p!=='mobility'));
+    else if(fixture.goal==='conditioning')goal=Number(exercises.some(x=>x.p==='cardio'));
+    return {score:result.total,parts:result.parts,warnings:result.review.warnings.map(warning=>warning.key),
+      critical:result.review.critical.map(issue=>issue.key),goal_coverage:goal,
+      preference_coverage:choices.length?fraction(choices,matched=>matched):null};
+  }
+  window.runProgramCases=async (cases,quality)=>{
     const outcomes=[];
     for(const fixture of cases){
       proposed=null;
       document.querySelectorAll('.toast').forEach(node=>node.remove());
       S.profile={...profile,goals:[fixture.goal],age:fixture.age,experience:fixture.experience,
         daysPerWeek:fixture.sessions,sessionMin:fixture.minutes,equipment:fixture.gear,limits:fixture.limits,
-        limitNotes:fixture.limitNotes,avoid:fixture.avoid,activities:fixture.activities,onlyActivities:fixture.onlyActivities};
+        limitNotes:fixture.limitNotes,avoid:fixture.avoid,prefer:fixture.prefer,activities:fixture.activities,onlyActivities:fixture.onlyActivities};
       history.replaceState(null,'','#build');
       render();
       document.querySelector('#rwBuildRecovery').value=fixture.recovery;
@@ -90,7 +131,15 @@ INSTALL = """() => {
       }
       if(fixture.mustRefuse)problems.push(['outside-approved-scope',fixture.mustRefuse]);
       const unique=[...new Map(problems.map(problem=>[JSON.stringify(problem),problem])).values()];
-      outcomes.push({id:fixture.id,status:unique.length?'invalid':'valid',problems:unique});
+      const result={id:fixture.id,status:unique.length?'invalid':'valid',problems:unique};
+      if(quality&&!unique.length){
+        const review=diagnose(proposed,fixture,rules);
+        if(review.critical.length){
+          result.status='invalid';
+          result.problems=review.critical.map(issue=>['builder-review',issue]);
+        }else Object.assign(result,{goal:fixture.goal,quality:review});
+      }
+      outcomes.push(result);
     }
     return outcomes;
   };
@@ -103,7 +152,7 @@ def profiles():
                            age=(18, 25, 36, 47, 60, 68, 76)[i % 7], limits=["impact"] if i % 7 == 0 else [],
                            limitNotes="Lower back restrictions" if i % 11 == 0 else "",
                            avoid="bench press" if i % 13 == 0 else "", recovery=("unknown", "good", "limited")[i % 3],
-                           activities=[], onlyActivities=False))
+                           prefer='', activities=[], onlyActivities=False))
     boundary = dict(result[0], goal="general", experience="intermediate", gear=EQUIPMENT[3], minutes=45,
                     sessions=3, recovery="good", limitNotes="", avoid="", limits=[], age=30)
     result.extend([
@@ -116,7 +165,17 @@ def profiles():
     ])
     return result
 
-async def run(base, fixtures):
+def quality_scenarios(base):
+    common = dict(base, gear=EQUIPMENT[3], age=35, sessions=3, minutes=45,
+                  recovery="limited", limitNotes="", limits=[], avoid="", prefer="")
+    return [
+        dict(common, id="quality-hybrid-strength", goal="strength", activities=["cycling","bands"]),
+        dict(common, id="quality-cycling-endurance", goal="conditioning", activities=["cycling"], onlyActivities=True),
+        dict(common, id="quality-locked-preference", goal="strength", activities=["cycling"], onlyActivities=True),
+        dict(common, id="quality-favorite-lift", goal="muscle", prefer="barbell bench press"),
+    ]
+
+async def run(base, fixtures, quality=False):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         context = await browser.new_context(viewport={"width":390,"height":844},timezone_id="America/New_York",service_workers="block")
@@ -134,7 +193,8 @@ async def run(base, fixtures):
         await page.evaluate(INSTALL)
         results=[]
         for index in range(0,len(fixtures),20):
-            results.extend(await page.evaluate("cases=>window.runProgramCases(cases)",fixtures[index:index+20]))
+            results.extend(await page.evaluate("arg=>window.runProgramCases(arg.cases,arg.quality)",
+                                               {"cases":fixtures[index:index+20],"quality":quality}))
         await browser.close()
         return results
 
@@ -143,16 +203,28 @@ def main():
     parser.add_argument("--base",default=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187"))
     parser.add_argument("--limit",type=int,default=1004)
     parser.add_argument("--report-only",action="store_true",help="Show current findings without a failing command status")
+    parser.add_argument("--quality",action="store_true",default=os.environ.get("REPWRIGHT_QA_QUALITY")=="1",
+                        help="Include an internal diagnostic and preference cases")
     args=parser.parse_args()
     if urlparse(args.base).hostname not in {"127.0.0.1","localhost","::1"}:
         parser.error("This synthetic test must use a loopback instance")
     cases=profiles()
     assert len(cases)==1004 and len({p["id"] for p in cases})==len(cases)
-    results=asyncio.run(run(args.base.rstrip("/"),cases[:args.limit]))
+    selected=cases[:args.limit]+(quality_scenarios(cases[0]) if args.quality else [])
+    results=asyncio.run(run(args.base.rstrip("/"),selected,args.quality))
     breakdown=Counter(row["status"] for row in results)
     problems=Counter(problem[0] for row in results for problem in row.get("problems",[]))
     print(json.dumps({"profiles":len(results),"outcomes":breakdown,"problems":problems},sort_keys=True))
     findings=[row for row in results if row["status"] not in {"valid","explained-refusal"}]
+    if args.quality:
+        report=quality_report(results)
+        scenarios={row["id"]:row for row in report["scenarios"]}
+        assert report["rated"]==breakdown["valid"]
+        if not findings:
+            assert scenarios["quality-locked-preference"]["goal_coverage"]==0, scenarios
+            assert scenarios["quality-locked-preference"]["preference_coverage"]==1, scenarios
+            assert scenarios["quality-hybrid-strength"]["goal_coverage"]==1, scenarios
+        print(json.dumps({"quality":report},sort_keys=True))
     examples={}
     for row in findings:
         for problem in row.get("problems",[[row["status"]]]):

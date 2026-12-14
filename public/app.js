@@ -1565,7 +1565,9 @@ async function stageStudioChange(mode, candidate=null, expected=null){
     const modes={...setModeDefaults(exercise),...snapshot.state.setModes?.[item.exId]};
     return !modes.timed&&!modes.assisted&&!modes.sides;
   };
-  const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay,withinLimit,ordinary};
+  const intervalsAllowed=![snapshot.state.profile,saved.preferences,candidate?.preferences].some(record=>
+    record?.recovery==="limited"||["new","returning"].includes(record?.experience));
+  const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay,withinLimit,ordinary,intervalsAllowed};
   let result;
   if(mode==="rebuild"){
     result=RWProgramStudio.rebuild(saved,candidate,{...base,eligible,duration:estMinutes,limit:Number(candidate.preferences.minutes)});
@@ -1575,7 +1577,7 @@ async function stageStudioChange(mode, candidate=null, expected=null){
     const concern=new Map();
     result=RWProgramStudio.adapt(saved,snapshot.sessions,{...base,now,eligible:(week,dow)=>eligible(week,dow,28),
       duration:estMinutes,timeLimit:Number(saved.preferences?.minutes)||Number(snapshot.state.profile?.sessionMin)||45,
-      basisFor,atEquipmentCeiling,
+      basisFor,atEquipmentCeiling,verifiedIntervals:intervalsAllowed?studioVerifiedIntervals:null,
       evidence:RWProgression.weeklyEvidence,
       concern:id=>{
         if(!concern.has(id)){
@@ -1627,7 +1629,7 @@ VIEWS.planstudio=()=>{
     ${studioBusy?'<p class="card" role="status">Checking your saved schedule and workouts…</p>':""}
     ${studioMessage?`<p class="card" role="status">${esc(studioMessage)}</p>`:""}
     ${review?`<section class="card stack studio-review" aria-label="${title}"><div class="stack"><h2>${title}</h2>
-      <p class="mute">${review.mode==="rebuild"?"Compare the new workouts before replacing upcoming sessions.":"Review suggested strength and steady-cardio targets for the next four weeks."}</p></div>
+      <p class="mute">${review.mode==="rebuild"?"Compare the new workouts before replacing upcoming sessions.":"Review suggested strength and cardio targets for the next four weeks."}</p></div>
       ${review.mode==="rebuild"?`<dl class="studio-stats"><div><dt>Workouts changed</dt><dd>${review.details.length}</dd></div>
         <div><dt>Locked workouts kept</dt><dd>${review.lockedDays}</dd></div><div><dt>Protected exercise rows</dt><dd>${review.lockedRows}</dd></div></dl>
         <p class="small mute">${review.held} started, past, rescheduled or recovery workouts kept in place.</p>
@@ -6316,6 +6318,14 @@ function exactFinishedClockRows(exercise,proof) {
     z.interval?.work===proof.work&&z.interval?.recovery===proof.recovery&&Number.isFinite(z.at)&&
     (i===0||z.at>exercise.sets[i-1].at)&&(!z.finishedIntervalClock||i===proof.rows.length-1);
   return exercise.sets.every(match)&&exercise.sets.at(-1).at===proof.end?exercise.sets:null;
+}
+function studioVerifiedIntervals(session,exercise){
+  const proof=Array.isArray(exercise.sets)?exercise.sets.at(-1)?.finishedIntervalClock:null;
+  if(session.source!=="repwright"||proof?.version!==1||proof.workout!==session.id||proof.start!==session.start||
+     proof.exercise!==exercise.uid||proof.exId!==exercise.exId||!Number.isFinite(session.end)||
+     proof.end>session.end)return null;
+  const rounds=exactFinishedClockRows(exercise,proof);
+  return rounds&&rounds[0].at>=session.start+(proof.work+proof.recovery)*1000?rounds:null;
 }
 function attachFinishedIntervalClock(workout,exercise,clock,row) {
   if(typeof workout.id!=="string"||!workout.id||!Number.isFinite(workout.start)||

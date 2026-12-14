@@ -82,6 +82,64 @@ async def check_progression_at_ceiling(page):
     assert [(row["r"],row["w"]) for row in exercise["sets"] if row["t"]=="n"] == [("7","135")]*3
 
 
+async def check_interval_progression(page):
+    await page.clock.set_fixed_time(datetime(2026,12,9,15,tzinfo=timezone.utc))
+    await page.goto(BASE+"/#planstudio")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async()=>{
+      const state=window.__rw.state.S, id="interval-plan", exId="spin-bike-intervals";
+      const work=30, recovery=45, effort="Brisk effort you can repeat", target={sets:6,reps:"30 s brisk",rest:recovery,load:effort};
+      const day={name:"Repeatable bike intervals",dow:1,items:[{exId,ex:"Spin bike — intervals",kind:"cardio",...target}]};
+      await RWDB.put("programs",id,{id,name:"Interval fixture",weeksTotal:4,preferences:{minutes:20},
+        blocks:[{name:"Base",weeks:[1,2,3,4],days:[day]}]});
+      await RWDB.put("kv","state",{...state,activeProgramId:id,startDate:"2026-12-07",
+        profile:{...state.profile,experience:"intermediate",equipment:["bk"]},settings:{...state.settings,readinessCheckIn:false,guideAutoStart:false}});
+      for (const ago of [1,4]) {
+        const key="interval-session-"+ago, start=Date.now()-ago*86400000, clockId="roundclock"+ago, uid="bike-"+ago;
+        const sets=Array.from({length:6},(_,i)=>({id:"round-"+i,t:"n",done:true,at:start+(i+1)*75000,min:"1.25",
+          interval:{work,recovery,effort:"brisk"},intervalClockId:clockId,intervalClockRound:i}));
+        const end=sets.at(-1).at;
+        const proof={version:1,workout:key,start,exercise:uid,exId,clockId,rows:sets.map(set=>set.id),work,recovery,end};
+        sets.at(-1).finishedIntervalClock=ago===1?{...proof,clockId:"otherclock1"}:proof;
+        await RWDB.put("sessions",key,{id:key,programId:id,start,end,source:"repwright",
+          exercises:[{uid,exId,kind:"cardio",target,feedback:{effort:"right"},sets}]});
+      }
+    }""")
+    await page.reload()
+    reviewed=page.get_by_role("button",name="Review my progress",exact=True)
+    await reviewed.click()
+    await expect(page.get_by_text("No changes to apply.",exact=False)).to_be_visible()
+    await page.evaluate("""async()=>{
+      const row=await RWDB.get("sessions","interval-session-1");
+      row.exercises[0].sets.at(-1).finishedIntervalClock.clockId="roundclock1";
+      await RWDB.put("sessions",row.id,row);
+    }""")
+    async def experience(level):
+        await page.evaluate("""async level=>{
+          const state=await RWDB.get("kv","state");
+          await RWDB.put("kv","state",{...state,profile:{...state.profile,experience:level}});
+        }""",level)
+    await experience("new")
+    await reviewed.click()
+    await expect(page.get_by_text("No changes to apply.",exact=False)).to_be_visible()
+    await experience("intermediate")
+    plan = lambda:page.evaluate("()=>RWDB.get('programs','interval-plan')")
+    before=await plan()
+    await reviewed.click()
+    await expect(page.locator(".studio-change").first).to_contain_text("32 sec work · 45 sec recovery")
+    assert await plan()==before
+    await page.get_by_role("button",name="Apply reviewed changes",exact=True).click()
+    await expect(page.get_by_text("Coach changes saved to your upcoming workouts.",exact=True)).to_be_visible()
+    after=await plan()
+    assert day(after,2,1)["items"][0]["reps"]=="32 s brisk"
+    await page.get_by_role("tab",name="Wk 2",exact=True).click()
+    await page.locator('[data-act="startDay"][data-wk="2"][data-dow="1"]').click()
+    await page.wait_for_url("**/#train")
+    active=await page.evaluate("()=>RWDB.get('kv','active')")
+    target=active["exercises"][0]["target"]
+    assert (target["sets"],target["reps"],target["rest"])==(6,"32 s brisk",45)
+
+
 async def main():
     async with async_playwright() as playwright:
         engine = getattr(playwright, os.environ.get("REPWRIGHT_STUDIO_BROWSER", "chromium"))
@@ -144,7 +202,7 @@ async def main():
         await page.goto(BASE+"/#coach")
         await page.reload()
         composer = page.locator("#coachIn")
-        await composer.fill("Adjust my plan based on my recent workouts")
+        await composer.fill("Could you look at my last few workouts and fine-tune my training plan?")
         await composer.press("Enter")
         await expect(studio).to_be_visible()
         await expect(apply).to_be_visible()
@@ -163,8 +221,9 @@ async def main():
         active = await page.evaluate("()=>RWDB.get('kv','active')")
         assert active["exercises"][0]["sets"][0]["w"] == "140"
 
-        await page.goto(BASE+"/#planstudio")
-        await page.get_by_role("link",name="Rebuild upcoming workouts",exact=True).click()
+        await page.goto(BASE+"/#coach")
+        await composer.fill("Coach, could you redo the rest of my program while keeping my locked workouts and exercises?")
+        await composer.press("Enter")
         await expect(page.get_by_role("heading",name="Rebuild your program",exact=True)).to_be_visible()
         await page.get_by_role("button",name="Build offline",exact=True).click()
         await expect(page.get_by_role("heading",name="Review your plan",exact=True)).to_be_visible()
@@ -195,9 +254,14 @@ async def main():
                                                 service_workers="block",timezone_id="America/New_York")
         await cap_context.route("**/*",route)
         await check_progression_at_ceiling(await cap_context.new_page())
+        await cap_context.close()
+        interval_context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                                     service_workers="block",timezone_id="America/New_York")
+        await interval_context.route("**/*",route)
+        await check_interval_progression(await interval_context.new_page())
         assert not posts, posts
         await browser.close()
-    print("PASS Plan studio: evidence, stale locks, capped progression, workout targets, protected rebuild, history and revisions")
+    print("PASS Plan studio: verified strength and interval targets, protected rebuild, stale locks, history and revisions")
 
 
 asyncio.run(main())
