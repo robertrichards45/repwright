@@ -416,6 +416,18 @@
       // "Add a note to yesterday's workout: slept badly": the note is for the whole workout, not an exercise.
       if(!measurements&&!out.set&&/^(?:(?:last|previous) )?(?:workout|session)(?: (?:on|from) (?:sun|mon|tues|wednes|thurs|fri|satur)day| yesterday| today)?$/.test(out.exercise||"")){const said=/\b(?:note|feedback)\b.*?(?:\s*:|\s+that|\s+-)\s+(.+)$/i.exec(String(text).trim());out.workoutNote=said&&normalize(said[1])===out.feedback?said[1].trim():out.feedback;delete out.feedback;delete out.exercise;}
     }
+    // "My first bench set yesterday was a warm-up", "the first 2 sets of squats on Monday were warm-ups": working sets that were really warm-ups.
+    const WU = String.raw`warm[ -]?ups?(?: sets?)?`;
+    if (!measurements && !out.feedback && !out.workoutNote && new RegExp(String.raw`\b${WU}\b`).test(t) && !new RegExp(String.raw`(?:\bnot|n't|\bnever)\b.*\b${WU}`).test(t)
+        && (new RegExp(String.raw`\b(?:was|were|is|are|as|be|been) (?:(?:a|an|my|just|only|actually|really|all|both) )*${WU}\b`).test(t))) {
+      const many = new RegExp(String.raw`\bfirst ${CW} sets (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
+        || new RegExp(String.raw`\bfirst ${CW} ([a-z][a-z' -]*?) sets\b`).exec(t);
+      const tidy = name => clean(name.replace(new RegExp(String.raw` as (?:a |an )?${WU}.*$`), ""));
+      const exercise = many ? tidy(many[2]) : out.exercise ? tidy(out.exercise) : "";
+      const count = many ? num(many[1]) : null;
+      if (exercise && !new RegExp(String.raw`\b(?:workout|session|set|sets|${WU})\b`).test(exercise) && (many ? Number.isInteger(count) && count >= 1 : out.set))
+        return {...dayIn(t), exercise, ...(many ? {warmupSets:count} : {warmupSet:out.set})};
+    }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
     // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
@@ -764,6 +776,25 @@
         reason:"So Coach can use it when planning your next sessions.", major:false}};
     }
     if (!sets.length) return {question:`${exercise.name} has no completed sets to correct.`};
+    if (request.warmupSet != null || Number.isInteger(request.warmupSets)) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and change the set type there.");
+      const n = sets.length, k = Number.isInteger(request.warmupSets) ? request.warmupSets : request.warmupSet === 1 ? 1 : null;
+      const said = `${exercise.name.toLowerCase()} ${request.daysAgo === 1 ? "yesterday" : request.daysAgo === 0 ? "today" : `on ${new Date(session.start).toLocaleDateString(undefined, {weekday:"long"})}`}`;
+      if (k == null) return {question:request.warmupSet > 1 && request.warmupSet < n
+        ? `Warm-ups come before your working sets. Were sets 1–${request.warmupSet} of ${exercise.name} all warm-ups? Say “the first ${request.warmupSet} sets of ${said} were warm-ups”.`
+        : `Which sets of ${exercise.name} were warm-ups? Say “the first set of ${said} was a warm-up” or “the first 2 sets of ${said} were warm-ups”.`};
+      if (k >= n) return stop(`${exercise.name} shows ${n} working ${n === 1 ? "set" : "sets"} that day, so that would leave none. Tell me which sets were warm-ups and keep at least one working set.`);
+      const gone = sets.slice(0, k);
+      if (!gone.every(({set}) => set.t === "n")) return stop(`One of those sets of ${exercise.name} isn’t a plain working set. Open the workout in History and change the set type there.`);
+      const show = ({set}) => `${set.w} ${set.u} × ${set.r}`, rest = n - k;
+      const which = k === 1 ? `set 1 (${show(gone[0])})` : `the first ${k} sets (${gone.map(show).join(", ")})`;
+      return {proposal:{...base, op:"history_set_warmup", setIndexes:gone.map(({index}) => index),
+        title:`Mark ${k === 1 ? "set 1" : `sets 1–${k}`} of ${when} ${exercise.name} as ${k === 1 ? "a warm-up" : "warm-ups"}`,
+        rows:gone.map((row, i) => ({label:`Set ${i + 1}`, before:`${show(row)}, working`, after:"warm-up"})),
+        reason:"Warm-ups don’t count toward volume or personal records, so both are recalculated. Your plan doesn’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name} with ${n} working sets. I’ll mark ${which} as ${k === 1 ? "a warm-up" : "warm-ups"}, so ${rest} working ${rest === 1 ? "set stays" : "sets stay"}. Is that right?`}};
+    }
     if (Number.isInteger(request.keepSets)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");

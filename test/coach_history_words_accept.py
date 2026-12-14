@@ -223,6 +223,21 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("That workout has no notes again")
         check(await page.evaluate(NOTE) == before_note, "undo removed the note")
+        # A working set that was really a warm-up: it stops counting toward volume, and undo makes it a working set again
+        TYPES = "async () => (await RWDB.get('sessions','y')).exercises[0].sets.map(s => s.t)"
+        before_types = await page.evaluate(TYPES)
+        r = await say("my first bench set yesterday was a warm up")
+        await expect(r).to_contain_text("as a warm-up, so 2 working sets stay")
+        check(await page.evaluate(TYPES) == before_types, "nothing marked before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("is now a warm-up")
+        check(await page.evaluate(TYPES) == ["w"] + before_types[1:], "only the first set is now a warm-up")
+        check(await page.evaluate(SETS) == original, "the weights and reps stay as logged")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 16, f"volume leaves out the warm-up {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(TYPES) == before_types, "undo made it a working set again")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
