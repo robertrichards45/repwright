@@ -18,7 +18,7 @@ async def seed(page, hours_ago_lower=None, hours_ago_upper=None, avoid=()):
     await page.reload(); await page.wait_for_function("()=>!!window.__rw?.state.S")
 
 async def build(page, minutes=None, focus=None, feeling=None):
-    await page.evaluate("()=>todayWorkoutSheet()")
+    await page.evaluate("""()=>sheet('<button id=twOpen data-act=todayWorkout>Open</button>')"""); await page.locator("#twOpen").click()
     dialog = page.get_by_role("dialog", name="Workout for today")
     if minutes: await dialog.get_by_role("group", name="Time available").get_by_role("button", name=f"{minutes} min", exact=True).click()
     if focus: await page.get_by_role("dialog", name="Workout for today").get_by_role("group", name="Focus").get_by_role("button", name=focus, exact=True).click()
@@ -61,6 +61,28 @@ async def main():
         await expect(preview).to_contain_text("Feeling tired: fewer sets")
         assert "2 × " in await preview.inner_text()
 
+        # Where you're training: a saved gym's equipment or bodyweight only, for this workout only.
+        await page.evaluate("""async()=>{await RWDB.put('kv','gymProfiles',[{id:'hotel',label:'Hotel gym',equipment:['db','bn']}]);}""")
+        preview = await build(page, minutes=30, focus="Full body")
+        await page.evaluate("()=>closeSheet()")
+        await page.evaluate("""()=>sheet('<button id=twOpen data-act=todayWorkout>Open</button>')"""); await page.locator("#twOpen").click()
+        await page.get_by_role("group", name="Where you're training").get_by_role("button", name="Hotel gym").click()
+        await page.get_by_role("button", name="Build my workout").click()
+        hotel = await page.get_by_role("region", name="Today's workout").inner_text()
+        ids = await page.evaluate("()=>[...document.querySelectorAll('.today-preview .builder-ex>span')].map(s=>s.firstChild.textContent.trim())")
+        codes = await page.evaluate("(names)=>names.map(n=>RW.EX_RAW.find(r=>r[0]===n)?.[3]||'')", ids)
+        assert ids and all(any(set(opt.split('+')) <= {'db','bn','bw',''} for opt in c.split('|')) for c in codes), (ids, codes)
+        await page.get_by_role("group", name="Where you're training").get_by_role("button", name="Bodyweight only").click()
+        await page.get_by_role("button", name="Build my workout").click()
+        names = await page.evaluate("()=>[...document.querySelectorAll('.today-preview .builder-ex>span')].map(s=>s.firstChild.textContent.trim())")
+        codes = await page.evaluate("(names)=>names.map(n=>RW.EX_RAW.find(r=>r[0]===n)?.[3]||'')", names)
+        assert names and all(any(set(opt.split('+')) <= {'bw',''} for opt in c.split('|')) for c in codes), (names, codes)
+        profile_eq = await page.evaluate("async()=>(await RWDB.get('kv','state')).profile.equipment")
+        assert "bb" in profile_eq
+        await page.get_by_role("group", name="Where you're training").get_by_role("button", name="Usual equipment").click()
+        preview = await build(page, minutes=30, focus="Full body", feeling="Tired")
+        await expect(preview).to_contain_text("Feeling tired: fewer sets")
+
         # Starting creates the workout; the saved plan is untouched.
         before = await page.evaluate("async()=>JSON.stringify(await RWDB.all('programs'))")
         names = await preview.locator(".builder-ex>span").evaluate_all("els=>els.map(e=>e.firstChild.textContent.trim())")
@@ -68,7 +90,7 @@ async def main():
         await page.wait_for_function("async()=>!!(await RWDB.get('kv','active'))")
         active = await page.evaluate("async()=>{const a=await RWDB.get('kv','active');return {name:a.name, ex:a.exercises.map(e=>e.name), adaptive:a.adaptive}}")
         assert active["name"] == "Today · Full body" and active["ex"] == names, active
-        assert active["adaptive"] == {"focus": "full", "minutes": 30, "feeling": "tired"}, active
+        assert active["adaptive"] == {"focus": "full", "minutes": 30, "feeling": "tired", "where": "usual"}, active
         assert await page.evaluate("async()=>JSON.stringify(await RWDB.all('programs'))") == before
         await page.evaluate("()=>todayWorkoutSheet()")
         await expect(page.get_by_role("dialog", name="Workout for today")).to_have_count(0)

@@ -1222,11 +1222,11 @@ window.RWPremium = (() => {
       if (r.upper < 48 && r.lower > r.upper) return {focus:"lower", reason:"Your upper body was trained more recently, so today is lower body."};
       return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
     }
-    function todayWorkout({minutes = 30, focus = "auto", feeling = "normal", now = Date.now()} = {}) {
+    function todayWorkout({minutes = 30, focus = "auto", feeling = "normal", gear = null, now = Date.now()} = {}) {
       const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
       const chosen = focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
-        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus});
+        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
       const candidates = buildCandidates(cfg);
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
