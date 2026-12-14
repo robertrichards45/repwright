@@ -13,7 +13,7 @@ function app({aiCall,mode=''} = {}) {
     getElementById(id) { return elements.get(`#${id}`) || null; },
   };
   const context = vm.createContext({RW, VIEWS, window, document, FormData, navigator:{onLine:true},
-    RWGuidedSession:{install() {}}, RWPremium:{install() {}},
+    RWCoachActions:require('../public/coach-actions.js'), RWGuidedSession:{install() {}}, RWPremium:{install() {}},
   });
   for (const name of ['data.js','program.js','program-evidence.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
   const logger = readFileSync(require.resolve('../public/app.js'),'utf8').split('/* ================= boot ================= */')[0];

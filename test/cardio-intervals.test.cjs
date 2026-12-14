@@ -29,6 +29,7 @@ function logger({fetch, tiles = 3, visualHash} = {}) {
       },
     },
     setTimeout() {}, clearTimeout() {}, fetch, AbortController, AbortSignal, RWGuided,
+    RWCoachActions:require('../public/coach-actions.js'),
     // This harness stubs the network; the page must not probe the server on its own (BR-QA-006 check).
     __rwNoServerCheck: true,
     location:{hash:'#train'}, navigator:{onLine:true},

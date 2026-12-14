@@ -939,16 +939,66 @@
       note:`I’ll treat ${cap} ${unit} as this gym’s ${exercise.n} limit, not your strength limit. A better-equipped gym keeps your normal targets.`};
   }
 
-  // "Make my workouts shorter" / "I only have 45 minutes": trim accessory work, keep the main lifts.
-  function estimateDayMinutes(day) {
-    let total = 0;
-    for (const item of day.items || []) {
-      if (item.kind === "warmup") { total += 5; continue; }
-      const sets = Number(item.sets) || 1, rest = Number(item.rest) || 90;
-      const cardio = /^(\d+)\s*min/i.exec(String(item.reps || ""));
-      total += 1.5 + (cardio ? Number(cardio[1]) : sets * 0.75 + (sets - 1) * rest / 60);
+  function cardioSeconds(reps) {
+    reps = String(reps || "").trim();
+    const clock = reps.match(/^(\d+):([0-5]\d)(?=\s|$)/);
+    const duration = reps.match(/^(\d+(?:\.\d+)?)\s*[-–]?\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i);
+    const seconds = clock ? Number(clock[1]) * 60 + Number(clock[2]) : duration &&
+      Math.round(Number(duration[1]) * (/^m/i.test(duration[2]) ? 60 : 1));
+    return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
+  }
+  function cardioInterval(target) {
+    const work = cardioSeconds(target?.reps);
+    const recovery = Number(target?.rest);
+    if (work && Number.isSafeInteger(recovery) && recovery > 0) {
+      return {work, recovery};
     }
-    return Math.round(total);
+    return null;
+  }
+
+  const nodePhases=typeof module==="object"&&module.exports?require("./workout-phases.js"):null;
+  const routineMinutes=rows=>rows?.reduce((sum,row)=>sum+row.minutes,0)||0;
+  function plannedPhaseMinutes(day){
+    const phases=nodePhases||root.RWWorkoutPhases;
+    const targets=phases?.scheduledTargets(day), routines=phases?.scheduledRoutines(day);
+    const authored=phases?.scheduledWarmup(day)?.steps||[];
+    const written=authored.reduce((sum,row)=>sum+cardioSeconds(row.duration)/60,0);
+    const warmup=Math.max(targets?.warmup||0,routineMinutes(routines?.warmup),
+      written||((day?.items||[]).some(item=>item?.kind==="warmup")?10:0));
+    const cooldown=Math.max(targets?.cooldown||0,routineMinutes(routines?.cooldown));
+    const betweenLifts=(day?.items||[]).reduce((sum,item)=>{
+      const steps=phases?.scheduledExercisePhaseRoutines(item);
+      return sum+routineMinutes(steps?.warmup)+routineMinutes(steps?.cooldown);
+    },0);
+    return warmup+cooldown+betweenLifts;
+  }
+  function estimateDayMinutes(day,{includePhases=true}={}) {
+    let total=0,lastRest=0;
+    for(const item of day?.items||[]){
+      if(!item||item.kind==="warmup"||item.kind==="rest")continue;
+      const sets=Number(item.sets)>0?Number(item.sets):3;
+      total+=1.5;
+      if(item.kind==="cardio"){
+        const seconds=cardioSeconds(item.reps);
+        const interval=cardioInterval(item);
+        total+=sets*(seconds?(seconds+(interval?.recovery||0))/60:1.5);
+      }else{
+        lastRest=(item.rest==null||item.rest===""?90:Math.max(0,Number(item.rest)||0))/60;
+        total+=sets*(.75+lastRest);
+      }
+    }
+    return Math.ceil(total-lastRest+(includePhases?plannedPhaseMinutes(day):0));
+  }
+
+  const mainPatterns=new Set(["squat","legpress","hpush","hpull","hrow","hinge","vpush","vpull"]);
+  function protectedTimeRows(day,library){
+    const primary=day.items.filter(item=>item.kind==="main");
+    if(!primary.length){
+      const strength=day.items.filter(item=>item.kind==="strength");
+      const first=strength.find(item=>mainPatterns.has(library.find(row=>row.id===item.exId)?.p))||strength[0];
+      if(first)primary.push(first);
+    }
+    return new Set([...primary,...day.items.filter(item=>item.kind==="warmup"||item.kind==="rest"||item.group||item.setTargets)]);
   }
   function planShorten(program, {minutes, scope = "program", currentWeek, week = currentWeek, dow = null}, library) {
     if (!(minutes >= 15 && minutes <= 240)) return {invalid:"Give a time between 15 minutes and 4 hours."};
@@ -959,22 +1009,26 @@
       const before = estimateDayMinutes(day);
       if (before <= minutes) continue;
       const trimmed = [];
-      // Accessories lose sets first (never below 2), then the last isolation/accessory items go; main lifts stay.
-      const accessories = day.items.map((item, i) => ({item, i})).filter(({item}) => item.kind !== "main" && item.kind !== "warmup").reverse();
-      for (const {item} of accessories) {
+      // Keep primary lifts, grouped work and authored per-set prescriptions intact.
+      const protectedRows=protectedTimeRows(day,library);
+      const accessories=day.items.filter(item=>!protectedRows.has(item)).reverse();
+      for (const item of accessories) {
         while (estimateDayMinutes(day) > minutes && Number(item.sets) > 2) { item.sets = Number(item.sets) - 1; trimmed.push(`${itemName(item, library)} to ${item.sets} sets`); }
       }
-      for (const {item} of accessories) {
+      for (const item of accessories) {
         if (estimateDayMinutes(day) <= minutes) break;
-        if (item.kind === "cardio" && /^(\d+)\s*min/i.test(String(item.reps))) {
+        if(item.kind==="cardio"&&Number(item.sets)===1&&!cardioInterval(item)&&/^\d+\s*min/i.test(String(item.reps))){
           const m = Number(/^(\d+)/.exec(item.reps)[1]), cut = Math.max(10, m - (estimateDayMinutes(day) - minutes));
           if (cut < m) { item.reps = `${cut} min`; trimmed.push(`${itemName(item, library)} to ${cut} min`); continue; }
         }
+        if(day.items.filter(row=>row.kind!=="warmup"&&row.kind!=="rest").length===1)break;
         day.items.splice(day.items.indexOf(item), 1); trimmed.push(`remove ${itemName(item, library)}`);
       }
-      for (const item of day.items) if (item.kind === "main" && estimateDayMinutes(day) > minutes && Number(item.rest) > 150) { item.rest = 150; trimmed.push(`${itemName(item, library)} rest to 2.5 min`); }
+      for (const item of day.items) if (item.kind === "main" && !item.group && !item.setTargets && estimateDayMinutes(day) > minutes && Number(item.rest) > 150) { item.rest = 150; trimmed.push(`${itemName(item, library)} rest to 2.5 min`); }
+      const after=estimateDayMinutes(day);
+      if(after>minutes)return {invalid:`${day.name} still takes about ${after} minutes with the main work and saved phase times. Choose more than ${minutes} minutes or review the workout in Plans.`};
       if (trimmed.length && rows.length < 8) rows.push({label:`${day.name} (weeks ${block.weeks[0]}–${block.weeks.at(-1)})`, before:`about ${before} min`,
-        after:`about ${estimateDayMinutes(day)} min: ${[...new Set(trimmed)].slice(0, 4).join(", ")}`});
+        after:`about ${after} min: ${[...new Set(trimmed)].slice(0, 4).join(", ")}`});
     }
     if (!rows.length) return {invalid:`Your planned workouts already fit in about ${minutes} minutes.`};
     return {next:{...clone(program), blocks:finish(blocks)}, rows, weeks:[a, b]};
@@ -3377,7 +3431,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDayRemove, planDayRemove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, parseDayRemove, planDayRemove, parseDeload, planDeload, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

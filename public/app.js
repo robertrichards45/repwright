@@ -568,22 +568,7 @@ async function undoTodaySchedule() {
   }catch(e){warnSave(e);}
 }
 function snapshot(p, label) { p.revisions = p.revisions || []; p.revisions.unshift({at:Date.now(), label, blocks:JSON.parse(JSON.stringify(p.blocks))}); p.revisions = p.revisions.slice(0, 40); }
-function cardioSeconds(reps) {
-  reps = String(reps || "").trim();
-  const clock = reps.match(/^(\d+):([0-5]\d)(?=\s|$)/);
-  const duration = reps.match(/^(\d+(?:\.\d+)?)\s*[-–]?\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i);
-  const seconds = clock ? Number(clock[1]) * 60 + Number(clock[2]) : duration &&
-    Math.round(Number(duration[1]) * (/^m/i.test(duration[2]) ? 60 : 1));
-  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
-}
-function cardioInterval(target) {
-  const work = cardioSeconds(target?.reps);
-  const recovery = Number(target?.rest);
-  if (work && Number.isSafeInteger(recovery) && recovery > 0) {
-    return {work, recovery};
-  }
-  return null;
-}
+const {cardioSeconds,cardioInterval}=RWCoachActions;
 function plannedCardio(e) {
   const interval = cardioInterval(e.target);
   const seconds = interval ? interval.work + interval.recovery : cardioSeconds(e.target?.reps);
@@ -597,20 +582,9 @@ function cardioTiming(exercise) {
   const work = cardioSeconds(exercise.target?.reps);
   return interval || (work && exercise.sets.length === 1 ? {work, recovery:0, steady:true} : null);
 }
-// Plan-day estimate on Today and in plans: per-set work + rest, setup/transition per exercise, no rest after the last set (RW-P48.02).
+// Plans, Coach reviews, the Builder and calendar share one estimate.
 function estMinutes(day) {
-  let lastRest = 0;
-  const total = day.items.reduce((a, i) => {
-    const sets = typeof i.sets === "number" ? i.sets : 3;
-    if (i.kind === "warmup") return a + 10;
-    if (i.kind === "cardio") { const interval = cardioInterval(i); return a + SETUP_MINUTES + (interval ? sets * (interval.work + interval.recovery) / 60 : firstNum(i.reps) && /min/.test(i.reps) ? firstNum(i.reps) : sets * 1.5); }
-    lastRest = (i.rest || 90) / 60;
-    return a + SETUP_MINUTES + sets * (WORK_MINUTES + lastRest);
-  }, 0);
-  const targets = window.RWWorkoutPhases?.scheduledTargets(day);
-  const listedWarmup = day.items.some(item => item.kind === "warmup") ? 10 : 0;
-  const phaseMinutes = Math.max(0,(targets?.warmup || 0) - listedWarmup) + (targets?.cooldown || 0);
-  return Math.round(total - lastRest + phaseMinutes);
+  return RWCoachActions.estimateDayMinutes(day);
 }
 
 /* ---- Import "My Program" (from our agreed plan), with ambiguities shown before applying ---- */
@@ -15125,7 +15099,7 @@ function coachWorkoutBrief(workout,active,{includePlanNote=true,scheduledDay="to
   if(active&&workout.interval)lines.push("The cardio timer is running. Open Train to see its current round.");
   lines.push(phase("cooldown"));
   if(!active){
-    const main=estMinutes({...workout,items:work});
+    const main=RWCoachActions.estimateDayMinutes(workout,{includePhases:false});
     if(Number.isFinite(main)&&main>0)lines.push(`Main work estimate: about ${main} minutes, separate from optional warm-up and cool-down.`);
     if(work.length&&scheduledDay==="today")lines.push("To begin, ask me to start today’s guided workout.");
   }
@@ -19536,9 +19510,8 @@ async function reviewCoachScopedDuration(q,request,context=null) {
     if (plan.invalid) return no(plan.invalid);
     const edited = dayFor(plan.next,week,dow);
     if (!edited?.items?.some(item => item.kind !== "warmup")) return no("That limit would remove the workout. Choose a longer time. Nothing changed.");
-    const actual = C.estimateDayMinutes(edited);
     return offerProgramPlan(q,plan,{title:`Fit ${day.name} into about ${minutes} minutes`,label:scopeLabel,scheduleGuard,scheduledPlan:true,
-      reason:actual > minutes ? `The proposed workout still takes about ${actual} minutes. Review the remaining work before saving.` : "The main lifts keep their sets. The preview shows what would be trimmed."});
+      reason:"The main lifts keep their sets. The estimate includes any saved phase time."});
   }
   const blocks = C.isolateWeeks(p,week,week);
   const edited = blocks.find(block => block._target)?.days.find(entry => entry.dow === dow);
