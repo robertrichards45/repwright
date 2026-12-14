@@ -425,7 +425,7 @@
     const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
     if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
     else {
-      const on = new RegExp(String.raw`\b(?:on|for) (?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
+      const on = new RegExp(String.raw`\b(?:on|for) (?!(?:(?:the|my) )?(?:${ORDS}) set\b)(?:my |the |${WHEN}'s )?(?!${WHEN}\b)([a-z][a-z' -]*?)${stop}`).exec(t)
         // "Yesterday's bench was 215", "change Monday's squats to 225"
         || new RegExp(String.raw`\b${WHEN}'s (?:workout )?([a-z][a-z' -]*?)(?: set (?=\d)|${stop})`).exec(t)
         || new RegExp(String.raw`\b(?:change|fix|correct|update|edit) (?:my |the )?([a-z][a-z' -]*?) (?:from ${WHEN}|${WHEN}) `).exec(t)
@@ -435,6 +435,8 @@
         || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t);
       if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
     }
+    // "Yesterday I benched 215 for 7 on the last set": the set is named after the numbers.
+    if (!setWord) { const trailing = new RegExp(String.raw`\b(?:on|for|in) (?:the|my) (${ORDS}) set$`).exec(t); if (trailing) out.set = ORD[trailing[1]]; }
     // "I benched 215", "I squatted 225 for 5 yesterday": the verb names the lift.
     const VERBS = {benched:"bench", squatted:"squat", deadlifted:"deadlift", curled:"curl", rowed:"row", "overhead pressed":"overhead press"};
     const verb = /\bi (benched|squatted|deadlifted|curled|rowed|overhead pressed)\b/.exec(t);

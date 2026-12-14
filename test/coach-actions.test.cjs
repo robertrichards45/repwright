@@ -2575,6 +2575,8 @@ test("short ways of naming a past lift find the lift", () => {
   assert.deepEqual(parse("yesterday i benched 215"), {daysAgo:1, exercise:"bench", weight:215, unit:null});
   assert.deepEqual(parse("i squatted 225 for 5 yesterday"), {daysAgo:1, exercise:"squat", weight:225, unit:null, reps:5});
   assert.equal(parse("bench yesterday was 3x8"), null);
+  assert.deepEqual(parse("yesterday i benched 215 for 7 on the last set"), {daysAgo:1, set:-1, exercise:"bench", weight:215, unit:null, reps:7});
+  assert.deepEqual(parse("squat yesterday 225x5 on the second set"), {daysAgo:1, set:2, exercise:"squat", weight:225, unit:null, reps:5});
   assert.match(C.planHistoryCorrection(SESSIONS, parse("yesterday i benched 215 for 7"), LIB, NOW).question, /Barbell bench press/);
 });
 
