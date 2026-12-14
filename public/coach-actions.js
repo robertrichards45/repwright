@@ -262,9 +262,15 @@
     if (scopeOf(t) !== "history") return null;
     const allSets = withoutAllSets(t);
     if (allSets) {
-      const r = parseHistoryCorrection(allSets.text);
+      let r = parseHistoryCorrection(allSets.text);
+      // "All 3 sets of bench yesterday were 185": a bare number may be the weight or the reps, so the planner decides from the log.
+      const bare = !r || !(Number.isFinite(r.weight) || Number.isInteger(r.reps)) ? /\b(?:was|were) (\d+(?:\.\d+)?)$/.exec(allSets.text) : null;
+      if (bare) {
+        const b = parseHistoryCorrection(allSets.text + " lb");
+        r = b && b.weight === Number(bare[1]) && b.unit === "lb" && b.reps == null ? (({weight, unit, ...rest}) => ({...rest, bare:Number(bare[1])}))(b) : null;
+      }
       // Keep the exercise the person named, even when the shorter wording parses without it.
-      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps)) && !r.add && !r.remove
+      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps) || r.bare != null) && !r.add && !r.remove
         ? {...r, ...(!r.exercise && allSets.name ? {exercise:allSets.name} : {}), allSets:true} : null;
     }
     // Which day the words name: {daysAgo}, {weekday} or {last}.
@@ -407,6 +413,8 @@
       // right side" inside that note, never over explicit numbered data.
       if(feel[1]&&(!out.exercise||!measurements&&!setWord))out.exercise=feel[1];
       if(feel[2])out.set=Number(feel[2]);
+      // "Add a note to yesterday's workout: slept badly": the note is for the whole workout, not an exercise.
+      if(!measurements&&!out.set&&/^(?:(?:last|previous) )?(?:workout|session)(?: (?:on|from) (?:sun|mon|tues|wednes|thurs|fri|satur)day| yesterday| today)?$/.test(out.exercise||"")){const said=/\b(?:note|feedback)\b.*?(?:\s*:|\s+that|\s+-)\s+(.+)$/i.exec(String(text).trim());out.workoutNote=said&&normalize(said[1])===out.feedback?said[1].trim():out.feedback;delete out.feedback;delete out.exercise;}
     }
     const sided=/\b(?:left|right)[ -](?:side|arm|leg)\b|\bon (?:the |my )?(?:left|right)\b|\bset \d+\s*(?:l|r)\b|\bset \d+ (?:left|right)\b|\b(?:left|right) (?:set|side of set) \d+\b/.test(t);
     if(sided&&(measurements||out.set))out.sidedTarget=true;
@@ -420,7 +428,7 @@
         || new RegExp(String.raw`^i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
       if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
     }
-    return measurements||out.feedback||out.remove||out.removeExercise?out:null;
+    return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise?out:null;
   }
 
   const localDay = ms => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
@@ -477,6 +485,24 @@
         title:`Rename ${when} workout`, rows:[{label:"Name", before, after:name}],
         reason:"Only the name changes. Sets, volume, records and your plan stay the same.", major:false,
         confirm:`I found ${when} workout, called “${before}”. I’ll rename it “${name}” and leave everything else as logged. Is that right?`}};
+    }
+    if (request.workoutNote != null) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to add the note to the right one.`);
+      const session = pool[0];
+      if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so add the note in History.");
+      const note = String(request.workoutNote).trim(), before = typeof session.workoutNote === "string" ? session.workoutNote.trim() : "";
+      if (!note) return stop("Tell me what the note should say, like “add a note to yesterday’s workout: slept badly”.");
+      const after = before ? `${before}\n${note}` : note;
+      if (after.length > 4000) return stop("Workout notes hold up to 4000 characters. Open History to shorten them.");
+      if (before.split("\n").includes(note)) return stop(`That workout’s notes already say “${note}”.`);
+      const date = new Date(session.start), name = session.name || "workout";
+      const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : request.last ? "your last" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
+      return {proposal:{kind:"history", op:"history_note", sessionId:session.id, sessionStart:session.start, note, before, after,
+        expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`,
+        title:`Add a note to ${when} ${name}`, rows:[{label:"Workout notes", before:before || "none", after}],
+        reason:"Only the workout notes change. Sets, volume, records and your plan stay the same.", major:false,
+        confirm:`I found ${when} ${name}. I’ll add “${note}” to its workout notes${before ? ", after the note already there" : ""}. Is that right?`}};
     }
     if (request.startAt) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
@@ -772,7 +798,16 @@
       if (sparse || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify every recorded set. Open the workout in History and correct the sets there.");
       const unit0 = sets[0].set.u;
       if (!sets.every(({set}) => set.u === unit0)) return stop(`${exercise.name} has sets in more than one unit. Open the workout in History and correct the sets there.`);
-      const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
+      let weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
+      if (request.bare != null && weight == null && reps == null) {
+        // Read a bare number as the weight or the reps only when the logged sets make it plain; otherwise ask.
+        const n = request.bare, ws = sets.map(({set}) => Number(set.w)), rs = sets.map(({set}) => Number(set.r));
+        const weighted = ws.every(w => w > 0), maxReps = Math.max(...rs);
+        const asWeight = weighted && n >= Math.min(...ws) / 2 && n <= Math.max(...ws) * 2 && n > maxReps * 3;
+        const asReps = Number.isInteger(n) && n >= 1 && n <= Math.max(maxReps * 3, 30) && (!weighted || n < Math.min(...ws) / 2);
+        if (asWeight === asReps) return {question:`Is ${n} the weight or the reps? Say “${n} ${unit0}” or “${n} reps”.`};
+        if (asWeight) weight = n; else reps = n;
+      }
       if (weight != null && !(weight > 0 && weight <= 2000) || reps != null && !(reps >= 1 && reps <= 200)) return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
       if (weight != null && request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weight in ${unit0}.`};
       const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, after = ({set}) => `${weight ?? set.w} ${set.u} × ${reps ?? set.r}`;
