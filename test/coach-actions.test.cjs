@@ -2542,6 +2542,21 @@ test("a note for a whole past workout goes in its workout notes, keeping the per
   assert.match(C.planHistoryCorrection(noted, parse("add a note to yesterday's workout: Good pump"), LIB, NOW).invalid, /already say/);
 });
 
+test("working sets logged by mistake become warm-ups only from the start, keeping one working set", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my first bench set yesterday was a warm up"), {daysAgo:1, exercise:"bench", warmupSet:1});
+  assert.deepEqual(parse("mark the first set of bench yesterday as a warm-up"), {daysAgo:1, exercise:"bench", warmupSet:1});
+  assert.deepEqual(parse("the first 2 sets of squats yesterday were warm-ups"), {daysAgo:1, exercise:"squats", warmupSets:2});
+  assert.deepEqual(parse("my first two bench sets yesterday were warmups"), {daysAgo:1, exercise:"bench", warmupSets:2});
+  assert.equal(parse("the first set of bench yesterday wasn't a warm up"), null);
+  const one = plan("yesterday's first bench set was a warmup set").proposal;
+  assert.deepEqual([one.op, one.setIndexes, one.rows[0].after], ["history_set_warmup", [0], "warm-up"]);
+  assert.match(one.confirm, /I’ll mark set 1 \(205 lb × 8\) as a warm-up, so 2 working sets stay\. Is that right\?/);
+  assert.deepEqual(plan("the first 2 sets of bench yesterday were warm-ups").proposal.setIndexes, [0, 1]);
+  assert.match(plan("the first 3 sets of bench yesterday were warm-ups").invalid, /would leave none/);
+  assert.match(plan("mark set 2 of bench as a warm up yesterday").question, /Were sets 1–2 of .* all warm-ups\?/);
+});
+
 test("a past workout's start time changes only after review, keeping its day and length", () => {
   const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
   assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});
