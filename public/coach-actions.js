@@ -578,7 +578,8 @@
     const dist = paced || /\b(\d+(?:\.\d+)?) ?(miles?|mi|km|kilometers?|meters?|m|k)\b(?! ?(?:in|per|lb|kg|reps?|calories|cal|steps)\b)/.exec(t);
     if (dist && !/\breps?\b/.test(t) && !(dist[2] === "k" && !out.exercise && !/\bi (?:ran|jogged|walked|biked|cycled|swam|hiked)\b/.test(t)))
       { out.distance = Number(dist[1]); out.distanceUnit = /^mi/.test(dist[2]) ? "mi" : /^k/.test(dist[2]) ? "km" : "m"; }
-    const hr = /\b(?:heart rate|hr|bpm)\D{0,20}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
+    // "My heart rate on the run yesterday was 150": the exercise and the day can sit between the words and the number.
+    const hr = /\b(?:heart rate|hr|bpm)\D{0,40}(\d{2,3})\b|\b(\d{2,3}) ?bpm\b/.exec(t);
     if (hr) out.heartRate = Number(hr[1] || hr[2]);
     // "Note for bench set 2 yesterday: …", "note on set 2 of bench yesterday: …"
     const feel = (m => m && [m[0], m[2], m[1] || m[3], m[4]])(/\b(?:add (?:a )?(?:note|feedback)|note|feedback)(?: to| for| on)? (?:yesterday's |my |the )?(?:set (\d+) of (?:yesterday's |my |the )?)?(?:([a-z][a-z -]+?)(?: set (\d+))?)?(?: (?:yesterday|today|(?:on|from|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day))?(?: :| that | - )(.+)$/.exec(t));

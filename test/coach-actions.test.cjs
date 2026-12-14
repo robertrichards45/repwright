@@ -355,6 +355,8 @@ test("corrects cardio readings and saves feedback against the right exercise", (
     assert.equal(fix.setIndex, 2, said);
   }
   assert.equal(C.parseHistoryCorrection("add a note to bench yesterday: grip slipped").feedback, "grip slipped", "a note keeps its colon");
+  for (const said of ["my heart rate on the run yesterday was 150", "my average heart rate on yesterday's run was 150"])
+    assert.equal(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal.changes.heartRate, 150, said);
   assert.equal(C.parseHistoryCorrection("yesterday's workout took 45 minutes").durationMin, 45, "the whole workout's time is unchanged");
   const note = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("add a note to yesterday's bench press: my grip gave out before my chest"), LIB, NOW).proposal;
   assert.equal(note.op, "history_feedback");
