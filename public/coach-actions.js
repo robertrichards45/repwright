@@ -109,7 +109,9 @@
   const ALIASES = [
     [/^(?:barbell |back )?squats?$/, "back-squat"], [/^barbell back squats?$/, "back-squat"],
     [/^(?:the )?leg press(?:es)?$/, "leg-press-standard-stance"], [/^(?:barbell )?bench(?: press(?:es)?)?$/, "barbell-bench-press"],
-    [/^(?:flat )?bench press(?:es)?$/, "barbell-bench-press"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
+    [/^(?:flat )?bench press(?:es)?$/, "barbell-bench-press"], [/^(?:chest |pec |dumbbell )?fl(?:y|ies|yes?)$/, "dumbbell-fly"],
+    [/^(?:walking )?lunges?$/, "dumbbell-walking-lunge"],
+    [/^(?:lying )?leg curls?$/, "lying-leg-curl-machine"], [/^dumbbell bench(?: press)?$/, "dumbbell-bench-press"],
     [/^(?:rdls?|romanian deadlifts?)$/, "romanian-deadlift-barbell"], [/^deadlifts?$/, "conventional-deadlift"],
     [/^(?:ohp|overhead press|military press|shoulder press)$/, "standing-overhead-press-barbell"],
     [/^pull ?ups?$/, "pull-up"], [/^chin ?ups?$/, "chin-up"], [/^(?:lat )?pull ?downs?$/, "lat-pulldown-wide-grip"],
@@ -139,7 +141,11 @@
       const have = tokens(x.n);
       const hits = want.filter(w => have.includes(w)).length;
       if (!hits) continue;
-      const score = hits / want.length + hits / have.length / 2 + (contextIds.has(x.id) ? 1 : 0) + (x.reference ? -0.2 : 0);
+      // "machine" is left out of the match but still counts toward the name's length, so a bare
+      // "lateral raises" lands on the plain dumbbell lift instead of the machine version.
+      const named = normalize(x.n).replace(/[^a-z0-9 ]/g, " ").split(" ").filter(w => w && !/^(?:the|my|a|an|of|on|with)$/.test(w)).length;
+      const machineFits = /\bmachine\b/.test(t) && /\bmachine\b/.test(normalize(x.n)) ? 0.05 : 0;
+      const score = hits / want.length + hits / Math.max(have.length, named) / 2 + machineFits + (contextIds.has(x.id) ? 1 : 0) + (x.reference ? -0.2 : 0);
       if (hits === want.length && score > bestScore) { best = x; bestScore = score; }
     }
     return best;
@@ -692,8 +698,19 @@
         confirm:`I found ${when} ${name}. It shows ${before == null ? "no recorded time" : show(before)}. I’ll change it to ${show(minutes)}. Is that right?`}};
     }
     const context = pool.flatMap(s => s.exercises.map(e => e.exId));
+    // "Rows" in a workout with both bent-over and cable rows: ask rather than pick one.
+    const twoFit = name => {
+      const want = name ? tokens(name) : [];
+      if (!want.length) return null;
+      const names = [...new Set(pool.flatMap(s => s.exercises.filter(e => !e.skipped).map(e => e.name)).filter(Boolean))];
+      const fits = names.filter(n => want.every(w => tokens(n).includes(w)));
+      if (fits.length < 2 || fits.some(n => tokens(n).length === want.length)) return null;
+      const list = fits.slice(0, 4);
+      return {question:`That workout has ${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}. Which one do you mean?`};
+    };
     if (request.replaceWith || request.equipment) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      const unclear = twoFit(request.replaceFrom); if (unclear) return unclear;
       const from = matchExercise(request.replaceFrom, library, context);
       const found = from ? pool.flatMap(session => session.exercises.flatMap((exercise, ei) =>
         !exercise.skipped && exercise.exId === from.id ? [{session, exercise, ei}] : [])) : [];
@@ -722,6 +739,7 @@
         reason:"The weights and reps stay as logged. Records for both exercises are recalculated; your plan stays the same.", major:false,
         confirm:`I found ${exercise.name} in ${when} workout with ${count} logged set${count === 1 ? "" : "s"}. I’ll change it to ${to.n} and keep the weights and reps as logged. Is that right?`}};
     }
+    const unclear = twoFit(request.exercise); if (unclear) return unclear;
     const want = request.exercise ? matchExercise(request.exercise, library, context) : null;
     if(request.exercise&&!want)return {invalid:"I couldn’t match the exercise you named. Open History and choose the exact exercise and set. No set was changed.",historyCorrectionNoWrite:true};
     const matches = [];

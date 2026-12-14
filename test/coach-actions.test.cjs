@@ -86,6 +86,19 @@ test("matches everyday exercise names, preferring what the person already does",
   assert.equal(C.matchExercise("qwerty flux", LIB), null);
 });
 
+test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
+  assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");
+  assert.equal(C.matchExercise("chest fly", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("flyes", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("lunges", LIB).id, "dumbbell-walking-lunge");
+  assert.equal(C.matchExercise("leg curl", LIB).id, "lying-leg-curl-machine");
+  assert.equal(C.matchExercise("machine curl", LIB).id, "machine-curl", "saying machine still picks the machine");
+  assert.equal(C.matchExercise("machine lateral raise", LIB).id, "machine-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB, ["barbell-curl"]).id, "barbell-curl", "the lift already in the plan still wins");
+  assert.equal(C.matchExercise("cable fly", LIB).id, "cable-fly-mid");
+});
+
 test("History refuses unidentified or ambiguous Coach corrections without guessing a row", () => {
   const session=bench("side",NOW-DAY,[[20,8],[25,8],[30,8],[35,8]]);
   const e=session.exercises[0];
@@ -2566,6 +2579,15 @@ test("other equipment for a past lift names one matching exercise, or nothing", 
     ["dumbbell-bench-press", "smith-machine-bench-press"]);
   assert.match(plan("yesterday's bench was with a barbell").invalid, /already logged as a barbell exercise/);
   assert.equal(parse("yesterday's workout was with dumbbells"), null);
+});
+
+test("a name that fits two lifts in the workout asks which one", () => {
+  const row = (exId, name) => ({exId, name, kind:"strength", sets:[{t:"n", w:"135", u:"lb", r:"8", done:true}]});
+  const day = [{...SESSIONS[0], exercises:[row("barbell-bent-over-row", "Barbell bent-over row"), row("seated-cable-row", "Seated cable row")]}];
+  const plan = words => C.planHistoryCorrection(day, C.parseHistoryCorrection(words), LIB, NOW);
+  assert.match(plan("yesterday's rows were 135x10").question, /Barbell bent-over row and Seated cable row\. Which one do you mean\?/);
+  assert.match(plan("change yesterday's rows to pendlay rows").question, /Which one do you mean\?/);
+  assert.equal(plan("my seated cable row yesterday was 120 for 10").proposal.exerciseName, "Seated cable row");
 });
 
 test("short ways of naming a past lift find the lift", () => {

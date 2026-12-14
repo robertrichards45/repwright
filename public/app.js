@@ -610,6 +610,7 @@ function buildMyProgram(choices) {
 
 /* ================= UI helpers ================= */
 const ICON = {
+  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   today:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   train:'<path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>',
   progress:'<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
@@ -9203,30 +9204,189 @@ function download(name, text, type = "text/plain") {
 }
 
 /* ================= LIBRARY ================= */
-let libQ = "", libM = "all", libP = "all", libD = "all", libSafe = true, libFav = false;
+let libQ = "", libM = "all", libP = "all", libD = "all", libSafe = true, libFav = false, libE = "all", libGuide = false, libSort = "az", libLimit = 120;
 const PATTERNS = {squat:"Squat",legpress:"Leg press",lunge:"Lunge / single-leg",hinge:"Hinge",glute:"Glutes / hips",hamcurl:"Hamstring curl",legext:"Leg extension",calf:"Calves",hpush:"Horizontal press",ipush:"Incline press",vpush:"Overhead press",fly:"Chest fly",latraise:"Raises",reardelt:"Rear delt / cuff",shrug:"Shrug",hpull:"Row",vpull:"Vertical pull",biceps:"Biceps",triceps:"Triceps",forearm:"Grip / forearm",carry:"Carry / sled",core:"Core (bracing)",flexion:"Core (flexion)",cardio:"Conditioning",plyo:"Jumps / power",olympic:"Olympic lifts",mobility:"Mobility"};
+// Short forged monograms for each movement pattern, shown on library tiles.
+const PATTERN_MARK = {squat:"SQ",legpress:"LP",lunge:"LU",hinge:"HG",glute:"GL",hamcurl:"HC",legext:"LE",calf:"CF",hpush:"HP",ipush:"IP",vpush:"OH",fly:"FL",latraise:"RA",reardelt:"RD",shrug:"SH",hpull:"RW",vpull:"VP",biceps:"BI",triceps:"TR",forearm:"GR",carry:"CA",core:"CO",flexion:"AB",cardio:"CD",plyo:"PL",olympic:"OL",mobility:"MB"};
+const LIB_MUSCLE_CHIPS = [["all","All"],["chest","Chest"],["back","Back"],["shoulders","Shoulders"],["biceps","Biceps"],["triceps","Triceps"],["quads","Quads"],["hamstrings","Hamstrings"],["glutes","Glutes"],["calves","Calves"],["core","Core"],["cardio","Cardio"],["mobility","Mobility"]];
+const LIB_EQUIP = [["all","Any equipment"],["barbell","Barbell"],["dumbbell","Dumbbell"],["cable","Cable"],["machine","Machine"],["bodyweight","Bodyweight"],["kettlebell","Kettlebell"],["band","Band"],["cardio","Cardio machine"]];
+const LIB_EQUIP_CODES = {barbell:/\b(bb|sm|ez|tb|lm)\b/, dumbbell:/\bdb\b/, cable:/\bcb\b/, machine:/\b(mc|lp|bs)\b/, bodyweight:/\b(bw|pb|dp|tr)\b/, kettlebell:/\bkb\b/, band:/\bbd\b/, cardio:/\b(bk|el|rw|tm|cy|ab|sk|st|br|sl)\b/};
+const LIB_EQUIP_WORDS = {barbell:/barbell|e-z|ez curl/i, dumbbell:/dumbbell/i, cable:/cable/i, machine:/machine/i, bodyweight:/body ?only|bodyweight|none/i, kettlebell:/kettlebell/i, band:/band/i, cardio:/^$/};
+function libEquipMatch(x, kind) {
+  if (kind === "all") return true;
+  if (x.reference) return LIB_EQUIP_WORDS[kind].test(x.equipment || "");
+  return LIB_EQUIP_CODES[kind].test(String(x.e || "").replace(/[|+]/g, " "));
+}
+function libEquipLabel(x) {
+  if (x.reference) return x.equipment || "";
+  const first = String(x.e || "").split("|")[0].split("+").filter(k => k !== "rk" && k !== "bn");
+  return first.map(k => (RW.EQUIP[k] || k).replace(/ \(.*\)| \/.*$/, "")).join(" + ");
+}
+// How often and how recently each exercise was logged, recomputed when the history changes.
+let libUsageCache = {n: -1, map: new Map()};
+function libUsage() {
+  if (libUsageCache.n === SESS.length) return libUsageCache.map;
+  const map = new Map();
+  for (const s of SESS) for (const e of s.exercises || []) {
+    if (!e.sets?.some(z => z.done)) continue;
+    const u = map.get(e.exId) || {count: 0, last: 0}; u.count++; u.last = Math.max(u.last, s.start || 0); map.set(e.exId, u);
+  }
+  libUsageCache = {n: SESS.length, map}; return map;
+}
+const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
+// Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
+const exerciseArt = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
+function libTile(x, size = "") {
+  const art = exerciseArt(x);
+  if (art) return `<span class="lib-mark lib-art${size}" aria-hidden="true"><img src="exercise-art/${art}/1.webp" alt="" loading="lazy" decoding="async" width="56" height="56"></span>`;
+  const mark = PATTERN_MARK[x.p || x.pf] || (x.reference ? "RF" : "EX");
+  return `<span class="lib-mark${size}" aria-hidden="true">${mark}</span>`;
+}
+function exerciseArtFigure(x) {
+  const art = exerciseArt(x); if (!art) return "";
+  return `<figure class="ex-art" data-art="${esc(art)}">
+    <div class="ex-art-stage" role="img" aria-label="Illustration of ${esc(x.n)}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
+    <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
+      <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
+    <figcaption class="small mute">Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.</figcaption></figure>`;
+}
+function libRow(x, usage) {
+  const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
+  return `<div class="lib-row">
+    <button class="lib-item" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x)}<span class="lib-text"><b>${fav ? "★ " : ""}${esc(x.n)}</b>
+      <span class="lib-meta">${esc([x.m || "", equip].filter(Boolean).join(" · "))}</span>
+      <span class="lib-badges"><span class="lib-level" role="img" aria-label="${difficulty(x)}">${[1, 2, 3].map(i => `<i class="${i <= lvl ? "on" : ""}"></i>`).join("")}</span>${guideOf(x) ? '<span class="lib-badge">Full guide</span>' : x.reference ? '<span class="lib-badge ref">Reference</span>' : ""}${u ? `<span class="lib-badge done">${u.count}× logged</span>` : ""}${riskTag(x)}</span></span></button>
+    <button class="lib-star" data-act="libFav" data-ex="${esc(x.id)}" aria-pressed="${fav}" aria-label="${fav ? "Remove" : "Add"} ${esc(x.n)} ${fav ? "from" : "to"} favorites">${fav ? "★" : "☆"}</button></div>`;
+}
+function libShelf(title, items) {
+  if (!items.length) return "";
+  return `<section class="lib-shelf" aria-label="${esc(title)}"><h2 class="lib-shelf-title">${esc(title)}</h2><div class="lib-shelf-row">${items.map(x => `<button class="lib-card" data-act="exDetail" data-ex="${esc(x.id)}">${libTile(x, " lg")}<b>${esc(x.n)}</b><span class="small mute">${esc(x.m || "")}</span></button>`).join("")}</div></section>`;
+}
 VIEWS.library = () => {
-  const full = EX.filter(x => guideOf(x)).length;
-  return `<div class="stack"><section class="card library-overview" aria-label="Exercise search"><header><h1>Exercise library</h1><p class="mute" style="margin:4px 0 0">${EX.length} exercises · ${full} complete BeyondRep guides · ${EX.filter(x=>x.reference).length} additional reference entries. Reference entries include written instructions and are available for manual logging.</p></header>
-  <input type="search" id="libQ" aria-label="Search exercises" placeholder="Search names, aliases (RDL, OHP), muscles" value="${esc(libQ)}" autocomplete="off">
-  <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
-  <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
-  <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div>
-  <div class="checks"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment & avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label></div></section>
-  <div class="card list" id="libList"></div>
+  const full = EX.filter(x => guideOf(x)).length, refs = EX.filter(x => x.reference).length;
+  return `<div class="stack library-page"><section class="card library-overview" aria-label="Exercise search">
+    <header class="lib-hero"><span class="lib-kicker">Exercise library</span><h1>Library</h1>
+      <div class="lib-stats"><div><b>${EX.length}</b><span>Exercises</span></div><div><b>${full}</b><span>Full guides</span></div><div><b id="libFavCount">${S.favorites.length}</b><span>Favorites</span></div></div>
+      <p class="small mute lib-intro">Search by name, alias (RDL, OHP) or muscle. ${refs} reference entries add written instructions and can be logged manually.</p></header>
+    <div class="lib-search">${ic("search", 18)}<input type="search" id="libQ" aria-label="Search exercises" placeholder="Search exercises, aliases, muscles" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search"><button type="button" class="lib-clear" id="libClear" aria-label="Clear search" ${libQ ? "" : "hidden"}>×</button></div>
+    <div class="lib-chips" role="group" aria-label="Muscle group">${LIB_MUSCLE_CHIPS.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-muscle="${k}" aria-pressed="${libM === k}">${l}</button>`).join("")}</div>
+    <div class="lib-chips" role="group" aria-label="Equipment">${LIB_EQUIP.map(([k, l]) => `<button type="button" class="lib-chip" data-lib-equip="${k}" aria-pressed="${libE === k}">${l}</button>`).join("")}</div>
+    <details class="lib-more"${libP !== "all" || libD !== "all" || (libM !== "all" && !LIB_MUSCLE_CHIPS.some(([k]) => k === libM)) ? " open" : ""}><summary>More filters</summary>
+      <div class="grid3"><select id="libM" aria-label="Muscle"><option value="all">All muscles</option>${RW.MUSCLES.map(m => `<option ${m === libM ? "selected" : ""}>${m}</option>`).join("")}</select>
+      <select id="libP" aria-label="Movement pattern"><option value="all">All patterns</option>${Object.entries(PATTERNS).map(([k, l]) => `<option value="${k}" ${k === libP ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="libD" aria-label="Difficulty"><option value="all">Any difficulty</option>${["beginner","intermediate","advanced"].map(d => `<option ${d === libD ? "selected" : ""}>${d}</option>`).join("")}</select></div></details>
+    <div class="checks lib-toggles"><label><input type="checkbox" id="libSafe" ${libSafe ? "checked" : ""}> My equipment & avoidance rules</label><label><input type="checkbox" id="libFav" ${libFav ? "checked" : ""}> Favorites</label><label><input type="checkbox" id="libGuide" ${libGuide ? "checked" : ""}> Full guides only</label></div></section>
+  <div id="libShelves"></div>
+  <div class="lib-results-head"><p class="lib-count" id="libCount" role="status" aria-live="polite"></p>
+    <label class="lib-sort"><span class="sr-only">Sort</span><select id="libSort" aria-label="Sort exercises">${[["az","A–Z by pattern"],["name","A–Z"],["used","Most logged"],["recent","Recently logged"]].map(([k, l]) => `<option value="${k}" ${k === libSort ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  <div class="card list lib-list" id="libList"></div>
   <button class="btn" data-act="customEx">${ic("plus",18)} Add a custom exercise</button></div>`;
 };
+function libFiltered() {
+  const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
+  return EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD)
+    && libEquipMatch(x, libE) && (!libGuide || guideOf(x)) && (!libFav || S.favorites.includes(x.id))
+    && (!q || x.n.toLowerCase().includes(q) || (x.m || "").includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
+}
+function libDraw() {
+  const listEl = $("#libList"); if (!listEl) return;
+  const usage = libUsage(), q = libQ.trim();
+  let list = libFiltered();
+  const byName = (a, b) => a.n.localeCompare(b.n);
+  if (libSort === "used") list.sort((a, b) => (usage.get(b.id)?.count || 0) - (usage.get(a.id)?.count || 0) || byName(a, b));
+  else if (libSort === "recent") list.sort((a, b) => (usage.get(b.id)?.last || 0) - (usage.get(a.id)?.last || 0) || byName(a, b));
+  else if (libSort === "name") list.sort(byName);
+  else if (!q) list.sort((a, b) => { const pa = Object.keys(PATTERNS).indexOf(a.p || a.pf), pb = Object.keys(PATTERNS).indexOf(b.p || b.pf); return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb) || (a.reference ? 1 : 0) - (b.reference ? 1 : 0) || byName(a, b); });
+  const shown = list.slice(0, libLimit);
+  let html = "", group = null;
+  for (const x of shown) {
+    if (libSort === "az" && !q) { const g = PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercises" : "Custom"); if (g !== group) { group = g; html += `<h3 class="lib-group">${esc(g)}<span>${list.filter(y => (PATTERNS[y.p || y.pf] || (y.reference ? "Reference exercises" : "Custom")) === g).length}</span></h3>`; } }
+    html += libRow(x, usage);
+  }
+  listEl.innerHTML = list.length ? html + (list.length > libLimit ? `<button class="btn lib-more-btn" data-act="libMore">Show more (${list.length - libLimit} left)</button>` : "")
+    : `<div class="empty lib-empty"><b>Nothing matches.</b><span>Try another word, clear a filter${libSafe ? ", or turn off “My equipment & avoidance rules”" : ""}.</span><button class="btn sm" data-act="libReset">Clear filters</button></div>`;
+  $("#libCount").textContent = `${list.length} exercise${list.length === 1 ? "" : "s"}`;
+  // Shelves only when browsing without a search or filters.
+  const browsing = !q && libM === "all" && libP === "all" && libD === "all" && libE === "all" && !libFav && !libGuide;
+  const favs = S.favorites.map(id => EXI.get(id)).filter(Boolean).slice(0, 12);
+  const recent = [...usage.entries()].sort((a, b) => b[1].last - a[1].last).map(([id]) => EXI.get(id)).filter(Boolean).slice(0, 12);
+  $("#libShelves").innerHTML = browsing ? libShelf("Favorites", favs) + libShelf("Recently logged", recent) : "";
+  $("#libFavCount").textContent = S.favorites.length;
+}
 VIEWS.library.after = () => {
-  const draw = () => {
-    const q = libQ.toLowerCase().trim(); const ali = RW.ALIASES[q];
-    const list = EX.filter(x => (libM === "all" || inMuscleGroup(x, libM)) && (libP === "all" || (x.p || x.pf) === libP) && (libD === "all" || difficulty(x) === libD) && (!libFav || S.favorites.includes(x.id)) && (!q || x.n.toLowerCase().includes(q) || x.m.includes(q) || (x.s || "").includes(q) || (ali && x.n === ali)) && (!libSafe || x.r == null || allowed(x)));
-    $("#libList").innerHTML = list.length ? list.slice(0, 200).map(x => `<button class="li" data-act="exDetail" data-ex="${esc(x.id)}"><span class="grow"><b>${S.favorites.includes(x.id) ? "★ " : ""}${esc(x.n)}</b><span class="small mute">${esc(x.m)} · ${esc(PATTERNS[x.p] || "custom")} · ${difficulty(x)}${guideOf(x) ? " · full guide" : ""}</span></span>${riskTag(x)}</button>`).join("") + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Narrow your search.</div>` : "") : `<div class="empty">Nothing matches. Try turning off the equipment filter.</div>`;
+  const sync = () => {
+    document.querySelectorAll("[data-lib-muscle]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libMuscle === libM)));
+    document.querySelectorAll("[data-lib-equip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.libEquip === libE)));
+    $("#libM").value = libM; $("#libClear").hidden = !libQ;
   };
-  $("#libQ").addEventListener("input", e => { libQ = e.target.value; draw(); });
-  [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); draw(); }));
-  $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; draw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; draw(); });
-  draw();
+  const redraw = () => { libLimit = 120; sync(); libDraw(); };
+  $("#libQ").addEventListener("input", e => { libQ = e.target.value; redraw(); });
+  $("#libClear").addEventListener("click", () => { libQ = ""; $("#libQ").value = ""; redraw(); $("#libQ").focus(); });
+  [["libM", v => libM = v], ["libP", v => libP = v], ["libD", v => libD = v], ["libSort", v => libSort = v]].forEach(([id, f]) => $("#" + id).addEventListener("change", e => { f(e.target.value); redraw(); }));
+  $("#libSafe").addEventListener("change", e => { libSafe = e.target.checked; redraw(); }); $("#libFav").addEventListener("change", e => { libFav = e.target.checked; redraw(); });
+  $("#libGuide").addEventListener("change", e => { libGuide = e.target.checked; redraw(); });
+  document.querySelectorAll("[data-lib-muscle]").forEach(b => b.addEventListener("click", () => { libM = b.dataset.libMuscle; redraw(); }));
+  document.querySelectorAll("[data-lib-equip]").forEach(b => b.addEventListener("click", () => { libE = b.dataset.libEquip; redraw(); }));
+  libDraw();
 };
+/* Written coaching notes shared by every exercise in a movement pattern. Breathing and tempo follow
+   common strength-coaching practice; they are defaults, not prescriptions. */
+const PATTERN_NOTES = {
+  squat:{breath:"Breathe in and brace before you go down, hold the brace through the bottom, breathe out as you pass the hardest part on the way up.",tempo:"About 2–3 seconds down, no bounce, then up with intent.",safety:["Set safety arms or pins just below your bottom position.","Stop if you feel sharp knee, hip or back pain."]},
+  legpress:{breath:"Breathe in as the platform comes down; breathe out as you press.",tempo:"About 2–3 seconds down, controlled press.",safety:["Set the safety stops where your lower back stays on the pad.","Don't lock the knees hard at the top."]},
+  lunge:{breath:"Breathe in on the way down; breathe out as you drive up.",tempo:"About 2 seconds down, controlled drive up.",safety:["Hold a support if your balance is unsteady.","Keep the front knee tracking over the toes."]},
+  hinge:{breath:"Breathe in and brace before the lift, hold the brace through the pull, breathe out at the top.",tempo:"Lower under control, about 2–3 seconds.",safety:["Keep the spine neutral; end the range before the lower back rounds.","With a back condition, follow your clinician's advice on loaded hinging."]},
+  glute:{breath:"Breathe out as the hips rise; breathe in as they lower.",tempo:"Pause one second at the top.",safety:["Pad the bar across the hips.","Finish with the ribs down, not by arching the lower back."]},
+  hamcurl:{breath:"Breathe out as you curl; breathe in as you return.",tempo:"About 3 seconds on the way back.",safety:["Line the machine's pivot up with your knee."]},
+  legext:{breath:"Breathe out as you straighten; breathe in as you lower.",tempo:"Brief pause at the top, about 3 seconds down.",safety:["Line the machine's pivot up with your knee.","Go lighter if the front of the knee is irritated."]},
+  calf:{breath:"Steady breathing; breathe out as you rise.",tempo:"Pause at the top and in the stretch.",safety:["Hold a support for balance."]},
+  hpush:{breath:"Breathe in as the weight comes down; breathe out as you press.",tempo:"About 2 seconds down, touch without bouncing, press.",safety:["Use safety arms, a spotter or dumbbells when pressing heavy alone.","Keep the shoulder blades pulled back and down."]},
+  ipush:{breath:"Breathe in on the way down; breathe out as you press.",tempo:"About 2 seconds down, controlled press.",safety:["Use safety arms or a spotter for barbell work."]},
+  fly:{breath:"Breathe in as the arms open; breathe out as they close.",tempo:"Slow into the stretch, about 3 seconds.",safety:["Keep a soft, fixed bend in the elbows.","Stop the stretch before the front of the shoulder is uncomfortable."]},
+  vpush:{breath:"Breathe in and brace; breathe out as you press overhead.",tempo:"Lower under control, about 2 seconds.",safety:["Squeeze the glutes so the lower back doesn't arch.","If overhead pressing pinches the shoulder, try a landmine press."]},
+  latraise:{breath:"Breathe out as you lift; breathe in as you lower.",tempo:"Lift in about 1 second, lower over 2–3.",safety:["Lift only as high as stays comfortable, usually shoulder height."]},
+  reardelt:{breath:"Breathe out as you pull; breathe in as you return.",tempo:"Pause at the end of the pull.",safety:["Use light loads and strict form."]},
+  shrug:{breath:"Steady breathing; breathe out as you shrug.",tempo:"Hold the top for a second.",safety:["Lift straight up; don't roll the shoulders."]},
+  hpull:{breath:"Breathe out as you row; breathe in as you return.",tempo:"Pause with the shoulder blades squeezed.",safety:["Keep the spine neutral when bent over; a chest-supported row spares the lower back."]},
+  vpull:{breath:"Breathe out as you pull; breathe in as you lower.",tempo:"Full stretch at the bottom, controlled lowering.",safety:["Lower to a full hang under control; don't drop into it."]},
+  biceps:{breath:"Breathe out as you curl; breathe in as you lower.",tempo:"Lower over about 2–3 seconds.",safety:["Keep the elbows still; don't swing."]},
+  triceps:{breath:"Breathe out as you extend; breathe in as you return.",tempo:"Controlled return, about 2 seconds.",safety:["Go lighter if the elbow aches."]},
+  forearm:{breath:"Steady breathing.",tempo:"Slow and controlled.",safety:[]},
+  carry:{breath:"Steady breathing behind a braced trunk.",tempo:"Short, even steps.",safety:["Set the weights down with a hinge, not a rounded back."]},
+  core:{breath:"Short, controlled breaths without losing the brace.",tempo:"Hold, or move slowly.",safety:["Stop if the lower back starts to ache."]},
+  flexion:{breath:"Breathe out as you curl; breathe in as you return.",tempo:"Slow and controlled.",safety:["With a disc condition, ask your clinician about loaded spinal flexion."]},
+  cardio:{breath:"Breathe rhythmically; at an easy pace you can still talk.",tempo:"As programmed.",safety:["Stop if you feel chest pain, dizziness or unusual shortness of breath."]},
+  plyo:{breath:"Breathe out on take-off.",tempo:"Explosive up, soft landing.",safety:["Land softly with the knees over the toes.","Skip impact work if you've been told to avoid it."]},
+  olympic:{breath:"Breathe in and brace before each rep.",tempo:"Explosive and technical.",safety:["Learn the technique with a qualified coach and an empty bar first."]},
+  mobility:{breath:"Breathe slowly and relax further on each breath out.",tempo:"Hold 20–45 seconds or move slowly.",safety:["Stretch to mild tension, never pain."]}
+};
+// The athlete's own record on one exercise: how often, how recently, and the top set of recent sessions.
+function exerciseHistory(exId) {
+  const rows = [];
+  for (const s of SESS) for (const e of s.exercises || []) {
+    if (e.exId !== exId) continue;
+    const done = (e.sets || []).filter(z => z.done && z.t !== "w");
+    if (!done.length) continue;
+    let top = null;
+    for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
+    rows.push({start: s.start, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+  }
+  rows.sort((a, b) => b.start - a.start);
+  return rows;
+}
+function exerciseHistorySection(x) {
+  if (x.timed) return "";
+  const rows = exerciseHistory(x.id);
+  if (!rows.length) return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3><p class="mute">You haven't logged this exercise yet. Your sets and best lifts will show here.</p></section>`;
+  const unit = S.settings.units, conv = v => Math.round(unit === "kg" ? v * KG : v);
+  const recent = rows.slice(0, 6).reverse(), max = Math.max(...recent.map(r => r.e1), 1), min = Math.min(...recent.map(r => r.e1 || max));
+  const barH = v => !v ? 8 : max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
+  const best = rows.reduce((a, b) => (b.e1 > a.e1 ? b : a), rows[0]);
+  return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
+    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].start).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
+    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.start))}.</p>` : ""}
+    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.start))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
+}
 const guideWorkoutContext=new WeakMap();
 function activeWrittenGuideContext(button){
   if(route()!=="train"||!ACTIVE)return null;
@@ -9251,18 +9411,23 @@ function exDetail(id,workoutContext=null) {
   const alts = (g && g.subs ? g.subs.map(n => byName(n)).filter(Boolean) : []).concat(EX.filter(y => y.p === x.p && y.id !== x.id && allowed(y))).filter((v, i, a) => a.indexOf(v) === i).slice(0, 6);
   const cues = g ? g.cues : (RW.CUE_OVERRIDE[x.n] || RW.CUES[x.p] || []);
   const fav = S.favorites.includes(x.id);
+  const notes = PATTERN_NOTES[x.p || x.pf] || null;
+  const rank = {beginner: 0, intermediate: 1, advanced: 2}, lvl = rank[difficulty(x)] ?? 0;
+  const kin = x.reference ? [] : EX.filter(y => !y.reference && y.p === x.p && y.id !== x.id && (x.r == null || allowed(y)));
+  const easier = kin.filter(y => (rank[difficulty(y)] ?? 0) < lvl).slice(0, 2), harder = kin.filter(y => (rank[difficulty(y)] ?? 0) > lvl).slice(0, 2);
   const equipment = x.reference ? x.equipment || "See instructions" : x.e?.split("|")
     .map(option => option.split("+").map(key => RW.EQUIP[key] || key).join(" + ")).join(" or ");
   const dialog = sheet(`<div class="exercise-guide-content">
     <header class="exercise-guide-hero">
+      <div class="ex-hero-top">${libTile(x, " lg")}<div class="ex-hero-title"><span class="lib-kicker">${esc(PATTERNS[x.p || x.pf] || (x.reference ? "Reference exercise" : "Custom exercise"))}</span><h2>${esc(x.n)}</h2></div></div>
       <div class="row">${riskTag(x)}<span class="tag">${difficulty(x)}</span>${g ? '<span class="tag ok">Full guide</span>' : ""}</div>
-      <h2>${esc(x.n)}</h2>
       <dl class="exercise-guide-facts">
         ${equipment ? `<div><dt>Equipment</dt><dd>${esc(equipment)}</dd></div>` : ""}
         ${x.m ? `<div><dt>Primary muscles</dt><dd>${esc(x.m)}</dd></div>` : ""}
         ${x.s ? `<div><dt>Also works</dt><dd>${esc(x.s)}</dd></div>` : ""}
       </dl>
     </header>
+    ${exerciseArtFigure(x)}
     ${workoutContext ? '<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>' : ""}
     ${why ? `<p class="exercise-guide-note" data-risk="${r}">${esc(why)}</p>` : ""}
     ${x.reference ? `<section class="card exercise-guide-section"><h3>Reference instructions</h3>
@@ -9273,9 +9438,10 @@ function exDetail(id,workoutContext=null) {
     ${cues.length ? `<section class="card exercise-guide-section"><h3>${g ? "Execution" : "Key cues"}</h3>
       <ul>${cues.map(cue => `<li>${esc(cue)}</li>`).join("")}</ul></section>` : ""}
     ${g ? `<section class="card exercise-guide-section"><h3>Common mistakes</h3><ul>${g.mistakes.map(mistake => `<li>${esc(mistake)}</li>`).join("")}</ul></section>` : ""}
-    ${best.e1 ? `<section class="card exercise-guide-section"><h3>Best estimated 1RM</h3><div class="kpi">
-      <span class="v">~${Math.round(S.settings.units === "kg" ? best.e1 * KG : best.e1)} ${esc(S.settings.units)}</span>
-      <span class="l">${esc(fmtW(best.w,best.u))} × ${esc(best.r)}, ${esc(fmtDate(best.date))}</span></div></section>` : ""}
+    ${notes ? `<section class="card exercise-guide-section"><h3>Breathing and tempo</h3><p>${esc(notes.breath)}</p><p class="small mute">${esc(notes.tempo)}</p></section>` : ""}
+    ${notes?.safety?.length ? `<section class="card exercise-guide-section"><h3>Safety</h3><ul>${notes.safety.map(t => `<li>${esc(t)}</li>`).join("")}</ul><p class="small mute">General guidance, not medical advice. Stop if anything hurts.</p></section>` : ""}
+    ${exerciseHistorySection(x)}
+    ${easier.length || harder.length ? `<section class="card exercise-guide-section"><h3>Easier and harder versions</h3><div class="list">${easier.map(a => ["Easier", a]).concat(harder.map(a => ["Harder", a])).map(([k, a]) => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b><span class="small mute">${k} · ${difficulty(a)}</span></span>${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
     ${alts.length ? `<section class="card exercise-guide-section"><h3>Substitutions</h3><div class="list">${alts.map(a => `<button class="li" data-act="exDetail" data-ex="${esc(a.id)}"><span class="grow"><b>${esc(a.n)}</b></span>${riskTag(a)}${ic("chev",16)}</button>`).join("")}</div></section>` : ""}
   </div>
   <footer class="exercise-guide-actions">
@@ -9285,6 +9451,14 @@ function exDetail(id,workoutContext=null) {
   </footer>`);
   dialog.firstElementChild.classList.add("exercise-guide-sheet");
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
+  const fig = dialog.querySelector(".ex-art");
+  if (fig && matchMedia("(prefers-reduced-motion: reduce)").matches) artShow(fig, 1);
+}
+// Illustration playback: the frames cycle with CSS; Pause holds the current position, a number shows one position.
+function artShow(fig, frame) {
+  fig.classList.add("paused"); fig.dataset.frame = String(frame);
+  fig.querySelectorAll("[data-act=artStep]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.frame === frame)));
+  const play = fig.querySelector(".ex-art-play"); play.textContent = "Play"; play.setAttribute("aria-pressed", "true");
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
@@ -22080,6 +22254,22 @@ document.addEventListener("click", async e => {
     case "discardActive": if(equipmentTodayWrite||restControlWrite){toast("Finish the current save first.");break;} native({type:"restCancel"}); native({type:"keepAwake", on:false}); ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); await RWDB.del("kv", "active"); closeSheet(); go("today"); break;
     case "exDetail": exDetail(b.dataset.ex,activeWrittenGuideContext(b)); break;
     case "returnWrittenGuide": returnFromWrittenGuide(b); break;
+    case "libFav": {
+      const id = b.dataset.ex;
+      S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];
+      await saveState(); libDraw();
+      document.querySelector(`.lib-star[data-ex="${CSS.escape(id)}"]`)?.focus();
+      break;
+    }
+    case "libMore": libLimit += 120; libDraw(); break;
+    case "artStep": artShow(b.closest(".ex-art"), +b.dataset.frame); break;
+    case "artPlay": {
+      const fig = b.closest(".ex-art");
+      if (fig.classList.contains("paused")) { fig.classList.remove("paused"); delete fig.dataset.frame; b.textContent = "Pause"; b.setAttribute("aria-pressed", "false"); fig.querySelectorAll("[data-act=artStep]").forEach(x => x.setAttribute("aria-pressed", "false")); }
+      else artShow(fig, 1);
+      break;
+    }
+    case "libReset": libQ = ""; libM = libP = libD = libE = "all"; libFav = libGuide = false; render(); break;
     case "fav": {
       const id = b.dataset.ex;
       S.favorites = S.favorites.includes(id) ? S.favorites.filter(x => x !== id) : [...S.favorites, id];

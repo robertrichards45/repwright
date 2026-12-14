@@ -66,6 +66,8 @@ jobs:
             test/checkin_outcomes_accept.py \
             test/program_builder_profile_matrix.py \
             test/workout_builder_quick_accept.py \
+            test/library_upgrade_accept.py \
+            test/exercise_art_accept.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \

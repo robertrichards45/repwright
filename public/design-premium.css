@@ -342,3 +342,98 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 /* Tour */
 .fp-tour h3{font-family:var(--fd);font-style:italic;font-weight:700;font-size:calc(26px * var(--ts,1))}
 .fp-tour .fp-kicker{font-family:"Barlow Condensed",var(--ft);font-weight:700;letter-spacing:.14em}
+
+/* ---------- Exercise library ---------- */
+.library-overview{display:grid;gap:14px}
+.lib-hero{display:grid;gap:6px}
+.lib-kicker{font:700 12px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:light-dark(#c20d26,#ff4a60)}
+.lib-hero h1{margin:0}
+.lib-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.lib-stats>div{display:grid;gap:2px;padding:8px 10px;border-radius:12px;border:1px solid var(--pv-hair);background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.035))}
+.lib-stats b{font:700 22px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.02em}
+.lib-stats span{font:600 11px/1.2 "Barlow Condensed","Inter",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.lib-intro{margin:2px 0 0}
+.lib-search{position:relative;display:flex;align-items:center}
+.lib-search>svg{position:absolute;left:14px;color:var(--mute);pointer-events:none}
+.lib-search input{width:100%;min-height:50px;padding-left:44px;padding-right:48px;font-size:16px;border-radius:14px}
+.lib-clear{position:absolute;right:4px;width:44px;height:44px;border:0;background:none;color:var(--mute);font-size:24px;line-height:1;border-radius:12px}
+.lib-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -4px;padding:2px 4px;scroll-snap-type:x proximity}
+.lib-chips::-webkit-scrollbar{display:none}
+.lib-chip{flex:none;min-height:44px;padding:0 15px;border-radius:999px;border:1px solid var(--pv-hair,var(--line));background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.04));color:inherit;font:600 14px/1 "Inter",sans-serif;scroll-snap-align:start;white-space:nowrap}
+.lib-chip[aria-pressed=true]{background:var(--pv-acc-grad,var(--acc));border-color:transparent;color:#fff;box-shadow:0 4px 14px rgba(194,13,38,.35)}
+.lib-more>summary{min-height:44px;display:flex;align-items:center;font-weight:600}
+.lib-more>.grid3{margin-top:8px}
+.lib-toggles{gap:8px 16px}
+.lib-results-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px}
+.lib-count{margin:0;font:700 13px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.lib-sort select{min-height:44px;font-size:16px;padding-top:0;padding-bottom:0}
+.lib-list{padding:6px}
+.lib-list .lib-group::before{display:none!important}
+.lib-list .lib-group{display:flex;justify-content:space-between;align-items:center;margin:10px 8px 4px;font:700 13px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:light-dark(#a10b20,#ff6b7f)}
+.lib-list .lib-group:first-child{margin-top:4px}
+.lib-list .lib-group span{color:var(--pv-mute2,var(--mute));letter-spacing:.06em}
+.lib-row{display:flex;align-items:stretch;gap:4px}
+.lib-row+.lib-row{border-top:1px solid var(--pv-hair,var(--line))}
+.lib-item{flex:1;min-width:0;min-height:64px;display:flex;align-items:center;gap:12px;padding:10px 6px;border:0;background:none;color:inherit;text-align:left;font:inherit;border-radius:12px;cursor:pointer}
+.lib-item:active{background:light-dark(rgba(20,21,24,.05),rgba(255,255,255,.05))}
+.lib-text{flex:1}
+.lib-text b{font-size:16px;line-height:1.25}
+.lib-badges .tag{font:700 10.5px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.1em;padding:4px 7px;min-height:0}
+.lib-text{display:grid;gap:4px;min-width:0}
+.lib-text b{overflow-wrap:anywhere}
+.lib-meta{font-size:13px;line-height:1.3;color:var(--mute);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.lib-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lib-level{display:inline-flex;gap:3px}
+.lib-level i{width:12px;height:4px;border-radius:2px;background:light-dark(rgba(20,21,24,.14),rgba(255,255,255,.14))}
+.lib-level i.on{background:light-dark(#c20d26,#ff4a60)}
+.lib-badge{font:700 10.5px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.1em;text-transform:uppercase;padding:4px 7px;border-radius:999px;border:1px solid var(--pv-hair,var(--line));color:var(--pv-mute2,var(--mute))}
+.lib-badge.done{border-color:light-dark(rgba(194,13,38,.4),rgba(255,74,96,.4));color:light-dark(#a10b20,#ff8a9a)}
+.lib-mark{flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:12px;font:700 italic 17px/1 "Exo 2","Barlow Condensed",sans-serif;letter-spacing:.02em;color:light-dark(#fff,#fff);
+  background:linear-gradient(145deg,#2b2e35,#121317);border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -2px 0 #c20d26}
+.lib-mark.lg{width:56px;height:56px;font-size:21px}
+.lib-star{flex:none;width:44px;min-height:44px;border:0;background:none;color:var(--mute);font-size:22px;border-radius:12px}
+.lib-star[aria-pressed=true]{color:#f2b33d}
+.lib-more-btn{width:100%;margin-top:6px}
+.lib-empty{display:grid;gap:8px;justify-items:center;text-align:center;padding:24px 12px}
+.lib-shelf{display:grid;gap:8px}
+.lib-shelf-title{margin:0 4px;font:700 13px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.lib-shelf-title::before{display:none!important}
+.lib-shelf-row{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding:2px 2px 6px;scroll-snap-type:x proximity}
+.lib-shelf-row::-webkit-scrollbar{display:none}
+.lib-card{flex:none;width:148px;display:grid;gap:6px;justify-items:start;text-align:left;padding:12px;border-radius:16px;border:1px solid var(--pv-hair,var(--line));
+  background:var(--pv-plate,var(--card));color:inherit;scroll-snap-align:start}
+.lib-card b{font-size:14px;line-height:1.25}
+.ex-hero-top{display:flex;align-items:center;gap:14px}
+.ex-hero-title{display:grid;gap:4px;min-width:0}
+.ex-hero-title h2{margin:0}
+.ex-history-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ex-history-stats>div{display:grid;gap:2px;padding:8px 10px;border-radius:12px;background:light-dark(rgba(20,21,24,.04),rgba(255,255,255,.04))}
+.ex-history-stats b{font:700 20px/1.1 "Barlow Condensed","Inter",sans-serif}
+.ex-history-stats span{font:600 11px/1.2 "Barlow Condensed","Inter",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.ex-history-chart{display:flex;align-items:flex-end;gap:8px;height:110px;padding:18px 4px 0;border-bottom:1px solid var(--pv-hair,var(--line))}
+.ex-bar{flex:1;height:var(--h);position:relative;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,light-dark(#9aa0a8,#5b616b),light-dark(#c9ced6,#2b2f36))}
+.ex-bar.best{background:linear-gradient(180deg,#ff4a60,#8a0618);box-shadow:0 0 14px rgba(255,45,72,.35)}
+.ex-bar i{position:absolute;top:-17px;left:0;right:0;text-align:center;font:700 12px/1 "Barlow Condensed","Inter",sans-serif;font-style:normal;color:var(--mute)}
+.exercise-guide-section .ex-history-list{list-style:none;margin:0;padding:0!important;display:grid}
+.ex-history-list li{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:baseline;padding:9px 2px;border-top:1px solid var(--pv-hair,var(--line))}
+.ex-history-list li::before{display:none!important}
+.ex-history-list b{font:700 17px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.02em}
+
+/* ---------- Exercise illustrations (Workout Guide, CC BY-SA 4.0) ---------- */
+.lib-mark.lib-art{padding:0;overflow:hidden;background:radial-gradient(circle at 50% 35%,#2a2d34,#0f1013 80%)}
+.lib-mark.lib-art img{width:100%;height:100%;object-fit:contain;padding:3px;display:block}
+.ex-art{margin:0;display:grid;gap:10px}
+.ex-art-stage{position:relative;aspect-ratio:1/1;max-height:min(46vh,360px);width:100%;margin:0 auto;border-radius:18px;overflow:hidden;
+  background:radial-gradient(ellipse at 50% 20%,rgba(255,255,255,.09),transparent 55%),radial-gradient(ellipse at 50% 100%,rgba(194,13,38,.22),transparent 60%),linear-gradient(180deg,#1b1d22,#0a0b0d);
+  border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 12px 30px rgba(0,0,0,.35)}
+.ex-art-frame{position:absolute;inset:6%;width:88%;height:88%;object-fit:contain;opacity:0;filter:drop-shadow(0 0 10px rgba(255,255,255,.12));animation:exArt 3.6s infinite}
+.ex-art-frame.f1{animation-delay:0s}.ex-art-frame.f2{animation-delay:1.2s}.ex-art-frame.f3{animation-delay:2.4s}
+@keyframes exArt{0%{opacity:0}6%{opacity:1}33%{opacity:1}39%{opacity:0}100%{opacity:0}}
+.ex-art.paused .ex-art-frame{animation:none;opacity:0}
+.ex-art.paused:not([data-frame]) .ex-art-frame.f1,.ex-art[data-frame="1"] .f1,.ex-art[data-frame="2"] .f2,.ex-art[data-frame="3"] .f3{opacity:1}
+.ex-art-controls{display:flex;gap:10px;align-items:center}
+.ex-art-controls .btn{min-height:44px;min-width:84px}
+.ex-art-steps{flex:1}
+.ex-art-steps button{min-height:44px;flex:1}
+.ex-art figcaption{line-height:1.4}
+@media (prefers-reduced-motion: reduce){.ex-art-frame{animation:none}.ex-art .f1{opacity:1}}
