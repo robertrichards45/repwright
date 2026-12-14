@@ -15941,7 +15941,9 @@ const COACH_UNDO = {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
     const r = await coachHistorySetsWrite(u.sessionId, u.ei, u.before.map(b => ({si:b.si, w:Number(b.w), r:Number(b.r)})), u.after);
-    return r.ok ? {ok:true, message:`Those sets are back to ${u.before[0].w} ${u.unit || ""}`.trim() + "."} : r;
+    const same = u.before.every(b => String(b.w) === String(u.before[0].w) && String(b.r) === String(u.before[0].r)), sameWeight = u.before.every(b => String(b.w) === String(u.before[0].w));
+    const back = same ? `${u.before[0].w} ${u.unit || ""}`.trim() + ` × ${u.before[0].r}` : sameWeight ? `${u.before[0].w} ${u.unit || ""}`.trim() + " with their logged reps" : u.before.map(b => `${b.w} × ${b.r}`).join(", ");
+    return r.ok ? {ok:true, message:`Those sets are back to ${back}.`} : r;
   },
   async session(u) {
     const session = SESS.find(s => s.id === u.sessionId);
@@ -18131,10 +18133,13 @@ async function coachHistory(q, request) {
   if (P.op === "history_strength_sets") return offerCoachChange(q, P, async () => {
     const session = SESS.find(s => s.id === P.sessionId), sets = session?.exercises?.[P.exerciseIndex]?.sets;
     if (!sets) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
-    const r = await coachHistorySetsWrite(P.sessionId, P.exerciseIndex, P.setIndexes.map(si => ({si, w:P.weight, r:Number(sets[si]?.r)})), P.expected);
+    const weight = Number.isFinite(P.weight) ? P.weight : null, reps = Number.isInteger(P.reps) ? P.reps : null;
+    if (weight == null && reps == null) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    const r = await coachHistorySetsWrite(P.sessionId, P.exerciseIndex, P.setIndexes.map(si => ({si, w:weight ?? Number(sets[si]?.w), r:reps ?? Number(sets[si]?.r)})), P.expected);
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
-    return {ok:true, message:`Corrected and saved: all ${P.setIndexes.length} sets of ${P.exerciseName} are now ${P.weight} ${P.unit}, with the same reps. Volume and records were recalculated; your plan didn’t change.`,
+    const now = weight != null && reps != null ? `${weight} ${P.unit} × ${reps}` : weight != null ? `${weight} ${P.unit}, with the same reps` : `${reps} reps, with the same weights`;
+    return {ok:true, message:`Corrected and saved: all ${P.setIndexes.length} sets of ${P.exerciseName} are now ${now}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength_sets", sessionId:P.sessionId, ei:P.exerciseIndex, unit:P.unit, before:r.before, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_cardio") return offerCoachChange(q, P, async () => {
