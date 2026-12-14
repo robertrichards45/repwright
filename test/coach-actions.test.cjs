@@ -2456,3 +2456,20 @@ test("a past workout is renamed only after review, and a day name stays a date m
   assert.match(p.confirm, /^I found yesterday’s workout, called “.+”\. I’ll rename it “Push Day” and leave everything else as logged/);
   assert.match(plan(`rename yesterday's workout to ${p.before}`).invalid, /already called/);
 });
+
+test("every logged set of a past exercise gets new reps or weight when the person says all of them", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("I did 10 reps on every set of bench yesterday"), {daysAgo:1, exercise:"bench", reps:10, allSets:true});
+  assert.deepEqual(parse("change yesterday's bench to 185 for all sets"), {daysAgo:1, exercise:"bench", weight:185, unit:null, allSets:true});
+  const reps = plan("all my bench sets yesterday were 10 reps not 8").proposal;
+  assert.equal(reps.op, "history_strength_sets");
+  assert.deepEqual([reps.setIndexes, reps.weight, reps.reps], [[0, 1, 2], null, 10]);
+  assert.match(reps.confirm, /3 logged sets \(205 lb × 8, 205 lb × 8, 205 lb × 7\)\. I’ll change every set to 10 reps and keep the weights/);
+  const both = plan("every bench set yesterday was 185 for 10").proposal;
+  assert.deepEqual(both.rows.map(r => r.after), ["185 lb × 10", "185 lb × 10", "185 lb × 10"]);
+  assert.match(plan("all my bench sets yesterday were 10 reps not 9").invalid, /none of the sets were 9 reps/);
+  assert.match(plan("change yesterday's bench to 205 for all sets").invalid, /already shows 205 lb/);
+  assert.equal(plan("change all my bench sets yesterday to 185 kg").question, "Those sets were logged in lb. Give the corrected weight in lb.");
+  // Without "all", a mixed-rep exercise still asks which set.
+  assert.match(plan("yesterday's bench was 10 reps").question, /Which set/);
+});

@@ -237,9 +237,26 @@
     // Only words like "that workout", "everything" or "it" widen the fix to every exercise; an unread name asks instead.
     return {unitTo:to, ...(exercise ? {exercise} : whole ? {} : {askWhich:true})};
   }
+  // "All my bench sets yesterday were 10 reps", "change yesterday's bench to 185 for every set": the words that say
+  // every logged set of one exercise. Returns the request without them, or null when they aren't there.
+  function withoutAllSets(t) {
+    const N = String.raw`(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten) )?(?:working )?`;
+    const steps = [
+      [new RegExp(String.raw`\b(?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets? (?:of|for|on) `), ""],
+      [new RegExp(String.raw` (?:for|on|across|in) (?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets?\b`), ""],
+      [new RegExp(String.raw`\b(?:all|every|each) (?:of )?(my |the |those )?${N}([a-z][a-z' -]*?) sets?\b`), "$1$2"],
+    ];
+    for (const [re, to] of steps) if (re.test(t)) return t.replace(re, to).replace(/ {2,}/g, " ").trim();
+    return null;
+  }
   function parseHistoryCorrection(text) {
     const t = normalize(text);
     if (scopeOf(t) !== "history") return null;
+    const allSets = withoutAllSets(t);
+    if (allSets) {
+      const r = parseHistoryCorrection(allSets);
+      return r && r.set == null && (Number.isFinite(r.weight) || Number.isInteger(r.reps)) && !r.add && !r.remove ? {...r, allSets:true} : null;
+    }
     // Which day the words name: {daysAgo}, {weekday} or {last}.
     const dayIn = words => {
       const found = {};
@@ -701,6 +718,26 @@
         rows:[{label:`Set ${n}`, before:shown, after:"removed"}],
         reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
         confirm:`I found ${when} ${exercise.name}. Set ${n} shows ${shown.replace(" × ", " for ")} reps. I’ll remove that set from the record, and your other ${sets.length - 1 === 1 ? "set stays" : sets.length - 1 + " sets stay"}. Is that right?`}};
+    }
+    // "All my bench sets yesterday were 10 reps": the person named every set, so each one gets the new weight or reps.
+    if (request.allSets && request.set == null && !cardioAsk) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify every recorded set. Open the workout in History and correct the sets there.");
+      const unit0 = sets[0].set.u;
+      if (!sets.every(({set}) => set.u === unit0)) return stop(`${exercise.name} has sets in more than one unit. Open the workout in History and correct the sets there.`);
+      const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
+      if (weight != null && !(weight > 0 && weight <= 2000) || reps != null && !(reps >= 1 && reps <= 200)) return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+      if (weight != null && request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weight in ${unit0}.`};
+      const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, after = ({set}) => `${weight ?? set.w} ${set.u} × ${reps ?? set.r}`;
+      if (request.was != null && !sets.some(({set}) => Number(weight == null ? set.r : set.w) === request.was))
+        return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.map(shown).join(", ")}, so none of the sets were ${request.was}${weight == null ? " reps" : ""}.`);
+      if (sets.every(row => shown(row) === after(row))) return stop(`Every set of ${exercise.name} already shows ${weight == null ? `${reps} reps` : reps == null ? `${weight} ${unit0}` : `${weight} ${unit0} × ${reps}`}.`);
+      const what = weight != null && reps != null ? `${weight} ${unit0} × ${reps}` : weight != null ? `${weight} ${unit0} and keep the reps` : `${reps} reps and keep the weights`;
+      return {proposal:{...base, op:"history_strength_sets", setIndexes:sets.map(({index}) => index), weight, reps, unit:unit0,
+        title:`Correct ${when} ${exercise.name}, all ${sets.length} sets`,
+        rows:sets.map((row, i) => ({label:`Set ${i + 1}`, before:shown(row), after:after(row)})),
+        reason:"Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name} with ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} (${sets.map(shown).join(", ")}). I’ll change every set to ${what}. Is that right?`, label:`Sets 1–${sets.length}`}};
     }
     // "Yesterday's bench was 215, not 205": every working set had the same weight, so the new weight is for all of them.
     const first = sets[0]?.set;

@@ -171,6 +171,18 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("called “Upper A” again")
         check(await page.evaluate(NAME) == "Upper A", "undo put the old name back")
+        # "All my sets were 10 reps": every set gets the new reps and keeps its weight; undo puts the logged reps back
+        r = await say("all my bench sets yesterday were 10 reps not 8")
+        await expect(r).to_contain_text("I’ll change every set to 10 reps and keep the weights")
+        check(await page.evaluate(SETS) == original, "nothing changed before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("are now 10 reps, with the same weights")
+        check(await page.evaluate(SETS) == [["205", "10"]] * 3, "every set now shows 10 reps at 205")
+        vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
+        check(vol == 205 * 30, f"volume recalculated with the new reps {vol}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Those sets are back to 205 lb × 8")
+        check(await page.evaluate(SETS) == original, "undo put the logged reps back")
         # A whole workout is deleted in History, where it can be seen first
         r = await say("delete yesterday's workout")
         await expect(r).to_contain_text("open it in History")
