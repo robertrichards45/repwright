@@ -22,6 +22,8 @@ For each defect, record date, expected and actual behavior, severity and impact,
 - **High**. Upcoming rebuilds could discard previously approved progression, and a saved equipment limit could prevent useful rep progression. Codex added deterministic regression coverage for matching occurrences and current caps, plus Chromium and WebKit execution tests. [#737](https://github.com/robertrichards45/repwright/pull/737)
 - **High**. Coach could report that an overlong workout fit and offer to trim its primary lift. The shared estimate and safe shortening rules passed 827 Node cases, with one platform-specific skip, and the 1,004-profile sample. The fixtures use synthetic records. [Program Builder release register](PROGRAM_BUILDER_REGISTER.md)
 
+- **Hosted test reliability**. One full acceptance run opened Train before the keyboard-selected music source reached local storage. The fixture now waits for that saved setting before switching screens, and three focused Chromium runs passed. This test change belongs to the Builder integration batch, with the audio implementation owned by Dot. [Hosted failure](https://github.com/robertrichards45/repwright/actions/runs/49217838927/job/151412418949)
+
 ## Audit scope
 
 The [Program Builder release register](PROGRAM_BUILDER_REGISTER.md) records this feature's verified defects, merged commits, production checks, and blockers.
