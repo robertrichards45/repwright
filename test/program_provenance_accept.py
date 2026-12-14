@@ -33,7 +33,7 @@ async def main():
         await context.route("**/*",route)
         page=await context.new_page()
         await page.goto(BASE+"/#build")
-        if await page.locator("#rwBuildCustomize:not([open])").count(): await page.locator("#rwBuildCustomize > summary").click()  # Quick Build folds the full form
+        await page.wait_for_selector("#rwBuildCustomize"); await page.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")  # Quick Build folds the full form
         await page.wait_for_function("()=>!!window.__rw?.state.S")
         await page.evaluate("""async()=>{
           const state=window.__rw.state.S;
@@ -43,7 +43,7 @@ async def main():
               equipment:['bb','bn','rk','db'],limits:[],avoid:'',daysPerWeek:1,sessionMin:45}});
         }""")
         await page.reload()
-        if await page.locator("#rwBuildCustomize:not([open])").count(): await page.locator("#rwBuildCustomize > summary").click()
+        await page.wait_for_selector("#rwBuildCustomize"); await page.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")
         await page.locator("#rwBuildWeeks").select_option("4")
         await page.locator("#rwBuildSexNotes").fill("I’m currently pregnant and want help working out.")
         await page.get_by_role("button",name="Design with AI",exact=True).click()
