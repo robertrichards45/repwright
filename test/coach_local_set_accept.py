@@ -4331,7 +4331,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     assert len(await listens())==6 and not posted,posted
     await ctx.close()
 
-async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,retry_hint=None):
+async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,retry_hint=None,plain_save_failure=None):
     """Review and commit a measured set and its one-time rest together."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -4407,6 +4407,60 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:start.id,text}}));
             }""",text)
         listens=lambda:page.evaluate("()=>atomicRestBridge.filter(x=>x.type==='guidedListen')")
+        if plain_save_failure:
+            async def native_reply(id,text):
+                await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
+            await request("Second set done: seven reps at 135 pounds")
+            await expect(confirm).to_be_visible()
+            await page.wait_for_function("()=>privateSetSpeech.some(x=>x.includes('135'))")
+            await page.evaluate("""mode=>{
+              const put=RWDB.compareAndPutActive;window.affectedWriteAttempts=0;window.stalledFollowupReads=0;
+              RWDB.compareAndPutActive=async(...args)=>{
+                if(++affectedWriteAttempts===1){
+                  if(mode==="committed")await put(...args);
+                  if(mode==="hung-readback"){
+                    const get=RWDB.get;
+                    RWDB.get=(store,key)=>{
+                      if(store==="kv"&&key==="active"){
+                        RWDB.get=get;
+                        stalledFollowupReads++;
+                        return new Promise(()=>{});
+                      }
+                      return get(store,key);
+                    };
+                  }
+                  throw Error("fixture unavailable acknowledgement");
+                }
+                return put(...args);
+              };
+            }""",plain_save_failure)
+            await page.evaluate("()=>window.finishPrivateSummary()")
+            await page.wait_for_function("()=>atomicRestBridge.filter(m=>m.type==='guidedListen').length===2")
+            confirmation=(await listens())[-1]["id"]
+            await native_reply(confirmation,"confirm")
+            if plain_save_failure!="unchanged":
+                await expect(status).to_contain_text("I couldn’t verify the set save")
+                await expect(status).to_contain_text("Check Train before logging it again")
+            else:
+                await expect(status).to_contain_text("The set wasn’t saved")
+                await expect(status).to_contain_text("Start a fresh check-in")
+            await expect(confirm).to_have_count(0)
+            await native_reply(confirmation,"confirm")
+            assert await page.evaluate("()=>affectedWriteAttempts")==1
+            assert len(await listens())==2 and not await rest_events()
+            assert await page.evaluate("()=>stalledFollowupReads")==int(plain_save_failure=="hung-readback")
+            stored=await read()
+            if plain_save_failure=="committed":
+                rows=stored[0]["exercises"][0]["sets"]
+                assert rows[1]["done"] and (rows[1]["r"],rows[1]["w"],rows[1]["u"])==("7","135","lb")
+                assert rows[::2]==baseline[0]["exercises"][0]["sets"][::2] and stored[1]==baseline[1]
+            else:
+                assert stored==baseline
+            assert not await page.evaluate("()=>privateSetSpeech.some(x=>/^(Set saved|Set logged|I couldn’t verify|Retry saving)/i.test(x))")
+            assert not posted,posted
+            await ctx.close()
+            print("PASS ordinary spoken save acknowledgement:",plain_save_failure)
+            return
         if retry_hint:
             async def native_reply(id,text):
                 await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
@@ -5604,6 +5658,8 @@ async def main():
         await numbered_set_once_rest(browser,spoken=True,retry_hint="native")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="typed")
         await numbered_set_once_rest(browser,spoken=True,retry_hint="uncertain")
+        for mode in ("unchanged","committed","hung-readback"):
+            await numbered_set_once_rest(browser,spoken=True,plain_save_failure=mode)
         for mode in ("saved","bare","changed","hidden","typed","overlap","typed-review","spoken-undo","undo-stale","undo-rest","undo-typed","undo-unverified","undo-rest-expiry"):
             await named_earlier_set_shortcut(browser,mode=mode)
         for mode in ("saved","bare","stale","hidden","rest","pain","phase","custom","unverified"):

@@ -6895,6 +6895,25 @@ async function dispatchGuidedAction(action) {
         return {ok:false,reason:"storage",retryVerified:true};
       return {ok:false,reason:"unverified",message:"I couldn’t verify the save. Check Train before logging this set again."};
     }
+    // A plain Guided set can reach durable storage even if its write
+    // acknowledgement is lost. Only an exact unchanged readback permits
+    // telling the athlete nothing saved; never suggest logging twice.
+    if(action.type==="log_set"&&action.fromGuided===true&&action.workoutTarget===expected&&
+       action.setEffort===undefined&&action.repeatSameLoad!==true&&
+       !action.guidedAssistanceLease&&!action.guidedSameLoadLease&&!action.wakeOrdinarySetLease&&
+       next?.e.kind==="strength"&&!next.e.assisted&&!next.e.timed&&!next.e.sides&&!next.e.group&&
+       set?.t==="n"&&error.message!=="guided_stale"){
+      let saved, timeout;
+      try{
+        saved=await Promise.race([RWDB.get("kv","active"),
+          new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),750);})]);
+      }catch{}finally{clearTimeout(timeout);}
+      if(!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&guidedWorkoutKey(saved)===expected&&
+         guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now())
+        return {ok:false,reason:"not_saved",message:"The set wasn’t saved. Start a fresh check-in to try again."};
+      if(saved&&ACTIVE===workout)queueOtherWindowRefresh();
+      return {ok:false,reason:"unverified",message:"I couldn’t verify the set save. Check Train before logging it again."};
+    }
     if(action.type==="record_set_rir")return {ok:false,reason:"unverified",message:rirUnverified};
     if(action.type==="record_cardio_metric_pair")return {ok:false,reason:"unverified",message:"I couldn’t verify both readings. Refresh Train to check what was saved before trying again."};
     return {ok:false, reason:error.message === "guided_stale" ? "changed" : "storage"};
