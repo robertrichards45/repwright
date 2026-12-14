@@ -2030,18 +2030,12 @@ window.RWPremium = (() => {
         if(released)return;
         released=true;
         if(musicEpoch!==epoch||musicSource!==source||musicPlayer!==player||!player.paused||player.ended)return;
-        if(reason==="background"){
-          if(workout?.id){
-            interruptedMusic=recoveryOffer(epoch);
-            updateMusicRecovery();
-          }
-          return;
-        }
-        if(reason==="coach-settings"){
+        if(reason==="background"||reason==="coach-settings"||reason==="sheet-closed"||document.hidden){
+          // A passive exit must not restart sound over another view or
+          // dialog. Keep the exact paused file recoverable in its workout.
           offerPausedMusic(workout);
           return;
         }
-        if(reason==="sheet-closed"||document.hidden)return;
         musicNotice="";
         const start=playWorkoutFile(undefined,undefined,()=>{
           // The foreground resume may still be pending at backgrounding.
