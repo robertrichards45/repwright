@@ -9220,9 +9220,21 @@ function libUsage() {
   libUsageCache = {n: SESS.length, map}; return map;
 }
 const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
+// Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
+const exerciseArt = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
 function libTile(x, size = "") {
+  const art = exerciseArt(x);
+  if (art) return `<span class="lib-mark lib-art${size}" aria-hidden="true"><img src="exercise-art/${art}/1.webp" alt="" loading="lazy" decoding="async" width="56" height="56"></span>`;
   const mark = PATTERN_MARK[x.p || x.pf] || (x.reference ? "RF" : "EX");
   return `<span class="lib-mark${size}" aria-hidden="true">${mark}</span>`;
+}
+function exerciseArtFigure(x) {
+  const art = exerciseArt(x); if (!art) return "";
+  return `<figure class="ex-art" data-art="${esc(art)}">
+    <div class="ex-art-stage" role="img" aria-label="Illustration of ${esc(x.n)}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
+    <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
+      <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
+    <figcaption class="small mute">Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.</figcaption></figure>`;
 }
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
@@ -9401,6 +9413,7 @@ function exDetail(id,workoutContext=null) {
         ${x.s ? `<div><dt>Also works</dt><dd>${esc(x.s)}</dd></div>` : ""}
       </dl>
     </header>
+    ${exerciseArtFigure(x)}
     ${workoutContext ? '<p class="small mute">Written form guide. Opening this guide doesn’t change your workout or timer.</p>' : ""}
     ${why ? `<p class="exercise-guide-note" data-risk="${r}">${esc(why)}</p>` : ""}
     ${x.reference ? `<section class="card exercise-guide-section"><h3>Reference instructions</h3>
@@ -9424,6 +9437,14 @@ function exDetail(id,workoutContext=null) {
   </footer>`);
   dialog.firstElementChild.classList.add("exercise-guide-sheet");
   if(workoutContext)guideWorkoutContext.set(dialog,workoutContext);
+  const fig = dialog.querySelector(".ex-art");
+  if (fig && matchMedia("(prefers-reduced-motion: reduce)").matches) artShow(fig, 1);
+}
+// Illustration playback: the frames cycle with CSS; Pause holds the current position, a number shows one position.
+function artShow(fig, frame) {
+  fig.classList.add("paused"); fig.dataset.frame = String(frame);
+  fig.querySelectorAll("[data-act=artStep]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.frame === frame)));
+  const play = fig.querySelector(".ex-art-play"); play.textContent = "Play"; play.setAttribute("aria-pressed", "true");
 }
 
 /* ================= TOOLS: plate & warm-up calculator ================= */
@@ -22227,6 +22248,13 @@ document.addEventListener("click", async e => {
       break;
     }
     case "libMore": libLimit += 120; libDraw(); break;
+    case "artStep": artShow(b.closest(".ex-art"), +b.dataset.frame); break;
+    case "artPlay": {
+      const fig = b.closest(".ex-art");
+      if (fig.classList.contains("paused")) { fig.classList.remove("paused"); delete fig.dataset.frame; b.textContent = "Pause"; b.setAttribute("aria-pressed", "false"); fig.querySelectorAll("[data-act=artStep]").forEach(x => x.setAttribute("aria-pressed", "false")); }
+      else artShow(fig, 1);
+      break;
+    }
     case "libReset": libQ = ""; libM = libP = libD = libE = "all"; libFav = libGuide = false; render(); break;
     case "fav": {
       const id = b.dataset.ex;
