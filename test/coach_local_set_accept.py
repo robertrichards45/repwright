@@ -5134,6 +5134,17 @@ async def guided_superset_set_order(browser, voice_case=None):
             await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
             confirm_id=(await ids())[-1]
             await page.evaluate("()=>pairedSpeech.length=0")
+            if voice_case=="interrupted-partial":
+                await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"confirm",
+                  notice:"Voice check-in was interrupted. Try again or type it."}}))""",confirm_id)
+                await expect(status).to_contain_text("Nothing was saved.")
+                await expect(status).to_contain_text("repeat the current review")
+                await say(confirm_id,"confirm")
+                assert await read()==before and len(await ids())==count+expected_captures
+                await expect(confirm).to_be_visible()
+                await confirm.click()
+                await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[0].sets[i].done",arg=index)
+                return await read()
             if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route", "repeat-native-timeout", "repeat-web-timeout"):
                 if voice_case=="repeat-web-timeout":
                     await page.clock.run_for(18300)
@@ -5147,6 +5158,7 @@ async def guided_superset_set_order(browser, voice_case=None):
                     assert not await page.evaluate("()=>pairedSpeech")
                 else:
                     await expect(status).to_contain_text("interrupted")
+                    await expect(status).to_contain_text("Nothing was saved.")
                 await say(confirm_id,"confirm")
                 assert await read()==before
                 if voice_case=="repeat-expired":
@@ -5721,6 +5733,7 @@ async def main():
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
+        await guided_superset_set_order(browser,voice_case="interrupted-partial")
         await written_preview_is_not_spoken_echo(browser)
         for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",
                      "wrong-mode","wrong-unit","changed","replaced-review"):

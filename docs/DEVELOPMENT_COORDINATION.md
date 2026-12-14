@@ -181,3 +181,6 @@ Dot owns the ordinary Guided set error outcome in `public/app.js` and `public/gu
 
 ### Manual set entry while Add set is saving · 2026-12-14 UTC
 Dot owns the narrow manual workout logger window in `public/app.js` and `test/workout_phases_accept.py`. Wait before accepting set fields while the newly added row is being saved and the logger is about to be replaced; ensure a foreground redraw cannot reopen the previous fields. After the save settles, entry is available again. The offline fixture delays the Add set write, leaves and returns to Train, then verifies exact weight and reps through completion, partial skip, History and cool-down. No change to the recorded set numbers, timer defaults, voice logging, phone bridge, or provider traffic.
+
+### Interrupted spoken set confirmation · 2026-12-14 UTC
+Dot owns the foreground Guided confirmation reply handler. It never treats a failed microphone result as approval, even if a partial transcript contains “confirm”. Tell the athlete nothing saved and keep an exact current review for deliberate recovery; never automatically re-open the microphone. Verified using a simulated single-use capture, stale duplicate and written confirmation, with no provider or native-build changes.
