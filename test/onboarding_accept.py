@@ -57,7 +57,8 @@ async def main():
         await expect(page.locator(".fp-welcome")).to_have_count(0)
         await page.goto(BASE + "/#import"); await page.wait_for_timeout(300)
         text = await page.inner_text("main")
-        assert "Starter plan" in text and "our conversation" not in text and "My Program" not in text, text[:300]
+        await expect(page.locator("main .tag").filter(has_text="Starter plan")).to_be_visible()
+        assert "our conversation" not in text.casefold() and "my program" not in text.casefold(), text[:300]
         assert await counts(page) == {"s": 0, "p": 0}, "viewing the starter plan imports nothing"
         # RW-23.04: More never offers the owner's personal plan on a fresh install; an install that has it keeps it.
         await page.goto(BASE + "/#more"); await page.wait_for_timeout(300)

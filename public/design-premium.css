@@ -322,3 +322,8 @@ nav.tabs,header.top,.btn,.fp-btn,.seg,.tag,.thumbbar{-webkit-user-select:none;us
 .sheet .grid2>.kpi{padding:14px 16px;border-radius:16px;border:1px solid transparent;background:var(--pv-plate) padding-box,var(--pv-rim) border-box;box-shadow:var(--pv-shadow)}
 .sheet .grid2>.kpi .v{font-size:calc(40px * var(--ts,1))}
 .sheet .tag.gold{color:#f5c24b;border-color:rgba(245,194,75,.45);background:rgba(245,194,75,.1)}
+/* Lists inside sheets and cards use the same forged bullets */
+.sheet ul:not([class]),main .card ul:not([class]){padding-left:0;list-style:none;display:grid;gap:6px}
+.sheet ul:not([class])>li,main .card ul:not([class])>li{position:relative;padding-left:18px}
+.sheet ul:not([class])>li::before,main .card ul:not([class])>li::before{content:"";position:absolute;left:3px;top:.6em;width:6px;height:6px;border-radius:2px;transform:rotate(45deg);
+  background:linear-gradient(135deg,#ff5d71,#b30c23)}

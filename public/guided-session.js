@@ -1367,7 +1367,8 @@ window.RWGuidedSession = (() => {
         failure==="unverified"?(target.set?"I couldn’t verify whether that set feedback saved. Check the set in Train before trying again.":
           "I couldn’t verify whether that exercise feedback saved. Check the exercise in Train before trying again."):
         failure==="busy"?"Feedback is still saving. Check Train before trying again.":
-        hasEffort?"Your feedback wasn’t saved. Check Train before trying again.":"The set check-in is still waiting for how it felt."];
+        hasEffort?(target.set?"Your set feedback wasn’t saved. Check Train before trying again.":
+          "Your exercise feedback wasn’t saved. Check Train before trying again."):"The set check-in is still waiting for how it felt."];
       if(parsed.effort==="pain")lines.push("Stop that movement if it hurts.");
       else if(saved&&parsed.effort==="easy"){
         const next=currentSet(), prior=target.set, exercise=target.exercise;
