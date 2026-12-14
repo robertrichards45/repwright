@@ -11,8 +11,15 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
     await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
     await page.get_by_role("button",name="Add set",exact=True).click()
+    # Add set writes asynchronously and then replaces the logger rows.
+    # Wait for the second row before entering data in the already-visible first row.
+    await expect(page.locator('[data-in=w][data-ei="0"][data-si="1"]')).to_be_visible()
     await page.locator('[data-in=w][data-ei="0"][data-si="0"]').fill("135")
     await page.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
+    await page.wait_for_function("""async()=>{
+      const set=(await RWDB.get('kv','active'))?.exercises[0]?.sets[0];
+      return set?.w==='135'&&set?.r==='8'&&set?.u==='lb'&&!set?.done;
+    }""")
     await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
     await page.get_by_role("button",name="Equipment busy",exact=True).click()

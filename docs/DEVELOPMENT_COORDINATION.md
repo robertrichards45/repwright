@@ -166,3 +166,6 @@ Physical iPhone smoke test for this batch, after the applicable changes ship: on
 
 ### Suspended timer audio while verified workout music plays · 2026-12-14 UTC
 - Dot owns the foreground fallback in `public/app.js` and the existing Coach-off music regression. A running local tone remains eligible. If iPhone workout playback is verified, the timer does not resume a suspended audio engine or open another media player. Haptics and timing stay in place, and a deliberately paused track does not block chimes. This browser test models audio focus; physical iPhone output is unverified.
+
+### Music-protected warm-up and cool-down handoffs · 2026-12-14 UTC
+- Dot owns the existing phase guidance output after a music-protected chime (`public/app.js`, `public/guided-session.js`, `test/workout_music_accept.py`). Preserve the written next step. Speak only in the explicit Device voice if the exact current in-app track remains active under the music lease. No voice fallback for a selected Coach, extra media player, microphone, provider, or phase write. Existing phase timing and transition rules are unchanged.
