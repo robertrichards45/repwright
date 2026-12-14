@@ -5134,6 +5134,18 @@ async def guided_superset_set_order(browser, voice_case=None):
             await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
             confirm_id=(await ids())[-1]
             await page.evaluate("()=>pairedSpeech.length=0")
+            if voice_case in ("cancel-normal","cancel-nevermind"):
+                await say(confirm_id,"cancel" if voice_case=="cancel-normal" else "never mind")
+                await expect(status).to_contain_text("Set review canceled. Nothing was saved.")
+                await expect(confirm).to_have_count(0)
+                await say(confirm_id,"confirm")
+                assert await read()==before and len(await ids())==count+expected_captures
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures+1)
+                await say((await ids())[-1],"confirm")
+                await page.clock.run_for(300)
+                assert await read()==before and len(await ids())==count+expected_captures+1
+                return
             if voice_case=="interrupted-partial":
                 await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"confirm",
                   notice:"Voice check-in was interrupted. Try again or type it."}}))""",confirm_id)
@@ -5741,6 +5753,8 @@ async def main():
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
+        for mode in ("cancel-normal","cancel-nevermind"):
+            await guided_superset_set_order(browser,voice_case=mode)
         await guided_superset_set_order(browser,voice_case="interrupted-partial")
         await written_preview_is_not_spoken_echo(browser)
         for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",

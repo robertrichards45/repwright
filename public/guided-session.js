@@ -1270,6 +1270,16 @@ window.RWGuidedSession = (() => {
             "This check-in is for the overall exercise. Give exercise feedback or say skip. Nothing was saved.");
       }
       const pending=session.pending;
+      if(target.type==="confirmation"&&target.standardSetVoice&&pending?.kind==="set"&&
+         (RWGuided.parse(text).type==="cancel"||skipFeedbackReply(text))){
+        // This is a write review, not a feedback prompt. End the review
+        // itself so a later "confirm" cannot approve a canceled set.
+        session.pending=null;
+        if(session.interruptedSetReview?.pending===pending)delete session.interruptedSetReview;
+        endPrompt(target,false);
+        render();
+        return status("Set review canceled. Nothing was saved.",true);
+      }
       if(target.type==="confirmation"&&pending&&RWGuided.parse(text).type==="cancel"){
         const timer=target.timerConfirmation===pending&&timerEdit(pending.command?.type);
         const finish=target.finishConfirmation===pending;

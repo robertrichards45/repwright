@@ -190,3 +190,6 @@ A still-current Guided strength review recovered after a microphone interruption
 
 ### Ambiguous current-workout set edits · 2026-12-14 UTC
 Dot owns Guided “last set” targeting for an active workout. A tied timestamp, unknown completed-set order, or duplicate row identity must not select an arbitrary set for an undo or correction. The read used to prepare an edit and the write dispatcher both enforce the same requirement. Session/history display sorting and edits by explicitly identified set are unchanged. Verified on synthetic records with real browser storage; no native bridge or provider changes.
+
+### Cancel a Guided set review by voice · 2026-12-14 UTC
+A spoken “cancel” or “never mind” during the measured set confirmation closes that exact review before any feedback-skip logic. No write, no fresh capture, and a later confirmation cannot save the canceled set. Exercise feedback, specialized shortcut reviews, and timer cancel paths remain separate.
