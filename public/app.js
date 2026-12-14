@@ -1524,7 +1524,7 @@ function studioSeed(){
   const current=curWeek(program);
   const days=[...new Set(program.blocks.filter(block=>block.weeks.some(week=>week>=current))
     .flatMap(block=>block.days.map(day=>day.dow)))].sort((a,b)=>(a+6)%7-(b+6)%7);
-  return days.length>=1&&days.length<=6?{days,preferences:program.preferences||{},weeks:program.weeksTotal,name:program.name}:null;
+  return days.length>=1&&days.length<=7?{days,preferences:program.preferences||{},weeks:program.weeksTotal,name:program.name}:null;
 }
 // The same IndexedDB transaction used by feedback-based edits verifies the
 // reviewed program, locks, profile, gym data, schedule, and workout evidence.
@@ -13360,7 +13360,7 @@ VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   if(v){field.value="";ask(v,{typedHere:e.isTrusted});}
 }; };
 function reviewCoachBuilder(intent){
-  const profile=S.profile, allowedMinutes=Array.from({length:22},(_,i)=>15+i*5), allowedDays=[1,2,3,4,5,6];
+  const profile=S.profile, allowedMinutes=Array.from({length:23},(_,i)=>10+i*5), allowedDays=[1,2,3,4,5,6,7];
   const initialDays=intent.days??Number(profile.daysPerWeek),initialMinutes=intent.minutes??Number(profile.sessionMin);
   const activeGoal=Object.hasOwn(RW.FITNESS_GOALS,intent.goal)?intent.goal:profile.goals?.[0];
   const options=(list,value)=>list.map(v=>`<option value="${v}" ${v===value?"selected":""}>${v}</option>`).join("");
@@ -13368,7 +13368,7 @@ function reviewCoachBuilder(intent){
     <label class="f">Primary goal<select id="coachDraftGoal"><option value="">Choose a goal</option>${Object.entries(RW.FITNESS_GOALS).map(([id,label])=>`<option value="${esc(id)}" ${id===activeGoal?"selected":""}>${esc(label)}</option>`).join("")}</select></label>
     <div class="grid2"><label class="f">Sessions per week<select id="coachDraftDays"><option value="">Choose days</option>${options(allowedDays,initialDays)}</select></label>
     <label class="f">Minutes per session<select id="coachDraftMinutes"><option value="">Choose minutes</option>${options(allowedMinutes,initialMinutes)}</select></label></div>
-    <p class="small mute">The builder supports 1–6 sessions per week and 15–120 minutes in 5-minute steps. You’ll be able to review your equipment and draft before saving.</p>
+    <p class="small mute">The builder supports 1–7 sessions per week and 10–120 minutes in 5-minute steps. You’ll be able to review your equipment and draft before saving.</p>
     <div class="row"><button type="button" class="btn pri" id="coachDraftNext">Open plan builder</button><button class="btn" data-act="close">Cancel</button></div>`;
   const dialog=sheet(prompt);
   $("#coachDraftNext",dialog).onclick=()=>{

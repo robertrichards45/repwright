@@ -455,3 +455,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .today-preview h4{margin:0}
 .today-preview .li.row.between,.builder-phase .li.row.between{flex-wrap:nowrap;align-items:center;gap:10px}
 .today-preview .li b,.builder-phase .li>b{flex:none;font:700 17px/1 "Barlow Condensed","Inter",sans-serif;letter-spacing:.02em}
+.linkbtn{display:inline;min-height:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.builder-other-ways{display:grid;gap:6px}
+.builder-other-ways .row{gap:8px;flex-wrap:wrap}
+.builder-other-ways .btn{min-height:44px;flex:1 1 auto}

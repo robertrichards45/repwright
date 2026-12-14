@@ -523,8 +523,8 @@ window.RWPremium = (() => {
       go("build");
     }
     function openCoachBuilder(fields){
-      if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>6||
-        !Number.isInteger(fields.minutes)||fields.minutes<15||fields.minutes>120||fields.minutes%5!==0)return;
+      if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>7||
+        !Number.isInteger(fields.minutes)||fields.minutes<10||fields.minutes>120||fields.minutes%5!==0)return;
       pendingFitnessSetup=null;
       pendingCoachSetup={goal:fields.goal,days:fields.days,minutes:fields.minutes};
       go("build");
@@ -584,6 +584,7 @@ window.RWPremium = (() => {
           <a class="btn" href="#build/manual" ${manual ? 'aria-current="page"' : ""}>Manual builder</a>
           ${rebuild?'<a class="btn" href="#build/rebuild" aria-current="page">Rebuild</a>':goLink("profile","Fitness profile")}
         </nav>
+        ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button></div></div>`}
         ${rebuild?'<p class="small mute">Rebuild uses this plan’s goal and calendar. Logged workouts and locked sessions stay in place. Compare the new workouts before saving a version.</p>':""}
       </section>
       ${manual||rebuild?"":fitnessSetupBanner()+coachSetupBanner()}
