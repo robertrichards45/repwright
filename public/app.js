@@ -908,7 +908,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
@@ -1228,6 +1228,7 @@ VIEWS.today = () => {
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
     <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
+    ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
   return `<div class="today-dashboard">${dash}
   <div class="today-primary">
@@ -1475,6 +1476,10 @@ VIEWS.plan = () => {
       <div class="row plan-overview-actions"><button class="btn sm" id="showSavedPlans">Saved plans · ${plans.length}</button>
       <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(p.id)}" aria-label="Share ${esc(p.name)}">Share plan</button></div>
     </section>
+    <section class="card studio-entry" aria-label="Plan studio">
+      <div><h2>Plan studio</h2><p class="mute">Review changes from your workout logs or rebuild upcoming workouts around your locks.</p></div>
+      <a class="btn pri" href="#planstudio">Open plan studio</a>
+    </section>
     <section class="stack plan-schedule" aria-labelledby="scheduleHeading">
       <div class="row between plan-section-heading"><div><h2 id="scheduleHeading">Training schedule</h2><span class="small mute">Week ${wk} of ${p.weeksTotal} · ${esc(block.name)}</span></div>
         <a class="btn sm ghost" href="#review">Program review</a></div>
@@ -1503,6 +1508,167 @@ VIEWS.plan = () => {
     </div>
   </div>`;
 };
+let studioReview=null, studioBusy=false, studioMessage="";
+function studioSchedule(program,snapshot,now){
+  const {state,active,sessions}=snapshot;
+  if(state?.activeProgramId!==program.id||!state.startDate||!Number.isFinite(+parseYmd(state.startDate))||state.pause)
+    throw Error("Activate an unpaused plan with a verified start date to review upcoming workouts.");
+  const today=trainingDate(new Date(now),state), start=parseYmd(state.startDate), first=mondayOf(start);
+  const at=(week,dow)=>addDays(first,(week-1)*7+(dow+6)%7);
+  const preserved=new Set();
+  for(const workout of [active,...sessions]){
+    if((workout?.programId||workout?.planId)!==program.id)continue;
+    if(Number.isInteger(workout.wk)&&Number.isInteger(workout.dow))preserved.add(`${workout.wk}:${workout.dow}`);
+    else if(Number.isFinite(workout.start)){
+      const date=workout.dateOnly===true?workoutCivilDate(workout):trainingDate(new Date(workout.start),state);
+      if(Number.isFinite(+date))preserved.add(`${programWeekAt(date,state.startDate)}:${date.getDay()}`);
+    }
+  }
+  const overrides=state.dayOverrides||{};
+  for(const move of Object.values(overrides))if(Number.isInteger(move?.wk)&&Number.isInteger(move?.dow))preserved.add(`${move.wk}:${move.dow}`);
+  return (week,dow,days=Infinity)=>{
+    const date=at(week,dow), stamp=ymd(date);
+    return calendarDay(date)>calendarDay(today)&&calendarDay(date)>=calendarDay(start)&&
+      calendarDay(date)-calendarDay(today)<=days&&!preserved.has(`${week}:${dow}`)&&!Object.hasOwn(overrides,stamp);
+  };
+}
+function studioSeed(){
+  const program=prog();
+  if(!program)return null;
+  const current=curWeek(program);
+  const days=[...new Set(program.blocks.filter(block=>block.weeks.some(week=>week>=current))
+    .flatMap(block=>block.days.map(day=>day.dow)))].sort((a,b)=>(a+6)%7-(b+6)%7);
+  return days.length>=1&&days.length<=6?{days,preferences:program.preferences||{},weeks:program.weeksTotal,name:program.name}:null;
+}
+// The same IndexedDB transaction used by feedback-based edits verifies the
+// reviewed program, locks, profile, gym data, schedule, and workout evidence.
+async function stageStudioChange(mode, candidate=null, expected=null){
+  const current=prog();
+  if(!current)throw Error("Activate a plan first.");
+  const launch=location.hash;
+  const [snapshot,saved]=await Promise.all([RWDB.readCoachProgressionEvidence(),RWDB.get("programs",current.id)]);
+  if(location.hash!==launch||prog()?.id!==current.id||!saved||RWDB.isArchivedPlan(saved)||
+    JSON.stringify(saved)!==(expected||JSON.stringify(current)))
+    throw Error("Your saved plan or locks changed. Review the latest version.");
+  const now=Date.now(), eligible=studioSchedule(saved,snapshot,now), profile=trainingProfile(saved,snapshot.state.profile);
+  const gyms=RWNamedGyms.normalize(snapshot.gyms,Object.keys(RW.EQUIP));
+  const inventories=[snapshot.state.profile?.equipment||[],...gyms.map(gym=>gym.equipment)];
+  const scope=RW.automaticProgramScope(snapshot.state.profile,saved.preferences?.scope,saved.preferences);
+  if(scope)throw Error(scope);
+  const requestedProfile=candidate?trainingProfile({preferences:candidate.preferences},snapshot.state.profile):null;
+  const fitsDay=day=>day.items.every(item=>{
+    if(item.kind==="warmup"||item.kind==="rest")return true;
+    const exercise=EXI.get(item.exId||exOf(item.ex).id);
+    return !!exercise&&allowed(exercise,profile)&&inventories.some(equipment=>allowed(exercise,{...profile,equipment}))&&
+      (!requestedProfile||allowed(exercise,requestedProfile));
+  });
+  const base={isLocked:RWDB.isProgramOccurrenceLocked,fits:fitsDay};
+  let result;
+  if(mode==="rebuild"){
+    result=RWProgramStudio.rebuild(saved,candidate,{...base,eligible,duration:estMinutes,limit:Number(candidate.preferences.minutes)});
+    const conflict=RWDB.programLockConflict(saved,{...saved,blocks:result.blocks});
+    if(conflict)throw Error(conflict);
+  }else{
+    const active=snapshot.active?.programId===saved.id?snapshot.active:null;
+    const concern=new Map();
+    result=RWProgramStudio.adapt(saved,snapshot.sessions,{...base,now,eligible:(week,dow)=>eligible(week,dow,28),
+      duration:estMinutes,timeLimit:Number(saved.preferences?.minutes)||Number(snapshot.state.profile?.sessionMin)||45,
+      ordinary:item=>{
+        const exercise=EXI.get(item.exId);
+        if(!exercise||kindOf(exercise)!=="strength")return false;
+        const modes={...setModeDefaults(exercise),...snapshot.state.setModes?.[item.exId]};
+        return !modes.timed&&!modes.assisted&&!modes.sides;
+      },
+      basisFor:item=>snapshot.state.loadBasis?.[item.exId]||defaultLoadBasis(EXI.get(item.exId))||"",
+      evidence:RWProgression.weeklyEvidence,
+      concern:id=>{
+        if(!concern.has(id)){
+          const activeRisk=active?.readiness?.level&&active.readiness.level!=="keep"||
+            active?.exercises?.some(row=>row.exId===id&&(row.skipped||exerciseReportedPain(row)));
+          concern.set(id,!!activeRisk||RWCoachActions.feedbackSignals(snapshot.sessions,id,4,{programId:saved.id,now}).concern);
+        }
+        return concern.get(id);
+      },
+      propose:(last,item)=>last.unit===snapshot.state.settings.units
+        ?RWGuided.loadProposal({w:last.weight,r:1,u:last.unit},true,null,stepFor(item.exId,last.unit,snapshot.state)):null,
+      withinLimit:(item,target,basis)=>{
+        const limits=gyms.flatMap(gym=>[RWNamedGyms.loadLimit(gym,item.exId,basis),RWNamedGyms.loadLimit(gym,item.exId,"")]);
+        for(const row of active?.exercises||[])if(row.exId===item.exId&&row.workoutLoadLimit)limits.push(row.workoutLoadLimit);
+        return target.weight<=2000&&limits.every(cap=>!cap||
+          (RWGuided.equipmentLoadLimit({workoutLoadLimit:cap})&&!RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},target.weight,target.unit)));
+      }});
+  }
+  const midnight=RWDB.workoutBoundary(trainingDate(new Date(now),snapshot.state),snapshot.state,1);
+  studioReview={...result,mode,id:saved.id,expected:JSON.stringify(saved),
+    evidence:{key:snapshot.key,validUntil:Math.min(+midnight,now+15*60000)}};
+  studioMessage="";
+  go("planstudio");
+}
+function showStudio(mode){
+  studioReview=null;
+  studioMessage="";
+  go(mode==="rebuild"?"build/rebuild":"planstudio/adapt");
+}
+function studioDetail(detail,mode){
+  const heading=`Week ${detail.week} · ${DOWL[detail.dow]}`;
+  if(mode!=="rebuild")return `<article class="studio-change"><span class="studio-kicker">${esc(heading)}</span>
+    <h3>${esc(detail.exercise||detail.name)}</h3><p class="studio-target"><span>${esc(detail.before)}</span><span aria-hidden="true">→</span><strong>${esc(detail.after)}</strong></p>
+    <p class="small mute">${esc(detail.reason)} ${detail.dates.map(fmtDate).map(esc).join(" and ")}.</p></article>`;
+  const outline=day=>`<ul>${day.items.map(item=>`<li>${esc(item.ex||item.exId)} <span class="small mute">${esc([item.sets?`${item.sets} ×`:"",item.reps].filter(Boolean).join(" "))}</span></li>`).join("")}</ul>`;
+  return `<details class="studio-change"><summary><span class="studio-change-heading"><span class="studio-kicker">${esc(heading)}</span><b>${esc(detail.newDay.name)}</b>
+    <span class="small mute">About ${estMinutes(detail.newDay)} min${detail.protectedItems?` · ${detail.protectedItems} protected exercise rows`:""}</span></span></summary>
+    <div class="studio-comparison"><div><b>Current workout</b>${outline(detail.oldDay)}</div><div><b>New workout</b>${outline(detail.newDay)}</div></div></details>`;
+}
+VIEWS.planstudio=()=>{
+  const program=prog(), review=studioReview?.id===program?.id?studioReview:null;
+  if(!program)return `<div class="stack"><h1>Plan studio</h1><p>Activate a saved plan to review future changes.</p><a class="btn pri" href="#plan">Open Plans</a></div>`;
+  const title=review?.mode==="rebuild"?"Rebuild review":"Coach’s progression review";
+  const detailViews=review?.details.map(detail=>studioDetail(detail,review.mode)).join("")||"";
+  const actions=`<nav class="studio-actions" aria-label="Plan studio actions"><button class="btn ${review?"":"pri"}" data-act="studioAdapt" ${studioBusy?"disabled":""}>Review my progress</button>
+      <a class="btn" href="#build/rebuild">Rebuild upcoming workouts</a><a class="btn" href="#revisions">Version history</a></nav>`;
+  return `<div class="stack program-studio${review?" studio-has-review":""}">
+    <header class="studio-hero"><a class="studio-back" href="#plan">← Plans</a><h1>Plan studio</h1><p>${esc(program.name)}</p></header>
+    ${review?"":actions}
+    ${studioBusy?'<p class="card" role="status">Checking your saved schedule and workouts…</p>':""}
+    ${studioMessage?`<p class="card" role="status">${esc(studioMessage)}</p>`:""}
+    ${review?`<section class="card stack studio-review" aria-label="${title}"><div class="stack"><h2>${title}</h2>
+      <p class="mute">${review.mode==="rebuild"?"Compare the new workouts before replacing upcoming sessions.":"Review suggested strength and steady-cardio targets for the next four weeks."}</p></div>
+      ${review.mode==="rebuild"?`<dl class="studio-stats"><div><dt>Workouts changed</dt><dd>${review.details.length}</dd></div>
+        <div><dt>Locked workouts kept</dt><dd>${review.lockedDays}</dd></div><div><dt>Protected exercise rows</dt><dd>${review.lockedRows}</dd></div></dl>
+        <p class="small mute">${review.held} started, past, rescheduled or recovery workouts kept in place.</p>
+        ${review.warnings.length?`<div class="studio-warning"><b>Review these locked workouts before training</b>
+          <p class="small">${review.warnings.map(row=>esc(`Week ${row.week} · ${row.name}`)).join(", ")} conflicts with draft restrictions or time.</p></div>`:""}`:""}
+      ${detailViews||`<p class="card empty">${review.mode==="rebuild"?"The rebuilt draft matches the eligible workouts. Try another design to review different exercises.":"No changes to apply. Log comparable working sets and effort to give Coach new evidence."}</p>`}
+      ${review.details.length?`<div class="studio-footer"><button class="btn pri" data-act="studioApply" ${studioBusy?"disabled":""}>${review.mode==="rebuild"?"Save rebuilt plan":"Apply reviewed changes"}</button>
+        <button class="btn ghost" data-act="studioDiscard" ${studioBusy?"disabled":""}>Discard review</button></div>`:""}</section>`:
+      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'}
+    ${review?actions:""}
+  </div>`;
+};
+async function reviewStudioAdapt(){
+  if(studioBusy)return;
+  studioBusy=true;studioReview=null;studioMessage="";render();
+  try{await stageStudioChange("adapt");}
+  catch(error){studioMessage=error.message;}
+  finally{studioBusy=false;if(route()==="planstudio")render();}
+}
+VIEWS.planstudio.after=()=>{
+  if(routeArg()==="adapt"&&!studioReview&&!studioBusy&&!studioMessage)void reviewStudioAdapt();
+};
+async function saveStudioReview(){
+  const review=studioReview;
+  if(!review?.details.length||studioBusy)return;
+  studioBusy=true;render();
+  try{
+    const result=await coachProgramWrite(review.id,review.expected,review.blocks,
+      review.mode==="rebuild"?"Rebuilt future workouts":RWProgramStudio.ADAPT_LABEL,null,review.evidence);
+    if(!result.ok){studioReview=null;studioMessage=result.message;return;}
+    studioReview=null;studioMessage="";
+    go("plan");
+    toast(review.mode==="rebuild"?"Rebuilt plan saved. Version history is available in Plan.":"Coach changes saved to your upcoming workouts.");
+  }catch{studioMessage="The plan could not be saved. Review again before retrying.";}
+  finally{studioBusy=false;if(route()==="planstudio")render();}
+}
 VIEWS.programscience = () => {
   const [weekField,...idParts]=routeArg().split("/");
   const savedId=idParts.join("/");
@@ -2079,8 +2245,52 @@ function feedbackTargetEditor(workout, exercise) {
   dialog.querySelector("#useFeedbackTarget").onclick = () => choose("apply");
   dialog.querySelector("#keepFeedbackTarget").onclick = () => choose("keep");
 }
+const startingCoachLoads=new WeakMap();
+function prefillCoachLoads(draft,items=[]){
+  const sources=draft.exercises.map((exercise,i)=>({
+    studio:items[i]?.studioLoad===true&&exercise.plannedSetTargets,
+    blank:new Set(exercise.sets.filter(set=>set.t==="n"&&set.w==="").map(set=>set.id))
+  }));
+  guide.applySaved(draft,S.guidedLoads,S.settings.units);
+  const watched=new Map();
+  draft.exercises.forEach((exercise,i)=>{
+    const {studio,blank}=sources[i];
+    const rows=exercise.sets.filter(set=>set.t==="n"&&Number(set.w)>0&&(studio||blank.has(set.id)));
+    if(rows.length)watched.set(exercise.uid,{id:exercise.exId,studio,rows:new Set(rows.map(set=>set.id)),
+      prescribed:studio?{weight:Number(rows[0].w),unit:rows[0].u}:null});
+  });
+  if(watched.size)startingCoachLoads.set(draft,watched);
+}
+async function prepareStartingWorkout(draft){
+  // Keep the persisted workout shape and the untouched plan. Only weights
+  // supplied by a saved Coach default or an adaptive plan review are checked.
+  const workout=JSON.parse(JSON.stringify(draft));
+  const watched=startingCoachLoads.get(draft);
+  if(!watched)return {workout};
+  const raw=(await RWDB.get("kv","gymProfiles"))??null, expectedGymProfiles=JSON.stringify(raw);
+  let gyms, cleared=false;
+  try{gyms=RWNamedGyms.normalize(raw,Object.keys(RW.EQUIP));}catch{}
+  for(const exercise of workout.exercises){
+    const review=watched.get(exercise.uid);
+    if(review?.id!==exercise.exId)continue;
+    const limits=gyms?.flatMap(gym=>[RWNamedGyms.loadLimit(gym,exercise.exId,exercise.loadBasis||""),
+      RWNamedGyms.loadLimit(gym,exercise.exId,"")]).filter(Boolean);
+    const unsupported=(weight,unit)=>!gyms||!Number.isFinite(weight)||weight<=0||!["lb","kg"].includes(unit)||
+      limits.some(cap=>RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},weight,unit));
+    for(const set of exercise.sets){
+      if(set.done||!review.rows.has(set.id)||set.w===""||!unsupported(Number(set.w),set.u))continue;
+      set.w="";cleared=true;
+    }
+    if(review.prescribed&&unsupported(review.prescribed.weight,review.prescribed.unit)){
+      exercise.target.load="";cleared=true;
+    }
+  }
+  return {workout,expectedGymProfiles,cleared};
+}
+const heldStartLoadNotice="Coach left some weights blank. Review your current equipment before loading those exercises.";
 function buildScheduledWorkout(p, d, wk, dow) {
-  const draft = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:d.items.filter(i => i.kind !== "warmup").map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
+  const items=d.items.filter(item=>item.kind!=="warmup");
+  const draft = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:items.map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
   const authoredWarmup=window.RWWorkoutPhases?.scheduledWarmup?.(d);
   if(authoredWarmup)draft.authoredWarmup=authoredWarmup;
   const planned=window.RWWorkoutPhases?.scheduledTargets(d);
@@ -2090,7 +2300,7 @@ function buildScheduledWorkout(p, d, wk, dow) {
   const routines=window.RWWorkoutPhases?.scheduledRoutines(d);
   if(routines)draft.phaseRoutines=routines;
   if(window.RWWorkoutPhases?.scheduledSequence(d))draft.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
-  guide.applySaved(draft, S.guidedLoads, S.settings.units);
+  prefillCoachLoads(draft,items);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of draft.exercises) {
     const hint = recentTargets?.[exercise.exId];
@@ -2122,8 +2332,7 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
   manualWorkoutStarting=true;
   if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
   try{
-    // Keep the established persisted shape, omitting transient undefined fields.
-    const storedDraft=JSON.parse(JSON.stringify(draft));
+    const start=await prepareStartingWorkout(draft);
     if(planGuard){
       const saved=await RWDB.get("programs",planGuard.id);
       if(JSON.stringify(saved)!==planGuard.expected||JSON.stringify(prog())!==planGuard.expected){
@@ -2133,13 +2342,17 @@ async function persistManualWorkoutStart(draft,view=null,planGuard=null) {
     }
     // Do not overwrite a start from another tab while this check-in is open.
     const existing=await RWDB.get("kv","active");
-    if(existing!=null||ACTIVE||document.hidden||location.hash!==hash||(view&&!view.isConnected)||
-       !await RWDB.compareAndPutActive(JSON.stringify(existing),storedDraft)){
+    const current=()=>!ACTIVE&&!document.hidden&&location.hash===hash&&(!view||view.isConnected);
+    if(existing!=null||!current()||
+       !await RWDB.compareAndPutActive(JSON.stringify(existing),start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current})){
       if(view?.isConnected)closeSheet();
-      toast("Another workout is already in progress or the start was canceled.");
+      toast(start.expectedGymProfiles!==undefined?"Your workout or saved equipment changed. Reopen the workout to check it.":
+        "Another workout is already in progress or the start was canceled.");
       queueOtherWindowRefresh();return false;
     }
-    return publishNewWorkout(storedDraft,view);
+    const published=publishNewWorkout(start.workout,view);
+    if(published&&start.cleared)toast(heldStartLoadNotice);
+    return published;
   }catch{
     if(view?.isConnected)for(const button of view.querySelectorAll("button"))button.disabled=false;
     toast("I couldn’t save the workout on this device. Nothing was started.");return false;
@@ -2223,12 +2436,12 @@ async function startTodayFromCoach(acceptsInput) {
     if(!current())return false;
     lease.view=view||null;lease.saving=true;
     if(view)for(const button of view.querySelectorAll("button"))button.disabled=true;
-    let result,storedDraft;
+    let result,start;
     try {
       // The readiness sheet is only a draft; start measurement at commit.
       draft.start=Date.now();
-      storedDraft=JSON.parse(JSON.stringify(draft));
-      result=await RWDB.compareAndStartScheduledWorkout(guard,storedDraft,current);
+      start=await prepareStartingWorkout(draft);
+      result=await RWDB.compareAndStartScheduledWorkout({...guard,expectedGymProfiles:start.expectedGymProfiles},start.workout,current);
     }catch{result={saved:false,reason:"storage"};}
     finally{lease.saving=false;}
     if(!result?.saved){
@@ -2236,11 +2449,14 @@ async function startTodayFromCoach(acceptsInput) {
       const msg=result?.reason==="active"?"You already have a workout in progress. Nothing new was started.":
         result?.reason==="completed"?"That scheduled workout is already logged. Nothing new was started.":
         result?.reason==="expired"?"That start request expired. Ask again for today’s workout.":
+        result?.reason==="equipment"?"Your saved equipment changed. Ask again to start today’s workout.":
         result?.reason==="storage"?"I couldn’t save the workout on this device. Nothing was started.":
         "Your schedule changed. Reopen Coach before starting today’s workout.";
       toast(msg); return {text:msg};
     }
-    return publishNewWorkout(storedDraft,view||sourceSheet,true);
+    const published=publishNewWorkout(start.workout,view||sourceSheet,true);
+    if(published&&start.cleared)toast(heldStartLoadNotice);
+    return published;
   };
   if(S.settings.readinessCheckIn!==false){
     lease.view=readinessCheckIn(draft,{commit,persistAnswers:false,onView:view=>{lease.view=view;}});
@@ -2333,7 +2549,7 @@ function showReadiness(draft, proposal, start) {
 async function startBlank(from) {
   const draft = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
   if (from) draft.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
-  guide.applySaved(draft, S.guidedLoads, S.settings.units);
+  prefillCoachLoads(draft);
   return persistManualWorkoutStart(draft,$("#sheet"));
 }
 // Finish omits unlogged rows, but their positions can still identify a
@@ -12498,6 +12714,16 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
         return move?prepareWakeMoveToday(move,current,visible):
           {text:"Give one date for today’s workout only. Nothing was moved.",quiet:true};
       }
+      const studio=window.RWProgramStudio?.intent(words);
+      if(studio){
+        if(!prog())return {text:"Activate a saved plan before opening Plan studio.",quiet:true};
+        releaseGuidance.revokeUnrelatedReview?.();
+        if(!signal.aborted&&location.hash===talkRoute){
+          closeSheet();
+          showStudio(studio);
+        }
+        return {text:"Review the proposed changes in Plan studio.",quiet:true};
+      }
       const scienceAnswer=coachProgramEvidence(words);
       if(scienceAnswer){
         releaseGuidance.revokeUnrelatedReview?.();
@@ -19675,6 +19901,14 @@ async function ask(q,{typedHere=false}={}) {
     }
     if(coachSetNoteRequested(q)){await showCoachSavedSetNote(q);return;}
     if(RWGuided.isUnscopedPresentPain?.(q)){await coachPost(q,presentPainReadOnly,{movementNoWriteAt:Date.now()});return;}
+    const studio=window.RWProgramStudio?.intent(q);
+    if(studio){
+      if(!prog()){await coachPost(q,"Activate a saved plan before opening Plan studio.");return;}
+      coachChangeQuestion=null;
+      await coachPost(q,"Open Plan studio to review the proposed changes before saving.",{movementNoWriteAt:Date.now()});
+      if(route()==="coach")showStudio(studio);
+      return;
+    }
     const scienceAnswer=coachProgramEvidence(q);
     if(scienceAnswer){
       coachBusy=true;coachChangeQuestion=null;
@@ -20225,6 +20459,24 @@ function coachLocalProgress(question){
     const avg=Math.round(month/4*10)/10;
     return `You trained on ${week} day${week===1?"":"s"} in the last 7 days and ${month} in the last 4 weeks, about ${avg} a week. You worked out in ${active} of the last 8 weeks.`+
       (target>=1&&target<=7?` Your profile plans ${target} a week.`:"");
+  }
+  if(ask.kind==="recovery"){
+    const pain=s=>s.readiness?.answers?.pain?.reported===true||(s.exercises||[]).some(e=>e?.feedback?.effort==="pain"||(e?.sets||[]).some(z=>z?.feedback?.effort==="pain"));
+    const stopped=s=>(s.exercises||[]).some(e=>e?.feedback?.stoppedEarly||(e?.sets||[]).some(z=>z?.feedback?.stoppedEarly));
+    const sum=(from,to)=>{
+      const list=done.filter(s=>!s.completionOnly&&s.start>=from&&s.start<to), out={workouts:list.length,checked:0,poorSleep:0,lowEnergy:0,sore:0,flagged:0,pain:0,stoppedEarly:0,lighter:0};
+      for(const s of list){
+        const a=s.readiness?.answers;
+        if(a&&["sleep","energy","soreness"].some(k=>a[k])){
+          out.checked++;const p=a.sleep==="poor",l=a.energy==="low",h=a.soreness==="high";
+          out.poorSleep+=p;out.lowEnergy+=l;out.sore+=h;out.flagged+=(p||l||h);
+        }
+        if(s.readiness?.applied&&s.readiness.level&&s.readiness.level!=="keep")out.lighter++;
+        out.pain+=pain(s);out.stoppedEarly+=stopped(s);
+      }
+      return out;
+    };
+    return C.describeRecovery(sum(now-28*DAYMS,now+1),sum(now-56*DAYMS,now-28*DAYMS));
   }
   // Only exercises with logged work count as trained: a completion-only record or an exercise kept with no done sets is not evidence.
   const worked=e=>e&&e.exId&&!e.skipped&&(e.sets||[]).some(z=>z&&z.done===true&&z.t!=="w");
@@ -21236,6 +21488,9 @@ document.addEventListener("click", async e => {
     }
     case "setType": { const z = A.exercises[ei].sets[si]; z.t = z.t === "n" ? "w" : z.t === "w" ? "d" : z.t === "d" ? "a" : "n"; await saveActive(); render(); break; }
     case "copyPrev": { const e2 = A.exercises[ei]; if(builtInTimedHold(e2,e2.sets[si]))break; const pv = prevSetsFor(e2.exId); const labs = setLabelSeq(e2); const idx = e2.sets.slice(0, si + 1).filter(z => z.t !== "w").length - 1; const p0 = pv && pv.sets[idx]; if (p0&&(!hasEnteredLoad(p0)||comparablePreviousLoad(e2,pv.e))) { const z = e2.sets[si]; z.w = p0.w; z.u = p0.u; z.r = p0.r; z.min = p0.min || ""; if (e2.kind !== "cardio") z.dist = p0.dist || ""; await saveActive(); render(); } break; }
+    case "studioAdapt": await reviewStudioAdapt(); break;
+    case "studioApply": await saveStudioReview(); break;
+    case "studioDiscard": studioReview=null;studioMessage="";go("planstudio");break;
     case "reviewIncrease": {
       const program = prog();
       let change;
@@ -22454,6 +22709,7 @@ const premiumBridge=RWPremium.install({
   VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
   sheet, closeSheet, toast, download, shrink, blobToB64, aiCall, aiReady, providerLabel,
   prog, curWeek, blockFor, estMinutes, exOf, EX, allowed, trainingProfile, equipFor, fitnessProfileContext, saveState, saveProgram, saveFood, activateProgram, weeklyCoachReview,
+  studioSeed, stageStudioChange,
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 

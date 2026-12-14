@@ -12,13 +12,21 @@
   const trace = (name, extra) => { try { window.__brLaunch && window.__brLaunch.mark(name, extra); } catch (_) {} };
   const preview = !!document.body && document.body.hasAttribute("data-forged-preview");
   const nav = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
-  let seen = false;
-  try { seen = sessionStorage.getItem(key) === "1"; } catch (_) {}
+  // "Seen" now means "played moments ago", not "played earlier in this browser session". iOS keeps sessionStorage when it
+  // reloads a suspended home-screen app or WKWebView, so a session-wide flag (plus the old navigate-only rule) skipped
+  // the intro on exactly the launches people see most. A reload within 30 s (boot-guard recovery, a quick retry) still
+  // doesn't replay it.
+  let seen = false, recovering = false;
+  try {
+    const at = +sessionStorage.getItem(key) || 0;     // legacy value "1" reads as 1 ms after 1970: not recent
+    seen = Date.now() - at < 30000;
+    recovering = Date.now() - (+sessionStorage.getItem("br-boot-retry-v1") || 0) < 60000;
+  } catch (_) {}
   // A link to an existing workout or Coach is a request to go there, not
   // a new home-screen launch. Do not show a splash or acquire ambient audio.
   const homeEntry = !location.hash || location.hash === "#" || location.hash === "#today";
-  if (!document.body || (!preview && (!homeEntry || seen || document.hidden || (nav && nav.type !== "navigate")))) return;
-  if (!preview) { try { sessionStorage.setItem(key, "1"); } catch (_) {} }
+  if (!document.body || (!preview && (!homeEntry || seen || recovering || (nav && nav.type === "prerender")))) { trace("intro-skipped-entry", {seen, recovering, kind:nav ? nav.type : ""}); return; }
+  if (!preview) { try { sessionStorage.setItem(key, String(Date.now())); } catch (_) {} }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = document.createElement("style");
   css.textContent = ".br-launch{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;pointer-events:none;color:#f1f1f3;background:radial-gradient(ellipse at 50% 44%,#302629 0%,#19191b 36%,#09090a 76%);font-family:system-ui,sans-serif;animation:brLaunchOut 4s linear both}.br-launch-scene{position:relative;display:grid;justify-items:center;gap:20px;width:min(82vw,480px);text-align:center}.br-launch-shield{width:min(36vw,180px);height:auto;animation:brLaunchStrike 2.1s cubic-bezier(.2,.7,.2,1) both;filter:drop-shadow(0 0 22px #a60d2977)}.br-launch-word{width:min(75vw,420px);height:auto;animation:brLaunchWord 2.2s ease-out both}.br-launch-beam{position:absolute;top:47%;height:2px;left:0;right:0;background:linear-gradient(90deg,transparent,#b11130,#e8e8e8,#b11130,transparent);animation:brLaunchBeam 1.6s ease-out both}.br-launch-controls{position:absolute;bottom:max(20px,env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center;max-width:95vw;flex-wrap:wrap;pointer-events:auto}.br-launch-controls button{min-height:44px;border:1px solid #ffffff48;background:#1b1b1e;color:#eee;border-radius:12px;padding:8px 15px;font:500 14px system-ui;cursor:pointer}.br-launch-controls button:focus-visible{outline:3px solid #fff}.br-launch-controls button[aria-pressed=true]{border-color:#ed5269}@keyframes brLaunchStrike{0%{opacity:0;transform:scale(1.36) translateY(-12px);filter:blur(5px)}24%{opacity:1;transform:scale(.96);filter:drop-shadow(0 0 30px #de153b)}40%,100%{opacity:1;transform:scale(1);filter:drop-shadow(0 0 17px #a60d2988)}}@keyframes brLaunchWord{0%,20%{opacity:0;transform:translateY(10px)}45%,100%{opacity:1;transform:translateY(0)}}@keyframes brLaunchBeam{0%,25%{opacity:0;transform:scaleX(.1)}27%{opacity:.9;transform:scaleX(1)}80%,100%{opacity:0;transform:scaleX(1)}}@keyframes brLaunchOut{0%,82%{opacity:1}100%{opacity:0}}@media(prefers-reduced-motion:reduce){.br-launch,.br-launch-shield,.br-launch-word,.br-launch-beam{animation:none!important}.br-launch-beam{display:none}}";
@@ -141,7 +149,17 @@
   window.addEventListener("br-startup-problem", () => { if (overlay && !preview) close(); });
   if (preview) {
     document.getElementById("replay-forged").addEventListener("click", () => show());
-  } else {
+  } else if (!document.hidden) {
     show();
+  } else {
+    // iOS can run the page before the app is on screen. Play when it becomes visible, unless the app is already in use.
+    const t0 = Date.now();
+    const onVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", onVisible);
+      if (Date.now() - t0 < 8000 && !(window.__brLaunch && window.__brLaunch.isReady())) show();
+      else trace("intro-skipped-late-visible");
+    };
+    document.addEventListener("visibilitychange", onVisible);
   }
 }());

@@ -2310,3 +2310,26 @@ test("should I deload reads every lift and never calls one stalled lift a whole-
   assert.match(two, /make next week a deload/);
   assert.match(two, /only your logged sets/);
 });
+
+test("recovery questions read check-ins and logged feedback, not lifts", () => {
+  const {parseProgressQuestion:p, describeRecovery:r} = C;
+  for (const q of ["How has my recovery been?", "how is my recovery going", "am I recovering well?", "have I been recovering ok lately",
+    "how have I been sleeping?", "how has my sleep been lately", "am I overtraining?", "am I recovering well between workouts"])
+    assert.deepEqual(p(q), {kind:"recovery"}, q);
+  assert.equal(p("make my recovery better"), null);
+  assert.equal(p("how is my bench going")?.kind, "trend");
+  const z = {workouts:0, checked:0, poorSleep:0, lowEnergy:0, sore:0, flagged:0, pain:0, stoppedEarly:0, lighter:0};
+  assert.match(r(z, z), /no saved workouts|don’t see any saved workouts/);
+  assert.match(r(z, {...z, workouts:3}), /haven’t saved a workout in the last 4 weeks/);
+  assert.match(r({...z, workouts:5}, z), /didn’t fill in the quick check-in before any of your 5 workouts/);
+  const now = {...z, workouts:8, checked:6, poorSleep:3, lowEnergy:1, sore:0, flagged:3, pain:2, stoppedEarly:1, lighter:2};
+  const text = r(now, {...z, workouts:8, checked:5, flagged:1});
+  assert.match(text, /checked in before 6 of 8 workouts/);
+  assert.match(text, /sleep was poor 3 times and energy was low 1 time\./);
+  assert.match(text, /more often than the 4 weeks before, when 1 of 5 check-ins/);
+  assert.match(text, /Coach lightened 2 workouts/);
+  assert.match(text, /reported pain in 2 workouts and stopped an exercise early in 1 workout\./);
+  assert.match(text, /not a medical judgment\. Pain that keeps coming back/);
+  assert.match(r({...z, workouts:4, checked:3}, z), /None of them showed poor sleep/);
+  assert.doesNotMatch(r({...z, workouts:4, checked:3, pain:1}, z), /keeps coming back/);
+});

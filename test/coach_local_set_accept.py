@@ -5080,9 +5080,19 @@ async def guided_superset_set_order(browser, voice_case=None):
             await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
             confirm_id=(await ids())[-1]
             await page.evaluate("()=>pairedSpeech.length=0")
-            if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route"):
-                await page.evaluate("id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice:'Voice check-in was interrupted. Try again or type it.'}}))",confirm_id)
-                await expect(status).to_contain_text("interrupted")
+            if voice_case in ("repeat", "repeat-busy", "repeat-off", "repeat-muted", "repeat-stale", "repeat-expired", "repeat-route", "repeat-native-timeout", "repeat-web-timeout"):
+                if voice_case=="repeat-web-timeout":
+                    await page.clock.run_for(18300)
+                else:
+                    notice="Mic off. Check in again when you’re ready." if voice_case=="repeat-native-timeout" else "Voice check-in was interrupted. Try again or type it."
+                    await page.evaluate("([id,notice])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,notice}}))",[confirm_id,notice])
+                if voice_case in ("repeat-native-timeout","repeat-web-timeout"):
+                    await expect(status).to_contain_text("Mic off. Nothing was saved.")
+                    await expect(status).to_contain_text("repeat the current review")
+                    assert len(await ids())==count+expected_captures,"timeout must not reopen the microphone"
+                    assert not await page.evaluate("()=>pairedSpeech")
+                else:
+                    await expect(status).to_contain_text("interrupted")
                 await say(confirm_id,"confirm")
                 assert await read()==before
                 if voice_case=="repeat-expired":
@@ -5112,21 +5122,21 @@ async def guided_superset_set_order(browser, voice_case=None):
                 untouched=await read()
                 cancels=await page.evaluate("()=>pairedCancels")
                 await say(repetition,"repeat the current review")
-                if voice_case in ("repeat","repeat-busy"):
+                if voice_case in ("repeat","repeat-busy","repeat-native-timeout","repeat-web-timeout"):
                     await expect(status).to_contain_text("Reviewed: 8 reps at 95 pounds.")
                 elif voice_case=="repeat-off":
                     await expect(status).to_contain_text("The exact review is still on screen.")
                 else:
                     await expect(status).to_contain_text("Nothing was logged.")
-                if voice_case=="repeat":
+                if voice_case in ("repeat","repeat-native-timeout","repeat-web-timeout"):
                     await page.wait_for_function("()=>pairedSpeech.length===1")
                 else:
                     await page.clock.run_for(700)
-                assert await page.evaluate("()=>pairedSpeech")==(["Reviewed: 8 reps at 95 pounds."] if voice_case=="repeat" else [])
+                assert await page.evaluate("()=>pairedSpeech")==(["Reviewed: 8 reps at 95 pounds."] if voice_case in ("repeat","repeat-native-timeout","repeat-web-timeout") else [])
                 assert await page.evaluate("()=>pairedCancels")==cancels
                 await say(repetition,"confirm")
                 assert await read()==untouched and len(await ids())==count+expected_captures
-                if voice_case!="repeat":
+                if voice_case not in ("repeat","repeat-native-timeout","repeat-web-timeout"):
                     return
                 await page.evaluate("()=>pairedSpeech.length=0")
                 await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
@@ -5172,6 +5182,10 @@ async def guided_superset_set_order(browser, voice_case=None):
             heard=await page.evaluate("()=>pairedSpeech")
             if voice_case in ("normal","repeat"):
                 assert heard==[f"Set logged. Next lifting set: Barbell bent-over row, set {index+1}."],heard
+            elif voice_case in ("repeat-native-timeout","repeat-web-timeout"):
+                assert heard in (["Set logged."],[f"Set logged. Next lifting set: Barbell bent-over row, set {index+1}."]),heard
+                assert actual[0]["exercises"][0]["sets"][index]["w"]=="95"
+                assert actual[0]["exercises"][0]["sets"][index]["r"]=="8"
             elif voice_case in ("busy","music","peer"):
                 assert heard==[] and await page.evaluate("()=>pairedCancels")==cancel_count,heard
             else:
@@ -5320,7 +5334,7 @@ async def main():
         await guided_superset_set_order(browser)
         for voice_case in ("normal","off","custom","unavailable","busy","music","peer","typed-origin","selected-failure"):
             await guided_superset_set_order(browser,voice_case)
-        for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route"):
+        for mode in ("repeat","repeat-busy","repeat-off","repeat-muted","repeat-stale","repeat-expired","repeat-route","repeat-native-timeout","repeat-web-timeout"):
             await guided_superset_set_order(browser,mode)
         ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
         paid=[]
