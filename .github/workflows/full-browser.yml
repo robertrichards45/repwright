@@ -43,6 +43,7 @@ jobs:
       - name: Browser acceptance (remaining suites)
         env:
           REPWRIGHT_AXE: node_modules/axe-core/axe.min.js
+          REPWRIGHT_QA_QUALITY: "1"
         run: |
           set -euo pipefail
           PORT=3187 node server.js > /tmp/s3187.log 2>&1 &

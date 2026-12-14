@@ -63,9 +63,13 @@ The current master directive assigns the Builder experience to Claude, live voic
 - Reproduced ordinary requests for a complete rebuild or log-based adjustment falling outside the original command patterns. The typed and spoken planning routes share the local matcher. It handles additional phrasings about upcoming workouts, prior logs, locked lifts, and the rest of the program. The existing review and confirmation remain required.
 - Compound edits, dated scopes and wording that proposes unlocking work continue through Coach’s existing handlers. Local tests verify the reviewed rebuild and progression paths and confirm there are no provider calls.
 
+### Internal synthetic quality evaluation
+
+The profile suite can now compare goal coverage and preference tradeoffs, limited-recovery rules, movement balance and exercise continuity across phases. It scores structurally valid synthetic plans and leaves activation checks independent. The local run produced 1,004 valid plans and four expected refusals across 1,008 fixtures. Powerlifting specificity and movement balance warrant follow-up. The diagnostic does not make a suitability or adherence claim. [Scientific evaluation notes](PROGRAM_SCIENCE.md)
+
 1. Verify more compound and multi-turn requests, multi-day context, and stored readback on an installed iPhone. Preserve the scoped actions in [#672](https://github.com/robertrichards45/repwright/pull/672). Claude owns the separate recovery readback in [#723](https://github.com/robertrichards45/repwright/pull/723). Dot owns microphone, phase, and music work, including [#702](https://github.com/robertrichards45/repwright/pull/702) and [#722](https://github.com/robertrichards45/repwright/pull/722).
 2. Extend adaptive training to event preparation and controlled changes within explicitly scheduled recovery. Derive time bounds for distance-based work from verified pacing, evaluate additional interval formats and test very short training windows. Specify how changed rebuild preferences apply to individual workouts and future adaptive reviews.
-3. Add the internal quality evaluation alongside the activation checks. Compare against professional reference plans, record independent review findings, and expand coverage for additional sports and populations. [Scientific validation plan](PROGRAM_SCIENCE.md)
+3. Extend the offline quality evaluation to professionally designed reference plans, record independent review findings, and expand coverage for additional sports and populations. [Scientific validation plan](PROGRAM_SCIENCE.md)
 4. Verify native voice, notifications, phase completion and data continuity on a physical iPhone. Simulated voice and clock tests remain browser evidence.
 
 The synthetic matrix establishes structural fit for the tested inputs. Release still requires the full create, review, modify, execute and adapt cycle plus independent professional review. Automated tests use synthetic logs and simulated model responses.

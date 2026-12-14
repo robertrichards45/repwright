@@ -39,3 +39,10 @@ The Scientific Program Review should display which approved rules influenced a p
 - Track test coverage, failures and approvals for each rule version. These are outstanding release gates.
 
 The browser matrix in `test/program_builder_profile_matrix.py` currently passes 1,000 supported profiles and four explained refusals. It tests structural fit and the available adult generation boundaries. See the [Program Builder release register](PROGRAM_BUILDER_REGISTER.md) for exact integration evidence and the remaining validation queue.
+
+
+## Internal quality evaluation
+
+Use `python test/program_builder_profile_matrix.py --quality` with a loopback instance. This adds four synthetic preference scenarios and reports weighted diagnostic scores by goal. It compares adherence to explicit activity preferences, inclusion of training that supports the goal, basic movement coverage, limited-recovery defaults, and continuity of exercises across training phases. It reports schedule, time, equipment and restriction checks from the same structural results.
+
+An invalid draft or explained scope refusal has no score. A score reflects product checks on a synthetic plan. It cannot set the activation decision, establish medical suitability, or measure long-term adherence. Sustainability remains unrated until longitudinal outcomes are available. The diagnostic isolates one known tradeoff by comparing a strength plan that uses cycling and bands with a strength request limited to cycling. Both respect the preferences. Only the hybrid plan provides the resistance work needed for the strength goal.
