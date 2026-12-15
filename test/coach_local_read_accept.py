@@ -464,9 +464,15 @@ async def short_workout_clock(browser,mode="rest"):
       "rest":("How much time is left on the cool-down timer?","There isn’t a current cool-down timer")
     }.get(mode)
     if named:
+        # Seeing the previous reply is not the same as its save releasing the composer.
+        send=page.locator("#coachForm").get_by_role("button",name="Send",exact=True)
+        await expect(send).to_be_enabled()
+        replies=page.locator("#chat .msg.a")
+        previous_replies=await replies.count()
         await field.fill(named[0])
-        await field.press("Enter")
-        await expect(page.locator("#chat .msg.a").last).to_contain_text(named[1],timeout=3500)
+        await send.click()
+        await expect(replies).to_have_count(previous_replies+1)
+        await expect(replies.last).to_contain_text(named[1],timeout=3500)
         assert await read()==before
     if mode in ("rest","interval"):
         await expect(review).to_have_count(0)

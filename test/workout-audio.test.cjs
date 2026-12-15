@@ -430,3 +430,20 @@ test('Help listening stops a pending diagnostic timer and tone without touching 
   h.startTimer();
   assert.equal(h.snapshot().timer,time+10000);
 });
+
+test('opening and leaving the exercise guide do not arm workout audio',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{armWorkoutAudio(){count++;}});
+  const interaction=(selector=null,panelClass=null,isTrusted=true)=>route({isTrusted,target:{
+    closest(s){if(s==='#sheet')return panelClass?{querySelector:q=>q===panelClass?{}:null}:null;
+      return s===selector?{}:null;}
+  }});
+  interaction('[data-act="exDetail"]');
+  interaction(null,'.exercise-guide-sheet');
+  assert.equal(count,0);
+  interaction(null,null,false);
+  assert.equal(count,0);
+  interaction();
+  assert.equal(count,1);
+});
