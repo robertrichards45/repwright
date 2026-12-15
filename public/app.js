@@ -12854,13 +12854,27 @@ function coachHistoricalEvidence(question, now=Date.now()){
 }
 const COACH_RECENT_SESSION_LIMIT = 5;
 // Sent only when the question is about changing training, so ordinary questions don't pay for these instructions.
+// A follow-up like "do it", "make that change" or "yes, swap them" after Coach's own advice is a change request too:
+// without the protocol the AI can't propose anything and answers that it can't change the plan.
+const COACH_APPLY_FOLLOWUP=/\b(?:do (?:it|that|this|those|them)|make (?:it|that|those|the) (?:change|changes|happen)|make (?:that|those|these|the) changes?|apply (?:it|that|those|them|the changes?|your (?:advice|suggestions?|changes?))|go ahead|yes,? (?:please|do it|change it|swap|replace|update|make)|change it|update (?:it|my (?:plan|program|routine|workout))|put (?:it|that|them) in|like you (?:said|suggested|recommended)|what you (?:said|suggested|recommended)|your (?:suggestion|advice|recommendation)s?|sounds good|let'?s do (?:it|that)|swap (?:it|them|those)|replace (?:it|them|those))\b/i;
+function coachRecentPlanTalk(){
+  const recent=(CHAT||[]).slice(-4).map(m=>String(m?.content||"")).join(" ");
+  return /\b(?:swap|replace|switch|add|remove|drop|instead of|sets? of|reps?|plan|program|routine|leg day|upper|lower|push|pull)\b/i.test(recent);
+}
 function coachChangeProtocol(question) {
-  const wants = window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes)\b/i.test(question);
+  const followUp = COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
+  const wants = followUp || window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|exercises?|swap|replace|switch|instead)\b/i.test(question);
+  // Exact names the app can match: the plan's own exercises plus library exercises their equipment allows.
+  const p = prog(), planNames = p ? [...new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.ex))))].filter(Boolean) : [];
+  const gear = trainingProfile().equipment || [], kept = new Set(S.avoidExercises || []);
+  const library = wants ? coachKnownExercises().filter(x => !kept.has(x.id) && (!x.e || x.e.split("|").some(g => g.split("+").every(k => k === "bw" || gear.includes(k))))).map(x => x.n) : [];
+  const dayNames = p ? [...new Set(p.blocks.flatMap(b => b.days.map(d => d.name)))] : [];
+  const names = wants ? `\nPlan exercises (copy names exactly): ${planNames.join("; ")}.\nPlan day names (for add/remove "day"): ${dayNames.join("; ")}.\nOther exercises their equipment allows (copy names exactly; never invent one): ${library.slice(0, 260).join("; ")}.${followUp ? "\nThe athlete is asking you to make the change you just recommended. Propose it now as the block below, with the exact names; don't ask them to name exercises again." : ""}` : "";
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 \`\`\`
-Use only those operations and exercise names from their plan or common gym exercises; use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For corrections to past workouts, during-workout swaps or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -19119,12 +19133,27 @@ async function coachReplace(q, request, scope) {
   const exactActive=activeOnly?ACTIVE?.exercises.filter(e=>e&&!e.skipped&&
     [e.name,EXI.get(e.exId)?.n].some(name=>name&&exactName(name)===exactName(request.from)))||[]:null;
   const from=activeOnly?EXI.get(exactActive[0]?.exId):RWCoachActions.matchExercise(request.from,lib,context);
-  const to=RWCoachActions.matchExercise(request.to,lib,context);
+  let to=RWCoachActions.matchExercise(request.to,lib,context);
+  // "…with face pulls on Upper A": the day named at the end isn't part of the exercise name.
+  if(!to&&p){
+    const days=[...new Set(p.blocks.flatMap(b=>b.days.map(d=>RWCoachActions.normalize(d.name))))].sort((a,b)=>b.length-a.length);
+    const target=RWCoachActions.normalize(request.to),day=days.find(d=>target.endsWith(" on "+d)||target.endsWith(" for "+d)||target.endsWith(" in "+d));
+    if(day)to=RWCoachActions.matchExercise(target.slice(0,target.length-day.length).replace(/ (?:on|for|in)$/,""),lib,context);
+  }
   const activeMatches=activeOnly?exactActive:ACTIVE?.exercises.filter(e=>e?.exId===from?.id&&!e?.skipped)||[];
   const refuse=message=>typedCurrent?refusedNamedActiveReplacement(q,message):coachPost(q,message);
   if((activeOnly&&activeMatches.length!==1)||(typedCurrent&&activeMatches.length>1))
     return refuse("I couldn’t identify one exact exercise in this workout. Name a movement shown in Train.");
   if (!from) return refuse(`I couldn’t find “${request.from}” in your workouts. What’s it called in your plan?`);
+  // "…for something easier on my knees", "…for something else": Coach picks the best substitute that fits their
+  // equipment and rules (and avoids loading the body part they named), then shows it for review as usual.
+  if(!to&&from&&/^(?:something|anything|an? (?:alternative|substitute|option|different (?:one|exercise)))\b/.test(RWCoachActions.normalize(request.to))){
+    const said=RWCoachActions.normalize(request.to),area=/\bknees?\b/.test(said)?"knee":/\b(?:lower )?back\b|\bspine\b/.test(said)?"spine":/\bshoulders?\b/.test(said)?"shoulder":/\bwrists?\b/.test(said)?"wrist":/\bjoints?\b|\bimpact\b/.test(said)?"impact":null;
+    const profile=trainingProfile(),eq=profile.equipment?.length?profile.equipment:Object.keys(RW.EQUIP).filter(k=>k!=="cy");
+    const rules={...profile,equipment:eq,limits:[...new Set([...(profile.limits||[]),...(area?[area]:[])])]};
+    to=rankSwaps({exId:from.id,uid:"coach-pick",kind:kindOf(from)},eq,[],rules).map(r=>r.x).find(x=>x.id!==from.id&&!(S.avoidExercises||[]).includes(x.id)&&allowed(x,rules))||null;
+    if(!to)return refuse(`I couldn’t find a substitute for ${from.n} that fits your equipment${area?` and keeps load off your ${area==="spine"?"lower back":area+"s"}`:""}. Name one you’d like, like “leg press”.`);
+  }
   if (!to) return refuse(`I couldn’t find “${request.to}” in the exercise library. Try another name, like “leg press” or “dumbbell bench press”.`);
   const inActive=activeMatches[0];
   if (!scope) return coachAsk(q, RWCoachActions.scopeQuestion("replace").question, {kind:"replace", request}, RWCoachActions.scopeQuestion("replace").choices);
