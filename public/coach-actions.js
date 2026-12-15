@@ -402,7 +402,39 @@
     const lift = lead ? `${lead[2]} ${lead[1]}` : m[1];
     return `the ${m[2]} of ${lift} ${m[3] || "were"} ${m[4]}`;
   }
+  // Two sets named after the lift and day: "yesterday's bench, the first set was 215 and the second was 225",
+  // "bench yesterday was 215 for the first set and 225 for the second". Both read like
+  // "the first set of yesterday's bench was 215 and the second was 225", so no set is dropped.
+  function pairAfterLift(t) {
+    const O = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const V = String.raw`\d[\w .×@]*?`;
+    const liftOk = lift => new RegExp(String.raw`\b${DAY}\b`).test(lift) && !/^(?:on|for|in|at|from|during|after|before) /.test(lift)
+      && /[a-z]{2}/.test(lift.replace(new RegExp(String.raw`\b${DAY}(?:'s)?\b|\b(?:my|the)\b`, "g"), ""))
+      && !/\b(?:i|workout|session|sets?|was|were|is|are|should|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|drop|swap|move|note|notes|felt)\b/.test(lift);
+    let m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?)(?: :)? (?:the |my )?(${O}) set (was|were|is|should(?:'ve| have)? be(?:en)?) (.+)$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[2]} set of ${m[1]} ${m[3]} ${m[4]}`;
+    m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) (was|were) (${V}) (?:for|on) (?:the |my )?(${O}) set,? and (?:then )?(${V}) (?:for|on) (?:the |my )?(${O})(?: set| one)?$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[4]} set of ${m[1]} was ${m[3]} and the ${m[6]} was ${m[5]}`;
+    return t;
+  }
+  const SWAP_WORDS = /^(?:please |can you |could you )?(?:swap|switch|flip)\b|\b(?:(?:are|were|is|got) (?:in the wrong order|backwards|swapped|switched|mixed up|the wrong way round|out of order))\b/;
+  function historySwap(t, WHEN) {
+    if (!SWAP_WORDS.test(t)) return null;
+    const S = "\\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const n = w => /^(?:last|final)$/.test(w) ? -1 : ORD[w] ?? NUM[w] ?? Number(w);
+    const PAIR = String.raw`(?:(?:the )?sets? (${S}) (?:and|&|with) (?:the )?(?:set )?(${S})(?: set)?|(?:the |my )?(${S}) (?:and|&|with) (?:the )?(${S}) sets|(?:the |my )?(last|final|first) (?:two|2) sets)`;
+    const LIFT = String.raw`(?:of|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?`;
+    const m = new RegExp(String.raw`^(?:please |can you |could you )?(?:swap|switch|flip) ${PAIR} ${LIFT}$`).exec(t)
+      || new RegExp(String.raw`^${PAIR} ${LIFT} (?:are|were|is|got) (?:in the wrong order|backwards|swapped|switched|mixed up|the wrong way round|out of order)$`).exec(t);
+    if (!m || /\b(?:reps?|sets?|workout|session)\b/.test(m[6])) return null;
+    // "The last two sets" are the final pair (-2 is the one before the last); "the first two" are sets 1 and 2.
+    const ends = m[5] ? (m[5] === "first" ? [1, 2] : [-2, -1]) : null;
+    const a = ends ? ends[0] : n(m[1] ?? m[3]), b = ends ? ends[1] : n(m[2] ?? m[4]);
+    return Number.isInteger(a) && Number.isInteger(b) ? {exercise:m[6].trim(), swap:[a, b]} : null;
+  }
   function parseHistoryCorrection(text) {
+    if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);
     // "The middle set of bench yesterday was 6 reps": the planner finds the middle once it sees how many sets there are.
     const middle = text != null && !/ and /.test(normalize(text)) && /\b(?:the |my )?middle set\b/.test(normalize(text));
     if (middle) {
@@ -410,6 +442,7 @@
       return r && r.set === 2 ? {...r, set:"middle"} : null;
     }
     if (text != null && runAfterLift(normalize(text)) !== normalize(text)) text = runAfterLift(normalize(text));
+    if (text != null && pairAfterLift(normalize(text)) !== normalize(text)) text = pairAfterLift(normalize(text));
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
     // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
@@ -487,6 +520,9 @@
     // "I forgot to log a set of squats on Monday: 5 reps at 225": a finished set that was never logged.
     const added = historyAddition(t, WHEN);
     if (added) return {...dayIn(t), ...added};
+    // "Swap sets 2 and 3 of bench yesterday", "sets 2 and 3 of bench yesterday are in the wrong order": the two sets trade places.
+    const swapped = historySwap(t, WHEN);
+    if (swapped) return {...dayIn(t), ...swapped};
     const unitFix = historyUnitFix(t, WHEN);
     if (unitFix) return {...dayIn(t), ...unitFix};
     // "Yesterday I only did 3 sets of squats", "I did 3 sets of bench yesterday, not 4": extra sets were logged.
@@ -1113,6 +1149,21 @@
     const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
     const base = {kind:"history", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei, exerciseId:exercise.exId,
       exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`};
+    // "Swap sets 2 and 3 of bench yesterday": the two logged sets trade places, nothing else changes.
+    if (request.swap) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse || cardioAsk) return stop("I couldn’t verify those recorded sets. Open the workout in History and reorder them there.");
+      const [a, b] = request.swap.map(k => k < 0 ? sets.length + 1 + k : k).sort((x, y) => x - y);
+      if (!(a >= 1 && b <= sets.length && a < b)) return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} that day. Which two sets should trade places?`};
+      const show = set => set.t === "n" || set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      const A = sets[a - 1], B = sets[b - 1];
+      if (show(A.set) === show(B.set) && String(A.set.rpe ?? "") === String(B.set.rpe ?? "") && A.set.t === B.set.t) return stop(`Sets ${a} and ${b} of ${exercise.name} show the same thing (${show(A.set)}).`);
+      return {proposal:{...base, op:"history_swap_sets", setIndexes:[A.index, B.index], picked:`sets ${a} and ${b}`,
+        title:`Swap sets ${a} and ${b} of ${when} ${exercise.name}`,
+        rows:[{label:`Set ${a}`, before:show(A.set), after:show(B.set)}, {label:`Set ${b}`, before:show(B.set), after:show(A.set)}],
+        reason:"Only the order changes. Volume and records stay the same, and your plan doesn’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll swap sets ${a} and ${b}, so set ${a} shows ${show(B.set)} and set ${b} shows ${show(A.set)}. Is that right?`}};
+    }
     // "The last two sets of bench yesterday were 6 reps", "sets 2 and 3 of bench were 195": only those sets change.
     if (request.pick) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});

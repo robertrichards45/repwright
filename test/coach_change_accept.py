@@ -2079,6 +2079,26 @@ async def main():
         cloud["reply"] = "Bench three times a week is fine."
         r = await say("What's a good bench press frequency?")
         check("beyondrep-change" not in ai[-1]["body"]["system"], "25 plain questions don't pay for the change instructions")
+        # Owner report: Coach gave advice, then "do it" couldn't change anything. A follow-up after Coach's own advice
+        # carries the change protocol with the exact names, and the proposal it returns is applied after confirm.
+        cloud["reply"] = "For your knees I'd swap the leg press for a hack squat and add barbell hip thrusts on Lower A."
+        await say("What would you change about my leg day?")
+        cloud["reply"] = ("Here's that change.\n```beyondrep-change\n" + json.dumps({"title":"Leg day: hack squat and hip thrusts",
+            "reason":"Easier on the knees with more glute work.", "scope":"program", "operations":[
+            {"op":"replace", "from":"Leg press — standard stance", "to":"Hack squat (machine)"},
+            {"op":"add", "day":"Lower A", "exercise":"Barbell hip thrust", "sets":3, "reps":"10", "rest":90}]}) + "\n```")
+        n = len(ai)
+        r = await say("ok do it")
+        sysmsg = ai[-1]["body"]["system"]
+        check(len(ai) == n + 1 and "beyondrep-change" in sysmsg and "Leg press — standard stance" in sysmsg and "Hack squat (machine)" in sysmsg and "Lower A" in sysmsg,
+              "'ok do it' after Coach's advice sends the change protocol with exact plan and library names")
+        check("asking you to make the change you just recommended" in sysmsg, "the follow-up tells Coach to propose its own advice now")
+        check(await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "couldn" not in r.lower(), f"the proposal is shown for review: {r[:160]}")
+        await tap("coachChangeConfirm")
+        lower = [d for bl in (await prog())["blocks"] for d in bl["days"] if d["name"] == "Lower A"][0]["items"]
+        ids = [i["exId"] for i in lower]
+        check("hack-squat-machine" in ids and "barbell-hip-thrust" in ids and "leg-press-standard-stance" not in ids, "Coach's own advice is saved to the plan after confirm")
+        await tap("coachChangeUndo")
         ctx_sizes = [len(json.dumps(x["body"])) for x in ai if "/api/ai" in x["url"]]
         check(max(ctx_sizes) < 40000, "25 bounded request size (recent workouts only, not the whole history)")
 
