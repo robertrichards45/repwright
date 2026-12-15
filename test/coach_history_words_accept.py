@@ -311,6 +311,11 @@ async def main():
         await expect(r).to_contain_text("for set 3. I’ll correct that to 9 reps at 205 pounds")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
+        # A second exercise after "and" waits for its own request
+        r = await say("bench yesterday set 3 was 6 reps and the treadmill was 30 minutes")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds. Is that right? After this, tell me the treadmill change on its own.")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps bench as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")

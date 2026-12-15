@@ -2891,6 +2891,16 @@ test("a set named by what was logged, like \"the 205x7\", is that set", () => {
   assert.equal(P("the 7 on my workout yesterday should be 6"), null, "a workout isn't a lift");
 });
 
+test("a second exercise after \"and\" is named as waiting, not dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and the treadmill was 30 minutes", "bench yesterday set 3 was 6 reps and treadmill yesterday was 30 minutes"]) {
+    assert.deepEqual(P(q), {daysAgo:1, set:3, exercise:"bench", reps:6, otherExercise:"treadmill"}, q);
+    assert.match(plan(q).proposal.confirm, /I’ll correct that to 6 reps at 205 pounds\. Is that right\? After this, tell me the treadmill change on its own\.$/, q);
+  }
+  assert.equal(P("bench yesterday set 3 was 6 reps and set 2 was 9 reps").otherExercise, undefined, "two sets of one lift stay one request");
+  assert.equal(P("the last set of bench yesterday was 6 reps and it felt hard").otherExercise, undefined);
+});
+
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};

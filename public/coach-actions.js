@@ -474,7 +474,19 @@
       const out = {...r, ...(!r.exercise && picked.name ? {exercise:picked.name} : {}), pick:picked.pick};
       return out.exercise ? out : null;
     }
-    const r = parseHistoryCorrectionWords(text), t = normalize(text);
+    let r = parseHistoryCorrectionWords(text); const t = normalize(text);
+    // "Bench yesterday set 3 was 6 reps and row set 2 was 9 reps": one exercise is corrected at a time,
+    // so the planner says the other one waits instead of quietly leaving it out.
+    const andAt = r && r.exercise ? t.lastIndexOf(" and ") : -1;
+    if (andAt > 0) {
+      const day = /\b(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/.exec(t);
+      const rest = t.slice(andAt + 5).replace(/^(?:the |my |on |for )/, "");
+      const other = day && rest.includes(day[0]) && /^[a-z]/.test(rest) ? parseHistoryCorrectionWords(rest)
+        : day && /^[a-z]/.test(rest) && !/^(?:set|sets|the|my|last|first|second|third|fourth|fifth|final|all|every|each|both|rpe|reps?|weight)\b/.test(rest)
+        ? parseHistoryCorrectionWords(rest.replace(/^([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (?=set\b|(?:the |my )?(?:first|second|third|fourth|fifth|last|final) set\b|was\b|were\b|should\b|to\b)/, `$1 ${day[0]} `)) : null;
+      const first = other && other.exercise && other.exercise !== r.exercise && !r.exercise.includes(other.exercise) ? parseHistoryCorrectionWords(t.slice(0, andAt)) : null;
+      if (first && first.exercise === r.exercise) r = {...first, otherExercise:other.exercise};
+    }
     const counts = onBar(t) ? [...t.matchAll(PLATE_WORDS)].map(m => PLATES[m[1]] ?? Number(m[1])) : [];
     if (r && counts.length === 1 && r.unit === "lb" && r.weight === 45 + 90 * counts[0]) r.plates = counts[0];
     if (r?.add && counts.length === 1 && r.add.unit === "lb" && r.add.weight === 45 + 90 * counts[0]) r.add.plates = counts[0];
@@ -884,6 +896,12 @@
   });
   // Find the record and build a correction proposal. Returns {proposal} or {question} (never guesses between matches).
   function planHistoryCorrection(sessions, request, library, now = Date.now(), verifiedSparseLabels) {
+    const plan = planOneHistoryCorrection(sessions, request, library, now, verifiedSparseLabels);
+    if (request?.otherExercise && plan?.proposal?.confirm)
+      plan.proposal.confirm += ` After this, tell me the ${request.otherExercise} change on its own.`;
+    return plan;
+  }
+  function planOneHistoryCorrection(sessions, request, library, now = Date.now(), verifiedSparseLabels) {
     if (!request) return {question:"Which workout, exercise and set should I correct?"};
     if (request.sidedTarget) return sidedHistoryRefusal();
     const candidates = sessionForDay(sessions, request, now);
