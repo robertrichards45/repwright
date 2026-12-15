@@ -98,11 +98,24 @@ Still open:
   "Timer and options". Warm-up sets rest at most 60 s. `RWWorkoutPhases.renderCard`, `concretePhase` and
   `generalRamp` in app.js. Phase tests now locate controls in `#view`.
 
+- (done 2026-12-15) Warm-up/cool-down rows like working sets (`phaseItemsHtml`, `phaseItemDone`; rows never touch
+  records). Rows also show for people with saved limits, with drills that respect knee, back, shoulder, wrist and
+  impact rules and a caution line (owner decision; adjusts 1f19535's restricted exclusion).
+- (done 2026-12-15) Coach can make any change once it understands (owner priority one):
+  - change protocol with exact plan, workout and library names whenever a plan or workout exists;
+  - "today" scope applies to the open workout, or to today's planned workout only when none is open;
+  - `new_plan` op builds a reviewed new plan;
+  - device wording refusals and unplaced live-voice requests go to Coach with AI;
+  - a claimed change with no block is re-asked, or labelled "Nothing was changed";
+  - Coach sees the record of saved and cancelled changes (`coachChangeHistory`) and 24 chat messages.
+  Tests: coach_change_accept (mocked AI), coach_plain_change_accept.
+- (done 2026-12-15) Music player in Workout music → "Now playing and controls": cover, song/artist/album, scrub,
+  play/pause, previous/next, shuffle, repeat, playlists. Native actions added to BeyondRepMusicModule.swift and
+  music-native.ts (shuffle, repeat, seek, playlists, playlist; richer status with artwork). Needs a new iPhone build
+  to work on device. Test: music_player_accept.py (simulated native).
+
 Owner queue (in order):
-1. Music inside the app with the controls of Apple Music or any music app: play/pause, next/previous, scrubbing,
-   shuffle, repeat, now playing with artwork and progress, playlists and library browsing, and a queue. The native
-   module (`mobile/modules/beyondrep-music`, `mobile/music-native.ts`) has search/play/pause/next/previous/status
-   only. Music is Dot's lane; coordinate before editing. Native changes need an iPhone build to verify.
+1. Music: verify the new player on an iPhone build; an "up next" queue view isn't possible with the system player.
 2. GitHub issue #792: "How it felt" notes carry over to the next time that exercise comes up, and Coach uses them.
 
 Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).

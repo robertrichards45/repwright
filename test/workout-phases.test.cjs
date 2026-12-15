@@ -729,7 +729,9 @@ test('workout cards show the verified named phase rather than a different concre
  }
  assert.doesNotMatch(P.renderCard(selected,'warmup','general',[],false,()=>false,fallback),/Stationary bike — alternative|elliptical/i);
  assert.match(P.renderCard(workout(),'warmup','general',[],false,()=>true,fallback),/Stationary bike — alternative/);
- assert.doesNotMatch(P.renderCard(workout(),'warmup','general',['knee'],false,()=>true,fallback),/Stationary bike — alternative/);
+ // Saved limits keep the tracked rows (owner decision 2026-12-15), with the caution line above them.
+ const limited=P.renderCard(workout(),'warmup','general',['knee'],false,()=>true,fallback);
+ assert.match(limited,/Stationary bike — alternative/); assert.match(limited,/Respect your reported limitations/);
  const matched={html:'<p>Tracked elliptical row</p>',items:[{exId:'elliptical-steady'}]};
  assert.match(P.renderCard(selected,'warmup','general',[],false,()=>true,matched),/Tracked elliptical row/);
 });

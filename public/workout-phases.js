@@ -681,7 +681,9 @@
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
   function trackedPhaseItems(workout,phase,suggestion,concrete){
-    if(!concrete||typeof concrete.html!=="string"||!concrete.html||suggestion.routine||suggestion.restricted)return false;
+    // Limits and lowered readiness don't hide the rows (owner decision 2026-12-15): the rows already respect the
+    // person's limits, and the caution line is shown above them.
+    if(!concrete||typeof concrete.html!=="string"||!concrete.html||suggestion.routine)return false;
     const selected=phaseActivity(workout,phase);
     return !selected||suggestion.preferred===selected&&concrete.items?.some(item=>item.exId===selected);
   }
@@ -707,7 +709,8 @@
         // Concrete exercises replace the general guidance unless the plan wrote its own warm-up or a sequence was saved.
         // Tracked like working sets: each warm-up or cool-down item has set rows with a check. A plan's own written
         // warm-up stays visible above them.
-        const list=tracked?(suggestion.authoredWarmup?shownSteps:'')+concrete.html:shownSteps;
+        const caution=tracked&&suggestion.restricted?'<p class="small mute">Respect your reported limitations and readiness; skip anything that doesn’t feel right and keep the effort easy.</p>':'';
+        const list=tracked?(suggestion.authoredWarmup?shownSteps:'')+caution+concrete.html:shownSteps;
         return `<div class="stack">${suggestion.warning?'':`${list}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}${t?.phase===p?timing:''}${tracked?'':minutesField}`}<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button>${!t&&!suggestion.warning?timerButton('start','Start '+labels[p].toLowerCase()+' timer'):''}</div>${suggestion.warning?'':options}</div>`;
       }
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}${shownSteps}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;

@@ -7140,10 +7140,12 @@ function concretePhase(workout,phase){
   if(phase==="warmup"){
     const min=String(planned||5);
     if(machineLabel)item("machine",machineLabel,"cardio",[{min}],"easy to moderate",machineId);
-    else item("machine","Brisk march or easy jog in place","cardio",[{min:String(Math.min(Number(min),3))}]);
-    const knee=/knee/.test(limits),shoulder=/shoulder/.test(limits);
-    const lower=[[knee?"Glute bridges":"Bodyweight squats","10",""],["Leg swings","10","each leg"]];
-    const upper=[[shoulder?"Wall slides":"Arm circles",shoulder?"8":"10",shoulder?"small range":"each direction"],[gear.includes("bd")?"Band pull-aparts":"Scapular push-ups",gear.includes("bd")?"15":"10",""]];
+    else item("machine",/impact/.test(limits)?"Easy march in place":"Brisk march or easy jog in place","cardio",[{min:String(Math.min(Number(min),3))}]);
+    // The person's own limits shape the drills (and lowered readiness keeps everything easy): knee, back, shoulder,
+    // wrist and impact rules each swap the drill that would load that area.
+    const knee=/knee/.test(limits),shoulder=/shoulder/.test(limits),spine=/spine|back/.test(limits),wrist=/wrist/.test(limits);
+    const lower=[[knee||spine?"Glute bridges":"Bodyweight squats","10",""],[spine?"Cat-cow":"Leg swings","10",spine?"slow, small range":"each leg"]];
+    const upper=[[shoulder?"Wall slides":"Arm circles",shoulder?"8":"10",shoulder?"small range":"each direction"],[gear.includes("bd")?"Band pull-aparts":wrist||shoulder?"Shoulder blade squeezes":"Scapular push-ups",gear.includes("bd")?"15":"10",""]];
     const drills=cat==="lower"?lower:cat==="upper"?upper:cat==="cardio"?[lower[1]]:[lower[0],upper[0]];
     drills.forEach(([name,r,note],i)=>item(`drill${i+1}`,name,"reps",[{r}],note));
     const lift=workout.exercises.find(e=>!e.skipped&&e.kind==="strength"&&e.sets?.some(z=>!z.done&&z.t==="n"));
@@ -12978,7 +12980,7 @@ function coachChangeProtocol(question) {
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
 \`\`\`
-Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: auto, full, upperLower, ppl, upperLowerFull, pplul, arnold, bodypart, torsoLimbs. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to the workout they're doing right now, use "scope":"today" with replace, remove or prescribe (sets) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: auto, full, upperLower, ppl, upperLowerFull, pplul, arnold, bodypart, torsoLimbs. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove or prescribe (sets) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -17861,7 +17863,7 @@ function coachResumeGuided() {
 // The cloud reply may carry one structured proposal. It's validated here against the saved plan and the library,
 // shown as an ordinary change card, and saved only after the athlete confirms. The text is never trusted to save.
 function coachCloudChange(text) {
-  const {text:content, proposal, error} = RWCoachActions.extractProposal(text);
+  let {text:content, proposal, error} = RWCoachActions.extractProposal(text);
   const p = prog();
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
@@ -17893,11 +17895,14 @@ function coachCloudChange(text) {
   }
   if (!p) return {content:content + "\n\nYou don’t have a saved program yet, so there’s nothing to change. Build one in Plan first."};
   const tomorrow = addDays(trainingDate(), 1);
-  const target = proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
+  // "Today" with no workout open is today's planned workout: changed for this one day, the rest of the plan stays.
+  const todayPlanned = proposal.scope === "today" && !ACTIVE;
+  if (todayPlanned) proposal = {...proposal, scope:"tomorrow"};
+  const target = todayPlanned ? {week:curWeek(), dow:trainingDate().getDay()} : proposal.scope === "tomorrow" ? {week:coachWeekFor(tomorrow), dow:tomorrow.getDay()} : {week:curWeek(), dow:null};
   const plan = RWCoachActions.applyOperations(p, proposal, {currentWeek:curWeek(), week:target.week, dow:target.dow}, coachKnownExercises());
   const skipped = plan.rejected.length ? ` I left out: ${plan.rejected.slice(0, 4).join("; ")}.` : "";
   if (!plan.next) return {content:content + `\n\nI couldn’t turn that into a valid change to your saved plan.${skipped} Nothing changed.`};
-  const label = {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
+  const label = todayPlanned ? "Today’s planned workout only" : {program:"All future workouts", phase:"Rest of this phase", week:`Week ${plan.week} only`, tomorrow:"Tomorrow only"}[plan.scope];
   const id = coachChangeId(), expected = JSON.stringify(p), blocks = plan.next.blocks, title = plan.title;
   coachChangeHandlers.set(id, {apply:async () => {
     const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`);

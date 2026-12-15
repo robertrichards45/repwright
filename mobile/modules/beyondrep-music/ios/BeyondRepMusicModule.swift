@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import MediaPlayer
+import UIKit
 
 // Like Alice, use the system player; no streaming API key and no external navigation.
 // Do not activate or reconfigure AVAudioSession here. Coach owns microphone routing.
@@ -52,6 +53,24 @@ public class BeyondRepMusicModule: Module {
         guard player.nowPlayingItem != nil else { return ["ok": false, "reason": "empty-queue"] }
         player.skipToPreviousItem()
       case "status": break
+      // Music-app controls: shuffle, repeat, scrubbing and the library's playlists.
+      case "shuffle":
+        player.shuffleMode = term == "on" ? .songs : .off
+      case "repeat":
+        player.repeatMode = term == "one" ? .one : term == "all" ? .all : .none
+      case "seek":
+        guard let item = player.nowPlayingItem, let seconds = Double(term), seconds >= 0 else { return ["ok": false, "reason": "query"] }
+        player.currentPlaybackTime = min(seconds, max(0, item.playbackDuration - 1))
+      case "playlists":
+        let names = (MPMediaQuery.playlists().collections ?? []).compactMap { $0.value(forProperty: MPMediaPlaylistPropertyName) as? String }
+        return ["ok": true, "playlists": Array(names.prefix(100))]
+      case "playlist":
+        let clean = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = MPMediaQuery.playlists()
+        q.addFilterPredicate(MPMediaPropertyPredicate(value: clean, forProperty: MPMediaPlaylistPropertyName, comparisonType: .equalTo))
+        guard !clean.isEmpty, let items = q.collections?.first?.items, !items.isEmpty else { return ["ok": false, "reason": "not-in-library"] }
+        player.setQueue(with: MPMediaItemCollection(items: items))
+        player.play()
       default: return ["ok": false, "reason": "unsupported"]
       }
       return self.status()
@@ -67,7 +86,16 @@ public class BeyondRepMusicModule: Module {
     default: state = "other"
     }
     let item = player.nowPlayingItem
-    return ["ok": true, "state": state, "title": item?.title ?? "", "artist": item?.artist ?? ""]
+    var result: [String: Any] = ["ok": true, "state": state, "title": item?.title ?? "", "artist": item?.artist ?? "",
+      "album": item?.albumTitle ?? "", "duration": item?.playbackDuration ?? 0, "position": item == nil ? 0 : player.currentPlaybackTime,
+      "shuffle": player.shuffleMode == .off ? "off" : "on",
+      "repeat": player.repeatMode == .one ? "one" : player.repeatMode == .all ? "all" : "off",
+      "index": player.indexOfNowPlayingItem == NSNotFound ? -1 : player.indexOfNowPlayingItem]
+    // Small cover art for the now-playing card (about 160 px, JPEG).
+    if let art = item?.artwork?.image(at: CGSize(width: 160, height: 160)), let data = art.jpegData(compressionQuality: 0.7), data.count < 60_000 {
+      result["artwork"] = "data:image/jpeg;base64," + data.base64EncodedString()
+    }
+    return result
   }
 
   private func find(kind: String, term: String) -> [MPMediaItem]? {

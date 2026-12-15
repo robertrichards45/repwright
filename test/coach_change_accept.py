@@ -2132,6 +2132,19 @@ async def main():
         p5 = await prog()
         b = [i for bl in p5["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "barbell-bench-press"][-1]
         check(b["sets"] == 5 and b["reps"] == "3-5" and b["rest"] == 240 and b.get("load", "") != "9000 lb", "cloud proposal saved only after confirm, with validated values")
+        # No workout open: a change "for today" changes only today's planned workout; the rest of the plan stays.
+        cloud["reply"] = ("Hack squats today instead.\n```beyondrep-change\n" + json.dumps({"title":"Hack squat today", "reason":"Knees.", "scope":"today",
+            "operations":[{"op":"replace", "from":"Leg press — standard stance", "to":"Hack squat (machine)"}]}) + "\n```")
+        await page.evaluate("async()=>{await RWDB.put('kv','active',null);}"); await page.reload(); await page.wait_for_timeout(800)
+        before_blocks = (await prog())["blocks"]
+        r = await say("do what you suggested for today")
+        check("Today’s planned workout only" in r or "TODAY’S PLANNED WORKOUT ONLY" in r.upper(), f"no workout open: a today change targets today's planned workout: {r[:200]}")
+        await tap("coachChangeConfirm")
+        after_blocks = (await prog())["blocks"]
+        hack_days = [d for bl in after_blocks for d in bl["days"] if any(i["exId"] == "hack-squat-machine" for i in d["items"])]
+        today_dow = await page.evaluate("new Date().getDay()")
+        check(hack_days and all(d["dow"] == today_dow for d in hack_days) and len(hack_days) == 1, "only today's workout gets the change")
+        await tap("coachChangeUndo")
         cloud["reply"] = "Bench three times a week is fine."
         r = await say("What's a good bench press frequency?")
         check("beyondrep-change" in ai[-1]["body"]["system"], "25 with a plan, every question carries the change instructions so Coach can always act (owner decision)")

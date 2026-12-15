@@ -268,8 +268,13 @@
     m = new RegExp(String.raw` (?:for|on|across|in) (?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets?\b`).exec(t);
     if (m) return {text:t.replace(m[0], "").replace(/ {2,}/g, " ").trim(), name:null};
     // "All my bench sets yesterday were 10 reps": the exercise sits between the words.
-    m = new RegExp(String.raw`\b(?:all|every|each) (?:of )?(my |the |those )?${N}((?:(?:[a-z]+day|today)'s )?[a-z][a-z' -]*?) sets?\b`).exec(t);
+    m = new RegExp(String.raw`\b(?:all|every|each) (?:of )?(my |the |those )?${N}(?!(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten|working|of|my|the|those) )+sets?\b)((?:(?:[a-z]+day|today)'s )?[a-z][a-z' -]*?) sets?\b`).exec(t);
     if (m) return {text:t.replace(m[0], (m[1] || "") + m[2]).replace(/ {2,}/g, " ").trim(), name:clean(m[2])};
+    // "Bench yesterday all sets were 6 reps", "bench yesterday every set 215": the words come after the lift and day,
+    // so what follows them is what every set was.
+    const DAY = String.raw`(?:(?:on |from )?(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day) )?`;
+    m = new RegExp(String.raw`(?:^| )(?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets? (${DAY})(?:(?:were|was|are|is) )?(?:(?:at|@) )?(?=\d|rpe )`).exec(t);
+    if (m) return {text:(t.slice(0, m.index) + " " + m[1] + "was " + t.slice(m.index + m[0].length)).replace(/ {2,}/g, " ").trim(), name:null};
     return null;
   }
   function historySetList(t, WHEN) {
