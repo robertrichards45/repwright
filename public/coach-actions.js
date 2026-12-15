@@ -182,6 +182,18 @@
     // Without the old count, only words that say it was a correction ("only", "actually", "should") read as one.
     return m[3] || m[4] || m[5] ? `i only did ${m[6]} sets of ${m[1]} ${m[2]}` : t;
   }
+  const MOD = /^(?:incline|decline|close[- ]grip|wide[- ]grip|paused?|front|sumo|romanian|seated|standing|hammer|reverse|single[- ]arm|one[- ]arm)$/;
+  const FELT = /\b(?:heavy|heavier|light|lighter|easy|easier|hard|harder|tough|tougher|good|great|bad|fine|ok|okay|fast|slow|done|finished|skipped|cancell?ed|pr|failure|failed|sloppy|rough|brutal|solid|strong|stronger|weak|painful|sore|short|shorter|long|longer|different|wrong|right|better|worse|best|terrible|awful|awesome|amazing|perfect|nice|more|less|fewer|warm|warm-?ups?|drop|with|on|using|at|for|of|in|too|so|very|not|deload|max|maxed|struggle|grind|breeze|fun|boring|quick|intense|smooth|killer|beast|mess|joke|success|win|lot|bit|tiring|exhausting|my|our|his|her|their|felt|feeling)\b/;
+  // "Bench yesterday was actually incline bench", "yesterday's bench was really incline": the wrong lift was logged. Read
+  // before "actually" is dropped, since without it "squats yesterday were deep" would read the same way.
+  function actualLift(t) {
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const LIFT = String.raw`([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?)`, TO = String.raw`(?:a |an |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})`;
+    const m = new RegExp(String.raw`^(?:my |the )?${LIFT},? (${DAY}),? (?:was|were) (?:actually|really) ${TO}$`).exec(t)
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY})'s ${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t));
+    if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
+    return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
+  }
   // "Bench yesterday, remove the last set", "remove set 2 from bench yesterday": a set to delete, said with the lift and
   // day first or joined by "from", is put the way "remove the last set of bench yesterday" is read.
   function removeAfterLift(t) {
@@ -549,6 +561,7 @@
     }
     if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
     if (text != null && removeAfterLift(normalize(text)) !== normalize(text)) text = removeAfterLift(normalize(text));
+    if (text != null && actualLift(normalize(text)) !== normalize(text)) text = actualLift(normalize(text));
     if (text != null && setCountAfterLift(normalize(text)) !== normalize(text)) text = setCountAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
@@ -797,7 +810,11 @@
     const swap = (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:replace|swap|switch|change) ${A}${NAME} (?:with|for|to) ${A}${NAME} (?:in|on|from) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))$`).exec(t))
       || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:did|used|was doing) ${A}${NAME},? not ${A}${NAME}(?: ${WHEN})?$`).exec(t))?.reverse()
       || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:change|swap|replace|switch) (?:my |the )?(?:${WHEN}'s )?${NAME}(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session)))?(?: ${WHEN})? (?:to|with|for) ${A}${NAME}$`).exec(t))
-      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^${A}${NAME} i (?:logged|did|recorded)(?: ${WHEN})? (?:was|were) (?:actually |really )?${A}${NAME}$`).exec(t));
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^${A}${NAME} i (?:logged|did|recorded)(?: ${WHEN})? (?:was|were) (?:actually |really )?${A}${NAME}$`).exec(t))
+      // "Bench yesterday should have been incline bench", "yesterday's squats should have been front squats": never a word about how it
+      // went; "was actually incline bench" is put this way by `actualLift` before "actually" is dropped.
+      || (m => m && !FELT.test(m[2]) && [m[1], MOD.test(m[2]) ? `${m[2]} ${m[1].replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim()}` : m[2]])(
+        new RegExp(String.raw`^(?:${WHEN},? )?(?:my |the )?(?:${WHEN}'s )?${NAME}(?: (?:from |on )?${WHEN})?,? should (?:have been|be) ${A}${NAME}$`).exec(t));
     if (swap) {
       const tidy = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
       const [from, to] = swap.map(tidy);
