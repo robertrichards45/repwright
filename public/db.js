@@ -619,10 +619,9 @@ window.RWDB = (() => {
       });
     },
     compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,dayStart,lease})=>{
-      const db=await open();
+      const exact=typeof matchesOccurrence==="function";
+      const transaction=await beginTransaction(exact?["kv","programs","sessions"]:["kv","programs"],"readwrite");
       return new Promise((resolve,reject)=>{
-        const exact=typeof matchesOccurrence==="function";
-        const transaction=db.transaction(exact?["kv","programs","sessions"]:["kv","programs"],"readwrite");
         const state=transaction.objectStore("kv"),programs=transaction.objectStore("programs");
         let saved=false;
         transaction.oncomplete=()=>{if(saved)announce("programs");resolve(saved);};
@@ -1162,14 +1161,13 @@ window.RWDB = (() => {
           extraMerges.some(x=>!keys.has(x?.key))||new Set(extraMerges.map(x=>x.key)).size!==extraMerges.length)
         throw Error("Invalid local backup records.");
 
-      const db = await open();
+      const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
+      const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
+      const stores = new Set(Object.keys(changes));
+      if(selectedPlan)stores.add("programs");
+      if(importedActive)stores.add("sessions");
+      const tx = await beginTransaction([...stores], "readwrite");
       return new Promise((resolve, reject) => {
-        const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
-        const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
-        const stores = new Set(Object.keys(changes));
-        if(selectedPlan)stores.add("programs");
-        if(importedActive)stores.add("sessions");
-        const tx = db.transaction([...stores], "readwrite");
         let bodyResult, conflict;
         tx.oncomplete = ()=>{ resolve(bodyResult); announce("kv"); };
         tx.onerror = tx.onabort = () => reject(conflict||tx.error);
