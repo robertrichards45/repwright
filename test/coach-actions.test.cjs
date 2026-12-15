@@ -2901,6 +2901,29 @@ test("a second exercise after \"and\" is named as waiting, not dropped", () => {
   assert.equal(P("the last set of bench yesterday was 6 reps and it felt hard").otherExercise, undefined);
 });
 
+test("one set's weight and reps joined by \"and\" are one change", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and 225 lb", "set 3 of bench yesterday was 225 lb and 6 reps", "set 3 of bench yesterday was 225 and 6 reps",
+    "set 3 of bench yesterday was 6 reps and 225", "bench yesterday set 3 was 6 and 225", "set 3 of bench yesterday was 225 and 6"]) {
+    const r = P(q);
+    assert.deepEqual([r.set, r.reps, r.weight], [3, 6, 225], q);
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 225 pounds/, q);
+  }
+  assert.deepEqual(P("set 3 of bench yesterday was 6 reps and set 1 was 9").perSet, [{set:3, reps:6}, {set:1, reps:9}], "two sets stay two sets");
+});
+
+test("what someone did, said after the lift and day, is read for the set they name", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday I did 215 not 205 on set 2", "bench yesterday on set 2 I did 215 not 205", "set 2 of bench yesterday I did 215 not 205"])
+    assert.match(plan(q).proposal.confirm, /for set 2\. I’ll correct that to 8 reps at 215 pounds/, q);
+  for (const q of ["bench yesterday last set i did 6", "the last set of bench yesterday I only got 6", "bench yesterday I got 6 reps on the last set"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  // The old numbers after "not" name the set.
+  for (const q of ["I benched 215 for 6 yesterday not 205 for 7", "bench yesterday was 215x6 not 205x7"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 215 pounds/, q);
+  assert.match(plan("bench yesterday was 215 for 8 not 205 for 8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
+});
+
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};
