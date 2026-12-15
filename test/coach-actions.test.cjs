@@ -2926,7 +2926,8 @@ test("what someone did, said after the lift and day, is read for the set they na
 
 test("a list of reps alone keeps each set's weight, and fits the sets someone picked", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
-  for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6"]) {
+  for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6",
+    "i did 8 8 6 on bench yesterday", "I got 8, 8 and 6 reps on bench yesterday"]) {
     assert.deepEqual(P(q).setList, [{weight:null, reps:8}, {weight:null, reps:8}, {weight:null, reps:6}], q);
     assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 205 lb × 8, 205 lb × 6\./, q);
   }
