@@ -1,0 +1,54 @@
+# Wearables and hands-free repetition tracking — owner-approved implementation register
+
+Status: foundation started, not a release requirement for initial TestFlight. This register is authoritative for outstanding wearable work; retain it in development handoffs. Do not report a capability as working until independently verified.
+
+## Ownership and sequencing
+- Codex: wearable adapter contracts, native watch companion, permissions, session transport, persistence, tests and provider integrations.
+- Dot: after current Coach stability assignments, connect verified rep proposals to existing Guided set review, voice correction, rest and feedback flows. Do not introduce a competing workout/audio controller.
+- Claude: after current assignments, premium Wearables & Smart Tracking settings and accessibility, with capability-based labels.
+- Claude Duet: evaluate provider costs/licensing and owner controls, without purchasing or committing to services.
+- Keep current TestFlight work moving. Feature flags off until each integration is verified. Review active PRs before editing shared code.
+
+## Implemented in this branch
+- [x] Provider-independent, local, opt-in rep proposal gate in public/wearable-reps.js.
+- [x] Default-off preferences; validate exact session/set/exercise/capture identity, connection, permission, supported movement, confidence and reasonable integer rep count.
+- [x] Review-only result; no persistence or inferred weight; no paid AI calls.
+- [x] Unit test source for positive and negative cases. Run CI before merge.
+- [ ] Browser/native integration, device tests and actual motion acquisition (not implemented).
+
+## Phase 1 — Apple Watch
+- [ ] Reuse existing HealthKit heart-rate import and docs/APPLE_HEALTH_EXPANSION_PLAN.md; avoid duplicate permissions, readings and prompts.
+- [ ] Add watchOS companion target using supported WatchConnectivity / HealthKit workout session APIs and Core Motion; validate signing, provisioning and deployment requirements.
+- [ ] Explicit user opt-in, per-feature permissions, revocation, pause, disconnect, battery and foreground/background lifecycle. No raw motion uploads by default. Avoid HealthKit writes unless separately approved.
+- [ ] Wearable capability negotiation, authenticated paired session, monotonically ordered capture IDs, timestamps, bounded messages, reconnect, stale-message and replay rejection. Never trust a device-supplied confidence score without validated algorithm provenance.
+- [ ] Exercise-specific local rep detector, calibration (wrist, orientation, handedness, exercise variant), range-of-motion/cadence filtering, start/stop gating. Begin with validated supported movements only; stationary wrist and ambiguous motions must fall back to voice/manual. Do not infer weight, form safety, pain or muscle fatigue from motion alone.
+- [ ] Independent labelled motion fixtures and physical-watch validation across users, tempos, partial reps, warm-ups, walking, rest, supersets, wrist changes, different watch models. Document error rates and coverage; establish release thresholds before advertising accuracy.
+- [ ] Integrate proposal gate with existing exact-set review and atomic verified save. Coach reads detected count and accepts verbal correction; manual entry always possible. Never auto-commit uncertain data. Recheck capture identity at write, idempotency, current workout revision, and persist readback before announcing saved.
+- [ ] Automatic set-end detection as separate opt-in; initial version proposes only, requires confirmation. Rest starts once after verified completion. Existing guided exercise feedback after last set preserved.
+- [ ] Optional watch haptics, target-rep cues, spoken counting, rest countdown, wrist controls, pause/resume, next exercise. Preserve music and audio ownership; no extra mic sessions. Wearable disconnect seamlessly returns to normal workflow.
+- [ ] Tempo and performance trends only on validated movements; qualify movement speed as estimate, not medical/fatigue diagnosis. Progression uses confirmed counts, known weights and client feedback.
+
+## Settings and controls
+- [ ] Wearables & Smart Tracking: automatic rep counting, heart-rate import (existing), automatic set detection, confirm detected reps, automatic rest after confirmation, watch workout controls, spoken rep count, haptics, tempo/performance feedback.
+- [ ] Rep counting and set detection default off; confirmation required until independently validated. Unsupported/unconnected controls visibly unavailable; never imply live support.
+- [ ] Voice changes via existing verified settings path, including turn off rep counting; immediate cancellation of pending captures; settings persist and restore safely; user can change individual switches and use manual logging.
+- [ ] Accessible status, permissions, connected device and supported exercises; no new subscription promises until capabilities verified.
+
+## Phase 2 — multi-provider wearable adapter
+- [ ] Common adapter contract for provider capabilities, permission status, connection lifecycle, live heart rate, motion availability, rep proposals, workout controls, sync and recovery data; normalized units, timestamps, provenance and deduplication.
+- [ ] Garmin: evaluate Connect IQ companion and supported health APIs, pairing, motion access and device coverage; verify developer approval/licensing before implementation.
+- [ ] Samsung Galaxy Watch and Google Pixel Watch / Wear OS: native watch companion and supported sensors; Android phone support and cross-platform pairing limitations explicitly documented. Do not promise iPhone pairing for incompatible watches.
+- [ ] Fitbit, Amazfit, WHOOP and Oura: verify approved API/SDK access, OAuth, scopes, rate limits, commercial terms and available metrics. Start with supported health/activity/recovery sync. Do not claim real-time motion or rep counting where unavailable.
+- [ ] Optional Bluetooth heart-rate standard integration where supported, with no claim of motion access.
+- [ ] Provider credentials server-side only where required, minimal scopes, consent, revocation and deletion; no scraping or unsupported API access. No new fees without owner authorization.
+- [ ] Deduplicate Apple Health/provider imports; prefer explicit source and time window; avoid double-counting workouts, steps, energy and heart rate.
+- [ ] Device capability matrix maintained from actual validated devices, not brand-level assumptions.
+
+## QA / release gates
+- [ ] Add unit tests, integration tests, synthetic sensor fixtures, full user workflows and physical-device runs with real Apple Watch; add provider-specific hardware acceptance before enabling each adapter.
+- [ ] Isolated synthetic QA accounts, no real personal workout history, no Apple Health writes during test, no production subscription mutations.
+- [ ] Test toggle off mid-set, duplicate/out-of-order events, invalid counts, disconnect/reconnect, phone lock, pause, permission denial, manual/voice correction, wrong exercise, stale workout and data save failure; no duplicate logging or false completion.
+- [ ] Integrate sanitized diagnostic codes with repair queue; technical outcome only, no motion streams, workout details, health data or transcripts. Avoid claiming inferred failures as proven.
+- [ ] Local deterministic motion analysis; no AI request per repetition. Verify battery/performance and API costs. Use actual measurements, not simulated results, for user-facing claims.
+- [ ] Keep feature disabled until code, UI, end-to-end and physical wearable verification passes. Report each verification level separately. Do not block core TestFlight on expansion.
+- [ ] Update this register and agent handoff after every batch, mark completed only with evidence and PR/test references.

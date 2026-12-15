@@ -1,0 +1,18 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const W=require("../public/wearable-reps");
+const ctx={active:true,exerciseSupported:true,connected:true,motionAuthorized:true,sessionId:"s",setId:"set",exerciseId:"bench",captureId:"capture"};
+const sample={...ctx,reps:12,confidence:0.95};
+test("wearable defaults off and requires literal opt-in",()=>{
+  assert.equal(W.settings({enabled:"true"}).enabled,false);
+  assert.equal(W.proposal(sample,ctx,{}).reason,"disabled");
+});
+test("supported fresh rep proposal is review-only",()=>{
+  assert.deepEqual(W.proposal(sample,ctx,{enabled:true}),{ok:true,reps:12,sessionId:"s",setId:"set",exerciseId:"bench",captureId:"capture",requiresConfirmation:true});
+});
+test("reject stale, disconnected, unsupported, unpermitted and low-confidence motion",()=>{
+  for(const k of ["sessionId","setId","exerciseId","captureId"]) assert.equal(W.proposal({...sample,[k]:"old"},ctx,{enabled:true}).ok,false);
+  for(const k of ["active","exerciseSupported","connected","motionAuthorized"]) assert.equal(W.proposal(sample,{...ctx,[k]:false},{enabled:true}).ok,false);
+  for(const reps of [0,-1,1.5,201,Infinity]) assert.equal(W.proposal({...sample,reps},ctx,{enabled:true}).ok,false);
+  for(const confidence of [0.89,NaN,1.1]) assert.equal(W.proposal({...sample,confidence},ctx,{enabled:true}).ok,false);
+});
