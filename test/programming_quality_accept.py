@@ -67,6 +67,39 @@ async def main():
         await plan_why.locator("summary").click()
         why = await plan_why.inner_text()
         check("different movements" in why and "day between" in why, "Why this plan explains movement variety and leg recovery")
+        # AI drafts: a mocked Coach draft with cardio first and three chest presses gets the same corrections.
+        ai = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+        async def route(r):
+            url = r.request.url
+            if not url.startswith(BASE + "/"): return await r.abort()
+            if url == BASE + "/api/health": return await r.fulfill(json={"ok": True, "ai": True, "provider": "openai", "passcode": False})
+            if url == BASE + "/api/ai":
+                allowed = re.findall(r"([a-z0-9-]+): ([a-z]+)/", r.request.post_data_json["prompt"])
+                pick = lambda pats, n: [i for i, p in allowed if p in pats][:n]
+                cardio = [i for i, p in allowed if p == "cardio" and "interval" not in i and "circuit" not in i][:1]
+                lift = lambda i: {"id": i, "sets": 3, "repsMin": 6, "repsMax": 10, "restSeconds": 90, "rir": 2}
+                items = [{"id": cardio[0], "minutes": 12}] + [lift(i) for i in pick({"hpush", "ipush"}, 3) + pick({"hpull"}, 1) + pick({"vpush"}, 1)]
+                return await r.fulfill(json={"json": {"blocks": [{"name": "x", "note": "", "days": [{"name": "x", "items": items}]}]}, "research": {"status": "baseline", "sources": []}})
+            if "/api/" in url: return await r.abort()
+            await r.continue_()
+        await ai.route("**/*", route)
+        apage = await ai.new_page(); apage.set_default_timeout(15000)
+        apage.on("pageerror", lambda e: errors.append(str(e)))
+        await apage.goto(BASE + "/#build"); await apage.wait_for_function("()=>!!window.__rw?.state.S")
+        await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,settings:{...s.settings,aiConsent:true,aiConsentProvider:'openai'},
+          profile:{...s.profile,age:35,goals:['muscle'],experience:'intermediate',equipment:['bb','bn','rk','db','bk'],limits:[],avoid:'',daysPerWeek:1,sessionMin:60,activities:[]}});}""")
+        await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
+        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
+        await apage.locator("#rwBuildWeeks").select_option("4")
+        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
+        adays = await apage.evaluate(READ)
+        kinds = [i["kind"] for i in adays[0]["items"] if i["kind"] != "warmup"]
+        check(re.search(r"Upper body — hypertrophy \+ cardio", adays[0]["title"]), f"AI draft: the day is named for what it trains ({adays[0]['title']})")
+        check(kinds[-1] == "cardio", f"AI draft: lifting moved ahead of cardio ({kinds})")
+        hard = await apage.evaluate(ISSUES, [adays, "muscle"])
+        check(not any("chest presses" in h for h in hard), f"AI draft: repeated chest presses removed ({[i['name'] for i in adays[0]['items']]})")
+        await ai.close()
         check(not errors, "no page errors: %s" % errors)
         await browser.close()
         print("PASS Advanced programming: no redundant movements, lifting before cardio, meaningful names, indoor only, strategy explained")

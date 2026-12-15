@@ -69,7 +69,7 @@ Still open:
 - Enforce equipment maximum loads at plan level where gym profiles record limits. Today this is enforced at workout
   time by `planEquipmentCap`.
 - Weekly set-volume targets per muscle by goal and experience. Deeper progression models.
-- Feed `programIssues` into the AI draft path, so AI drafts are auto-corrected and not only annotated.
+- (done) AI drafts: repeated movement families dropped, lifting before cardio, day names from content (`tidyAiProgram`).
 - (done) Register updated with the checks and what needs professional review.
 
 ## Other outstanding Claude work
