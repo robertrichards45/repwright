@@ -2571,7 +2571,7 @@ window.RWGuidedSession = (() => {
       if(deliberateScopedReview&&source===null&&!prompt&&interrupted?.pending===session.pending)
         session.listening.interruptedSetReview=interrupted;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
-      if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&(session.pending.kind==="cooldown-routine-voice"||completedDistanceWrite(session.pending.command?.type)))&&path==="#train"&&!document.querySelector("#sheet"))
+      if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&(session.pending.kind==="cooldown-routine-voice"||session.pending.kind==="active-removal"&&session.pending.spokenReady===true||completedDistanceWrite(session.pending.command?.type)))&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
           workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now(),shortcut:source===null};
       const origin=session.listening.scopedReviewOrigin;
@@ -2840,6 +2840,11 @@ window.RWGuidedSession = (() => {
       if(mixEffort||recoveryBpmRetry)native({type:"guidedStop"});
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
+      if(notice&&session.pending?.kind==="active-removal"&&session.pending.spokenReady){
+        session.pending=null;render();
+        return status("The removal confirmation was interrupted. Nothing was removed.");
+      }
+
       if(recoveryBpmRetry&&!notice&&RWGuided.parseHeartRate(text)){
         const exact=()=>recoveryBpmRetry.valid()&&listenId===recognizedCapture;
         if(!exact()||currentPrompt())return status("That interval changed. No heart rate was saved.");
@@ -3139,6 +3144,12 @@ window.RWGuidedSession = (() => {
           !scope.conversation&&state().S.settings.guideSpoken===true&&restPhoneReadbackEnabled()});
         return;
       }
+      const removal=session.pending;
+      if(removal?.kind==="active-removal"&&removal.spokenReady&&
+         (resting()||!api.activeRemovalVoiceLabel?.(state().ACTIVE,removal.command))){
+        session.pending=null;render();
+        return status("The workout or audio changed. Nothing was removed.");
+      }
       listen(true,false,null,true);
     });
     function clearPhysicalReadback(){
@@ -3271,6 +3282,14 @@ window.RWGuidedSession = (() => {
         available()&&!scope.conversation&&!scope.quiet&&!scope.localTurn&&!scope.listening&&
         scope.spoken&&S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&!micMuted()&&
         !currentPrompt()&&!document.querySelector("#sheet");
+    }
+    function activeRemovalVoiceLease(origin,command,recognition,peer){
+      const workout=state().ACTIVE;
+      return !!origin?.shortcut&&canSpeakPrivateGuidedReadback(origin)&&
+        state().S.settings.guideConfirmationMic===true&&window.RW_NATIVE?.platform==="ios"&&
+        origin.workoutKey===command.target&&workoutTarget(workout)===command.target&&
+        listenId===recognition&&remainingPeerEpoch===peer&&!resting()&&
+        api.activeRemovalVoiceLabel?.(workout,command)===true;
     }
     function exactExerciseRecovery(workout){
       if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)return null;
@@ -4469,7 +4488,39 @@ window.RWGuidedSession = (() => {
         if(currentPrompt())toast(stationHint);else status(stationHint);
         return;
       }
+      const removalReply=/^(confirm|cancel) this exercise removal[.!]?$/i.exec(text.trim());
+      if(removalReply){
+        const scope=session, pending=scope.pending, origin=scopedReviewOrigin, recognition=listenId, now=Date.now();
+        const noWrite="No exercise was removed. Start a fresh exact review or use Train.";
+        if(pending?.kind!=="active-removal")return status(noWrite);
+        scope.pending=null;
+        render();
+        const voice=pending.voice;
+        const visible=()=>!!voice&&canSpeakPrivateGuidedReadback(voice.origin)&&
+          activeRemovalVoiceLease(origin,pending.command,recognition,voice.peer)&&
+          state().S.voiceEngine===voice.engine&&scope.voice===voice.voice&&
+          recognition>voice.recognition&&origin.started>=voice.completed&&
+          now>=origin.started&&now-origin.started<18000&&Date.now()<pending.expiry;
+        if(!pending.spokenReady||!nativeReview||expectedPrompt||!visible()||/^cancel/i.test(text.trim()))return status(noWrite);
+        scope.applying=true;
+        let result;
+        try{result=await dispatchAction({...pending.command,guidedReviewVisible:visible,spokenActiveRemoval:true});}
+        catch{}
+        finally{scope.applying=false;}
+        if(scope!==session||window.location?.hash!=="#train"||document.hidden)return;
+        const receipt=result?.message||"I couldn’t verify the removal. Check Train before trying again.";
+        if(result?.ok===true&&recognition===listenId&&canSpeakPrivateGuidedReadback(origin)&&
+           optionalWorkoutCueAudioReady?.()===true&&!resting())
+          return say(receipt,true,false,true,"Removed the exercise from this workout only.");
+        return status(receipt);
+      }
       const removalName=RWGuided.activeRemovalName?.(text);
+      if(session.pending?.kind==="active-removal"&&session.pending.spokenReady&&
+         !removalName){
+        session.pending=null;
+        render();
+        if(separateSetRestReply(text))return status("That spoken removal review is closed. Nothing was removed.");
+      }
       if(removalName||/^remove\b[^\r\n]*\bfrom this workout\b/i.test(text.trim())){
         if(session.pending?.kind==="active-removal"){session.pending=null;render();}
         if(!removalName)return status("Give one exact name: remove [exercise] from this workout. Nothing was removed.");
@@ -4479,10 +4530,25 @@ window.RWGuidedSession = (() => {
         const match=RWGuided.exactActiveRemoval(ACTIVE,removalName);
         if(!match)return status("I couldn’t verify one untouched exercise by that exact name. Nothing was removed.");
         const line=`Remove ${match.exercise.name} from this workout only? Logged sets and your program will stay unchanged. Tap Confirm or Cancel.`;
-        session.pending={kind:"active-removal",description:line,workout:ACTIVE,createdAt:Date.now(),expiry:Date.now()+30000,
+        const scope=session, pending=scope.pending={kind:"active-removal",description:line,workout:ACTIVE,createdAt:Date.now(),expiry:Date.now()+30000,
           command:{type:"apply_exact_active_removal",name:removalName,exercise:match.exercise.uid,target:workoutTarget(ACTIVE)}};
         status(line);
         render();
+        const origin=scopedReviewOrigin, recognition=listenId, peer=remainingPeerEpoch, now=Date.now(), engine=state().S.voiceEngine, voice=scope.voice;
+        const ready=()=>scope.pending===pending&&state().S.voiceEngine===engine&&scope.voice===voice&&Date.now()<pending.expiry&&
+          activeRemovalVoiceLease(origin,pending.command,recognition,peer);
+        if(nativeReview&&origin&&now>=origin.started&&now-origin.started<18000&&ready()){
+          scope.applying=true;
+          try{
+            const spoken=await say(line,true,false,true,
+              `Remove ${match.exercise.name} from this workout only. Use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal. To cancel, say cancel followed by those same words.`);
+            if(spoken===true&&ready()){
+              pending.voice={origin,recognition,peer,engine,voice,completed:Date.now()};
+              pending.spokenReady=true;
+              status(line+" Or use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal.");
+            }
+          }finally{scope.applying=false;}
+        }
         return;
       }
       let command = RWGuided.parse(text);
