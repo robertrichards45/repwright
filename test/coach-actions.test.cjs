@@ -2924,6 +2924,19 @@ test("what someone did, said after the lift and day, is read for the set they na
   assert.match(plan("bench yesterday was 215 for 8 not 205 for 8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
 });
 
+test("a set someone left out, said after the lift and day, is added", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday add a set of 6 at 205", "bench yesterday, i forgot a set of 6 at 205", "i forgot a set of 6 at 205 on bench yesterday",
+    "bench yesterday i did another set of 6 at 205", "bench yesterday there was a 4th set of 6 at 205"]) {
+    assert.deepEqual((({count, reps, weight}) => ({count, reps, weight}))(P(q).add), {count:1, reps:6, weight:205}, q);
+    assert.equal(P(q).exercise, "bench", q);
+    assert.match(plan(q).proposal.confirm, /I’ll add a set of 205 lb × 6 after them/, q);
+  }
+  assert.equal(P("bench yesterday i also did 2 more sets of 6 at 205").add.count, 2);
+  // A note keeps its own words.
+  assert.equal(P("bench yesterday add a note: felt heavy")?.add, undefined);
+});
+
 test("a list of reps alone keeps each set's weight, and fits the sets someone picked", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6",
