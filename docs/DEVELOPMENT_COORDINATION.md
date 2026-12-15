@@ -206,3 +206,9 @@ A verified set-feedback write can commit even if its acknowledgement fails. A bo
 
 ### Interrupted wake-set confirmation · 2026-12-14 UTC
 Dot owns the native wake result check in the existing Live Coach panel and its local spoken-set fixture. If a result includes an interruption notice, discard any accompanying partial words and close only the affected spoken set review. A late repeat of that result cannot write; a clean new review is still available. Keep the existing one-time no-speech retry and cached receipt paths. Verified with a synthetic bridge; no native implementation, provider, or production data changes.
+
+### Guided wake routing for an open lift
+
+- Dot owns [#702](https://github.com/robertrichards45/repwright/pull/702), scoped to the installed wake route in `public/app.js` and `public/guided-session.js` and its simulated iPhone fixture. With spoken cues on, users can opt into keeping intentional wakes on an open strength set in Guided even when music is not detected. The default wake route and separate Talk to Coach control remain available; no native build or physical-device pass is implied.
+
+- Dot: Exercise instructions open/close do not start a timer or spoken cue; do not arm workout audio for those taps. Keeps normal workout controls and existing wake handling. Source-level test covers the audio-context side effect only; external music still needs physical iPhone verification. Batch also makes the named timer browser test wait for the prior reply's composer to be ready and require a distinct new answer.

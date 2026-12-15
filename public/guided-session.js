@@ -2071,6 +2071,8 @@ window.RWGuidedSession = (() => {
         <p class="small mute">When enabled, feedback prompts carry into future workouts.</p>
         ${canListen() ? `<label class="switch"><input type="checkbox" id="guideConfirmationMic" ${S.settings.guideConfirmationMic ? "checked" : ""}> Listen briefly after Coach asks for confirmation</label>
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
+        ${window.RW_NATIVE?.platform==="ios"&&window.RW_NATIVE?.coachWake===true ? `<label class="switch"><input type="checkbox" id="guideWakeSetCheckIn" ${S.settings.guideWakeSetCheckIn===true ? "checked" : ""}> Use Hey Coach for lifting set check-ins</label>
+          <p class="small mute">While a lifting set is open, Hey Coach stays in your workout for logging. Tap Talk to Coach for a general conversation. This does not turn on Hey Coach or change your microphone settings.</p>` : ""}
         <label class="switch"><input type="checkbox" id="guideHeartRate" ${S.settings.guideHeartRate ? "checked" : ""}> Ask for my heart rate during cardio</label>
         <p class="small mute">${canListen() ? "After a hard interval or a completed cardio set, enter BPM or use the brief on-device listening window when voice is enabled." : "Enter BPM when Coach prompts you. Voice entry needs the iPhone app with on-device dictation."}</p>
         <p class="small mute">${audioReady() ? "Music can keep playing during spoken cues in the updated iPhone app." : "Text cues work offline. Warm-up and cool-down cues can use an installed device voice if enabled."}</p>
@@ -2095,6 +2097,10 @@ window.RWGuidedSession = (() => {
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
         S.settings.guideEffort = options.askEffort;
         S.settings.guideEachSetFeedback = options.askEachSet;
+        const wakeSetCheckIn=settings.querySelector("#guideWakeSetCheckIn");
+        // Leave an untouched default absent.
+        if(wakeSetCheckIn&&(wakeSetCheckIn.checked||Object.hasOwn(S.settings,"guideWakeSetCheckIn")))
+          S.settings.guideWakeSetCheckIn=wakeSetCheckIn.checked;
         S.settings.guideSpoken = options.spoken;
         S.settings.guideCardio = options.cardio;
         void saveState();
@@ -3083,16 +3089,17 @@ window.RWGuidedSession = (() => {
       return session.listening?.preserveWakeMusic===true;
     }
     function listenFromNativeOpenLift(){
-      const {ACTIVE:workout}=state(), next=currentSet(), lift=next?.e, row=lift?.sets?.[next?.si];
-      if(!enabled()||!canListen()||session.quiet||session.spoken||state().S.settings.guideSpoken!==false||
+      const {ACTIVE:workout,S}=state(), next=currentSet(), lift=next?.e, row=lift?.sets?.[next?.si];
+      if(!enabled()||!canListen()||session.quiet||
+         ((session.spoken||S.settings.guideSpoken!==false)&&S.settings.guideWakeSetCheckIn!==true)||
          resting()||workout?.phaseTimer||workout?.interval||workout?.outdoorRun||
          workout?.guidanceOff||lift?.kind!=="strength"||lift.skipped||lift.timed||lift.assisted||
          lift.sides||lift.group||!lift.uid||row?.t!=="n"||!row.id||row.side||row.done!==false||
          !targetKey(next)||workout.exercises.filter(e=>e.uid===lift.uid).length!==1||
          workout.exercises.flatMap(e=>e.sets).filter(set=>set.id===row.id).length!==1)return false;
-      // Preserve the existing spoken Guide handoff and its cached voice.
-      // One intentionally triggered, mixing-compatible command. Busy or
-      // review-owned captures must not open a second voice conversation.
+      // Written guidance keeps the existing one-shot route. With spoken
+      // guidance, use it only when the user chose Guided set check-ins.
+      // Keep busy/review-owned captures out of a second conversation.
       listenFromNativeWake();
       return true;
     }

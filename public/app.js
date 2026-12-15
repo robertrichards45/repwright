@@ -22798,6 +22798,9 @@ const armAudioOnInteraction=event=>{
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
   const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-act="deviceToneCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
+  // Opening or leaving the written exercise guide does not start a timer
+  // or a spoken cue, so do not acquire workout audio on its behalf.
+  if(panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]'))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   void armWorkoutAudio(true);
@@ -24143,8 +24146,8 @@ function openCoachAfterWake(){
             // Keep a fresh wake on its exact missed workout check-in
             // rather than opening a general conversation or provider lease.
             if(guide.listenFromNativeWorkoutRecovery?.())return;
-            // In a Guide with spoken cues turned off, keep a deliberate
-            // working-set check-in local even without playback detection.
+            // Written guidance and explicitly selected Guided set check-ins
+            // use the existing local route when playback can't be detected.
             if(guide.listenFromNativeOpenLift?.())return;
             // Keep Guided on its mixing route during in-app music or
             // recently observed Apple Music playback. Don't open Live Coach.
