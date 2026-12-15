@@ -146,6 +146,7 @@ jobs:
             test/coach_travel_accept.py \
             test/coach_never_exercise_accept.py \
             test/coach_emphasis_accept.py \
+            test/coach_limit_plan_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \

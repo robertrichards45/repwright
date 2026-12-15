@@ -4113,6 +4113,12 @@
     if ((m = /^(?:please )?add (.+?) to my (?:movement )?(?:limitations|limits|restrictions)$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {addLimits:keys} : null; }
     if ((m = /^(?:please )?(?:remove|take|drop|delete) (.+?) (?:from|off|out of) my (?:movement )?(?:limitations|limits|restrictions)$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {removeLimits:keys} : null; }
     if ((m = /^my (.+?) (?:is|are) (?:fine|better|healed|okay|ok|good|all good|back to normal)(?: now| again)?$/.exec(t))) { const keys = mapAll(m[1], LIMIT_WORDS); return keys ? {removeLimits:keys} : null; }
+    // "Take out everything that bothers my lower back": the limit, and then the current plan is reviewed for it.
+    if ((m = new RegExp(`^(?:please )?(?:take out|remove|cut out|get rid of|drop|leave out) (?:everything|anything|all (?:the )?exercises|exercises|stuff|all the stuff) (?:that|which) (?:bothers|hurts|irritates|aggravates|stresses|is bad for|bugs) (?:my )?(.+?)${tail}`).exec(t))
+      || (m = new RegExp(`^(?:please )?(?:no|nothing) (?:more )?(?:exercises? )?(?:that|which) (?:bothers|hurts|irritates|aggravates|stresses) (?:my )?(.+?)${tail}`).exec(t))) {
+      const keys = mapAll(m[1].replace(/ (?:anymore|any more|again|from my (?:plans?|program|workouts))$/, ""), LIMIT_WORDS);
+      if (keys) return {addLimits:keys, reviewPlan:true};
+    }
     if ((m = new RegExp(`^(?:please )?(?:avoid|limit|go easy on|protect|take it easy on|be careful with|cut out|no more) (?:my )?(.+?)${tail}`).exec(t))) {
       const bare = m[1].replace(/ (?:anymore|any more|again|ever|from now on|going forward|in my (?:plans?|program|workouts))$/, "");
       const keys = mapAll(bare, LIMIT_WORDS);

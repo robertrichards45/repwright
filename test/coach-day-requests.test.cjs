@@ -85,3 +85,9 @@ test("more work for a muscle group adds a set to its exercises, or trades one fr
   assert.equal(sets(same, 2, "curl"), 4); assert.equal(total(same, 2), 12); assert.equal(sets(same, 2, "bench"), 3);
   assert.match(C.planEmphasis(P, {group:"legs", currentWeek:2}, lib).invalid, /no leg exercises.*lunges/);
 });
+
+test("taking out everything that bothers a body part is a movement limit with a plan review", () => {
+  assert.deepEqual(C.parseProfileChange("Take out everything that bothers my lower back.", []), {addLimits:["spine"], reviewPlan:true});
+  assert.deepEqual(C.parseProfileChange("remove anything that hurts my knees", []), {addLimits:["knee"], reviewPlan:true});
+  assert.equal(C.parseProfileChange("take out everything that bothers my mood", []), null);
+});

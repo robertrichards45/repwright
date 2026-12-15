@@ -20470,9 +20470,38 @@ async function coachProfileFields(q, request) {
       if (read(stored?.profile) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t confirm your profile saved. Check it in your fitness profile."};
       S.profile = profile;
       if (route() === "profile") render();
+      // A new movement limit: offer to replace the planned exercises that now conflict, through the plan review.
+      if (field === "limits" && (request.addLimits?.length || request.reviewPlan)) setTimeout(() => void coachLimitPlanReview(request.addLimits || []), 0);
       return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} now ${r.after}`).join(", ")}.`,
         undo:{type:"profileField", field, before:expected, after:JSON.stringify(next)}};
     }, `${plan.say} Save it?`);
+}
+// After a movement limit is saved: planned exercises that now conflict with it ("bad" for the saved limits) are
+// replaced with the best same-pattern exercise that fits, shown in the plan review. Nothing changes before Save.
+async function coachLimitPlanReview(keys) {
+  for (let i = 0; i < 60 && coachChangeBusy; i++) await new Promise(r => setTimeout(r, 50));
+  const p = prog();
+  if (!p) return;
+  const profile = trainingProfile(), lib = coachKnownExercises(), first = curWeek();
+  const planned = [...new Set(p.blocks.filter(b => b.weeks.some(w => w >= first)).flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => i.exId))))];
+  const conflicts = planned.map(id => exOf(id)).filter(x => x?.id && riskFor(x, profile) === "bad");
+  const names = keys.map(k => (FITNESS_LIMITS[k] || k).toLowerCase()).join(" and ") || "your movement limits";
+  if (!conflicts.length) return coachPost(null, `Nothing left in your current plan conflicts with ${names}. Nothing else changed.`);
+  const eq = profile.equipment?.length ? profile.equipment : Object.keys(RW.EQUIP);
+  let next = p, rows = [], count = 0, weeks = null;
+  const kept = [];
+  for (const x of conflicts) {
+    const sub = rankSwaps({exId:x.id, uid:"limit", kind:kindOf(x)}, eq, []).map(r => r.x).find(y => allowed(y, profile) && !(S.avoidExercises || []).includes(y.id));
+    if (!sub) { kept.push(x.n); continue; }
+    const step = RWCoachActions.planReplace(next, {fromId:x.id, toId:sub.id, scope:"program", currentWeek:first}, lib);
+    if (step.invalid) { kept.push(x.n); continue; }
+    next = step.next; count += step.count || 0; weeks = weeks || step.weeks;
+    rows.push({label:x.n, before:x.n, after:sub.n});
+  }
+  if (!rows.length) return coachPost(null, `${conflicts.map(x => x.n).join(", ")} ${conflicts.length === 1 ? "conflicts" : "conflict"} with ${names}, but I couldn’t find a fitting replacement with your equipment. Change ${conflicts.length === 1 ? "it" : "them"} in Plan. Nothing else changed.`);
+  return offerProgramPlan(null, {next, rows, count, weeks:weeks || [first, p.weeksTotal]}, {title:`Replace exercises that conflict with ${names}`, label:"Rest of the program", major:true,
+    reason:`These planned exercises load what you asked to protect. Each is replaced with a same-pattern exercise that fits your limits and equipment; sets and reps stay.${kept.length ? ` I couldn’t find a replacement for ${kept.join(", ")}; change ${kept.length === 1 ? "it" : "them"} in Plan.` : ""} This is a training preference, not medical clearance.`,
+    confirm:`${rows.length} planned ${rows.length === 1 ? "exercise conflicts" : "exercises conflict"} with ${names}. Replace ${rows.length === 1 ? "it" : "them"} for the rest of your program? Save it?`});
 }
 async function coachNutrition(q, request) {
   const before = S.profile.foodPreferences || {}, plan = RWCoachActions.planNutrition(before, request);
