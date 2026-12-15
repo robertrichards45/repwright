@@ -65,15 +65,12 @@ Done in this batch:
 - Tests: `test/programming-quality.test.cjs`, plus the profile matrix, which now fails on any hard programming defect.
 
 Still open:
-- A browser regression suite that builds the owner's 5-day plan (activities cycling, weights and cardio) through
-  the real UI and asserts no hard issues, meaningful names, cardio after lifting, and an indoor-only plan with no
-  outdoor items.
+- (done) Browser regression suite `test/programming_quality_accept.py`.
 - Enforce equipment maximum loads at plan level where gym profiles record limits. Today this is enforced at workout
   time by `planEquipmentCap`.
 - Weekly set-volume targets per muscle by goal and experience. Deeper progression models.
 - Feed `programIssues` into the AI draft path, so AI drafts are auto-corrected and not only annotated.
-- Update `docs/PROGRAM_BUILDER_REGISTER.md`, including what needs review by a qualified coach (exercise science,
-  medical limitations, youth and older-adult programming).
+- (done) Register updated with the checks and what needs professional review.
 
 ## Other outstanding Claude work
 
