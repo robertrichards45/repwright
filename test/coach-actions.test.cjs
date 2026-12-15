@@ -2882,6 +2882,13 @@ test("a set named by what was logged, like \"the 205x7\", is that set", () => {
   // Two sets with those numbers: Coach asks which. None: nothing changes.
   assert.match(plan("fix the 205x8 on bench yesterday to 215x8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
   assert.match(plan("change the 225x7 on bench yesterday to 225x6").invalid, /so no set was 225 × 7\. Nothing changed\./);
+  // Named by its reps alone.
+  assert.deepEqual(P("the 7 on bench yesterday should be a 6"), {daysAgo:1, exercise:"bench", reps:6, fromSet:{weight:null, reps:7, unit:null}});
+  for (const q of ["the 7 on bench yesterday should be a 6", "the 7 rep set on bench yesterday should be 6", "the set of 7 on bench yesterday was really 6", "bench yesterday, the 7 should be a 6"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  assert.match(plan("fix the 8 on bench yesterday to 9").question, /Sets 1 and 2 .* were both 8 reps\. Which set/);
+  assert.match(plan("the 5 on bench yesterday should be 6").invalid, /so no set was 5 reps\. Nothing changed\./);
+  assert.equal(P("the 7 on my workout yesterday should be 6"), null, "a workout isn't a lift");
 });
 
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {

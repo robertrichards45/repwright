@@ -526,6 +526,18 @@
       if (r && r.exercise && Number.isFinite(r.weight) && Number.isInteger(r.reps) && r.set == null)
         return {...r, fromSet:{weight:Number(named[1]), reps:Number(named[3]), unit:unitOf(named[2])}};
     }
+    // "The 7 on bench yesterday should be a 6", "the set of 7 on bench yesterday was really 6": the set is named by its reps alone.
+    const REPS1 = String.raw`(?:set of (\d{1,2})(?: reps?)?|(\d{1,2})(?: ?-? ?reps?)?(?: set)?)`;
+    const byRepsAfter = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:the |my |that )${REPS1} (?:on|of|for|in|at) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?(\d{1,2})(?: reps?)?$`).exec(t);
+    // "Bench yesterday, the 7 should be a 6": the lift and day come first.
+    const liftFirst = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:my |the |on |for )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:the |my |that )${REPS1} (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?(\d{1,2})(?: reps?)?$`).exec(t);
+    const byReps = byRepsAfter || (liftFirst && [liftFirst[0], liftFirst[3], liftFirst[4], liftFirst[1], liftFirst[2], liftFirst[5]]);
+    if (byReps && !/\b(?:i|it|that|this|the|my|set|sets|workout|session)\b/.test(byReps[3])) {
+      const from = Number(byReps[1] || byReps[2]), to = Number(byReps[5]);
+      const r = from >= 1 && from <= 30 && to >= 1 && to <= 30 ? parseHistoryCorrection(`${byReps[3]} ${byReps[4]} was ${to} reps`) : null;
+      if (r && r.exercise && Number.isInteger(r.reps) && !Number.isFinite(r.weight) && r.set == null)
+        return {...r, fromSet:{weight:null, reps:from, unit:null}};
+    }
     const allSets = withoutAllSets(t);
     if (allSets) {
       let r = parseHistoryCorrection(allSets.text);
@@ -1464,11 +1476,12 @@
     // "Change the 205x7 on bench yesterday to 205x6": the set is the one logged with those numbers.
     if (request.fromSet && request.set == null) {
       const {weight:fw, reps:fr, unit:fu} = request.fromSet, shownSet = ({set}) => `${set.w} ${set.u} × ${set.r}`;
-      const hits = sets.map((row, i) => ({...row, n:i + 1})).filter(({set}) => Number(set?.w) === fw && Number(set?.r) === fr && (!fu || set.u === fu));
-      if (!hits.length) return {invalid:`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.map(shownSet).join(", ")}, so no set was ${fw}${fu ? " " + fu : ""} × ${fr}. Nothing changed.`, historyCorrectionNoWrite:true};
+      const hits = sets.map((row, i) => ({...row, n:i + 1})).filter(({set}) => (fw == null || Number(set?.w) === fw) && Number(set?.r) === fr && (!fu || set.u === fu));
+      const said = fw == null ? `${fr} ${fr === 1 ? "rep" : "reps"}` : `${fw}${fu ? " " + fu : ""} × ${fr}`;
+      if (!hits.length) return {invalid:`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.map(shownSet).join(", ")}, so no set was ${said}. Nothing changed.`, historyCorrectionNoWrite:true};
       if (hits.length > 1) {
         const ns = hits.map(h => h.n), list = ns.length === 2 ? ns.join(" and ") : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`;
-        return {question:`Sets ${list} of ${when} ${exercise.name} were ${ns.length === 2 ? "both" : "all"} ${fw} × ${fr}. Which set should I correct?`};
+        return {question:`Sets ${list} of ${when} ${exercise.name} were ${ns.length === 2 ? "both" : "all"} ${said}. Which set should I correct?`};
       }
       request = {...request, set:hits[0].n};
     }
