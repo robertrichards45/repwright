@@ -304,6 +304,13 @@ async def main():
         await expect(r).to_contain_text("for set 2. I’ll correct that to 9 reps at 205 pounds")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps set 2 as logged")
+        # A set named by its reps alone
+        r = await say("the 8 on bench yesterday should be a 9")
+        await expect(r).to_contain_text("Sets 1, 2 and 3 of yesterday’s Barbell bench press were all 8 reps. Which set should I correct?")
+        r = await say("set 3")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 9 reps at 205 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
