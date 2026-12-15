@@ -17896,7 +17896,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
       handled=true;
     }else handled=await coachChangeTurn(words,"all");
   } finally { coachCapture = null; }
-  const refused = handled && !capture.saved && !pendingCoachChange() && !coachChangeQuestion && COACH_WORDING_REFUSAL.test(capture.said.join(" "))
+  const refused = handled && !pastNamedSetCorrection(words) && !capture.saved && !pendingCoachChange() && !coachChangeQuestion && COACH_WORDING_REFUSAL.test(capture.said.join(" "))
     && /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|plan|program|routine|split|instead|new)\b/i.test(words);
   if (!handled || refused) {
     // Nothing on the device understood it (or it asked for exact wording): Coach with AI turns the request into a reviewed change (plan or today)
@@ -18021,6 +18021,8 @@ async function coachActiveSetPair(q,parsed){
     },`Change the last logged set of ${review.exercise} to ${review.after}? Nothing changes until you confirm.`);
 }
 const coachNamedSetCorrectionRequest=words=>window.RWCoachActions?.parseNamedSetCorrection?.(words)||null;
+const pastNamedSetCorrection=(words,named=coachNamedSetCorrectionRequest(words))=>
+  named?.scope==="unsupported"&&RWCoachActions.scopeOf(words)==="history"&&RWCoachActions.parseHistoryCorrection(words);
 const namedSetCorrectionButton="Use Make this change on the exact set review. No set was corrected by that reply.";
 const namedSetCorrectionNoReview="No named-set correction is waiting for that reply. Use the button on another review if you mean that change.";
 const namedSetCorrectionNoWrite=(q,message,at=Date.now())=>coachPost(q,message,{namedSetCorrectionNoWriteAt:at});
@@ -18580,8 +18582,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(scopedRx){await coachScopedPrescription(q,scopedRx);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   // A named set on another day ("change set 3 bench yesterday to 6 reps") isn't today's set: the record correction reads it.
-  const pastNamed=namedCorrection?.scope==="unsupported"&&C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
-  if(pastNamed){await coachHistory(q,pastNamed);return true;}
+  const pastNamed=pastNamedSetCorrection(q,namedCorrection);
+  if(pastNamed){await coachHistory(q,pastNamed,{onScreenOnly:!!coachCapture});return true;}
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
   if(skipRequest){await coachWorkingSetSkip(q,skipRequest);return true;}
@@ -19133,7 +19135,7 @@ async function reviewExactSidedHistoryCommand(q,typedHere){
   } catch{if(active())await no(unresolved);}
   finally{coachBusy=false;if(active())render();}
 }
-async function coachHistory(q, request) {
+async function coachHistory(q, request, {onScreenOnly=false}={}) {
   const plan=RWCoachActions.planHistoryCorrection(SESS,request,coachKnownExercises(),Date.now(),
     exercise=>verifiedFinishedSetPositions(exercise)?setLabelSeq(exercise):null);
   if (plan.historyCorrectionNoWrite) {
@@ -19141,15 +19143,17 @@ async function coachHistory(q, request) {
     return coachPost(null,plan.invalid,{movementNoWriteAt:Date.now()});
   }
   if (plan.invalid) return coachPost(q, plan.invalid);
+  if (onScreenOnly&&(plan.question||plan.proposal?.op!=="history_strength"))
+    return namedSetCorrectionNoWrite(q,"Open Coach to review that earlier workout. Nothing changed.");
   if (plan.question) return coachAsk(q, plan.question, {kind:"history", request});
   const P = plan.proposal;
-  if (P.op === "history_strength") return offerCoachChange(q, P, async () => {
+  if (P.op === "history_strength") return offerCoachChange(q, onScreenOnly?{...P,namedSetCorrection:true}:P, async () => {
     const r = await coachHistorySetWrite(P.sessionId, P.exerciseIndex, P.setIndex, P.weight, P.reps, P.expected);
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
     return {ok:true, message:`Corrected and saved: ${P.exerciseName} set ${P.rows[0].label.replace(/^Set /, "")} is now ${P.weight} ${P.unit} × ${P.reps}. Volume and records were recalculated; your plan didn’t change.`,
       undo:{type:"history_strength", sessionId:P.sessionId, ei:P.exerciseIndex, si:P.setIndex, before:r.before, after:JSON.stringify(r.stored)}};
-  });
+  },onScreenOnly?P.confirm.replace(/ Is that right\?$/,"")+" Use Make this change on the exact History review. Nothing changed yet.":null);
   if (P.op === "history_rename") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected);
     if (String(draft.name || "Workout") !== P.before) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
@@ -24326,7 +24330,7 @@ const guide = RWGuidedSession.install({
   restHandoffAudioReady:()=>nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia,
   cueExerciseName:exercise=>{const x=EXI.get(exercise?.exId);return x&&!x.custom&&x.n===exercise.name?x.n:null;},
   steadyHandoffAudioReady:()=>cardioCompletion?.outcome!=null&&Date.now()-cardioCompletion.at>=1000&&optionalWorkoutCueAudioReady(),
-  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
+  savedPortionTurn:guidedSavedPortionTurn,workingSetSkipIntent:coachWorkingSetSkipRequest,prepareWorkingSetSkip,prepareGuidedOccupiedSubstitute,prepareGuidedWarmupSet,prepareGuidedCardioSplit,prepareGuidedFutureCardioSplit,prepareGuidedCooldownRoutine,offerGuidedExactSkipUndo,namedSetCorrectionIntent:coachNamedSetCorrectionRequest,pastNamedSetCorrection,prepareNamedSetCorrection,offerGuidedNamedCorrectionUndo,
   setNumber:(e,si) => String(setLabelSeq(e)[si]).replace(/(\d)L$/, "$1, left side").replace(/(\d)R$/, "$1, right side").replace(/^A(\d*)/, (m, n) => n ? `${n}, as many reps as possible` : "as many reps as possible"),
   builtInTimedHold,
   previousLoad:(e,si,unit) => {
