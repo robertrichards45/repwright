@@ -91,3 +91,45 @@ test("the server store dedupes retries, keeps automated traffic apart, and only 
   assert.equal(createDiagnosticsStore("", {}).enabled, false);
   assert.equal(createDiagnosticsStore(dir, {}).ownerReady, false, "no owner key, no reads");
 });
+
+test("local database reconnects automatically before a transaction, but never repeats a started write", async () => {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "../public/db.js"), "utf8");
+  let opens = 0, writes = 0, mode = "closed", firstOpenFails = true;
+  const err = name => Object.assign(new Error(name), {name});
+  const db = {
+    close(){},
+    transaction(){
+      if (mode === "closed") { mode = "ready"; throw err("InvalidStateError"); }
+      const tx = {error: null, objectStore(){return {put(){
+        writes++;
+        const request = {};
+        queueMicrotask(() => {
+          if (mode === "abort") {
+            tx.error = err("AbortError"); request.error = tx.error;
+            request.onerror?.(); tx.onabort?.();
+          } else {request.onsuccess?.(); tx.oncomplete?.();}
+        });
+        return request;
+      }};}};
+      return tx;
+    }
+  };
+  const window = {};
+  vm.runInNewContext(source, {window, indexedDB:{open(){
+    opens++;
+    const request = {};
+    queueMicrotask(() => {
+      if (firstOpenFails) {firstOpenFails = false; request.error = err("UnknownError"); request.onerror();}
+      else {request.result = db; request.onsuccess();}
+    });
+    return request;
+  }}});
+  await window.RWDB.put("kv", "example", {value:1});
+  assert.equal(opens, 3, "one failed open and one stale connection are recovered");
+  assert.equal(writes, 1, "transaction callback ran only once");
+  mode = "abort";
+  await assert.rejects(window.RWDB.put("kv", "example", {value:2}), /AbortError/);
+  assert.equal(writes, 2, "an attempted write is never replayed automatically");
+  assert.equal(opens, 3);
+});

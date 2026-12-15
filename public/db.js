@@ -3,29 +3,56 @@ window.RWDB = (() => {
   const NAME = "repwright", VER = 2;
   const STORES = ["kv", "programs", "sessions", "meals", "clips", "progressPhotos"];
   let dbp = null;
+  // Recover a lost IndexedDB connection without replaying a workout or other write.
+  // Failed opens must not poison the cached promise for the rest of the session.
+  const transientOpenError = e => ["AbortError", "UnknownError", "InvalidStateError"].includes(e?.name);
   function open() {
     if (dbp) return dbp;
-    dbp = new Promise((res, rej) => {
-      const r = indexedDB.open(NAME, VER);
-      r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
-      r.onsuccess = () => {
-        const db = r.result;
-        db.onversionchange = () => { db.close(); dbp = null; };
-        res(db);
-      };
-      r.onerror = () => rej(r.error);
+    function attempt() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open(NAME, VER);
+        r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
+        r.onsuccess = () => {
+          const db = r.result;
+          const invalidate = () => { if (dbp === pending) dbp = null; };
+          db.onversionchange = () => { invalidate(); db.close(); };
+          db.onclose = invalidate;
+          res(db);
+        };
+        r.onerror = () => rej(r.error);
+      });
+    }
+    const pending = attempt().catch(e => {
+      if (!transientOpenError(e)) throw e;
+      return attempt();
+    }).catch(e => {
+      if (dbp === pending) dbp = null;
+      throw e;
     });
-    return dbp;
+    dbp = pending;
+    return pending;
   }
   // RW-16.03/RW-42.03: tell this app's other open windows that stored data changed, so a stale window
   // reloads before it can overwrite newer work. BroadcastChannel never delivers to the sender.
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
+  async function beginTransaction(stores, mode) {
+    const opening = open();
+    let d = await opening;
+    try { return d.transaction(stores, mode); }
+    catch (e) {
+      if (e?.name !== "InvalidStateError") throw e;
+      // No transaction or callback has started: reopening once cannot duplicate a write.
+      if (dbp === opening) { dbp = null; try { d.close(); } catch {} }
+      d = await open();
+      return d.transaction(stores, mode);
+    }
+  }
   async function tx(store, mode, fn, alongside) {
-    const d = await open();
+    const t = await beginTransaction(alongside ? [store, alongside] : store, mode);
     return new Promise((res, rej) => {
-      const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
+      const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
       t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
@@ -205,10 +232,9 @@ window.RWDB = (() => {
         return now<validUntil&&today===localDay;
       };
       if(!currentTime())return no("expired");
-      const db=await open();
-      return new Promise((resolve,reject)=>{
-        // One read-write transaction serializes against manual starts, schedule edits and saved history.
-        const transaction=db.transaction(["kv","programs","sessions"],"readwrite");
+      // One read-write transaction serializes against manual starts, schedule edits and saved history.
+      const transaction = await beginTransaction(["kv","programs","sessions"], "readwrite");
+      return new Promise((resolve, reject) => {
         const kv=transaction.objectStore("kv");
         const active=kv.get("active"), settings=kv.get("state"), program=transaction.objectStore("programs").get(programId);
         const gyms=expectedGymProfiles===undefined?null:kv.get("gymProfiles");
@@ -242,9 +268,9 @@ window.RWDB = (() => {
       if(moveOccurrence&&(!programGuard?.id||!Number.isInteger(moveOccurrence.wk)||moveOccurrence.wk<1||
         !Number.isInteger(moveOccurrence.dow)||moveOccurrence.dow<0||moveOccurrence.dow>6||
         !undo&&(typeof moveOccurrence.source!=="string"||typeof moveOccurrence.target!=="string")))return false;
-      const db=await open();
-      return new Promise((resolve,reject)=>{
-        const tx=db.transaction(moveOccurrence?["kv","programs","sessions"]:programGuard?["kv","programs"]:["kv"],"readwrite"),store=tx.objectStore("kv");
+      const tx = await beginTransaction(moveOccurrence?["kv","programs","sessions"]:programGuard?["kv","programs"]:["kv"], "readwrite");
+      return new Promise((resolve, reject) => {
+        const store=tx.objectStore("kv");
         let saved=false;
         tx.oncomplete=()=>{resolve(saved);if(saved)announce("kv");};
         tx.onerror=tx.onabort=()=>reject(tx.error);
@@ -430,9 +456,9 @@ window.RWDB = (() => {
       };
     })),
     readPhaseGuideOwner: async programId => {
-      const db=await open();
+      const operation=await beginTransaction(["kv","programs"],"readonly");
       return new Promise((resolve,reject)=>{
-        const operation=db.transaction(["kv","programs"],"readonly"), store=operation.objectStore("kv");
+        const store=operation.objectStore("kv");
         const active=store.get("active"), state=store.get("state");
         const program=programId?operation.objectStore("programs").get(programId):null;
         operation.oncomplete=()=>resolve({active:active.result,state:state.result,program:program?.result??null});
@@ -443,9 +469,9 @@ window.RWDB = (() => {
     // Keep missing separate from either preference, especially for
     // verifying that a completed write actually committed explicit On.
     readTimerChimeSetting: async () => {
-      const db=await open();
+      const tx=await beginTransaction("kv","readonly");
       return new Promise((resolve,reject)=>{
-        const tx=db.transaction("kv","readonly"), request=tx.objectStore("kv").get("state");
+        const request=tx.objectStore("kv").get("state");
         let finished=false,value;
         request.onsuccess=()=>{
           finished=true;
@@ -552,9 +578,8 @@ window.RWDB = (() => {
       };
     })),
     readActiveProgramReview: async ()=>{
-      const db=await open();
+      const transaction=await beginTransaction(["kv","programs"],"readonly");
       return new Promise((resolve,reject)=>{
-        const transaction=db.transaction(["kv","programs"],"readonly");
         const state=transaction.objectStore("kv").get("state");
         let program=null;
         state.onsuccess=()=>{
@@ -567,17 +592,16 @@ window.RWDB = (() => {
       });
     },
     readCoachProgressionEvidence: async ()=>{
-      const db=await open();
-      const transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
+      const transaction=await beginTransaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
       const [state,active,gyms,sessions]=await Promise.all([
         req(kv.get("state")),req(kv.get("active")),req(kv.get("gymProfiles")),req(transaction.objectStore("sessions").getAll())
       ]);
       return {state,active,gyms,sessions,key:JSON.stringify([state,active,gyms,sessions])};
     },
     compareAndPutFeedbackProgram: async (id,expected,next,{key,validUntil})=>{
-      const db=await open();
-      return new Promise((resolve,reject)=>{
-        const transaction=db.transaction(["kv","programs","sessions"],"readwrite"), kv=transaction.objectStore("kv");
+      const transaction = await beginTransaction(["kv","programs","sessions"], "readwrite");
+      return new Promise((resolve, reject) => {
+        const kv=transaction.objectStore("kv");
         const programs=transaction.objectStore("programs"), state=kv.get("state"), active=kv.get("active"), gyms=kv.get("gymProfiles");
         const plan=programs.get(id), history=transaction.objectStore("sessions").getAll();
         let saved=false;
@@ -595,10 +619,9 @@ window.RWDB = (() => {
       });
     },
     compareAndPutScheduledProgram: async (id,expected,next,{startDate,validFrom=0,validUntil,dayOverridesKey,matchesOccurrence,dayStart,lease})=>{
-      const db=await open();
+      const exact=typeof matchesOccurrence==="function";
+      const transaction=await beginTransaction(exact?["kv","programs","sessions"]:["kv","programs"],"readwrite");
       return new Promise((resolve,reject)=>{
-        const exact=typeof matchesOccurrence==="function";
-        const transaction=db.transaction(exact?["kv","programs","sessions"]:["kv","programs"],"readwrite");
         const state=transaction.objectStore("kv"),programs=transaction.objectStore("programs");
         let saved=false;
         transaction.oncomplete=()=>{if(saved)announce("programs");resolve(saved);};
@@ -950,9 +973,9 @@ window.RWDB = (() => {
     }),expectedRankedSwapContext?.programId!=null?"programs":undefined),
     compareAndPutActiveAndGyms: async (expectedActive,nextActive,expectedGyms,nextGyms) => {
       if(typeof expectedActive!=="string"||typeof expectedGyms!=="string")return false;
-      const db=await open();
-      return new Promise((resolve,reject)=>{
-        const transaction=db.transaction("kv","readwrite"),store=transaction.objectStore("kv");
+      const transaction = await beginTransaction("kv", "readwrite");
+      return new Promise((resolve, reject) => {
+        const store=transaction.objectStore("kv");
         const active=store.get("active"),gyms=store.get("gymProfiles");
         let saved=false, failure=null;
         transaction.oncomplete=()=>{if(saved)announce("kv");resolve(saved);};
@@ -974,9 +997,8 @@ window.RWDB = (() => {
       });
     },
     compareAndPutFeedbackTarget: async (expected, next, acceptsHistory) => {
-      const db = await open();
+      const transaction = await beginTransaction(["kv","sessions"], "readwrite");
       return new Promise((resolve, reject) => {
-        const transaction = db.transaction(["kv","sessions"],"readwrite");
         const state = transaction.objectStore("kv");
         let result = {saved:false};
         const active = state.get("active");
@@ -998,9 +1020,8 @@ window.RWDB = (() => {
       });
     },
     saveWeeklyReviewDecision: async (programId, decide) => {
-      const db = await open();
+      const transaction = await beginTransaction(["kv","programs","sessions"], "readwrite");
       return new Promise((resolve, reject) => {
-        const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
         const kv = transaction.objectStore("kv");
         const state = kv.get("state");
         const active = kv.get("active");
@@ -1035,9 +1056,8 @@ window.RWDB = (() => {
       };
     })),
     commitFinishedWorkout: async (expected, session) => {
-      const db = await open();
+      const transaction = await beginTransaction(["kv","sessions"], "readwrite");
       return new Promise((resolve, reject) => {
-        const transaction = db.transaction(["kv","sessions"],"readwrite");
         const state = transaction.objectStore("kv");
         const read = state.get("active");
         let written = false;
@@ -1080,16 +1100,15 @@ window.RWDB = (() => {
     putMany: (store, entries) => tx(store, "readwrite", s => { for (const [key, value] of entries) s.put(value, key); }),
     readExactCompletedRecap: async id=>{
       if(typeof id!=="string"||!id)return null;
-      const db=await open(), transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
+      const transaction=await beginTransaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
       const [session,active,state]=await Promise.all([
         req(transaction.objectStore("sessions").get(id)),req(kv.get("active")),req(kv.get("state"))
       ]);
       return {session,active,settings:state?.settings};
     },
     readWorkoutForCoach: async (previous, now) => {
-      const db = await open();
+      const t=await beginTransaction(["kv","sessions"],"readonly");
       return new Promise((resolve,reject)=>{
-        const t=db.transaction(["kv","sessions"],"readonly");
         let workout=null, fromHistory=true;
         t.oncomplete=()=>resolve({workout,previous:fromHistory});
         t.onerror=t.onabort=()=>reject(t.error || new Error("Could not check workout storage."));
@@ -1115,11 +1134,10 @@ window.RWDB = (() => {
       });
     },
     readBackup: async () => {
-      const db = await open();
+      // Finishing a workout moves it from kv to sessions atomically. Read both in the
+      // same snapshot and never mix an old screen's copy with newer persisted records.
+      const t = await beginTransaction(["kv","programs","sessions","meals"], "readonly");
       return new Promise((resolve, reject) => {
-        // Finishing a workout moves it from kv to sessions atomically. Read both in the
-        // same snapshot and never mix an old screen's copy with newer persisted records.
-        const t = db.transaction(["kv","programs","sessions","meals"],"readonly");
         const kv = t.objectStore("kv"), meals = t.objectStore("meals");
         const fields = ["state","active","fitnessTests","gymProfiles","workoutTargets","workoutReminderPresets"];
         const saved = fields.map(key=>kv.get(key));
@@ -1143,14 +1161,13 @@ window.RWDB = (() => {
           extraMerges.some(x=>!keys.has(x?.key))||new Set(extraMerges.map(x=>x.key)).size!==extraMerges.length)
         throw Error("Invalid local backup records.");
 
-      const db = await open();
+      const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
+      const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
+      const stores = new Set(Object.keys(changes));
+      if(selectedPlan)stores.add("programs");
+      if(importedActive)stores.add("sessions");
+      const tx = await beginTransaction([...stores], "readwrite");
       return new Promise((resolve, reject) => {
-        const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
-        const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
-        const stores = new Set(Object.keys(changes));
-        if(selectedPlan)stores.add("programs");
-        if(importedActive)stores.add("sessions");
-        const tx = db.transaction([...stores], "readwrite");
         let bodyResult, conflict;
         tx.oncomplete = ()=>{ resolve(bodyResult); announce("kv"); };
         tx.onerror = tx.onabort = () => reject(conflict||tx.error);
