@@ -15,6 +15,29 @@ const bench = (id, start, sets) => ({id, start, end:start + 3600e3, name:"Upper 
     {exId:"treadmill-run", name:"Treadmill run", kind:"cardio", sets:[{id:id + "c", t:"n", min:"20", dist:"2.8 mi", done:true}]}]});
 const SESSIONS = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7]]), bench("old", NOW - 5 * DAY, [[200, 8], [200, 8], [200, 8]])];
 
+test("one lift logged on the wrong day moves its workout only when that lift is alone in it", () => {
+  const parse = C.parseHistoryCorrection, plan = (sessions, q) => C.planHistoryCorrection(sessions, parse(q), LIB, NOW);
+  for (const [q, moveTo] of [["move bench from yesterday to today", {daysAgo:0}], ["move yesterday's bench to monday", {weekday:1}],
+    ["bench yesterday was actually on sunday", {weekday:0}], ["i logged bench yesterday but it was today", {daysAgo:0}],
+    ["bench was on sunday, not yesterday", {weekday:0}], ["bench yesterday should have been 3 days ago", {daysAgo:3}]])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", moveTo, moveLift:true}, q);
+  // A whole workout, a feeling or another lift's name isn't a lift moving days.
+  assert.equal(parse("move my workout to monday"), null);
+  assert.deepEqual(parse("yesterday's workout was actually on sunday"), {daysAgo:1, moveTo:{weekday:0}});
+  for (const q of ["move bench to monday", "bench should be on monday", "bench yesterday was heavy", "squats yesterday were deep"]) assert.equal(parse(q), null, q);
+  assert.ok(parse("bench yesterday was actually incline bench").replaceWith);
+  // With the treadmill run in the same workout, Coach says it can only move the whole workout and changes nothing.
+  const shared = plan(SESSIONS, "move bench from yesterday to today");
+  assert.match(shared.invalid, /Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout\..*Nothing changed\./);
+  assert.equal(shared.historyCorrectionNoWrite, true);
+  // Alone in its workout, the lift moves with it.
+  const alone = JSON.parse(JSON.stringify(SESSIONS)); for (const x of alone) x.exercises = x.exercises.slice(0, 1);
+  const p = plan(alone, "bench yesterday was actually on sunday").proposal;
+  assert.deepEqual([p.op, p.delta, p.sessionId], ["history_move", -DAY, "y"]);
+  assert.match(p.confirm, /^I found Barbell bench press, the only exercise in yesterday’s Upper A, on .*\. I’ll move that workout to .* at the same time of day/);
+  assert.match(plan(alone, "move squats from yesterday to today").invalid, /I couldn’t find .* in that workout\. Nothing changed\./);
+});
+
 test("explicit dated History correction parses just one numbered side and exact actual values", () => {
   const q = "Correct recorded set 2 right of Barbell bench press on 2026-12-08 to 9 reps at 45 pounds";
   assert.deepEqual(C.parseExactSidedHistoryCorrection(q),
