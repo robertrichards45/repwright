@@ -453,8 +453,25 @@
         return small(x) && y > 30 ? m.replace(/\d.*$/, `${a} reps at ${b}`) : small(y) && x > 30 ? m.replace(/\d.*$/, `${b} reps at ${a}`) : m;
       });
   }
+  // "Bench yesterday I did 215 not 205 on set 2", "bench yesterday last set I did 6", "set 2 of bench yesterday I got 6":
+  // what someone did, said after the lift and day, reads as "I did 215 not 205 on set 2 of bench yesterday".
+  function didAfterLift(t) {
+    const SETREF = String.raw`(?:set (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:first|second|third|fourth|fifth|last|final|1st|2nd|3rd|4th|5th) set)`;
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const DID = String.raw`i (?:did|got|hit|lifted|only did|only got|actually did|actually got)`;
+    const lift = String.raw`[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?`, ok = n => !/\b(?:i|it|that|this|the|my|workout|session|set|sets|of|for|on|in|was|were|did|got)\b/.test(n);
+    let m = new RegExp(String.raw`^(?:on |for )?(?:my |the )?(${lift}) (${DAY}),? (?:(?:on |for |in )?(?:the |my )?(${SETREF}),? )?${DID} (.+?)(?: (?:on|for|in) (?:the |my )?(${SETREF}))?$`).exec(t);
+    if (m && ok(m[1]) && !(m[3] && m[5]) && !/\b(?:set|sets|on|for)\b/.test(m[4])) {
+      const set = m[3] || m[5];
+      return `i did ${m[4]} on ${set ? `the ${set} of ` : ""}${m[1]} ${m[2]}`.replace(/the (set \S+) of/, "$1 of");
+    }
+    m = new RegExp(String.raw`^(?:on |for )?(?:the |my )?(${SETREF}) of (?:my |the )?(${lift}) (${DAY}),? ${DID} (.+)$`).exec(t);
+    if (m && ok(m[2]) && !/\b(?:set|sets|on|for)\b/.test(m[4])) return `i did ${m[4]} on ${/^set /.test(m[1]) ? m[1] : `the ${m[1]}`} of ${m[2]} ${m[3]}`;
+    return t;
+  }
   function parseHistoryCorrection(text) {
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
+    if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
     if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);
     // "The middle set of bench yesterday was 6 reps": the planner finds the middle once it sees how many sets there are.
     const middle = text != null && !/ and /.test(normalize(text)) && /\b(?:the |my )?middle set\b/.test(normalize(text));
@@ -498,6 +515,13 @@
         ? parseHistoryCorrectionWords(rest.replace(/^([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (?=set\b|(?:the |my )?(?:first|second|third|fourth|fifth|last|final) set\b|was\b|were\b|should\b|to\b)/, `$1 ${day[0]} `)) : null;
       const first = other && other.exercise && other.exercise !== r.exercise && !r.exercise.includes(other.exercise) ? parseHistoryCorrectionWords(t.slice(0, andAt)) : null;
       if (first && first.exercise === r.exercise) r = {...first, otherExercise:other.exercise};
+    }
+    // "I benched 215 for 6 yesterday, not 205 for 7": the old numbers name the set.
+    const notPair = r && r.exercise && r.set == null && !r.allSets && !r.setList && !r.perSet && !r.fromSet && !r.add
+      ? /\bnot (\d+(?:\.\d+)?)(?: ?(lb|lbs|pounds|kg|kgs|kilos))? ?(?:x|×|for) ?(\d{1,2})\b/.exec(t) : null;
+    if (notPair && (Number.isFinite(r.weight) || Number.isInteger(r.reps))) {
+      const {was, ...rest} = r;
+      r = {...rest, fromSet:{weight:Number(notPair[1]), reps:Number(notPair[3]), unit:!notPair[2] ? null : /^(?:lb|lbs|pounds)$/.test(notPair[2]) ? "lb" : "kg"}};
     }
     const counts = onBar(t) ? [...t.matchAll(PLATE_WORDS)].map(m => PLATES[m[1]] ?? Number(m[1])) : [];
     if (r && counts.length === 1 && r.unit === "lb" && r.weight === 45 + 90 * counts[0]) r.plates = counts[0];
