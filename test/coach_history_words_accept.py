@@ -538,6 +538,10 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(RUN) == ["20", "2.8 mi"], "undo put the run's distance and time back")
+        r = await say("my run yesterday was 3 miles in 25:30")
+        await expect(r).to_contain_text("change distance from 2.8 mi to 3 mi and time from 20 min to 25.5 min")
+        r = await say("no")
+        check(await page.evaluate(RUN) == ["20", "2.8 mi"], "a stopwatch time changes nothing before yes")
         # A bare number for one set is read against that set: 6 on a 205 lb set is its reps
         r = await say("set 3 of bench yesterday was 6 not 7")
         await expect(r).to_contain_text("correct that to 6 reps at 205 pounds")

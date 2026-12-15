@@ -103,11 +103,29 @@ async def main():
             testers = {e["tester"] for e in lines(store) if e["code"] == "coach.no_response"}
             check(len(testers) == 2 and all(t.startswith("t") for t in testers), "two testers, each a random pseudonymous id")
             check(all(e["env"] == "automated" for e in lines(store)), "automated test traffic is labelled automated")
+            # Hold the first real unauthenticated response until after both
+            # form submissions. A stale 401 must not close a verified view.
+            initial_started, release_initial, initial_delivered = (asyncio.Event() for _ in range(3))
+            async def defer_initial_owner(route):
+                if not initial_started.is_set() and not route.request.headers.get("x-owner-key"):
+                    initial_started.set()
+                    response = await route.fetch()
+                    await release_initial.wait()
+                    await route.fulfill(response=response)
+                    initial_delivered.set()
+                else:
+                    await route.continue_()
+            await pa.route("**/api/owner/diagnostics?*", defer_initial_owner)
             # Owner Center.
             await pa.goto(base + "/#owner")
+            await asyncio.wait_for(initial_started.wait(), 5)
             await pa.locator("#ownerKeyIn").fill("wrong"); await pa.locator("#ownerKeyForm button[type=submit]").click()
             await expect(pa.locator("#ownerKeyForm")).to_contain_text("wasn’t accepted")
             await pa.locator("#ownerKeyIn").fill(KEY); await pa.locator("#ownerKeyForm button[type=submit]").click()
+            await expect(pa.locator(".owner-center h2", has_text="Overview")).to_be_visible()
+            release_initial.set()
+            await asyncio.wait_for(initial_delivered.wait(), 5)
+            await pa.wait_for_timeout(250)  # let the delayed response settle
             await expect(pa.locator(".owner-center h2", has_text="Overview")).to_be_visible()
             await expect(pa.locator(".owner-issue")).to_have_count(0)
             check(True, "real-tester view excludes automated traffic")

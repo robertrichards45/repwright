@@ -504,9 +504,16 @@
     else if (bare) { const fix = new RegExp(String.raw`^${FIX}`).exec(bare[1]); if (fix[0] && !new RegExp(VERBW).test(bare[1].slice(fix[0].length))) t = `${bare[1]} to ${bare[2]}`; }
     return t;
   }
+  // "My run yesterday was 25:30", "3 miles in 1:05:00": a stopwatch time, read as minutes (mm:ss, or h:mm:ss).
+  // A clock time to move something to ("move my run to 6:30") stays as it is.
+  function clockTimes(t) {
+    if (/\b(?:move|moved|reschedule|rescheduled|start|started|began)\b/.test(t)) return t;
+    return t.replace(/\b((?:was|were|is|took|lasted|to|in|be|been|for|about|around|only|just|actually|really|ran|jogged|walked|biked|cycled|swam|hiked|rowed) )(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?: ?(?:minutes?|mins?))?(?![\d:])(?! ?(?:am|pm|a m|p m|o'?clock)\b)/g,
+      (m, lead, a, b, c) => `${lead}${+(c != null ? Number(a) * 60 + Number(b) + Number(c) / 60 : Number(a) + Number(b) / 60).toFixed(2)} minutes`);
+  }
   function parseHistoryCorrectionWords(text) {
     // "Bench yesterday: the last set was 7 reps" reads like "bench yesterday, the last set …"; notes keep their colon.
-    const t = setWithoutVerb(weightTalk(normalize(text)).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 "));
+    const t = setWithoutVerb(weightTalk(clockTimes(normalize(text))).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 "));
     if (scopeOf(t) !== "history") return null;
     // "Change the 205x7 on bench yesterday to 205x6", "the 205 for 7 set on bench yesterday should be 205 for 6":
     // the set is named by what was logged, so the planner finds the one set with those numbers.
@@ -719,7 +726,7 @@
     const effort = /\brpe(?: of| was| at| =| is)? (10|[1-9](?:\.5)?)\b/.exec(t) || /\b(10|[1-9](?:\.5)?) rpe\b/.exec(t);
     if (effort) out.rpe = Number(effort[1]);
     // "Yesterday's workout took 45 minutes", "my last session was an hour and 10 minutes, not 2 hours": the whole workout's length.
-    const lengthWords = String.raw`(an hour and a half|half an hour|an hour(?: and (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:hours?|hrs?)(?: and)?(?: (\d+) ?(?:minutes?|mins?))?|(\d+) ?(?:minutes?|mins?))`;
+    const lengthWords = String.raw`(an hour and a half|half an hour|an hour(?: and (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:hours?|hrs?)(?: and)?(?: (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:minutes?|mins?))`;
     const length = new RegExp(String.raw`\b(?:workout|session|training|gym session)(?: time| length)?(?: ${WHEN})? (?:was|took|lasted|went|ran)(?: for)?(?: about| around| only| just)? ${lengthWords}`).exec(t)
       || new RegExp(String.raw`\b(?:change|fix|correct|update|set|make) (?:my |the )?(?:${WHEN}'s )?(?:workout|session)(?: time| length)?(?: ${WHEN})? to ${lengthWords}`).exec(t);
     if (length) {
