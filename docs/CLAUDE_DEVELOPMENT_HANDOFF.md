@@ -83,7 +83,27 @@ Still open:
   (`progressionNote`, `progressionSummary` in builder-quality.js). In-workout weight suggestions are the existing
   Coach progression review in app.js and were not changed.
 
-Next up in this lane: the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
+- (done 2026-12-15) Exercise order: main multi-joint lifts first, then smaller exercises, then core, on every
+  generated day (supersets untouched). Found on iPhone-width review: "bigger arms" put a curl first on an upper day,
+  and alternating full-body days opened with glute bridges or leg curls in about half of the matrix profiles.
+  `programIssues` now flags an isolation-first broad day as hard; the matrix fails on it.
+
+- (done 2026-12-15) Premium UI pass, step 1: the Plan screen's exercise rows show the same exercise thumbnails as the
+  builder preview and workout screens. Reviewed at 390 px in light and dark: builder preview and Plan screen.
+
+Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
+
+## Release gate: no data loss on migration (owner requirement 2026-12-15)
+
+Moving from the Sideloadly IPA to TestFlight and later the App Store, reinstalling, switching phones or switching
+to Android must preserve all client data. Confirmed data loss blocks release. Status and evidence are in
+`docs/DATA_MIGRATION_RELEASE_GATE.md`. The checklist is Gate M in `docs/testflight-device-acceptance.md`, and the
+evidence tool has a `migration` phase.
+- (done) The backup now carries private workout notes, the Coach conversation and reminders. A new install restores
+  profile, Coach memory and active plan by default. Populated-account suite: `test/populated_migration_accept.py`.
+  Coverage guard: `test/data-coverage.test.cjs`.
+- Open: physical iPhone Gate M (owner). Cloud sync for file-free device switching (Codex lane) must pass the same
+  populated suite when it ships. The Android shell must load the same origin.
 
 ## Other outstanding Claude work
 

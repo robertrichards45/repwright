@@ -5,7 +5,10 @@ const ids = (prefix, n) => Array.from({length:n},(_,i)=>prefix+String(i+1).padSt
 const INITIAL = [...ids("A",10), ...ids("B",15)];
 const UPGRADE = [...INITIAL, ...ids("C",7)];
 const AUTO = [...UPGRADE, "C08"];
-const PHASES = Object.freeze({initial:Object.freeze(INITIAL), upgrade:Object.freeze(UPGRADE), automatic:Object.freeze(AUTO)});
+// First TestFlight install on a phone that has the Sideloadly build with real data (Gate M in
+// docs/testflight-device-acceptance.md). The Sideloadly build has no signed manifest, so there is no prior manifest.
+const MIGRATION = [...INITIAL, ...ids("M",10)];
+const PHASES = Object.freeze({initial:Object.freeze(INITIAL), migration:Object.freeze(MIGRATION), upgrade:Object.freeze(UPGRADE), automatic:Object.freeze(AUTO)});
 const STATUSES = new Set(["PASS","FAIL","BLOCKED","NOT RUN"]);
 const KEYS = ["sourceCommit","bundleIdentifier","marketingVersion","buildNumber","ipaSha256","distribution"];
 const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
@@ -30,7 +33,7 @@ function manifestIdentity(m){
 function scope(phase, candidate, prior){
   assert(Object.hasOwn(PHASES,phase),"Unknown acceptance phase");
   const build=manifestIdentity(candidate);
-  if(phase==="initial"){
+  if(phase==="initial"||phase==="migration"){
     assert(prior==null,"Initial install has no prior manifest");
     return {build,previousBuild:null};
   }
