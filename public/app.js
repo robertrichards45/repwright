@@ -18565,6 +18565,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
   if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
+  // "Change set 2 of bench yesterday to 6 reps" names a logged workout, so it corrects the record when Coach can read it.
+  const pastSet=setTarget?.scope==="history"&&C.parseHistoryCorrection(q);
+  if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   const listChange=C.parseExerciseListChange(q);
   if(listChange&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(listChange.scope))){await coachExerciseList(q,listChange);return true;}
