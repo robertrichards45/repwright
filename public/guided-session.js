@@ -2799,8 +2799,15 @@ window.RWGuidedSession = (() => {
       if(!current())return false;
       status(waiting);
       setTimeout(()=>{
-        if(!current()||scope.status!==waiting)return;
-        if(!listenFromNativeWake(true))status("Mic off. Say your wake phrase again or tap Voice check-in.");
+        // Expire only our waiting label. A new workout, route, result or
+        // command owns its own status, and a rejected bridge keeps its cause.
+        const ownsLabel=()=>session===scope&&enabled()&&state().ACTIVE===workout&&
+          routeEpoch===visit&&listenId===id&&window.location?.hash==="#train"&&scope.status===waiting;
+        if(!ownsLabel())return;
+        if(!current()||!listenFromNativeWake(true)){
+          if(session===scope&&scope.status===waiting)
+            status("Mic off. Say your wake phrase again or tap Voice check-in.");
+        }
       },700);
       return true;
     }

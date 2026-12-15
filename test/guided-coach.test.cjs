@@ -1971,7 +1971,7 @@ test("generic-looking spoken gym locations need an explicit temporary scope",()=
 
 test("a disconnected Guided mic bridge allows immediate retry without a phantom capture or write", async () => {
   const messages=[], listeners=new Map(), timers=new Map();
-  let sequence=0, reachable=false, writes=0;
+  let sequence=0, reachable=false, audioReady=true, writes=0;
   const workout={id:"bridge-fixture",exercises:[{uid:"lift",name:"Bench press",kind:"strength",sets:[{id:"set",t:"n",done:false}]}]};
   const window={RW_NATIVE:{guidedCoach:true,platform:"ios",coachWake:true},location:{hash:"#train"},
     addEventListener:(name,fn)=>listeners.set(name,fn)};
@@ -1984,6 +1984,7 @@ test("a disconnected Guided mic bridge allows immediate retry without a phantom 
   const S={settings:{coachWakeEnabled:true,guideSpoken:false,units:"lb"}};
   const guide=window.RWGuidedSession.install({
     state:()=>({ACTIVE:workout,S,SERVER:{online:false},restEnd:0}),currentSet:()=>({e:workout.exercises[0],si:0}),setNumber:()=>1,
+    workoutTarget:value=>value?.id,restHandoffAudioReady:()=>audioReady,
     sheet:()=>({querySelector(selector){if(!options.has(selector))options.set(selector,{checked:false});return options.get(selector);}}),
     closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
     native(message){messages.push(message);return message.type!=="guidedListen"||reachable;},
@@ -2005,5 +2006,33 @@ test("a disconnected Guided mic bridge allows immediate retry without a phantom 
   listeners.get("rw-guided-result")({detail:{id:first.id,text:"eight reps at 135 pounds"}});
   assert.equal(writes,0);
   assert.equal(workout.exercises[0].sets[0].done,false);
+
+  // A brief no-speech callback may try once automatically. If that post
+  // fails, do not replace the precise bridge error with a generic hint.
+  listeners.get("rw-guided-result")({detail:{id:second.id,notice:"I didn’t hear a clear command. Check in again or type it."}});
+  assert.match(guide.controls(),/Trying the microphone once more/);
+  const retry=[...timers.entries()].find(([,timer])=>timer.ms===700);
+  assert.ok(retry);
+  timers.delete(retry[0]);
+  reachable=false;
+  retry[1].fn();
+  assert.match(guide.controls(),/Couldn’t reach the iPhone microphone/);
+  assert.equal([...timers.values()].some(t=>t.ms===18000),false);
+  reachable=true;
+  assert.equal(guide.listenFromNativeWake(),true);
+  const third=messages.findLast(m=>m.type==="guidedListen");
+  assert.notEqual(third.id,second.id);
+  listeners.get("rw-guided-result")({detail:{id:third.id,notice:"I didn’t hear a clear command. Check in again or type it."}});
+  assert.match(guide.controls(),/Trying the microphone once more/);
+  const cancelled=[...timers.entries()].find(([,timer])=>timer.ms===700);
+  assert.ok(cancelled);
+  timers.delete(cancelled[0]);
+  const beforeCancel=messages.length;
+  audioReady=false;
+  cancelled[1].fn();
+  assert.match(guide.controls(),/Mic off/);
+  assert.doesNotMatch(guide.controls(),/Trying the microphone once more/);
+  assert.equal(messages.length,beforeCancel,"an audio owner change never starts or stops a microphone");
+  assert.equal(writes,0);
   guide.stop();
 });

@@ -10933,7 +10933,7 @@ const moreGroups = () => [
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
    events; "Not measured yet" means no data, never zero. Automated test traffic is shown only when asked for. */
-let ownerData = null, ownerError = "", ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
+let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
 const ownerKey = async () => (await RWDB.get("kv", "ownerKey").catch(() => null)) || "";
 async function ownerFetch(path, init = {}) {
   const key = await ownerKey();
@@ -10943,11 +10943,21 @@ async function ownerFetch(path, init = {}) {
   return j;
 }
 async function ownerLoad() {
+  const version = ++ownerLoadVersion;
+  ownerLoading = true;
   ownerError = "";
   try {
     const q = new URLSearchParams(Object.entries(ownerFilters).filter(([, v]) => v));
-    ownerData = await ownerFetch("api/owner/diagnostics?" + q);
-  } catch (e) { ownerData = null; ownerError = e.status === 401 ? "key" : e.status === 503 ? "setup" : e.message || "error"; }
+    const data = await ownerFetch("api/owner/diagnostics?" + q);
+    if (version !== ownerLoadVersion) return;
+    ownerData = data;
+  } catch (e) {
+    if (version !== ownerLoadVersion) return;
+    ownerData = null;
+    ownerError = e.status === 401 ? "key" : e.status === 503 ? "setup" : e.message || "error";
+  } finally {
+    if (version === ownerLoadVersion) ownerLoading = false;
+  }
   if (routeName() === "owner") render();
 }
 const ownerMetric = (v, suffix = "") => v == null ? '<span class="mute">Not measured yet</span>' : `<b>${esc(String(v))}${suffix}</b>`;
@@ -10997,7 +11007,7 @@ VIEWS.owner.after = () => {
     try { await ownerFetch("api/owner/diagnostics/status", {method:"POST", body:JSON.stringify({id:el.dataset.ownerStatus, status:el.value})}); toast(`Saved: ${el.value}.`); await ownerLoad(); }
     catch (e) { toast(`Not saved: ${e.message}`); }
   });
-  if (!ownerData && !ownerError && SERVER.owner) void ownerLoad();
+  if (!ownerData && !ownerError && !ownerLoading && SERVER.owner) void ownerLoad();
 };
 VIEWS.more = () => {
   const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];

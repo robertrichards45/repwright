@@ -871,8 +871,21 @@ async def main():
             return committed;
           };
         }""")
+        # Observe the transient announcement from before submission, so a
+        # later unrelated status cannot hide whether the save was confirmed.
+        await page.evaluate("""()=>{
+          window.feedbackSaveAnnouncements=[];
+          const watch=new MutationObserver(records=>{
+            for(const record of records)for(const node of record.addedNodes)
+              if(node instanceof Element&&node.matches('.toast[role="status"]'))
+                feedbackSaveAnnouncements.push(node.textContent.trim());
+          });
+          watch.observe(document.body,{childList:true});
+          window.stopFeedbackSaveWatch=()=>watch.disconnect();
+        }""")
         await page.get_by_role("button",name="Save feedback",exact=True).click()
-        await expect(page.get_by_text("Feedback saved",exact=True)).to_be_visible()
+        await page.wait_for_function("()=>feedbackSaveAnnouncements.includes('Feedback saved')")
+        await page.evaluate("()=>stopFeedbackSaveWatch()")
         active = await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].feedback")
         assert active["effort"]=="right" and active["note"]=="It felt comfortable"
         await expect(overall).to_contain_text("Overall exercise feedback")
