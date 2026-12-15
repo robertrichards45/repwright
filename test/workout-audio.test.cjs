@@ -439,6 +439,7 @@ test('opening and leaving the exercise guide do not arm workout audio',()=>{
     closest(s){if(s==='#sheet')return panelClass?{querySelector:q=>q===panelClass?{}:null}:null;
       return s===selector?{}:null;}
   }});
+  interaction('[data-act="exMenu"]');
   interaction('[data-act="exDetail"]');
   interaction(null,'.exercise-guide-sheet');
   assert.equal(count,0);

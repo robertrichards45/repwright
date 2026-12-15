@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False, guided=False, aged_countdown=False, manual_set=None):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False, guided=False, aged_countdown=False, manual_set=None, written_options=False):
     """Rest and cardio alarms protect observed iPhone workout music."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -133,6 +133,33 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     }""",[guided,aged_countdown,manual_set])
     await page.reload()
     await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
+    if written_options:
+        # Model the audio focus side effect without a real iPhone or provider.
+        await page.evaluate("""()=>{
+          window.guideAudioClaims=0;
+          window.AudioContext=class{
+            constructor(){guideAudioClaims++;this.state='suspended';}
+            resume(){guideAudioClaims++;this.state='running';
+              fakeApplePlayback='paused';return Promise.resolve();}
+          };
+        }""")
+        initial=await page.evaluate("()=>RWDB.get('kv','active')")
+        await expect(page.locator("#timer")).to_be_visible()
+        await page.get_by_role("button",name="Options for Barbell bench press",exact=True).click()
+        await page.get_by_role("button",name="How to do it",exact=True).click()
+        await expect(page.locator(".exercise-guide-sheet")).to_be_visible()
+        await page.get_by_role("button",name="Back to workout",exact=True).click()
+        await expect(page.locator(".exercise-guide-sheet")).to_have_count(0)
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(page.locator("#timer")).to_be_visible()
+        assert await page.evaluate("""()=>fakeApplePlayback==='playing'&&guideAudioClaims===0&&
+          !musicGuardPlayers.length&&!musicGuardVoice.length&&
+          !musicGuardPackets.some(m=>['guidedListen','coachWakePoll','appleMusic'].includes(m.type))""")
+        assert await page.evaluate("()=>RWDB.get('kv','active')")==initial
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS: written exercise options and Back preserve simulated external music and active rest")
+        return
     if guided:
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(True)
@@ -2237,6 +2264,7 @@ async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
+        await coach_off_timer_preserves_workout_music(browser,written_options=True)
         await coach_off_timer_preserves_workout_music(browser)
         for finality in ("with-rest","final"):
             await coach_off_timer_preserves_workout_music(browser,manual_set=finality)

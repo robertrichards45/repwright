@@ -22837,9 +22837,10 @@ const armAudioOnInteraction=event=>{
   // dismiss the silent intro, change wake permission, or manage music is
   // not permission to acquire a second, unrelated workout audio context.
   const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-act="deviceToneCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
-  // Opening or leaving the written exercise guide does not start a timer
-  // or a spoken cue, so do not acquire workout audio on its behalf.
-  if(panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]'))return;
+  // Opening exercise options, the written guide, or leaving the guide
+  // does not start a timer or spoken cue. Do not acquire audio for it.
+  if(panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]')||
+     target?.closest?.('[data-act="exMenu"]'))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
