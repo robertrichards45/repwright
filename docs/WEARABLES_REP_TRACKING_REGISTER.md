@@ -62,3 +62,12 @@ Status: foundation started, not a release requirement for initial TestFlight. Th
 - [ ] When a garment, wrist strap, watch fit, or exercise interferes with tracking, provide specific practical guidance only if reported by the user or supported by validated sensor evidence. Do not pretend to detect clothing or fit from unavailable data. Avoid unsafe tightening or removing protective gear.
 - [ ] Recheck on device/firmware change, permission revocation, reconnect and exercise change. Never enable unsupported capture, silently guess repetitions, disable unrelated supported metrics, or prevent ordinary workout use.
 - [ ] Add user-interface, accessibility, spoken prompt deduplication, and real-device acceptance tests. No warnings for a validated compatible watch in a supported exercise with good signal.
+
+## Device capability registry and warning lifecycle — foundation batch
+- [x] Added provider-neutral device registry keyed by exact provider, model, firmware, phone OS and adapter version; evidence reference and verification date required. Conflicting or missing entries remain unverified. Production registry deliberately empty until actual device evidence exists.
+- [x] Separate observed connection/permission state from reviewed feature capabilities; a device's own claim of validation cannot enable rep counting.
+- [x] Settings preview may check device readiness without an active exercise; runtime proposals still require a verified supported exercise and an active exact set.
+- [x] Added ephemeral warning tracker: unchanged limitation is not repeatedly spoken; reset on recovery, opt-out or device change. Persistent visual status and integration remain outstanding.
+- [x] Added regression tests to standard npm test command. Hosted test execution not yet confirmed.
+- [ ] Connect the trusted native adapters to registry; maintain evidence dates and exact version coverage. No fixture may be promoted into production evidence.
+- [ ] Render preview and status in settings; wire warning tracker to existing Coach audio path, not a separate player. Verify accessibility, state transitions and physical-device behavior.
