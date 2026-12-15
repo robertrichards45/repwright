@@ -403,6 +403,12 @@
     return `the ${m[2]} of ${lift} ${m[3] || "were"} ${m[4]}`;
   }
   function parseHistoryCorrection(text) {
+    // "The middle set of bench yesterday was 6 reps": the planner finds the middle once it sees how many sets there are.
+    const middle = text != null && !/ and /.test(normalize(text)) && /\b(?:the |my )?middle set\b/.test(normalize(text));
+    if (middle) {
+      const r = parseHistoryCorrection(normalize(text).replace(/\b(?:the |my )?middle set\b/, "set 2"));
+      return r && r.set === 2 ? {...r, set:"middle"} : null;
+    }
     if (text != null && runAfterLift(normalize(text)) !== normalize(text)) text = runAfterLift(normalize(text));
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
@@ -1073,6 +1079,11 @@
     if(!wholeExerciseFeedback && (exercise.sides===true||exercise.sets?.some(row=>row?.side!=null)))
       return sidedHistoryRefusal();
     const sets = workingSets(exercise);
+    // "The middle set" is set 2 of 3; with an even count there is no middle, so Coach asks.
+    if (request.set === "middle") {
+      if (sets.length < 3 || sets.length % 2 === 0) return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}, so there isn’t one middle set. Which set do you mean, like “set 2”?`};
+      request = {...request, set:(sets.length + 1) / 2};
+    }
     // In a kilogram gym "2 plates" means a 20 kg bar with two 20 kg plates a side.
     if (request.plates && request.unit === "lb" && sets.length && sets.every(({set}) => set?.u === "kg")) {
       const wasPlates = request.was != null && Number.isInteger((request.was - 45) / 90) && request.was > 45 ? (request.was - 45) / 90 : null;
