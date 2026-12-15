@@ -2901,6 +2901,17 @@ test("a second exercise after \"and\" is named as waiting, not dropped", () => {
   assert.equal(P("the last set of bench yesterday was 6 reps and it felt hard").otherExercise, undefined);
 });
 
+test("one set's weight and reps joined by \"and\" are one change", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and 225 lb", "set 3 of bench yesterday was 225 lb and 6 reps", "set 3 of bench yesterday was 225 and 6 reps",
+    "set 3 of bench yesterday was 6 reps and 225", "bench yesterday set 3 was 6 and 225", "set 3 of bench yesterday was 225 and 6"]) {
+    const r = P(q);
+    assert.deepEqual([r.set, r.reps, r.weight], [3, 6, 225], q);
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 225 pounds/, q);
+  }
+  assert.deepEqual(P("set 3 of bench yesterday was 6 reps and set 1 was 9").perSet, [{set:3, reps:6}, {set:1, reps:9}], "two sets stay two sets");
+});
+
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};

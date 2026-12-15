@@ -442,7 +442,19 @@
     const a = ends ? ends[0] : n(m[1] ?? m[3]), b = ends ? ends[1] : n(m[2] ?? m[4]);
     return Number.isInteger(a) && Number.isInteger(b) ? {exercise:m[6].trim(), swap:[a, b]} : null;
   }
+  // "Set 3 was 225 lb and 6 reps", "set 3 was 6 reps and 225": one set's weight and reps joined by "and" are one change.
+  function weightAndReps(t) {
+    const W = String.raw`\d+(?:\.\d+)?(?: ?(?:lb|lbs|pounds|kg|kgs|kilos))?`, R = String.raw`\d{1,2} reps?`;
+    return t.replace(new RegExp(String.raw`\b(${R}) and (?:at |with )?(${W})(?! ?(?:reps?|sets?|minutes?|mins?|miles?|mi|km|k)\b)(?=$|[ ,.])`), "$1 at $2")
+      .replace(new RegExp(String.raw`\b(?<!\d )(${W}) and (?:for )?(${R})\b`), (m, w, r) => /^\d{1,2}$/.test(w) ? m : `${r} at ${w}`)
+      // Bare numbers: the small one is the reps and the big one the weight, as for one set.
+      .replace(/\b(?:was|were|is|should be|to) (\d+(?:\.\d+)?) and (\d+(?:\.\d+)?)$/, (m, a, b) => {
+        const [x, y] = [Number(a), Number(b)], small = v => Number.isInteger(v) && v >= 1 && v <= 30;
+        return small(x) && y > 30 ? m.replace(/\d.*$/, `${a} reps at ${b}`) : small(y) && x > 30 ? m.replace(/\d.*$/, `${b} reps at ${a}`) : m;
+      });
+  }
   function parseHistoryCorrection(text) {
+    if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);
     // "The middle set of bench yesterday was 6 reps": the planner finds the middle once it sees how many sets there are.
     const middle = text != null && !/ and /.test(normalize(text)) && /\b(?:the |my )?middle set\b/.test(normalize(text));
