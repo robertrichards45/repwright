@@ -1194,6 +1194,7 @@ window.RWPremium = (() => {
     // Movement families for redundancy: flat and incline presses are both chest pressing; everything else is its
     // own pattern (squat, lunge/split squat, hinge, knee flexion, vertical/horizontal push and pull, ...).
     const movementFamily = p => ({hpush:"chestpress", ipush:"chestpress", push:"chestpress"}[p] || p);
+    const REPEAT_FAMILY_OK = ["mobility","core","flexion","carry","plyo","olympic"];
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       // Two pushes and two pulls (different patterns where possible), a shoulder accessory; lower days add calves.
@@ -1331,10 +1332,17 @@ window.RWPremium = (() => {
           const it = day.items[k];
           if (it.kind !== "strength" || it.group || !day.items.some((j, n) => n < k && j.kind === "strength" && famOf(j) === famOf(it))) continue;
           const used = new Set(day.items.map(famOf));
-          const swap = pool.find(x => roles.some(r => patternsByRole[r]?.includes(x.p)) && !used.has(movementFamily(x.p)) && x.p !== "cardio" &&
-            !day.items.some(j => j.exId === x.id) && !(dayIntent && window.RWIntent?.check(x, dayIntent)));
+          // The first replacement that fits the time: an unused pattern from this day's roles, then any unused
+          // strength pattern that matches the day (a shorter accessory beats a second chest press).
+          const ok = x => x.p !== "cardio" && !used.has(movementFamily(x.p)) && !day.items.some(j => j.exId === x.id) && !(dayIntent && window.RWIntent?.check(x, dayIntent));
+          const options = [...pool.filter(x => ok(x) && roles.some(r => patternsByRole[r]?.includes(x.p))), ...pool.filter(x => ok(x) && isResistance(x) && !REPEAT_FAMILY_OK.includes(x.p))];
           const strength = day.items.filter(j => j.kind === "strength").length;
-          if (swap) { const trial = day.items.slice(); trial[k] = movementFor(swap,cfg,phase); if (estMinutes({...day, items:trial}) <= +cfg.minutes) { day.items.splice(k, 1, trial[k]); continue; } }
+          let swapped = false;
+          for (const x of options.slice(0, 40)) {
+            const trial = day.items.slice(); trial[k] = movementFor(x,cfg,phase);
+            if (estMinutes({...day, items:trial}) <= +cfg.minutes) { day.items.splice(k, 1, trial[k]); swapped = true; break; }
+          }
+          if (swapped) continue;
           if (strength > 3) day.items.splice(k, 1);
         }
       };

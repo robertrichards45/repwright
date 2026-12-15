@@ -72,6 +72,10 @@ Still open:
 - (done) Weekly volume floor per major area (advisory; the builder adds sets where time allows). Still open: deeper progression models.
 - (done) AI drafts: repeated movement families dropped, lifting before cardio, day names from content (`tidyAiProgram`).
 - (done) Register updated with the checks and what needs professional review.
+- (done 2026-12-15) Strength-goal fix: short strength sessions kept a second chest press when the first replacement
+  didn't fit the time. The redundancy pass now tries every unused pattern that fits, including a shorter accessory.
+  `test/advanced_programming_accept.py` covers general, strength, muscle and fat-loss goals on the owner's 5-day plan
+  plus gym splits.
 
 Next up in this lane: deeper progression models (per-lift load and rep progression by goal and experience); then
 the premium UI pass below.
@@ -90,9 +94,19 @@ the premium UI pass below.
 Installed-iPhone behavior: audio, lock screen, background timers, HealthKit permissions, wake word, Sideloadly
 install of each new build. Cloud tests cannot prove these.
 
+## Run lock (prevents two sessions working at once)
+
+The hourly scheduled task "BeyondRep — Permanent Autonomous Development" and any interactive session share one lock:
+the branch `automation/claude-run-lock`, file `LOCK`, with one line `<UTC ISO time> <session label>`.
+- At the start: `git fetch origin automation/claude-run-lock`. If the lock is newer than 75 minutes and the label isn't
+  yours, another session is working: do only read-only checks (failed CI, Railway deploy status) and stop.
+- Otherwise take it: commit a new `LOCK` line on top of the branch (normal push, never force) and refresh it about
+  every 30 minutes while working. If the push is rejected, someone else just took it: stop.
+- At the end, commit `LOCK` with `released <time>`.
+
 ## Each scheduled run
 
-1. Read this file and `DEVELOPMENT_COORDINATION.md`.
+1. Take the run lock (above), then read this file and `DEVELOPMENT_COORDINATION.md`.
 2. Fetch main and check open PRs.
 3. Pick the highest open item in Claude's lane that nobody else holds.
 4. Implement it, test it (unit plus the relevant browser suites), push to main and confirm the deploy.
