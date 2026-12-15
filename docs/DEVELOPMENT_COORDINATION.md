@@ -1,5 +1,7 @@
 # BeyondRep development coordination
 
+**All continuation runs:** read the [Master Autonomous Development Index](MASTER_AUTONOMOUS_DEVELOPMENT_INDEX.md) before choosing work; reconcile its scope with the current private requirements and open candidates. Preserve existing lane assignments.
+
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
 ## Responsibilities
