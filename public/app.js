@@ -12948,7 +12948,7 @@ function coachRecentPlanTalk(){
 let coachForceChangeProtocol=false;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
-  const wants = followUp || window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|exercises?|swap|replace|switch|instead|heavier|lighter|more weight|less weight|harder|easier|more reps|fewer reps|more sets|fewer sets)\b/i.test(question)
+  const wants = followUp || window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|exercises?|swap|replace|switch|instead|heavier|lighter|more weight|less weight|harder|easier|more reps|fewer reps|more sets|fewer sets|new plan|new program|new routine|start over|goals?)\b/i.test(question)
     || /\b(?:change|edit|modify|update|fix|adjust|tweak)\b.*\b(?:workout|session|today|leg day|upper|lower)\b/i.test(question);
   // Exact names the app can match: the plan's own exercises plus library exercises their equipment allows.
   const p = prog(), planNames = p ? [...new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.ex))))].filter(Boolean) : [];
@@ -12960,8 +12960,9 @@ function coachChangeProtocol(question) {
   return wants ? `You can change their saved plan, but only by proposing it: the app shows your proposal, the athlete confirms, and the app saves and verifies it. Never say a change is saved or done; say you've proposed it. When the athlete asks for a plan change (goal, days, time, exercises, sets, reps, load or rest), explain the change in plain words, then add exactly one fenced block:
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
+For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
 \`\`\`
-Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to the workout they're doing right now, use "scope":"today" with replace, remove or prescribe (sets) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
+Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: auto, full, upperLower, ppl, upperLowerFull, pplul, arnold, bodypart, torsoLimbs. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to the workout they're doing right now, use "scope":"today" with replace, remove or prescribe (sets) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
 function coachSystem(question = "") {
   const P = S.profile, p = prog(), wk = curWeek(), b = p && blockFor(p, wk);
@@ -16204,7 +16205,12 @@ async function confirmCoachChange(id, trusted=false) {
   if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
     let stored = null;
     try { stored = await RWDB.get("programs", result.undo.programId); } catch {}
-    if (!stored || JSON.stringify(stored) !== result.undo.after) {
+    // Compare what the change is about (the plan's workouts and this edit's history entry), key order ignored, so
+    // an unrelated field written later (a display setting, a normalized date) doesn't read as a failed save.
+    const canon = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x);
+    let expected = null; try { expected = JSON.parse(result.undo.after); } catch {}
+    const same = stored && expected && canon(stored.blocks) === canon(expected.blocks) && (stored.revisions?.[0]?.at ?? null) === (expected.revisions?.[0]?.at ?? null);
+    if (!same) {
       diagRecord("coach.action_unverified", {op:"program-change", outcome:"readback-mismatch", class:"confirmed", stage:"persisted"});
       result = {ok:false, reason:"unverified", message:"I couldn’t confirm that change was saved. Open Plan to check it before trying again."};
     }
@@ -17797,7 +17803,25 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
       handled=true;
     }else handled=await coachChangeTurn(words,"all");
   } finally { coachCapture = null; }
-  if (!handled) return null;
+  const refused = handled && !capture.saved && !pendingCoachChange() && !coachChangeQuestion && COACH_WORDING_REFUSAL.test(capture.said.join(" "))
+    && /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|plan|program|routine|split|instead|new)\b/i.test(words);
+  if (!handled || refused) {
+    // Nothing on the device understood it (or it asked for exact wording): Coach with AI turns the request into a reviewed change (plan or today)
+    // instead of the voice Coach saying it couldn't check it against the records.
+    if (!confirm && cloudCoachUsable() && (refused || /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|more|fewer|less|sets?|reps?|weight|instead|plan|program|routine|workout|exercise|day|do (?:it|that)|like you)\b/i.test(t))) {
+      const before = CHAT.length;
+      await coachCloudInstead(words);
+      const reply = CHAT.slice(before).reverse().find(m => m.role === "assistant");
+      if (reply) {
+        const sheetOpen = !!window.__rwProposal;
+        const waiting = reply.change?.status === "pending";
+        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " Say yes to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
+        return {text, saved:false, pending:waiting};
+      }
+    }
+    if (refused) return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:false, pending:false};
+    return null;
+  }
   return {text:capture.said.join(" ").replace(/\s+/g, " ").slice(0, 600), saved:capture.saved, pending:!!pendingCoachChange() || !!coachChangeQuestion,temporaryGymReply:pending?.spokenGymReview===true};
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
@@ -17811,6 +17835,21 @@ function coachCloudChange(text) {
   const p = prog();
   if (error) return {content:content + "\n\n(I suggested a plan change but it couldn’t be read. Ask me again.)"};
   if (!proposal) return {content};
+  // A brand-new plan: the builder makes it from their equipment and limits, and they review it before saving.
+  const fresh = Array.isArray(proposal.operations) && proposal.operations.find(op => op?.op === "new_plan");
+  if (fresh) {
+    const goal = Object.hasOwn(RW.FITNESS_GOALS, fresh.goal) ? fresh.goal : (S.profile.goals?.[0] || "general");
+    const days = Math.max(1, Math.min(7, Math.round(Number(fresh.days) || Number(S.profile.daysPerWeek) || 3)));
+    const minutes = Math.max(10, Math.min(120, Math.round((Number(fresh.minutes) || Number(S.profile.sessionMin) || 45) / 5) * 5));
+    const split = typeof fresh.split === "string" ? fresh.split : "auto", outcome = String(fresh.outcome || "").slice(0, 300);
+    const id = coachChangeId(), title = `Build a new plan: ${RW.FITNESS_GOALS[goal]} · ${days} days · ${minutes} min`;
+    coachChangeHandlers.set(id, {apply:async () => {
+      premiumBridge.openCoachBuilder({goal, days, minutes, split, outcome, auto:true});
+      return {ok:true, message:"Building it now with your equipment and limits. Review the new plan, then save it when it looks right. Your current plan stays until you do."};
+    }});
+    coachChangeQuestion = null;
+    return {content, change:{id, status:"pending", title, rows:[{label:"New plan", before:prog()?.name || "No plan", after:`${RW.FITNESS_GOALS[goal]}, ${days} days a week, ${minutes} minutes`}], reason:outcome || proposal.reason || "", scope:"New plan (reviewed before saving)", major:true}};
+  }
   // A change for the workout in progress: the same review sheet as Adjust today, never the saved plan.
   if (proposal.scope === "today" && ACTIVE) {
     const ops = Array.isArray(proposal.operations) ? proposal.operations.slice(0, 8) : [];
@@ -18348,7 +18387,25 @@ async function coachUndoTurn(q){
   await chatAppend({role:"user",content:q,local:true});
   await undoCoachChange(message.change.id);
 }
-async function coachChangeTurn(q, stage = "all") {
+// When the device's own rules reply with a wording refusal (an exercise name it couldn't match, "name the exercise",
+// "use the exact name"), and Coach with AI is on, the request goes to Coach with AI instead, like a person would take
+// it. Its proposal is still validated and needs the athlete's confirmation.
+const COACH_WORDING_REFUSAL=/couldn[’']t (?:find|identify|match|tell which|work out)|exact (?:name|exercise|movement)|use the (?:name|short name)|name (?:the|a|one) (?:exercise|movement)|which exercise|what[’']s it called|try another name|isn[’']t in (?:today|your)|not in your (?:plan|workout)|say (?:it|the)[^.]* in one sentence/i;
+async function coachChangeTurnWithFallback(q, stage){
+  const before=CHAT.length;
+  const handled=await coachChangeTurnInner(q,stage);
+  if(!handled||!cloudCoachUsable()||coachCapture)return handled;
+  // Only requests to change training go to Coach with AI; set logs and corrections stay on the device.
+  if(!/\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|plan|program|routine|split|instead|new)\b/i.test(q))return handled;
+  const added=CHAT.slice(before), reply=added.reverse().find(m=>m.role==="assistant");
+  if(!reply||reply.change||pendingCoachChange()||coachChangeQuestion||!COACH_WORDING_REFUSAL.test(String(reply.content||"")))return handled;
+  CHAT=CHAT.slice(0,before);
+  try{await persistCoachChat();}catch{}
+  await coachCloudInstead(q);
+  return true;
+}
+async function coachChangeTurn(q, stage = "all") { return coachChangeTurnWithFallback(q, stage); }
+async function coachChangeTurnInner(q, stage = "all") {
   // Before any pending review reads it as an answer, so "undo that" never cancels a review it can't undo.
   if(coachUndoWords(q)){await coachUndoTurn(q);return true;}
   if(await handleSingleSetRefusal(q,stage))return true;

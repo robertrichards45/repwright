@@ -2008,6 +2008,30 @@ async def main():
         check(any(e["exId"] == "cable-lateral-raise" for e in act["exercises"]) and not any(e["exId"] == "dumbbell-lateral-raise" and not e.get("skipped") for e in act["exercises"]), "Coach's change is applied to the open workout")
         check(json.dumps((await prog())["blocks"]) == plan_before, "the saved plan is unchanged by a today-only change")
         cloud["reply"] = "Fixture advice."
+        # Live voice: words the device can't place go to Coach with AI, which proposes a reviewed plan change; the
+        # voice Coach then asks for yes, instead of "I couldn't check that against your records".
+        cloud["reply"] = ("Done as a proposal.\n```beyondrep-change\n" + json.dumps({"title":"Heavier squats", "reason":"Your last sessions moved fast.",
+            "scope":"program", "operations":[{"op":"prescribe", "exercise":"Back squat", "load":"285 lb"}]}) + "\n```")
+        v = await page.evaluate("()=>window.__rw.coachVoiceChange('make my squat sets heavier like you said')")
+        check(v and v.get("pending") and "Say yes" in v.get("text", ""), f"voice change the device can't place becomes a reviewed proposal: {v}")
+        v = await page.evaluate("()=>window.__rw.coachVoiceChange('yes', {confirm:true})")
+        squat = [i for bl in (await prog())["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "back-squat"]
+        check(v and v.get("saved") and any(i.get("load") == "285 lb" for i in squat), f"saying yes saves it: {v}")
+        await tap("coachChangeUndo")
+        cloud["reply"] = "Fixture advice."
+        # Owner report: "I'm thinking about a new plan" with goals got "I can't do that". Coach proposes a new plan,
+        # and confirming builds it with the person's equipment and opens it for review; the current plan stays.
+        cloud["reply"] = ("Let's build you a fresh 4-day strength plan.\n```beyondrep-change\n" + json.dumps({"title":"New strength plan", "reason":"New goals.",
+            "scope":"program", "operations":[{"op":"new_plan", "goal":"strength", "days":4, "minutes":60, "split":"upperLower", "outcome":"Get stronger and lean out"}]}) + "\n```")
+        active_plan = (await db("return (await RWDB.get('kv','state')).activeProgramId"))
+        r = await say("I'm thinking about making a new workout plan. I want to get stronger and lean out, 4 days a week, an hour each")
+        check("beyondrep-change" in ai[-1]["body"]["system"] and "new_plan" in ai[-1]["body"]["system"], "a new-plan conversation carries the new-plan option")
+        check(await page.locator("[data-act=coachChangeConfirm]").count() > 0, f"Coach offers to build the new plan: {r[:160]}")
+        await page.locator("[data-act=coachChangeConfirm]").last.click()
+        await expect(page.get_by_role("heading", name="Review your plan")).to_be_visible(timeout=15000)
+        check("#build" in page.url and await db("return (await RWDB.get('kv','state')).activeProgramId") == active_plan, "the new plan opens for review and the current plan stays active")
+        await page.goto(BASE + "/#coach"); await page.wait_for_timeout(500)
+        cloud["reply"] = "Fixture advice."
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
         calls_before = len(ai)
         r = await say("Coach, someone is using the bench press. Give me something else that works the same muscles.")
