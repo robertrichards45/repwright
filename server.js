@@ -240,6 +240,7 @@ const server = http.createServer(async (req, res) => {
       const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
       const noStore = {"Cache-Control":"no-store"};
       if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary()}, undefined, noStore);
+      if (p === "/api/owner/repairs" && req.method === "GET") return send(res, 200, DIAG.repairQueue(), undefined, noStore);
       if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
         const text = DIAG.directive(q.id || "");
         return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
