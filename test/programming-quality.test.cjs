@@ -73,10 +73,18 @@ test("a well-built upper/lower week has no programming issues and explains its s
   const week = [
     day(1, "Upper body — strength + cycling", ["barbell-bench-press", "seated-cable-row", "lat-pulldown-wide-grip", "spin-bike-steady"]),
     day(2, "Lower body — strength", ["back-squat", "romanian-deadlift-barbell", "dumbbell-walking-lunge", "lying-leg-curl-machine"]),
-    day(4, "Upper body — strength", ["incline-dumbbell-press", "seated-cable-row", "close-grip-lat-pulldown"]),
+    day(4, "Upper body — strength", ["incline-dumbbell-press", "seated-cable-row", "close-grip-lat-pulldown", "seated-overhead-press-barbell"]),
     day(5, "Lower body — strength", ["leg-press-standard-stance", "dumbbell-reverse-lunge", "seated-leg-curl-machine"])
   ];
   assert.deepEqual(issues(week, "strength"), []);
   const why = Q.explainPlan({blocks: [{days: week}]}, {goal: "strength", days: 4, split: "upperLower"}, {lookup}).join(" ");
   assert.match(why, /different movements/); assert.match(why, /lifting comes first/); assert.match(why, /at least a day between/);
+});
+
+test("weekly volume floor: a muscle-goal week that barely trains an area gets an advisory, a balanced one doesn't", () => {
+  const thin = issues([day(1, "Upper body — hypertrophy", ["barbell-bench-press", "seated-cable-row"]), day(3, "Lower body — hypertrophy", ["back-squat", "romanian-deadlift-barbell"])], "muscle");
+  const low = thin.filter(i => i.key.startsWith("low-volume")).map(i => i.key);
+  assert.ok(low.includes("low-volume-chest") && low.includes("low-volume-quads") && !low.includes("low-volume-shoulders"), JSON.stringify(low));
+  assert.ok(thin.filter(i => i.key.startsWith("low-volume")).every(i => i.level === "advisory"));
+  assert.ok(!issues([day(1, "Upper body — hypertrophy", ["barbell-bench-press"])], "muscle").some(i => i.key.startsWith("low-volume")), "one lifting day is not judged");
 });

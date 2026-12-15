@@ -68,7 +68,7 @@ Still open:
 - (done) Browser regression suite `test/programming_quality_accept.py`.
 - Enforce equipment maximum loads at plan level where gym profiles record limits. Today this is enforced at workout
   time by `planEquipmentCap`.
-- Weekly set-volume targets per muscle by goal and experience. Deeper progression models.
+- (done) Weekly volume floor per major area (advisory; the builder adds sets where time allows). Still open: deeper progression models.
 - (done) AI drafts: repeated movement families dropped, lifting before cardio, day names from content (`tidyAiProgram`).
 - (done) Register updated with the checks and what needs professional review.
 

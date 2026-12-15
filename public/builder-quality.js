@@ -60,6 +60,11 @@
   const BROAD = /^(?:upper body|lower body|full body|legs|full-body)\b/i;
   const GENERIC_NAME = /^(?:day|workout|session|training)\s*\d+$|^(?:cycling|other cardio|weights and strength machines|intervals|cardio|bodyweight|bands|swimming|sports)\s*\d*$/i;
   const LOWER_HEAVY = ["squat", "hinge", "legpress", "lunge"];
+  const AREA_OF = {hpush: "chest", ipush: "chest", fly: "chest", hpull: "back", vpull: "back", squat: "quads", legpress: "quads", lunge: "quads", legext: "quads",
+    hinge: "posterior", hamcurl: "posterior", glute: "posterior", vpush: "shoulders", latraise: "shoulders", reardelt: "shoulders"};
+  // Shoulders aren't floored: pressing already trains the front of the shoulders.
+  const AREA_LABEL = {chest: "Chest", back: "Back", quads: "Quads", posterior: "Hamstrings and glutes"};
+  const AREA_GROUPS = {chest: ["chest"], back: ["back"], quads: ["quads"], posterior: ["hamstrings", "glutes"], shoulders: ["shoulders"]};
   function programIssues(blocks, cfg, ctx = {}) {
     const lookup = ctx.lookup || (() => null), out = [], seen = new Set();
     const add = (key, level, text) => { if (!seen.has(key)) { seen.add(key); out.push({key, level, text}); } };
@@ -87,6 +92,19 @@
       const hpush = all.filter(p => p === "hpush" || p === "ipush").length;
       if (all.includes("vpull") && !all.includes("hpull") && hpush >= 2)
         add("rows", eligible.some(x => x.p === "hpull") ? "hard" : "advisory", "This week has pulldowns or pull-ups but no rows. Rows balance chest pressing and support posture.");
+      // Weekly volume floor per major area for resistance goals (hard sets). Conservative minimums, not targets:
+      // muscle goals 6 sets, other lifting goals 3. Only judged when the week has 2+ lifting days.
+      const liftDays = days.filter(d => (d.items || []).some(i => i.kind === "strength")).length;
+      const floor = ["muscle", "bodybuilding"].includes(cfg.goal) ? 6 : ["strength", "powerlifting", "general", "consistency"].includes(cfg.goal) ? 3 : 0;
+      if (floor && liftDays >= 2) {
+        const sets = {};
+        for (const d of days) for (const it of d.items || []) {
+          if (it.kind !== "strength") continue;
+          const area = AREA_OF[lookup(it.exId)?.p]; if (area) sets[area] = (sets[area] || 0) + (Number(it.sets) || 0);
+        }
+        for (const [area, label] of Object.entries(AREA_LABEL)) if ((sets[area] || 0) < floor)
+          add(`low-volume-${area}`, "advisory", `${label} get${label.endsWith("s") ? "" : "s"} ${sets[area] || 0} hard sets this week. About ${floor} or more a week works better for your goal.`);
+      }
       // Recovery: the same heavy lower-body pattern, or the same exercise, on back-to-back days.
       const sorted = [...days].sort((a, b) => a.dow - b.dow);
       for (let i = 0; i < sorted.length && sorted.length > 1; i++) {
@@ -310,7 +328,7 @@
     return Array.from({length: count}, (_, i) => ({machine: machines[i], minutes: base + (i < extra ? 1 : 0)}));
   }
 
-  const api = {review, programIssues, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {review, programIssues, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));

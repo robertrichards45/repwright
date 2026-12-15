@@ -1548,7 +1548,11 @@ window.RWPremium = (() => {
           if (best) break;
         }
         if (!best) throw lastError;
-        blocks = answers.groups.length ? emphasizeGroups(best.blocks, answers.groups, {...cfg, minutes:String(Math.max(5, Number(cfg.minutes) - best.reserve.warmup - best.reserve.cooldown))}) : best.blocks;
+        // Areas under the weekly volume floor get extra sets where the time allows, alongside muscles they asked to grow.
+        const low = quality ? quality.programIssues([best.blocks[0]], cfg, {lookup:exOf}).filter(i => i.key.startsWith("low-volume-"))
+          .flatMap(i => quality.AREA_GROUPS[i.key.slice(11)] || []) : [];
+        const extra = [...new Set([...answers.groups, ...low])];
+        blocks = extra.length ? emphasizeGroups(best.blocks, extra, {...cfg, minutes:String(Math.max(5, Number(cfg.minutes) - best.reserve.warmup - best.reserve.cooldown))}) : best.blocks;
         phaseDefaults = best.reserve;
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile ||
