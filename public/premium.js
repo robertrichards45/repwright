@@ -536,6 +536,16 @@ window.RWPremium = (() => {
       if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>7||
         !Number.isInteger(fields.minutes)||fields.minutes<10||fields.minutes>120||fields.minutes%5!==0)return;
       pendingFitnessSetup=null;
+      // Coach agreed on a new plan with the athlete: fill the builder and build it straight away, landing on the
+      // preview to review and save. Nothing is saved until they choose to.
+      if(fields.auto){
+        builder={...(builder||builderDefaults()),goal:fields.goal,days:String(fields.days),minutes:String(fields.minutes),weekdays:[...plansByDay[fields.days]],
+          ...(Object.hasOwn(splitLabels,fields.split)?{split:fields.split}:{}),...(typeof fields.outcome==="string"&&fields.outcome.trim()?{outcome:fields.outcome.trim().slice(0,300)}:{})};
+        pendingCoachSetup=null;planDraft=manualDays=null;draftPhaseValues={};
+        go("build");
+        setTimeout(async()=>{try{await generatePlan(false);}catch(error){toast(error.message);}},60);
+        return;
+      }
       pendingCoachSetup={goal:fields.goal,days:fields.days,minutes:fields.minutes};
       go("build");
     }

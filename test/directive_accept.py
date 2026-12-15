@@ -86,7 +86,7 @@ async def main():
         }""")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.locator("#guidedStatus")).to_contain_text("changed")
-        await expect(page.locator("tbody tr")).to_have_count(3)
+        await expect(page.locator(".exc[id^=ex-] tbody tr")).to_have_count(3)
         await page.reload()
         await expect(page.locator('input[data-in="dist"]').first).to_have_value("1.25")
         await second.close()
@@ -100,7 +100,7 @@ async def main():
         await submit(page,"I did ten minutes")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.locator("tr.done")).to_have_count(1)
-        remaining = await page.locator("tbody tr:not(.done)").count()
+        remaining = await page.locator(".exc[id^=ex-] tbody tr:not(.done)").count()
         assert remaining > 0
         for index in range(remaining):
             if await page.locator('#timer [data-d="skip"]').is_visible():
