@@ -91,3 +91,19 @@ test("taking out everything that bothers a body part is a movement limit with a 
   assert.deepEqual(C.parseProfileChange("remove anything that hurts my knees", []), {addLimits:["knee"], reviewPlan:true});
   assert.equal(C.parseProfileChange("take out everything that bothers my mood", []), null);
 });
+
+test("equipment for today, indoors only, a new plan and a fat-loss-with-muscle goal are each read on the device", () => {
+  assert.deepEqual(C.parseGearToday("I only have dumbbells today."), {gear:["db", "bw"]});
+  assert.deepEqual(C.parseGearToday("just bands and a pull-up bar today"), {gear:["bd", "pb", "bw"]});
+  for (const q of ["I only have 20 minutes today", "I have dumbbells", "only dumbbells?"]) assert.equal(C.parseGearToday(q), null, q);
+  assert.deepEqual(C.parseNoOutdoor("I don't want to work out outside."), {});
+  assert.deepEqual(C.parseNoOutdoor("no more outdoor runs"), {});
+  assert.equal(C.parseNoOutdoor("I don't want to run outside today"), null);
+  assert.deepEqual(C.parseRebuild("Redesign my entire workout program."), {});
+  assert.equal(C.parseRebuild("what is a good program?"), null);
+  assert.deepEqual(C.parseProfileChange("I want to lose weight but maintain my muscle.", []), {setGoals:["fatloss", "muscle"], offerRebuild:true});
+  assert.equal(C.parseProfileChange("I lost weight but kept my muscle", []), null);
+  const labels = {goals:{fatloss:"Fat loss", muscle:"Muscle", general:"General health"}, limits:{}};
+  assert.deepEqual(C.planProfileChange({goals:["general"]}, {setGoals:["fatloss", "muscle"]}, labels).next, ["fatloss", "muscle", "general"]);
+  assert.ok(C.planProfileChange({goals:["fatloss", "muscle"]}, {setGoals:["fatloss", "muscle"], offerRebuild:true}, labels).invalid);
+});

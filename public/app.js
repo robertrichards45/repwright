@@ -2321,7 +2321,9 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
   if(!requestedGuide)guide.autoStart?.();
   go("train");
   // Traveling: offer the hotel version of a planned workout once, to accept or skip.
-  if(draft.programId&&travelOn()&&!draft.travelOffered){draft.travelOffered=true;setTimeout(()=>{if(ACTIVE===draft&&!document.querySelector(".sheet"))showProposal(proposeEquip([],"travel"));},0);}
+  // Equipment said for today ("I only have dumbbells today") wins over travel; both are offered once, to accept or skip.
+  const gearToday=S.gearToday?.date===ymd(trainingDate())&&Array.isArray(S.gearToday.gear)?S.gearToday.gear:null;
+  if(draft.programId&&(gearToday||travelOn())&&!draft.travelOffered){draft.travelOffered=true;setTimeout(()=>{if(ACTIVE===draft&&!document.querySelector(".sheet"))showProposal(gearToday?proposeEquip([],"custom",gearToday):proposeEquip([],"travel"));},0);}
   if(!requestedGuide)return true;
   const guided=guide.startRequested?.(ACTIVE)===true;
   if(route()==="train")render();
@@ -2557,11 +2559,12 @@ let todayPick = {minutes:30, focus:"auto", feeling:"normal", where:"usual"}, tod
 // The choice applies to this one workout; the fitness profile and saved gyms are not changed.
 async function openTodayWorkout() {
   try { todayGyms = RWNamedGyms.normalize((await RWDB.get("kv","gymProfiles")) ?? null, Object.keys(RW.EQUIP)); } catch { todayGyms = []; }
-  if (todayPick.where !== "usual" && todayPick.where !== "bodyweight" && !todayGyms.some(g => g.id === todayPick.where)) todayPick.where = "usual";
+  if (todayPick.where !== "usual" && todayPick.where !== "bodyweight" && !(todayPick.where === "said" && Array.isArray(todayPick.gear)) && !todayGyms.some(g => g.id === todayPick.where)) todayPick.where = "usual";
   todayDraft = null; todayWorkoutSheet();
 }
 function todayGear() {
   if (todayPick.where === "bodyweight") return [];
+  if (todayPick.where === "said" && Array.isArray(todayPick.gear)) return todayPick.gear.filter(k => k !== "bw");
   return todayGyms.find(g => g.id === todayPick.where)?.equipment || null;
 }
 function todayWorkoutSheet(generate = false) {
@@ -2575,7 +2578,7 @@ function todayWorkoutSheet(generate = false) {
     <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
     <fieldset class="fs"><legend>Focus</legend>${seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}</fieldset>
     <fieldset class="fs"><legend>How do you feel?</legend>${seg("feeling", [["fresh","Fresh"],["normal","Normal"],["tired","Tired"]], "How you feel")}</fieldset>
-    <fieldset class="fs"><legend>Where are you training?</legend>${seg("where", [["usual","Usual equipment"], ...todayGyms.map(g => [g.id, g.label]), ["bodyweight","Bodyweight only"]], "Where you're training")}
+    <fieldset class="fs"><legend>Where are you training?</legend>${seg("where", [["usual","Usual equipment"], ...(Array.isArray(todayPick.gear) ? [["said", todayPick.gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "Bodyweight"]] : []), ...todayGyms.map(g => [g.id, g.label]), ["bodyweight","Bodyweight only"]], "Where you're training")}
       <p class="small mute">For this workout only. Your fitness profile and saved gyms don't change.</p></fieldset>
     <button class="btn pri" data-act="todayBuild">${d ? "Build another" : "Build my workout"}</button>
     ${error ? `<p class="small" role="alert">${esc(error)}</p>` : ""}
@@ -18192,6 +18195,10 @@ async function coachChangeTurn(q, stage = "all") {
     const exercise = coachActiveExercise(null, text);
     if (exercise) { await coachOfferSubstitutes(q, exercise, "busy"); return true; }
   }
+  if (C.parseNoOutdoor(q)) { await coachNoOutdoor(q); return true; }
+  const gearToday = C.parseGearToday(q);
+  if (gearToday) { await coachGearToday(q, gearToday); return true; }
+  if (C.parseRebuild(q)) { await coachOfferRebuild(q); return true; }
   const emphasis = C.parseEmphasis(q);
   if (emphasis) { await coachEmphasis(q, emphasis); return true; }
   const never = C.parseNeverExercise(q);
@@ -18211,6 +18218,63 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
+}
+// "I don't want to work out outside": the outdoor exercises join the kept-out list after a choice, and any in the
+// current plan can be replaced with the best indoor exercise of the same kind through the plan review.
+const OUTDOOR_EX = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
+async function coachNoOutdoor(q) {
+  const outdoor = EX.filter(OUTDOOR_EX), p = prog(), first = curWeek();
+  const planned = p ? [...new Set(p.blocks.filter(b => b.weeks.some(w => w >= first)).flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))))] : [];
+  const inPlan = outdoor.filter(x => planned.includes(x.id));
+  return coachAsk(q, `Got it, indoors only. I’ll keep ${outdoor.map(x => x.n).join(", ")} out of new plans and Workout for today.${inPlan.length ? ` Your current plan has ${inPlan.map(x => x.n).join(", ")}; I can replace ${inPlan.length === 1 ? "it" : "them"} with indoor cardio (you’ll review it before it’s saved).` : ""}`,
+    {kind:"outdoor", ids:outdoor.map(x => x.id), inPlan:inPlan.map(x => x.id)},
+    [...(inPlan.length ? [["replace", "Use indoor cardio instead"]] : []), ["keep", inPlan.length ? "Keep them out of new plans only" : "Keep them out"], ["cancel", "Never mind"]]);
+}
+async function coachNoOutdoorPick(q, asked, pick) {
+  if (pick === "cancel") return coachPost(q, "OK, nothing changed.");
+  const prior = S.avoidExercises || [];
+  S.avoidExercises = [...new Set([...prior, ...asked.ids])];
+  if (!(await saveState(true).then(() => true, () => false))) { S.avoidExercises = prior; return coachPost(q, "I couldn’t save that on this device. Nothing changed."); }
+  if (pick !== "replace" || !prog()) return coachPost(q, "Saved: outdoor exercises are kept out of new plans and Workout for today. Plans you already have don’t change.");
+  const p = prog(), lib = coachKnownExercises(), first = curWeek(), profile = trainingProfile();
+  const eq = profile.equipment?.length ? profile.equipment : Object.keys(RW.EQUIP).filter(k => k !== "cy");
+  let next = p, rows = [], count = 0, weeks = null; const kept = [];
+  for (const id of asked.inPlan) {
+    const x = exOf(id), sub = rankSwaps({exId:id, uid:"indoor", kind:kindOf(x)}, eq, []).map(r => r.x).find(y => !OUTDOOR_EX(y) && !S.avoidExercises.includes(y.id) && allowed(y, {...profile, equipment:eq}));
+    const step = sub && RWCoachActions.planReplace(next, {fromId:id, toId:sub.id, scope:"program", currentWeek:first}, lib);
+    if (!step || step.invalid) { kept.push(x.n); continue; }
+    next = step.next; count += step.count || 0; weeks = weeks || step.weeks; rows.push({label:x.n, before:x.n, after:sub.n});
+  }
+  if (!rows.length) return coachPost(q, `Saved: outdoor exercises are kept out of new plans. I couldn’t find an indoor replacement for ${kept.join(", ")} with your equipment; change ${kept.length === 1 ? "it" : "them"} in Plan.`);
+  return offerProgramPlan(q, {next, rows, count, weeks:weeks || [first, p.weeksTotal]}, {title:"Indoor cardio instead of outdoor", label:"Rest of the program", major:true,
+    reason:`Outdoor exercises are now kept out of new plans. Each one in your plan is replaced with indoor cardio of the same kind; time and effort targets stay.${kept.length ? ` No indoor replacement for ${kept.join(", ")}.` : ""}`,
+    confirm:`Outdoor exercises are kept out of new plans. I’ll also replace ${rows.length} outdoor ${rows.length === 1 ? "exercise" : "exercises"} in your plan with indoor cardio. Save it?`});
+}
+// "I only have dumbbells today": today only. A running workout gets the equipment proposal now; otherwise today's
+// planned workout starts with it offered, or a short Workout for today uses it. The program never changes.
+async function coachGearToday(q, {gear}) {
+  const names = gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "bodyweight";
+  if (ACTIVE) { await coachPost(q, `Here’s this workout using only ${names.toLowerCase()}. Review it; nothing changes until you accept.`); return showProposal(proposeEquip([], "custom", gear)); }
+  const p = prog(), nx = p && !S.pause ? nextPlanned(p) : null, planned = nx && nx.inDays === 0 ? nx : null;
+  return coachAsk(q, planned ? `Got it, only ${names.toLowerCase()} today. I can start ${planned.day.name} and show you a version that uses only that, or make a short workout with it. Your program stays as planned.`
+    : `Got it, only ${names.toLowerCase()} today. You have no planned workout left today, so I can make a short workout with it.`,
+    {kind:"gearToday", gear, wk:planned?.wk, dow:planned?.day.dow},
+    [...(planned ? [["planned", `${planned.day.name} with only that`]] : []), ["short", "Short workout with it"], ["cancel", "Never mind"]]);
+}
+async function coachGearTodayPick(q, asked, pick) {
+  if (pick === "cancel") return coachPost(q, "OK, nothing changed.");
+  if (pick === "short") {
+    todayPick = {...todayPick, where:"said", gear:asked.gear}; todayDraft = null;
+    await coachPost(q, "Here’s a short workout with that equipment. Review it before you start; nothing is saved until you do.");
+    return openTodayWorkout();
+  }
+  if (ACTIVE) return coachPost(q, "You already have a workout in progress. Nothing changed.");
+  const p = prog(), nx = p && nextPlanned(p);
+  if (!nx || nx.inDays !== 0 || nx.wk !== asked.wk || nx.day.dow !== asked.dow) return coachPost(q, "Today’s workout changed since I asked. Nothing changed; ask me again.");
+  S.gearToday = {date:ymd(trainingDate()), gear:asked.gear};
+  if (!(await saveState(true).then(() => true, () => false))) { S.gearToday = null; return coachPost(q, "I couldn’t save that on this device. Nothing changed."); }
+  await coachPost(q, `Starting ${nx.day.name}. You’ll see the version with only that equipment to accept or skip.`);
+  return startDay(nx.wk, nx.day.dow);
 }
 // "Focus more on my shoulders", "more arm work without making my workouts longer": one more set on each of that
 // group's exercises for the rest of the program (up to 5), shown in the plan review before anything is saved.
@@ -18316,6 +18380,9 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "easierToday") return coachEasierTodayPick(q, asked, scope);
   if (asked.kind === "travel") return coachTravelPick(q, asked, scope);
   if (asked.kind === "never") return coachNeverExercisePick(q, asked, scope);
+  if (asked.kind === "gearToday") return coachGearTodayPick(q, asked, scope);
+  if (asked.kind === "outdoor") return coachNoOutdoorPick(q, asked, scope);
+  if (asked.kind === "rebuild") { if (scope !== "build") return coachPost(q, "OK, nothing changed."); await coachPost(q, "Opening the Builder with your updated goals."); location.hash = "#build"; return true; }
   if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "cardioSectionScope") return coachCardioSection(q,{...asked.request,splitScope:scope},{key:asked.key,i:asked.i});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
@@ -20451,8 +20518,17 @@ async function coachEquipment(q, request) {
 }
 // "My main goal is fat loss now", "avoid knee stress", "never give me burpees": goals, movement limits and the
 // exercises to avoid in the fitness profile, after a yes.
+// A goal change that the current plan wasn't built for: offer the Builder (prefilled from the profile), never a silent rebuild.
+async function coachOfferRebuild(q = null) {
+  for (let i = 0; i < 60 && coachChangeBusy; i++) await new Promise(r => setTimeout(r, 50));
+  const p = prog();
+  return coachAsk(q, p ? "Your current plan was built for its own goal and stays as it is. Want a new plan for this goal? The Builder starts from your updated profile, and nothing replaces your plan until you review and save it."
+    : "Want a plan for this goal? The Builder starts from your updated profile, and nothing is saved until you review it.",
+    {kind:"rebuild"}, [["build", "Build a new plan"], ["keep", p ? "Keep my current plan" : "Not now"]]);
+}
 async function coachProfileFields(q, request) {
   const plan = RWCoachActions.planProfileChange(S.profile, request, {goals:RW.FITNESS_GOALS, limits:FITNESS_LIMITS});
+  if (plan.invalid && plan.offerRebuild) { await coachPost(q, plan.invalid.replace(" Nothing changed.", "")); return coachOfferRebuild(); }
   if (plan.invalid) return coachPost(q, plan.invalid);
   const field = plan.field, read = profile => JSON.stringify(profile?.[field] ?? (field === "avoid" ? "" : []));
   const expected = read(S.profile), next = plan.next, f = prog()?.preferences;
@@ -20472,6 +20548,7 @@ async function coachProfileFields(q, request) {
       if (route() === "profile") render();
       // A new movement limit: offer to replace the planned exercises that now conflict, through the plan review.
       if (field === "limits" && (request.addLimits?.length || request.reviewPlan)) setTimeout(() => void coachLimitPlanReview(request.addLimits || []), 0);
+      if (field === "goals" && request.offerRebuild) setTimeout(() => void coachOfferRebuild(), 0);
       return {ok:true, message:`Saved: ${plan.rows.map(r => `${r.label.toLowerCase()} now ${r.after}`).join(", ")}.`,
         undo:{type:"profileField", field, before:expected, after:JSON.stringify(next)}};
     }, `${plan.say} Save it?`);

@@ -2231,6 +2231,36 @@
     }
     return null;
   }
+  // "I only have dumbbells today", "just bands and a pull-up bar today": today's equipment, for one workout only.
+  const TODAY_GEAR_WORDS = [[/^(?:dumbbells?|dbs?|db)$/, "db"], [/^(?:(?:resistance )?bands?)$/, "bd"], [/^(?:kettlebells?|kbs?)$/, "kb"], [/^(?:a )?barbells?$/, "bb"],
+    [/^(?:(?:a )?pull ?up bar|pull-up bar|chin ?up bar)$/, "pb"], [/^(?:(?:a )?bench|benches)$/, "bn"], [/^(?:(?:a )?(?:squat )?rack)$/, "rk"],
+    [/^(?:cables?|(?:a )?cable machine)$/, "cb"], [/^(?:(?:a )?treadmill)$/, "tm"], [/^(?:(?:a )?(?:exercise |spin |stationary )?bike)$/, "bk"],
+    [/^(?:(?:a )?trx|suspension trainer)$/, "tr"], [/^(?:my )?(?:bodyweight|body weight|nothing|no equipment)$/, "bw"]];
+  function parseGearToday(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(t);
+    if (!m) return null;
+    const words = m[1].split(/,? and |, | & | plus /).map(w => w.replace(/^(?:a |an |some |my |the )/, "").trim()).filter(Boolean);
+    const gear = [];
+    for (const w of words) { const hit = TODAY_GEAR_WORDS.find(([re]) => re.test(w)); if (!hit) return null; if (!gear.includes(hit[1])) gear.push(hit[1]); }
+    return gear.length ? {gear:gear.includes("bw") ? gear : [...gear, "bw"]} : null;
+  }
+  // "I don't want to work out outside", "no more outdoor runs", "keep me indoors": a permanent preference.
+  function parseNoOutdoor(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    if (/\b(?:today|tonight|right now|this (?:morning|evening|afternoon|week))\b/.test(t)) return null;
+    return /^(?:i )?(?:don'?t|do not|never|no longer) (?:want to |like to |wanna )?(?:work ?out|train|exercise|run|ride|bike|cycle|do (?:cardio|anything|workouts?)) (?:outside|outdoors)(?: anymore| again)?$/.test(t)
+      || /^(?:no more|stop giving me|stop programming|never program) outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)$/.test(t)
+      || /^(?:keep me|i want to train|i only (?:want to )?(?:train|work ?out)) indoors?(?: only)?$/.test(t) ? {} : null;
+  }
+  // "Redesign my entire workout program", "build me a new plan": a new plan through the Builder.
+  function parseRebuild(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    return /^(?:(?:i (?:want|need|'?d like) (?:to|you to)|can you|could you|please|let'?s) )?(?:redesign|rebuild|redo|remake|start over (?:with|on)|make me|give me|build me|create|write me|design me|design) (?:my |a |an )?(?:new |brand new |whole new |completely new |different )?(?:entire |whole |full )?(?:new )?(?:workout |training )?(?:program|plan|routine)(?: from scratch| for me)?(?: please)?$/.test(t) ? {} : null;
+  }
   // "I'm traveling next week", "I'll be at a hotel for 4 days", "on a work trip this weekend". Returns when:
   // today, tomorrow, this-week, next-week, this-weekend, next-weekend or days (with days), or null when unsaid.
   function parseTravel(text) {
@@ -4101,6 +4131,9 @@
     if (!t || ADVICE.test(t) || ONE_WORKOUT.test(t) || /\?$/.test(String(text || "").trim())) return null;
     const tail = "(?: (?:for now|from now on|going forward|please|now))?$";
     let m;
+    // "I want to lose weight but maintain my muscle": fat loss first, muscle kept as a goal, and a new plan offered.
+    if (/^(?:i (?:want|need|'?d like|am trying|'?m trying) to |help me |my goal is to |i wanna )?(?:lose|drop|cut) (?:some )?(?:weight|fat|body fat|pounds)\b.*\b(?:but|and|while|without)\b.*\b(?:keep|keeping|maintain|maintaining|hold(?:ing)? on(?:to)?|preserv\w*|not los\w*|losing|retain\w*|build\w*|gain\w*)\b.*\bmuscles?\b/.test(t))
+      return {setGoals:["fatloss", "muscle"], offerRebuild:true};
     // goals
     if ((m = new RegExp(`^(?:please )?(?:change|set|switch|update|make) my (?:main |primary |fitness )?goal (?:to|into) (?:be )?(.+?)${tail}`).exec(t))
       || (m = new RegExp(`^my (?:main |primary |fitness )?goal is (?:now |actually )?(?:to )?(.+?)${tail}`).exec(t))) {
@@ -4160,6 +4193,12 @@
       const next = [request.goal, ...goals.filter(g => g !== request.goal)];
       return {field:"goals", next, rows:[{label:"Main goal", before:labels.goals[goals[0]] || "not set", after:labels.goals[request.goal]}],
         say:`I’ll make ${labels.goals[request.goal].toLowerCase()} your main goal${goals[0] ? ` in place of ${labels.goals[goals[0]].toLowerCase()}` : ""}.`};
+    }
+    if (request.setGoals) {
+      const next = [...request.setGoals, ...goals.filter(g => !request.setGoals.includes(g))];
+      if (JSON.stringify(next.slice(0, request.setGoals.length)) === JSON.stringify(goals.slice(0, request.setGoals.length))) return {invalid:`Your goals already start with ${names(request.setGoals, labels.goals).toLowerCase()}. Nothing changed.`, offerRebuild:!!request.offerRebuild};
+      return {field:"goals", next, rows:[{label:"Goals", before:names(goals, labels.goals) || "none saved", after:names(next, labels.goals)}],
+        say:`I’ll make ${labels.goals[request.setGoals[0]].toLowerCase()} your main goal and keep ${names(request.setGoals.slice(1), labels.goals).toLowerCase()} as a goal.`};
     }
     if (request.addGoals || request.removeGoals) {
       const add = request.addGoals || [], remove = request.removeGoals || [];
@@ -4228,7 +4267,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
