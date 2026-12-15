@@ -297,6 +297,13 @@ async def main():
         await expect(r).to_contain_text("for set 1. I’ll correct that to 8 reps at 215 pounds")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps set 1 as logged")
+        # A whole new correction after "which set" is its own request, not the answer
+        r = await say("fix the 205x8 on bench yesterday to 215x8")
+        await expect(r).to_contain_text("Which set should I correct?")
+        r = await say("change bench yesterday set 2 to 9 reps")
+        await expect(r).to_contain_text("for set 2. I’ll correct that to 9 reps at 205 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 2 as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")

@@ -18671,7 +18671,10 @@ async function coachChangeTurnInner(q, stage = "all") {
       if(timing){coachChangeQuestion=null;await coachCardioSection(q,{...asked.request,timing},{key:asked.key,i:asked.i});return true;}
     }
     if (asked.kind === "history" && asked.request) {
-      const set = /\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd|4th|5th|6th)\b/.exec(text) || /\bset (\d+)\b/.exec(text);
+      // A whole new correction ("change bench yesterday set 2 to 6 reps") is its own request, not the answer to "which set".
+      const fresh = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
+      const set = fresh && (fresh.exercise || fresh.daysAgo != null || fresh.weekday != null) ? null
+        : /\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd|4th|5th|6th)\b/.exec(text) || /\bset (\d+)\b/.exec(text);
       if (set) { coachChangeQuestion = null; return coachHistory(q, {...asked.request, set:({first:1,"1st":1,second:2,"2nd":2,third:3,"3rd":3,fourth:4,"4th":4,fifth:5,"5th":5,sixth:6,"6th":6,last:-1})[set[1]] ?? Number(set[1])}).then(() => true); }
     }
     if (parsed.type === "cancel") { coachChangeQuestion = null; await coachPost(q, "OK, I didn’t change anything."); return true; }
