@@ -482,10 +482,21 @@
     const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const lead = new RegExp(String.raw`^(${DAY}) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${SETREF}) `).exec(t);
     if (lead && !/\b(?:i|the|my|workout|session|set|sets|of|for|on|in|was|were)\b/.test(lead[2])) t = `${lead[2]} ${lead[1]} ${lead[3]} ` + t.slice(lead[0].length);
+    // "Bench set 3 yesterday …" and "set 3 bench yesterday …": put the set after the lift and day, the way the rest reads it.
+    const FIX = String.raw`(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?`;
+    const LIFTW = String.raw`[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?`;
+    const liftOk = name => !/\b(?:i|it|that|this|the|my|workout|session|set|sets|of|for|on|in|from|was|were|is|did|got|had|have|be|been|should|felt|feel|took|lasted|reps?)\b/.test(name);
+    const after = new RegExp(String.raw`^(${FIX})(?:my |the )?(${LIFTW}) (${SETREF}) ((?:on |from )?${DAY})(?= |$)`).exec(t);
+    if (after && liftOk(after[2])) t = `${after[1]}${after[2]} ${after[4]} ${after[3]}` + t.slice(after[0].length);
+    const before = new RegExp(String.raw`^(${FIX})(${SETREF}) (?:my |the )?(${LIFTW}) ((?:on |from )?${DAY})(?= |$)`).exec(t);
+    if (before && liftOk(before[3])) t = `${before[1]}${before[2]} of ${before[3]} ${before[4]}` + t.slice(before[0].length);
     const VAL = String.raw`\d+(?:\.\d+)? ?(?:reps?|lbs?|pounds?|kgs?|kilos?)`;
     const bare = new RegExp(String.raw`^(.*\b${SETREF}\b(?: of [a-z][a-z' -]*?)?(?: ${DAY})?) (?:: )?(${VAL}(?:,? (?:at|@|with|x|for) ${VAL})?(?:,? not \d+(?:\.\d+)?(?: ?(?:reps?|lbs?|pounds?|kgs?|kilos?))?)?)$`).exec(t);
-    if (bare && !/\b(?:was|were|is|are|should|to|did|do|had|got|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|swap|move|felt|took|note|notes)\b/.test(bare[1]))
+    const VERBW = String.raw`\b(?:was|were|is|are|should|to|did|do|had|got|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|swap|move|felt|took|note|notes)\b`;
+    if (bare && !new RegExp(VERBW).test(bare[1]))
       t = `${bare[1]} was ${bare[2]}`;
+    // "Fix bench yesterday third set 6 reps": a fix word in front, so the value is what it becomes.
+    else if (bare) { const fix = new RegExp(String.raw`^${FIX}`).exec(bare[1]); if (fix[0] && !new RegExp(VERBW).test(bare[1].slice(fix[0].length))) t = `${bare[1]} to ${bare[2]}`; }
     return t;
   }
   function parseHistoryCorrectionWords(text) {

@@ -2864,6 +2864,16 @@ test("a set named with only the day keeps its number, and \"add a fourth set\" a
   assert.match(plan("add a third set to bench yesterday, 205 for 6").invalid, /a new set would be set 4/);
 });
 
+test("a set number said beside the lift, before or after it, keeps both", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const want = {daysAgo:1, set:3, exercise:"bench", reps:6};
+  for (const q of ["set 3 bench yesterday 6 reps", "bench set 3 yesterday was 6 reps", "bench set 3 from yesterday 6 reps",
+    "fix bench from yesterday, third set 6 reps", "change set 3 bench yesterday to 6 reps"]) assert.deepEqual(P(q), want, q);
+  assert.match(plan("bench set 3 yesterday was 6 reps").proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/);
+  // Words that aren't a lift stay out of the lift's name.
+  assert.equal(P("set 2 felt hard yesterday"), null);
+});
+
 test("a fix word before the lift, or a small number someone did, reads the set it names", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   assert.deepEqual(P("change bench yesterday set 2 to 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
