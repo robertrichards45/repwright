@@ -2621,6 +2621,18 @@ test("two set changes said with change … to read the same as two with was", ()
     /I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
 });
 
+test("a skipped lift said day first, and \"make set 2 … 6 reps\", are read; a whole workout or \"much\" isn't a lift", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["yesterday i didn't do bench", "yesterday, i didn't do bench", "i didn't do bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", removeExercise:true}, q);
+  assert.deepEqual(parse("on monday i didn't do squats"), {weekday:1, exercise:"squats", removeExercise:true});
+  for (const q of ["i didn't finish my workout yesterday", "i didn't finish the workout yesterday", "i didn't do much yesterday", "yesterday i didn't do anything"])
+    assert.equal(parse(q), null, q);
+  assert.deepEqual(parse("make set 2 of bench yesterday 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.match(plan("make set 2 of bench yesterday 6 reps").proposal.confirm, /I’ll correct that to 6 reps at 205 pounds/);
+  assert.equal(parse("make set 2 of bench yesterday heavier"), null);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
