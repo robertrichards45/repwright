@@ -2097,3 +2097,101 @@ test("Guided remove writer requires the exact visible review and verifies durabl
   assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,false);
   assert.equal(writes,2);
 });
+
+test("owned Guided Shortcut confirms only a completed exact exercise removal review",async()=>{
+  const listeners=new Map(),options=new Map(),captures=[],speech=[],writes=[];
+  const workout={id:"voice-removal",start:1,exercises:[
+    {uid:"keep",name:"Bench press",kind:"strength",sets:[{id:"set-a",done:true}]},
+    {uid:"remove",name:"Dumbbell curl",kind:"strength",sets:[{id:"set-b",done:false}]}
+  ]};
+  const S={settings:{guideSpoken:true,guideConfirmationMic:true,deviceRoutineReadback:true},voiceEngine:"device"};
+  let speakOk=true,restEnd=0,offset=0;
+  class Clock extends Date{static now(){return Date.now()+offset;}}
+  const window={RW_NATIVE:{guidedCoach:true,platform:"ios"},ReactNativeWebView:{postMessage(){}},location:{hash:"#train"},
+    addEventListener:(name,fn)=>listeners.set(name,fn),SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+    speechSynthesis:{getVoices:()=>[{localService:true,lang:"en-US"}],cancel(){},speak(u){
+      speech.push(u.text);
+      queueMicrotask(()=>speakOk?u.onend?.():u.onerror?.());
+    }}};
+  const document={hidden:false,addEventListener(){},querySelector:()=>null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,AbortController,
+    navigator:{language:"en-US"},Date:Clock,setTimeout,clearTimeout});
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE:workout,S,SERVER:{online:false},restEnd}),
+    currentSet:()=>({e:workout.exercises[1],si:0}),setNumber:()=>1,workoutTarget:w=>JSON.stringify(w),lastLoggedSet:()=>null,
+    activeRemovalVoiceLabel:()=>!restEnd,optionalWorkoutCueAudioReady:()=>true,
+    sheet:()=>({querySelector(k){if(!options.has(k))options.set(k,{checked:["#guideSpoken","#guideConfirmationMic"].includes(k)});return options.get(k);}}),
+    closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
+    native(m){if(m.type==="guidedListen")captures.push(m.id);return true;},
+    dispatchAction(action){assert.equal(action.guidedReviewVisible(),true);writes.push(action);return {ok:true,message:"Removed."};}
+  });
+  const flush=()=>new Promise(r=>setImmediate(r));
+  guide.open();await options.get("#guideStart").onclick();await flush();
+  async function shortcut(text,notice){
+    offset+=text.startsWith("Remove ")?16000:2100;
+    const count=captures.length;
+    listeners.get("rw-guided-wake")();
+    assert.equal(captures.length,count+1);
+    const id=captures.at(-1);
+    listeners.get("rw-guided-result")({detail:{id,text,...(notice?{notice}:{})}});
+    await flush();await flush();
+    return id;
+  }
+  const request="Remove Dumbbell curl from this workout", confirm="confirm this exercise removal";
+  await guide.submit(request);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"a typed review cannot be confirmed by native Shortcut");
+  speakOk=false;
+  await shortcut(request);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"failed local speech cannot arm voice approval");
+  speakOk=true;
+  await shortcut(request);
+  assert.match(speech.at(-1),/confirm, followed by the words this exercise removal/);
+  await shortcut("yes");
+  assert.equal(writes.length,0);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"ambiguous reply retires the spoken review");
+  await shortcut(request);
+  await shortcut(confirm,"Voice check-in was interrupted.");
+  assert.equal(writes.length,0);
+  await shortcut(request);
+  listeners.get("rw-private-physical-readback-revoke")();
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"peer edit revokes the lease");
+  await shortcut(request);
+  const approved=await shortcut(confirm);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].spokenActiveRemoval,true);
+  assert.match(speech.at(-1),/Removed the exercise/);
+  listeners.get("rw-guided-result")({detail:{id:approved,text:confirm}});
+  await shortcut(confirm);
+  assert.equal(writes.length,1,"replay cannot repeat approval");
+  guide.stop();
+});
+
+test("durable opt-out and foreground lease gate spoken removal in the real DB writer",async()=>{
+  const fs=require("node:fs"),fixture={};
+  let row={id:"exact"}, saved, writes=0;
+  const database={transaction(){
+    const tx={objectStore(){return {
+      get(key){const request={result:key==="active"?row:saved};queueMicrotask(()=>request.onsuccess?.());return request;},
+      put(value){writes++;row=value;const request={};queueMicrotask(()=>request.onsuccess?.());return request;}
+    };}};
+    setImmediate(()=>tx.oncomplete?.());
+    return tx;
+  }};
+  const indexedDB={open(){const request={result:database};queueMicrotask(()=>request.onsuccess?.());return request;}};
+  new Function("window","BroadcastChannel","indexedDB",fs.readFileSync(require.resolve("../public/db.js"),"utf8"))(fixture,undefined,indexedDB);
+  const write=lease=>fixture.RWDB.compareAndPutActive(JSON.stringify({id:"exact"}),{id:"exact",removed:true},
+    {lease,requireSpokenActiveRemovalPolicy:true});
+  const opted={guideSpoken:true,guideConfirmationMic:true,deviceRoutineReadback:true};
+  for(const change of [{guideConfirmationMic:false},{deviceRoutineReadback:false},{deviceVoiceFallback:false},{coachMicMuted:true}]){
+    saved={settings:{...opted,...change}};assert.equal(await write(()=>true),false);
+  }
+  saved={settings:opted};
+  assert.equal(await write(()=>false),false);
+  assert.equal(writes,0);
+  assert.equal(await write(()=>true),true);
+  assert.equal(writes,1);
+});

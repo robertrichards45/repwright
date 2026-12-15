@@ -7,6 +7,114 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
+async def spoken_active_removal(browser, mode):
+    ctx = await browser.new_context(service_workers="block", viewport={"width":390,"height":844}, has_touch=True, is_mobile=True)
+    requests, errors = [], []
+    async def local(route):
+        req = route.request
+        if not req.url.startswith(BASE+"/") or req.method != "GET":
+            if any(path in req.url for path in ("/api/ai","/api/realtime","/api/voice","/api/tts")):
+                requests.append(req.url)
+            return await route.abort()
+        if req.url.endswith("/api/health"):
+            return await route.fulfill(json={"ok":True,"ai":False,"passcode":False,"diagnostics":False})
+        return await route.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script("""window.removalBridge=[];window.removalSpeech=[];
+      window.removalSpeechEnded=[];window.removalSpeechInterrupted=[];
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+      window.ReactNativeWebView={postMessage:raw=>removalBridge.push(JSON.parse(raw))};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{speaking:false,pending:false,
+        getVoices(){return [{localService:true,lang:'en-US'}];},cancel(){},
+        speak(cue){removalSpeech.push(cue.text);queueMicrotask(()=>{
+          if(window.interruptRemovalSpeech&&cue.text.startsWith('Remove Dumbbell curl')){
+            removalSpeechInterrupted.push(cue.text);cue.onerror?.();
+          }else{removalSpeechEnded.push(cue.text);cue.onend?.();}
+        });}
+      }});""")
+    page=await ctx.new_page()
+    page.set_default_timeout(8000)
+    page.on("pageerror",lambda error: errors.append(str(error)))
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    await page.evaluate("""async ()=>{
+      const s=window.__rw.state.S,now=Date.now();s.voiceEngine='device';
+      Object.assign(s.settings,{aiConsent:false,guideSpoken:true,guideConfirmationMic:true,
+        deviceRoutineReadback:true,deviceVoiceFallback:true,guideAutoStart:false,guideEffort:false,
+        guideQuiet:false,coachMicMuted:false,guidedWarmupOffer:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'spoken-removal',name:'Spoken removal fixture',start:now-60000,swaps:[],exercises:[
+        {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          sets:[{id:'saved-set',t:'n',done:true,r:'8',w:'125',u:'lb',at:now-20000}]},
+        {uid:'curl',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',sets:[{id:'untouched',t:'n',done:false}]},
+        {uid:'row',exId:'dumbbell-row',name:'Dumbbell row',kind:'strength',sets:[{id:'remaining',t:'n',done:false}]}
+      ]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).check()
+    await page.get_by_label("Listen briefly after Coach asks for confirmation",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
+    await page.wait_for_function("""async()=>{const s=(await RWDB.get('kv','state')).settings;
+      return s.guideSpoken&&s.guideConfirmationMic&&s.deviceRoutineReadback;}""")
+    baseline=await saved()
+    async def shortcut(words):
+        count=await page.evaluate("()=>removalBridge.filter(m=>m.type==='guidedListen').length")
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>removalBridge.filter(m=>m.type==='guidedListen').length===n+1",arg=count)
+        return await page.evaluate("""words=>{
+          const id=removalBridge.filter(m=>m.type==='guidedListen').at(-1).id;
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:words}}));
+          return id;
+        }""",words)
+    if mode=="interrupted-audio":
+        await page.evaluate("()=>window.interruptRemovalSpeech=true")
+    first=await shortcut("Remove Dumbbell curl from this workout")
+    status=page.locator("#guidedStatus")
+    if mode=="interrupted-audio":
+        await page.wait_for_function("()=>removalSpeechInterrupted.some(x=>x.startsWith('Remove Dumbbell curl'))")
+        assert not await page.evaluate("()=>removalSpeechEnded.some(x=>x.startsWith('Remove Dumbbell curl'))")
+    else:
+        await expect(status).to_contain_text("Or use a fresh Guided Shortcut")
+        assert await page.evaluate("()=>removalSpeechEnded.some(x=>x.startsWith('Remove Dumbbell curl'))")
+    assert await saved()==baseline, "opening the native review never removes the exercise"
+    if mode=="opt-out":
+        # Same-page write changes only durable policy (no BroadcastChannel
+        # pulse or in-memory opt-out). The transaction itself must deny it.
+        await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+          s.settings.guideConfirmationMic=false;await RWDB.put('kv','state',s);}""")
+        assert await page.evaluate("()=>window.__rw.state.S.settings.guideConfirmationMic") is True
+    if mode=="peer-edit":
+        peer=await ctx.new_page()
+        await peer.goto(BASE+"/#train")
+        await peer.wait_for_function("()=>!!window.__rw?.state.S")
+        await peer.evaluate("""async()=>{const w=await RWDB.get('kv','active');
+          w.workoutNote='Peer changed the active workout';await RWDB.put('kv','active',w);}""")
+        await peer.close()
+        await page.bring_to_front()
+        assert (await saved())[0]["workoutNote"]=="Peer changed the active workout"
+    confirmation=await shortcut("yes" if mode=="bare-yes" else "Confirm this exercise removal")
+    assert confirmation != first
+    if mode=="saved":
+        await expect(status).to_contain_text("Removed Dumbbell curl from this workout only")
+        await page.wait_for_function("()=>removalSpeechEnded.includes('Removed the exercise from this workout only.')")
+        final=await saved()
+        assert final[0]["exercises"]==[baseline[0]["exercises"][0],baseline[0]["exercises"][2]]
+        assert final[1:]==baseline[1:]
+        await page.reload()
+        await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='spoken-removal'")
+        assert await saved()==final
+    else:
+        await expect(status).to_contain_text("removed",ignore_case=True)
+        final=await saved()
+        assert final[0]["exercises"]==baseline[0]["exercises"] and final[1:]==baseline[1:]
+        assert not await page.evaluate("()=>removalSpeechEnded.includes('Removed the exercise from this workout only.')")
+    assert not requests and not errors,(requests,errors)
+    await ctx.close()
+    print(f"PASS actual Train Native Shortcut removal: {mode}")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -100,6 +208,9 @@ async def main():
         assert (await page.evaluate("()=>window.__rw.nextOpen()"))["exId"] == "dumbbell-row"
         assert final[0]["workoutNote"] == "A newer write" and final[1:] == initial[1:]
         assert not unexpected and not errors, (unexpected, errors)
+        await ctx.close()
+        for mode in ("saved","bare-yes","interrupted-audio","opt-out","peer-edit"):
+            await spoken_active_removal(browser,mode)
         await browser.close()
     print("PASS mock native Guided removal: visible review, stale refusal, durable exact removal, no AI")
 
