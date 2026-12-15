@@ -450,7 +450,7 @@
   // When the second fix can't be read, Coach asks for one set at a time rather than changing only the first.
   function twoSetChanges(t) {
     const SW = "\\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
-    const m = new RegExp(String.raw`^(.*\b(?:sets? (?:${SW})|(?:${SW}) set)\b.*?),? and (?:then )?(?:the |my )?(?:set (${SW})|(${SW}) (?:one|set)|(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final)(?= (?:was|were|is|should)\b))(?:(?: was| were| is| should(?:'ve| have)? be(?:en)?)?(?: only| just| actually| really)? (.+))?$`).exec(t);
+    const m = new RegExp(String.raw`^(.*\b(?:sets? (?:${SW})|(?:${SW}) set)\b.*?),? and (?:then )?(?:the |my )?(?:set (${SW})|(${SW}) (?:one|set)|(first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final)(?= (?:was|were|is|should)\b))(?:(?: was| were| is| should(?:'ve| have)? be(?:en)?| to| into)?(?: only| just| actually| really)? (.+))?$`).exec(t);
     if (!m) return null;
     // "Remove set 3 of bench yesterday and set 2": a second set with no fix of its own.
     if (!m[5]) { const f = parseHistoryCorrection(m[1]); return f && f.exercise ? {...["daysAgo", "weekday", "last"].filter(k => k in f).reduce((o, k) => ({...o, [k]:f[k]}), {}), exercise:f.exercise, oneSetAtATime:true} : null; }
