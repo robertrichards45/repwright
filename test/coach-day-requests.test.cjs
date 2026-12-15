@@ -59,3 +59,29 @@ test("a gym named like travel is a gym switch, not a trip", () => {
   assert.equal(C.parseTravel("I'm at the hotel gym this week"), null);
   assert.equal(C.parseTravel("I travel for work next week"), null);
 });
+
+test("never doing an exercise again is a permanent preference, told apart from finishing one or quitting training", () => {
+  assert.deepEqual(C.parseNeverExercise("I don't want to do lateral raises anymore."), {name:"lateral raises"});
+  assert.deepEqual(C.parseNeverExercise("I don't want to do that exercise anymore"), {name:"that"});
+  assert.deepEqual(C.parseNeverExercise("no more burpees"), {name:"burpees"});
+  assert.deepEqual(C.parseNeverExercise("stop giving me lunges"), {name:"lunges"});
+  assert.deepEqual(C.parseNeverExercise("never program box jumps again"), {name:"box jumps"});
+  for (const q of ["I'm done with burpees", "I don't want to work out anymore", "do I need lateral raises anymore?", "no more sets"])
+    assert.equal(C.parseNeverExercise(q), null, q);
+});
+
+test("more work for a muscle group adds a set to its exercises, or trades one from another accessory to keep the length", () => {
+  assert.deepEqual(C.parseEmphasis("I want to focus more on my shoulders."), {group:"shoulders", noun:"shoulder", keepLength:false});
+  assert.deepEqual(C.parseEmphasis("Add more exercises for my arms without making my workouts longer."), {group:"arms", noun:"arm", keepLength:true});
+  for (const q of ["I want more rest", "can you add more cardio", "do more biceps today", "should I focus on shoulders?"]) assert.equal(C.parseEmphasis(q), null, q);
+  const lib = [{id:"bench", n:"Bench", m:"chest", p:"hpush"}, {id:"lat", n:"Lateral raise", m:"shoulders", p:"iso"}, {id:"curl", n:"Curl", m:"biceps", p:"iso"}, {id:"fly", n:"Fly", m:"chest", p:"iso"}];
+  const P = {id:"p", weeksTotal:4, blocks:[{name:"A", weeks:[1, 2, 3, 4], days:[{dow:1, name:"Upper", items:[{exId:"bench", kind:"main", sets:3, reps:"8"},
+    {exId:"lat", kind:"acc", sets:3, reps:"12"}, {exId:"fly", kind:"acc", sets:3, reps:"12"}, {exId:"curl", kind:"acc", sets:3, reps:"12"}]}]}]};
+  const sets = (plan, w, id) => plan.next.blocks.find(b => b.weeks.includes(w)).days[0].items.find(i => i.exId === id).sets;
+  const more = C.planEmphasis(P, {group:"shoulders", currentWeek:2}, lib);
+  assert.equal(sets(more, 2, "lat"), 4); assert.equal(sets(more, 1, "lat"), 3); assert.equal(sets(more, 2, "bench"), 3);
+  const same = C.planEmphasis(P, {group:"arms", keepLength:true, currentWeek:2}, lib);
+  const total = (plan, w) => plan.next.blocks.find(b => b.weeks.includes(w)).days[0].items.reduce((n, i) => n + i.sets, 0);
+  assert.equal(sets(same, 2, "curl"), 4); assert.equal(total(same, 2), 12); assert.equal(sets(same, 2, "bench"), 3);
+  assert.match(C.planEmphasis(P, {group:"legs", currentWeek:2}, lib).invalid, /no leg exercises.*lunges/);
+});

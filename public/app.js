@@ -18192,6 +18192,10 @@ async function coachChangeTurn(q, stage = "all") {
     const exercise = coachActiveExercise(null, text);
     if (exercise) { await coachOfferSubstitutes(q, exercise, "busy"); return true; }
   }
+  const emphasis = C.parseEmphasis(q);
+  if (emphasis) { await coachEmphasis(q, emphasis); return true; }
+  const never = C.parseNeverExercise(q);
+  if (never) { await coachNeverExercise(q, never); return true; }
   const travel = C.parseTravel(q);
   if (travel) { await coachTravel(q, travel); return true; }
   const easier = !ACTIVE && C.parseEasierToday(q);
@@ -18207,6 +18211,52 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
+}
+// "Focus more on my shoulders", "more arm work without making my workouts longer": one more set on each of that
+// group's exercises for the rest of the program (up to 5), shown in the plan review before anything is saved.
+async function coachEmphasis(q, request) {
+  const p = prog();
+  if (!p) return coachPost(q, "You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const plan = RWCoachActions.planEmphasis(p, {...request, currentWeek:curWeek(), units:S.settings.units}, coachKnownExercises());
+  if (plan.invalid) return coachPost(q, plan.invalid);
+  const g = request.noun || request.group;
+  return offerProgramPlan(q, plan, {title:`More ${g} work${request.keepLength ? ", same workout length" : ""}`, label:"Rest of the program", major:true,
+    reason:request.keepLength ? `Each ${g} exercise gets one more set, and another accessory on the same day gives up one set so the workout stays about the same length. Main lifts keep their sets.` : `Each ${g} exercise gets one more set (up to 5). Weights and reps stay the same.`,
+    confirm:`I’ll add one set to your ${g} exercises in ${plan.count} planned ${plan.count === 1 ? "workout" : "workouts"}${request.keepLength ? " and take one set from another accessory those days" : ""}. Save it?`});
+}
+// "I don't want to do lateral raises anymore": a permanent preference. It joins the kept-out list (new plans and
+// Workout for today skip it) only after a choice, and replacing it in the current plan goes through the plan review.
+async function coachNeverExercise(q, request) {
+  const p = prog(), lib = coachKnownExercises(), planned = p ? p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))) : [];
+  const ex = request.name === "that" ? (ACTIVE ? exOf(coachActiveExercise(null)?.exId) : null)
+    : RWCoachActions.matchExercise(request.name, lib, [...(ACTIVE?.exercises || []).map(e => e.exId), ...planned]);
+  if (!ex?.id) return coachPost(q, request.name === "that" ? "Which exercise? For example, “I don’t want to do lateral raises anymore.” Nothing changed." : `I couldn’t find “${request.name}” in the exercise library. What’s it called in your plan? Nothing changed.`);
+  if ((S.avoidExercises || []).includes(ex.id) && !planned.includes(ex.id)) return coachPost(q, `${ex.n} is already kept out of your plans. Nothing changed.`);
+  // Their saved equipment, else the gear their plan already uses, else everything.
+  const planGear = [...new Set(planned.flatMap(id => String(exOf(id)?.e || "").split("|")[0].split("+")).filter(k => k && RW.EQUIP[k]))];
+  const eq = trainingProfile().equipment?.length ? trainingProfile().equipment : planGear.length ? [...planGear, "bw"] : Object.keys(RW.EQUIP);
+  const sub = rankSwaps({exId:ex.id, uid:"never", kind:kindOf(ex)}, eq, []).map(r => r.x).find(x => !(S.avoidExercises || []).includes(x.id));
+  const inPlan = planned.includes(ex.id) && p;
+  const choices = [...(inPlan && sub ? [["replace", `Use ${sub.n} instead`]] : []), ["keep", inPlan ? "Keep it out of new plans only" : "Keep it out of my plans"], ["cancel", "Never mind"]];
+  return coachAsk(q, inPlan
+    ? `Got it, no more ${ex.n}. It’s in your current plan. ${sub ? `I can replace it with ${sub.n} (same movement pattern; you’ll review the change before it’s saved), or` : "I can"} keep it out of new plans and Workout for today only.`
+    : `Got it, no more ${ex.n}. I’ll keep it out of new plans and Workout for today. You can change this in Library → Exercise preferences.`,
+    {kind:"never", exId:ex.id, subId:sub?.id || null}, choices);
+}
+async function coachNeverExercisePick(q, asked, pick) {
+  if (pick === "cancel") return coachPost(q, "OK, nothing changed.");
+  const ex = exOf(asked.exId), prior = S.avoidExercises || [];
+  if (!prior.includes(ex.id)) {
+    S.avoidExercises = [...prior, ex.id];
+    if (!(await saveState(true).then(() => true, () => false))) { S.avoidExercises = prior; return coachPost(q, "I couldn’t save that on this device. Nothing changed."); }
+  }
+  if (pick !== "replace" || !asked.subId || !prog()) return coachPost(q, `Saved: ${ex.n} is kept out of new plans and Workout for today. Plans you already have don’t change.`);
+  const p = prog(), sub = exOf(asked.subId), target = coachPlanTarget("program", q);
+  const plan = RWCoachActions.planReplace(p, {fromId:ex.id, toId:sub.id, scope:target.scope, currentWeek:curWeek(), week:target.week}, coachKnownExercises());
+  if (plan.invalid) return coachPost(q, `Saved: ${ex.n} is kept out of new plans. ${plan.invalid}`);
+  return offerProgramPlan(q, plan, {title:`Replace ${ex.n} with ${sub.n}`, label:target.label, major:true,
+    reason:`${ex.n} is now kept out of new plans. Sets and reps stay the same; ${sub.n} finds its own starting weight.`,
+    confirm:`${ex.n} is kept out of new plans. I’ll also replace it with ${sub.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"}. Save it?`});
 }
 // "I'm traveling next week": dated, and nothing in the program changes. During those days each planned workout
 // opens with the hotel version (the existing Adjust today proposal) to accept or skip; Today shows the dates with End.
@@ -18265,6 +18315,7 @@ async function coachEasierTodayPick(q, asked, pick) {
 async function coachResume(q, asked, scope) {
   if (asked.kind === "easierToday") return coachEasierTodayPick(q, asked, scope);
   if (asked.kind === "travel") return coachTravelPick(q, asked, scope);
+  if (asked.kind === "never") return coachNeverExercisePick(q, asked, scope);
   if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "cardioSectionScope") return coachCardioSection(q,{...asked.request,splitScope:scope},{key:asked.key,i:asked.i});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);

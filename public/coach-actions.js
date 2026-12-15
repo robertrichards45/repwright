@@ -2136,6 +2136,101 @@
     if (when === "next week") return {direction, scope:"week", week:"next"};
     return {direction, scope:"program"};
   }
+  // "I want to focus more on my shoulders", "add more arm work without making my workouts longer".
+  // group is a muscle group key of EMPHASIS_GROUPS; keepLength takes a set from another accessory for each set added.
+  const EMPHASIS_GROUPS = {shoulders:["shoulders","rear delts"], arms:["biceps","triceps","forearms"], biceps:["biceps"], triceps:["triceps"],
+    chest:["chest"], back:["back","lats","upper back","traps","rear delts"], legs:["quads","hamstrings","glutes","calves","adductors","abductors"],
+    glutes:["glutes"], hamstrings:["hamstrings"], quads:["quads"], calves:["calves"], core:["core","obliques"], abs:["core","obliques"]};
+  const EMPHASIS_EXAMPLE = {shoulders:"lateral raises", arms:"curls", biceps:"curls", triceps:"triceps pushdowns", chest:"dumbbell flyes", back:"rows",
+    legs:"lunges", glutes:"hip thrusts", hamstrings:"leg curls", quads:"leg extensions", calves:"calf raises", core:"planks", abs:"planks"};
+  const EMPHASIS_NOUN = {shoulders:"shoulder", arms:"arm", legs:"leg", hamstrings:"hamstring", quads:"quad", calves:"calf", glutes:"glute"};
+  function parseEmphasis(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    const G = "(shoulders?|delts|arms?|biceps|triceps|chest|pecs|back|lats|legs?|glutes|butt|hamstrings?|quads|calves|core|abs)";
+    const m = new RegExp(`^(?:i (?:want|need|'?d like) to |can (?:we|you) |let'?s |please )?(?:focus (?:more )?on|put more (?:focus|emphasis|work) on|prioritize|emphasi[sz]e|bring up|work on) (?:my )?${G}(?: more)?\\b`).exec(t)
+      || new RegExp(`^(?:i (?:want|need|'?d like) |can (?:we|you) |let'?s |please )?(?:add |give me |do |get )?(?:some )?more (?:exercises? |work |sets |volume |training )?(?:for |on )?(?:my )?${G}\\b`).exec(t);
+    if (!m) return null;
+    const word = m[1].replace(/^delts$/, "shoulders").replace(/^pecs$/, "chest").replace(/^lats$/, "back").replace(/^butt$/, "glutes").replace(/^(?:shoulder|arm|leg|hamstring)$/, "$&s");
+    const group = EMPHASIS_GROUPS[word] ? word : null;
+    if (!group) return null;
+    const keepLength = /\b(?:without (?:making|adding|getting)|not (?:make|making)|same (?:length|time)|no longer|don'?t make)\b|\bkeep(?:ing)? (?:them|it|my workouts?|the workouts?) (?:the same|short)/.test(t);
+    if (/\b(?:today|this workout|right now)\b/.test(t)) return null; // today only belongs to the workout's own Adjust
+    return {group, noun:EMPHASIS_NOUN[group] || group, keepLength};
+  }
+  function planEmphasis(program, {group, keepLength = false, currentWeek, units = "lb"}, library = []) {
+    const muscles = EMPHASIS_GROUPS[group] || [];
+    const [a, b] = weekRange(program, "program", currentWeek, currentWeek);
+    if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed.", reason:"noweeks"};
+    const lib = id => library.find(x => x.id === id);
+    const hits = id => muscles.includes(lib(id)?.m);
+    const setsOf = item => { const now = activeSetTargets(item, units); return {now, n:now ? now.filter(r => r.t === "n").length : Number(item.sets)}; };
+    const change = (item, delta) => {
+      const {now, n} = setsOf(item), next = n + delta;
+      if (!now) { item.sets = next; return true; }
+      const working = now.filter(r => r.t === "n"), last = working[working.length - 1];
+      let left = next;
+      const rowsNext = delta > 0 ? [...now, {...last}] : now.filter(r => r.t === "w" || left-- > 0);
+      const kept = item.setTargets, keptSets = item.sets;
+      delete item.setTargets;
+      if (!storeSetTargets(item, rowsNext, units)) { item.setTargets = kept; item.sets = keptSets; return false; }
+      return true;
+    };
+    const blocks = isolateWeeks(program, a, b), rows = [], seen = new Set();
+    let count = 0, present = 0;
+    const label = weeks => weeks.length === 1 ? `week ${weeks[0]}` : `weeks ${weeks[0]}–${weeks.at(-1)}`;
+    for (const block of blocks.filter(x => x._target)) {
+      if (/deload/i.test(block.name || "")) continue;
+      for (const day of block.days) {
+        const lifts = day.items.filter(i => i.kind !== "warmup" && i.kind !== "cardio" && lib(i.exId)?.p !== "cardio");
+        const targets = lifts.filter(i => hits(i.exId));
+        present += targets.length;
+        for (const item of targets) {
+          const {n} = setsOf(item);
+          if (!Number.isInteger(n) || n < 1 || n >= 5) continue;
+          let donor = null;
+          if (keepLength) {
+            donor = lifts.filter(i => i !== item && !hits(i.exId) && i.kind !== "main" && setsOf(i).n > 2).sort((x, y) => setsOf(y).n - setsOf(x).n)[0];
+            if (!donor) continue;
+            const before = setsOf(donor).n;
+            if (!change(donor, -1)) continue;
+            const key = `${day.dow}|${donor.exId}|d`;
+            if (rows.length < 8 && !seen.has(key)) { seen.add(key); rows.push({label:`${lib(donor.exId)?.n || donor.ex} · ${day.name} · ${label(block.weeks)}`, before:`${before} sets`, after:`${before - 1} sets`}); }
+          }
+          if (!change(item, 1)) { if (donor) change(donor, 1); continue; }
+          count += block.weeks.length;
+          const key = `${day.dow}|${item.exId}`;
+          if (rows.length < 8 && !seen.has(key)) { seen.add(key); rows.unshift({label:`${lib(item.exId)?.n || item.ex} · ${day.name} · ${label(block.weeks)}`, before:`${n} sets`, after:`${n + 1} sets`}); }
+        }
+      }
+    }
+    if (!present) return {invalid:`Your plan has no ${EMPHASIS_NOUN[group] || group} exercises in the weeks left. Ask me to add one, for example “add ${EMPHASIS_EXAMPLE[group] || "an exercise"} to my ${group === "legs" || group === "glutes" || group === "hamstrings" || group === "quads" || group === "calves" ? "lower" : "upper"} day”. Nothing changed.`, reason:"none"};
+    if (!count) return {invalid:keepLength ? `There’s no other accessory with sets to spare on those days, so I couldn’t add ${EMPHASIS_NOUN[group] || group} work without making the workouts longer. Nothing changed.` : `Your ${EMPHASIS_NOUN[group] || group} exercises already have 5 sets. Nothing changed.`, reason:"full"};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, weeks:[a, b]};
+  }
+  // "I don't want to do lateral raises anymore", "no more burpees", "stop giving me lunges", "never program
+  // box jumps again": a permanent preference about one exercise. name is "that" for "that exercise".
+  function parseNeverExercise(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    const NAME = "([a-z][a-z0-9 '\\-]{1,40}?)";
+    const pats = [
+      new RegExp(`^(?:i )?(?:don'?t|do not|never) want to (?:do|see|have) (?:any )?(?:more )?${NAME} (?:anymore|any more|again|ever again)(?: please)?$`),
+      new RegExp(`^(?:i'?m|i am) (?:done|finished) (?:with|doing) ${NAME} (?:for good|forever)$`),
+      new RegExp(`^no more ${NAME}(?: please| ever| for me)?$`),
+      new RegExp(`^(?:please )?(?:stop|quit) (?:giving me|putting|programming|adding|including) ${NAME}(?: in(?:to)? my (?:workouts?|plans?|program))?(?: please)?$`),
+      new RegExp(`^(?:please )?never (?:give me|program|put|add|include) ${NAME}(?: in(?:to)? my (?:workouts?|plans?|program))?(?: again)?(?: please)?$`),
+      new RegExp(`^(?:please )?(?:take|get) ${NAME} out of my (?:workouts?|plans?|program) (?:for good|forever|permanently)$`)];
+    for (const re of pats) {
+      const m = re.exec(t);
+      if (!m) continue;
+      const name = m[1].replace(/^(?:the|my|any|those|these) /, "").trim();
+      if (/^(?:that|this|it)(?: (?:exercise|one|movement|lift))?$/.test(name)) return {name:"that"};
+      if (/^(?:workouts?|exercises?|training|cardio|this|that|it|anything|lifting|weights?|sets?|reps?|rounds?|rest|time|talking|music|questions?|coaching|cues?|reminders?|notifications?)$/.test(name)) return null;
+      return {name};
+    }
+    return null;
+  }
   // "I'm traveling next week", "I'll be at a hotel for 4 days", "on a work trip this weekend". Returns when:
   // today, tomorrow, this-week, next-week, this-weekend, next-weekend or days (with days), or null when unsaid.
   function parseTravel(text) {
@@ -4127,7 +4222,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
