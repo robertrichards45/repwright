@@ -173,6 +173,10 @@ async def main():
         await expect(r).to_contain_text("I’ll remove that set from the record")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the last set")
+        r = await say("bench yesterday was actually incline bench")
+        await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
+        r = await say("no")
+        check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, "no keeps the lift as logged")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
