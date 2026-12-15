@@ -284,6 +284,11 @@ async def main():
         await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
+        # "All sets" after the lift and day still means every set
+        r = await say("bench yesterday all sets were 6 reps")
+        await expect(r).to_contain_text("I’ll change every set to 6 reps and keep the weights")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps every set as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")

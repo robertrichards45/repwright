@@ -2864,6 +2864,18 @@ test("a set named with only the day keeps its number, and \"add a fourth set\" a
   assert.match(plan("add a third set to bench yesterday, 205 for 6").invalid, /a new set would be set 4/);
 });
 
+test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};
+  for (const q of ["bench yesterday all sets were 6 reps", "bench yesterday every set was 6 reps", "bench yesterday all 3 sets 6 reps"]) assert.deepEqual(P(q), every, q);
+  assert.deepEqual(P("bench yesterday, all three sets were 215 for 6"), {daysAgo:1, exercise:"bench", weight:215, unit:null, reps:6, allSets:true});
+  assert.deepEqual(P("bench yesterday all sets rpe 8"), {daysAgo:1, exercise:"bench", rpe:8, allSets:true});
+  assert.equal(P("bench yesterday all sets at 215").bare, 215);
+  // "All my sets" and "all of my sets" name no lift: "my" is not one.
+  for (const q of ["all my sets yesterday were 6 reps", "all of my sets yesterday were 6 reps"]) assert.deepEqual(P(q), {daysAgo:1, reps:6, allSets:true}, q);
+  assert.match(plan("bench yesterday all sets were 6 reps").proposal.confirm, /I’ll change every set to 6 reps and keep the weights/);
+});
+
 test("a set number said beside the lift, before or after it, keeps both", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const want = {daysAgo:1, set:3, exercise:"bench", reps:6};
