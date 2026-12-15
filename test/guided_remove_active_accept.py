@@ -2,12 +2,15 @@
 Run against the local fixture server, without an AI account or external traffic.
 """
 import asyncio
+import io
 import os
+import wave
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 async def spoken_active_removal(browser, mode):
+    file_mode=mode.startswith("file-")
     ctx = await browser.new_context(service_workers="block", viewport={"width":390,"height":844}, has_touch=True, is_mobile=True)
     requests, errors = [], []
     async def local(route):
@@ -21,7 +24,9 @@ async def spoken_active_removal(browser, mode):
         return await route.continue_()
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.removalBridge=[];window.removalSpeech=[];
-      window.removalSpeechEnded=[];window.removalSpeechInterrupted=[];
+      window.removalSpeechEnded=[];window.removalSpeechInterrupted=[];window.removalPlayers=[];
+      const AudioBase=window.Audio;
+      window.Audio=function(...args){const player=new AudioBase(...args);removalPlayers.push(player);return player;};
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>removalBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
@@ -59,6 +64,26 @@ async def spoken_active_removal(browser, mode):
     saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.all('programs')])")
     await page.wait_for_function("""async()=>{const s=(await RWDB.get('kv','state')).settings;
       return s.guideSpoken&&s.guideConfirmationMic&&s.deviceRoutineReadback;}""")
+    if file_mode:
+        wav=io.BytesIO()
+        with wave.open(wav,"wb") as tone:
+            tone.setparams((1,2,8000,0,"NONE","not compressed"))
+            tone.writeframes(b"\0\0"*8000*90)
+        music_button=page.get_by_role("button",name="Workout music",exact=True)
+        music=page.get_by_role("dialog",name="Workout music")
+        await music_button.click()
+        await music.locator("#rwAudioFile").set_input_files([
+            {"name":name,"mimeType":"audio/wav","buffer":wav.getvalue()} for name in ("Fixture one.wav","Fixture two.wav")
+        ])
+        await music.get_by_role("button",name="Play",exact=True).click()
+        await expect(music.locator("#rwMusicStatus")).to_have_text("Playing: Fixture one.wav")
+        await music.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          window.removalTrack=removalPlayers.find(a=>a.src.startsWith('blob:'));
+          const a=removalTrack;a.currentTime=5;window.removalTrackEvents=[];
+          for(const name of ['pause','play','ended'])a.addEventListener(name,()=>removalTrackEvents.push(name));
+        }""")
+        await page.wait_for_function("()=>!removalTrack.paused&&removalTrack.currentTime>=5")
     baseline=await saved()
     async def shortcut(words):
         count=await page.evaluate("()=>removalBridge.filter(m=>m.type==='guidedListen').length")
@@ -80,7 +105,7 @@ async def spoken_active_removal(browser, mode):
         await expect(status).to_contain_text("Or use a fresh Guided Shortcut")
         assert await page.evaluate("()=>removalSpeechEnded.some(x=>x.startsWith('Remove Dumbbell curl'))")
     assert await saved()==baseline, "opening the native review never removes the exercise"
-    if mode=="opt-out":
+    if mode in ("opt-out","file-opt-out"):
         # Same-page write changes only durable policy (no BroadcastChannel
         # pulse or in-memory opt-out). The transaction itself must deny it.
         await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
@@ -95,14 +120,46 @@ async def spoken_active_removal(browser, mode):
         await peer.close()
         await page.bring_to_front()
         assert (await saved())[0]["workoutNote"]=="Peer changed the active workout"
+    if mode in ("file-track","file-pause"):
+        await music_button.click()
+        if mode=="file-track":
+            await music.get_by_role("button",name="Next track",exact=True).click()
+            await expect(music.locator("#rwMusicStatus")).to_have_text("Playing: Fixture two.wav")
+        else:
+            await music.get_by_role("button",name="Pause",exact=True).click()
+            await page.wait_for_function("()=>removalTrack.paused")
+        await music.get_by_role("button",name="Done",exact=True).click()
+    if mode=="file-voice":
+        await page.evaluate("()=>window.__rw.state.S.voiceEngine='coral'")
+    if mode=="file-stale":
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',
+          {detail:{id,text:'Confirm this exercise removal'}}))""",first)
+        assert await saved()==baseline
+        assert await page.evaluate("()=>!removalTrack.paused&&removalTrackEvents.length===0")
+        assert not requests and not errors,(requests,errors)
+        await ctx.close()
+        return
+    if mode in ("file-track","file-pause","file-voice"):
+        count=await page.evaluate("()=>removalBridge.filter(m=>m.type==='guidedListen').length")
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await expect(status).to_contain_text("Nothing was removed")
+        assert await page.evaluate("()=>removalBridge.filter(m=>m.type==='guidedListen').length")==count
+        assert await saved()==baseline
+        assert await page.locator('[data-act="guideConfirm"]').count()<=1
+        assert not requests and not errors,(requests,errors)
+        await ctx.close()
+        return
     confirmation=await shortcut("yes" if mode=="bare-yes" else "Confirm this exercise removal")
     assert confirmation != first
-    if mode=="saved":
+    if mode in ("saved","file-saved"):
         await expect(status).to_contain_text("Removed Dumbbell curl from this workout only")
         await page.wait_for_function("()=>removalSpeechEnded.includes('Removed the exercise from this workout only.')")
         final=await saved()
         assert final[0]["exercises"]==[baseline[0]["exercises"][0],baseline[0]["exercises"][2]]
         assert final[1:]==baseline[1:]
+        if file_mode:
+            assert await page.evaluate("""()=>!removalTrack.paused&&!removalTrack.ended&&removalTrack.currentTime>=5&&
+              removalTrackEvents.length===0&&removalPlayers.filter(p=>p.src.startsWith('blob:')).length===1""")
         await page.reload()
         await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='spoken-removal'")
         assert await saved()==final
@@ -209,7 +266,8 @@ async def main():
         assert final[0]["workoutNote"] == "A newer write" and final[1:] == initial[1:]
         assert not unexpected and not errors, (unexpected, errors)
         await ctx.close()
-        for mode in ("saved","bare-yes","interrupted-audio","opt-out","peer-edit"):
+        for mode in ("saved","bare-yes","interrupted-audio","opt-out","peer-edit",
+                     "file-saved","file-track","file-pause","file-voice","file-opt-out","file-stale"):
             await spoken_active_removal(browser,mode)
         await browser.close()
     print("PASS mock native Guided removal: visible review, stale refusal, durable exact removal, no AI")

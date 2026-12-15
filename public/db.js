@@ -909,7 +909,7 @@ window.RWDB = (() => {
           if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
              requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true||
              requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true||
-             requireSpokenActiveRemovalPolicy!==undefined&&requireSpokenActiveRemovalPolicy!==true)return resolve(false);
+             requireSpokenActiveRemovalPolicy!==undefined&&requireSpokenActiveRemovalPolicy!==true&&requireSpokenActiveRemovalPolicy!=="local-file")return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
           saved.onsuccess=()=>{
@@ -919,7 +919,8 @@ window.RWDB = (() => {
                requireInterruptedRecoveryBpmPolicy&&(settings?.guideHeartRate!==true||settings.guideSpoken!==true||
                  settings.coachMicMuted||settings.guideQuiet)||
                requireSpokenActiveRemovalPolicy&&(settings?.guideSpoken!==true||settings.guideConfirmationMic!==true||
-                 settings.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||settings.coachMicMuted||settings.guideQuiet))return resolve(false);
+                 settings.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||settings.coachMicMuted||settings.guideQuiet||
+                 requireSpokenActiveRemovalPolicy==="local-file"&&saved.result?.voiceEngine!=="device"))return resolve(false);
             writeActive();
           };
         };
