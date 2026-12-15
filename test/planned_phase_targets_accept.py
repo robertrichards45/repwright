@@ -109,7 +109,7 @@ async def main():
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start workout:",exact=False).click()
         skip=page.locator("#rcSkip")
-        phases=page.get_by_role("region",name="Workout preparation and recovery")
+        phases=page.locator("#view:has([data-phase-card])")
         # Starting now checks the persisted plan asynchronously before opening readiness.
         await expect(skip.or_(phases).first).to_be_visible(timeout=10000)
         if await skip.is_visible(): await skip.click()
@@ -123,6 +123,8 @@ async def main():
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
         before_edit=await page.evaluate("()=>RWDB.get('kv','active')")
+        # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await phases.get_by_role("button",name="Edit warm-up opening",exact=True).click()
         opener=page.get_by_label("Warm-up opening activity",exact=True)
         await opener.select_option("spin-bike-steady")

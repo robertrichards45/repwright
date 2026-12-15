@@ -518,7 +518,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
-    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    phase=page.locator("#view:has([data-phase-card])")
     active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
     async def reply(ident,text):
@@ -760,7 +760,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
-    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    phase=page.locator("#view:has([data-phase-card])")
     active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
     async def reply(ident,text):
@@ -1306,7 +1306,7 @@ async def main():
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
         status = page.locator("#guidedStatus")
-        phase = page.get_by_role("region", name="Workout preparation and recovery")
+        phase = page.locator("#view:has([data-phase-card])")
         async def typed(words):
             await page.get_by_role("button", name="Type check-in").click()
             await page.locator("#guideInput").fill(words)

@@ -3371,6 +3371,8 @@ VIEWS.train = () => {
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
   const draftNotice = setFeedbackDraftNotice(A);
+  // Warm-up opens the workout and cool-down closes it, as cards in the same flow as the exercises.
+  const phaseCard = phase => window.RWWorkoutPhases?.renderCard ? RWWorkoutPhases.renderCard(A,phase,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id),concretePhase(A,phase)) : "";
   const progression = [];
   if (!A.readiness?.level || A.readiness.level === "keep") {
     for (const exercise of busy) {
@@ -3410,15 +3412,17 @@ VIEWS.train = () => {
   ${(A.adjustLog || []).length ? `<p class="small mute" style="margin:0">Adjusted today: ${A.adjustLog.map(x => esc(x.title)).join("; ")}</p>` : ""}
   <div id="setFeedbackDraftRegion" ${draftNotice ? "" : "hidden"}>${draftNotice}</div>
   ${guide.controls()}
-  ${guidedExerciseRampCard(A)}
-  ${window.RWWorkoutPhases ? RWWorkoutPhases.render(A,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id)) : ""}
+
   <details class="card"><summary>Workout audio</summary><div class="row">
     <button class="btn sm" data-premium="voiceCoach">Voice set logging</button></div></details>
   ${progression.length ? `<details class="card"><summary><b>Progression suggestions</b></summary>
   ${progression.map(({exercise,evidence,step,proposed}) => `<p><b>${esc(exercise.name)}</b> · ${step
     ? `Consider adding ${step} ${evidence[0].unit} — your saved weight jump — to reach ${proposed} ${evidence[0].unit}.`
     : "Consider the smallest load increase your equipment allows."} You reached at least ${evidence[0].ceiling} reps in every working set at ${evidence[0].weight} ${evidence[0].unit}, at RPE 7 or below, on ${evidence.map(x=>esc(fmtDate(x.date))).join(" and ")}. If technique, comfort or recovery changed, repeat the current load.</p>`).join("")}<p class="small mute">Use your next two sessions to check whether the new load still fits the plan. If several lifts keep outgrowing their targets, use Program Review before changing the whole routine.</p><a class="btn sm" href="#review">Program review</a></details>` : ""}
+  ${phaseCard("warmup")}
+  ${guidedExerciseRampCard(A)}
   ${A.exercises.map((e, ei) => exCard(e, ei)).join("")}
+  ${phaseCard("cooldown")}
   </div>
   <div class="thumbbar train-dock" id="thumbbar">
     <div class="row between train-dock-tools"><span class="small mute num">Workout time <b id="elapsed" role="timer">${workoutDuration(Date.now() - A.start)}</b></span><div class="row"><button class="btn sm" data-act="${guide.enabled()?"liveCoach":"guideStart"}">Coach</button><button class="btn sm ghost" data-premium="music" aria-label="Workout music">${ic("music",16)} Music</button>${lastStrengthSet(A) ? '<button class="btn sm ghost" data-act="restFeedback">How the set felt</button>' : ""}</div></div>
@@ -5776,7 +5780,9 @@ function startRest(e, set, notify = true) {
   }
   // In a superset, rest only after the last exercise of the group for that round.
   if (e.group) { const grp = ACTIVE.exercises.filter(x => x.group === e.group && !x.skipped); const last = grp[grp.length - 1]; if (last !== e) return; }
-  const sec = e.target?.rest ?? S.settings.restDefault;
+  // Warm-up sets get a short rest (at most a minute), like other workout apps; working sets use their planned rest.
+  const planned = e.target?.rest ?? S.settings.restDefault;
+  const sec = set?.t === "w" && planned ? Math.min(planned, 60) : planned;
   if (!sec) return;
   // A regular rest and its durable ownership share the instant the set
   // completed, just like the explicitly reviewed one-time rest.
@@ -7093,6 +7099,51 @@ function warmupRampPlateHint(set){
   const {out,left}=platesFor(weight+0.01,bar,sizes);
   return out.length&&Math.abs(left)<=0.01?` · each side: ${out.join(" + ")} lb`:"";
 }
+document.addEventListener("toggle",e=>{const d=e.target;if(d?.matches?.("details[data-phase-options]"))window.RWWorkoutPhases?.setOptionsOpen?.(d.dataset.phaseOptions,d.open);},true);
+// Warm-up sets for any loaded lift: about 40%, 60% and 80% of today's working weight (or last time's top set),
+// rounded to 5 lb or 2.5 kg. Not counted in records; each logged warm-up set gets a short rest timer.
+function generalRamp(exercise){
+  if(!exercise||exercise.kind!=="strength"||exercise.timed||exercise.assisted||exercise.skipped)return null;
+  if((exercise.sets||[]).some(z=>z.done&&z.t!=="w"))return null;
+  const z=(exercise.sets||[]).find(row=>!row.done&&row.t==="n");
+  if(!z)return null;
+  let w=Number(z.w),u=["lb","kg"].includes(z.u)?z.u:S.settings.units;
+  if(!(w>0)){
+    const prev=prevSetsFor(exercise.exId);
+    const top=(prev?.sets||[]).filter(row=>Number(row.w)>0).sort((a,b)=>toLb(Number(b.w),b.u)-toLb(Number(a.w),a.u))[0];
+    if(top){w=Number(top.w);u=top.u||u;}
+  }
+  if(!(w>0)||w>2000)return null;
+  const step=u==="kg"?2.5:5,seen=new Set(),sets=[];
+  for(const [f,r] of [[.4,10],[.6,6],[.8,3]]){const load=Math.round(w*f/step)*step;if(load>0&&load<w&&!seen.has(load)){seen.add(load);sets.push({w:load,u,r});}}
+  return sets.length?{working:{w,u},sets}:null;
+}
+const WARMUP_MACHINES=[["bk","Stationary bike"],["tm","Treadmill walk"],["rw","Rowing machine"],["el","Elliptical"],["ab","Air bike"],["st","Stair climber"]];
+const STRETCH_FOR={quads:"Standing quad stretch — 30 s each side",hamstrings:"Seated hamstring stretch — 30 s each side",glutes:"Figure-4 glute stretch — 30 s each side",
+  chest:"Doorway chest stretch — 30 s",back:"Child’s pose with a side reach — 30 s",lats:"Lat stretch holding a rack — 30 s each side",shoulders:"Cross-body shoulder stretch — 30 s each side",
+  calves:"Wall calf stretch — 30 s each side",triceps:"Overhead triceps stretch — 30 s each side",biceps:"Wall biceps stretch — 30 s each side",adductors:"Side lunge stretch — 30 s each side"};
+// What to actually do, as a list: an easy machine, a couple of movement drills and warm-up sets for the first lift.
+function concretePhase(workout,phase){
+  const profile=trainingProfile(),gear=profile.equipment||[],limits=(profile.limits||[]).join(" ");
+  const machine=WARMUP_MACHINES.find(([k])=>gear.includes(k)),planned=window.RWWorkoutPhases?.scheduledTargets?.(workout)?.[phase];
+  const cat=sessionCategory(workout)||"general",items=[];
+  if(phase==="warmup"){
+    const min=planned||5;
+    items.push({text:machine?`${machine[1]} — ${min} min, easy to moderate`:`Brisk march or easy jog in place — ${Math.min(min,3)} min`});
+    const knee=/knee/.test(limits),shoulder=/shoulder/.test(limits);
+    const lower=[knee?"Glute bridges × 10":"Bodyweight squats × 10","Leg swings × 10 each leg"],upper=[shoulder?"Wall slides × 8, small range":"Arm circles × 10 each direction",gear.includes("bd")?"Band pull-aparts × 15":"Scapular push-ups × 10"];
+    items.push(...(cat==="lower"?lower:cat==="upper"?upper:cat==="cardio"?[lower[1]]:[lower[0],upper[0]]).map(text=>({text})));
+    const ei=workout.exercises.findIndex(e=>!e.skipped&&e.kind==="strength"&&e.sets?.some(z=>!z.done&&z.t==="n"));
+    const lift=ei>=0?workout.exercises[ei]:null,ramp=lift&&!lift.sets.some(z=>z.t==="w")?generalRamp(lift):null;
+    if(ramp)items.push({text:`${lift.name} warm-up sets: ${ramp.sets.map(z=>`${z.w} ${z.u} × ${z.r}`).join(" · ")} (1 min rest)`,act:"warmups",ei,label:`Add warm-up sets to ${lift.name}`});
+    else if(lift&&!lift.sets.some(z=>z.t==="w"))items.push({text:`${lift.name}: 1–2 light sets of 8–10 before your working weight (1 min rest)`});
+  }else{
+    items.push({text:machine?`${machine[1]} — ${planned?Math.min(planned,5):3} min, very easy`:"Easy walk — 3 min"});
+    const muscles=[...new Set(workout.exercises.filter(e=>!e.skipped&&e.kind==="strength").map(e=>String(exOf(e.exId)?.m||"").toLowerCase()))].filter(m=>STRETCH_FOR[m]);
+    for(const m of (muscles.length?muscles:["hamstrings","chest"]).slice(0,3))items.push({text:STRETCH_FOR[m]});
+  }
+  return items;
+}
 function reviewExerciseRamp(workout,exercise,guidedWorking=null){
   const phases=window.RWWorkoutPhases, ei=workout?.exercises.indexOf(exercise);
   if(!exercise||!phases||!(ei>=0))return;
@@ -7110,13 +7161,16 @@ function reviewExerciseRamp(workout,exercise,guidedWorking=null){
   if(working&&RWGuided.exceedsEquipmentLoadLimit(exercise,working.w,working.u))
     return toast("The working weight exceeds the equipment limit. Review it before generating warm-up sets.");
   const setup=()=>JSON.stringify([S.settings.bar,S.settings.plates,S.settings.units]);
-  const ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
+  let ramp=phases.barbellRamp(exercise,exOf(exercise.exId).e,S.settings.bar,S.settings.plates);
+  // Machines, dumbbells and cables get the same kind of ramp from today's working weight (or last time's).
+  let shown=working;
+  if(!ramp.sets.length&&["manual","target"].includes(ramp.reason)){const g=generalRamp(exercise);if(g){ramp={sets:g.sets};shown={...working,w:g.working.w,u:g.working.u};}}
   if(!ramp.sets.length){
     const messages={manual:"For this equipment, add a set and mark it W; enter a comfortable light load manually.",started:"Working sets have started. Add any additional preparation manually.",target:"Enter the next working-set weight and unit first.",equipment:"Check your bar and plate settings.",light:"Working load is at or below the bar. Rehearse unloaded if appropriate."};
     return toast(messages[ramp.reason]||"No suitable automatic warm-up sets.");
   }
   const expected=JSON.stringify(workout), expectedSetup=setup();
-  const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(working.w)} ${esc(working.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
+  const dialog=sheet(`<h3>Confirm today’s working weight</h3><p>Use <b>${esc(shown.w)} ${esc(shown.u)}</b> for ${esc(exercise.name)}? This may be a saved weight. Confirm it only if it is your planned load for this workout.</p>
     <ul>${ramp.sets.map(z=>`<li>${z.w} ${z.u} × ${z.r}${guidedWorking?esc(warmupRampPlateHint(z)):""}</li>`).join("")}</ul><p class="small mute">Optional warm-up sets. Check that you have enough plates, and skip any load that does not feel appropriate.${guidedWorking?" Plate suggestions use your configured sizes, not your available inventory. You can also add a lighter warm-up set manually and mark it W.":""}</p>
     <div class="row"><button class="btn pri" id="confirmWarmupRamp">Confirm and add warm-up sets</button><button class="btn" data-act="close">Cancel</button></div>`);
   const stillCurrent=()=>dialog.isConnected&&ACTIVE===workout&&JSON.stringify(workout)===expected&&setup()===expectedSetup&&

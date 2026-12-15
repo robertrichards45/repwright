@@ -88,7 +88,7 @@ async def optional_phase_time_budget(browser):
     assert await read()==active
 
     await page.goto(BASE+"/#train")
-    prep=page.get_by_role("region",name="Workout preparation and recovery",exact=True)
+    prep=page.locator("#view:has([data-phase-card])")
     await prep.get_by_label("Warm-up actual minutes").fill("2")
     await prep.get_by_role("button",name="Log warm-up",exact=True).click()
     await expect(prep).to_contain_text("Warm-up: 2 min")

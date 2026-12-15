@@ -484,3 +484,10 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .today-muscles{display:flex;flex-wrap:wrap;gap:8px}
 .today-muscles .chip{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:inherit;font:inherit;font-weight:600;cursor:pointer}
 .today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+/* Warm-up and cool-down as cards in the workout flow */
+.phase-card h3{margin:0}
+.phase-card .phase-steps{margin:0;padding-left:22px;display:grid;gap:10px}
+.phase-card .phase-steps li{line-height:1.4}
+.phase-card .phase-steps li .btn{display:flex;margin-top:8px}
+.phase-card .phase-options>summary{font-size:.9rem}
+.phase-card.phase-done{opacity:.85}
