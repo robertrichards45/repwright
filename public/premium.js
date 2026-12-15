@@ -909,7 +909,7 @@ window.RWPremium = (() => {
     const patternsByRole = [
       ["squat","legpress","lunge","stepup","legext"], ["hpush","ipush","vpush","push","chest"],
       ["hpull","hrow","vpull","row","pull","upperback"], ["hinge","glute","ham","legcurl","hamcurl"],
-      ["core","carry","mobility"], ["cardio"]
+      ["core","carry","mobility"], ["cardio"], ["calf"], ["latraise","reardelt"]
     ];
     const isPowerlift = exercise => /^(?:back squat|barbell bench press|conventional deadlift)$/i.test(exercise.n);
     const {withActivityPreferences, exerciseModes} = RW;
@@ -921,8 +921,15 @@ window.RWPremium = (() => {
       const kept = new Set(state().S.avoidExercises || []), favs = new Set(state().S.favorites || []);
       const priority = x => 4 * Number(cfg.goal === "powerlifting" && !cfg.noWeights && isPowerlift(x)) +
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg)) + Number(favs.has(x.id));
-      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof))
+      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)))
         .sort((a,b) => priority(b) - priority(a));
+    }
+    // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
+    const isOutdoor = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
+    function saysIndoorOnly(cfg) {
+      const t = [cfg.outcome, cfg.history, cfg.activityNotes, cfg.avoid, cfg.prefer].map(x => String(x || "").toLowerCase().replaceAll("’", "'")).join(" . ");
+      return /\b(?:indoors? only|only (?:train|work ?out|exercise) indoors?|no outdoors?|nothing outdoors?|not outside|never outside|hate (?:being |running |training )?outside|(?:don'?t|do not|can'?t|cannot|won'?t|never) (?:want to |like to |wanna )?(?:work ?out|train|exercise|run|ride|bike|cycle|walk|go) (?:outside|outdoors))\b/.test(t)
+        || /\boutdoors?\b.{0,20}\b(?:not an option|isn'?t an option|is out|unsafe|not safe)\b/.test(t);
     }
     const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
     const isResistance = x => x.p !== "cardio" && x.p !== "mobility";
@@ -1108,6 +1115,7 @@ window.RWPremium = (() => {
     function interpretAnswers(cfg, candidates) {
       const said = [cfg.outcome, cfg.history].map(x => String(x || "").toLowerCase().replaceAll("’", "'")).join(" . ");
       const out = {priority:[], groups:[], lines:[], unused:[]};
+      if (cfg.indoorOnly) out.lines.push("You train indoors only: outdoor runs, walks and rides are left out of every day.");
       if (!said.replace(/[ .]/g, "")) return out;
       const names = new Set(candidates.map(x => x.n.toLowerCase()));
       for (const [re, list] of EXERCISE_ALIASES) if (re.test(said)) for (const n of list) {
@@ -1144,9 +1152,13 @@ window.RWPremium = (() => {
         return next;
       })}));
     }
+    // Movement families for redundancy: flat and incline presses are both chest pressing; everything else is its
+    // own pattern (squat, lunge/split squat, hinge, knee flexion, vertical/horizontal push and pull, ...).
+    const movementFamily = p => ({hpush:"chestpress", ipush:"chestpress", push:"chestpress"}[p] || p);
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
-      const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
+      // Two pushes and two pulls (different patterns where possible), a shoulder accessory; lower days add calves.
+      const upper = [1,2,1,2,7,4,5], lower = [0,3,0,3,6,4,5];
       const full = cfg.goal === "conditioning" ? [5,0,2,1,3,4] : index % 2 ? [3,2,1,0,4,5] : [0,1,2,3,4,5];
       // Recovery-aware frequency: newer lifters training 5+ days alternate lifting with conditioning-and-core
       // days, and a 7-day week always keeps one lighter day mid-week instead of lifting every day.
@@ -1155,7 +1167,7 @@ window.RWPremium = (() => {
       const splitDay = !cfg.focus && SPLIT_DAYS[split] ? SPLIT_DAYS[split][index % SPLIT_DAYS[split].length] : null;
       const dayFocus = cfg.focus || (splitDay ? (splitDay.groups ? "muscles" : splitDay.focus) : null);
       const dayGroups = cfg.focus ? (cfg.focusGroups || []) : splitDay?.groups || [];
-      const focusRoles = {upper:[1,2,1,2,4], lower:[0,3,0,3,4], conditioning:[5,4,4], full:null}[dayFocus] || (dayFocus === "full" ? full : null);
+      const focusRoles = {upper:[1,2,1,2,7,4], lower:[0,3,0,3,6,4], conditioning:[5,4,4], full:null}[dayFocus] || (dayFocus === "full" ? full : null);
       const baseRoles = focusRoles ? focusRoles : light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
       // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
       const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
@@ -1222,7 +1234,9 @@ window.RWPremium = (() => {
           added = false;
           for (const list of byGroup) {
             if (day.items.length >= 6) break;
-            const choice = list.filter(x => !day.items.some(i => i.exId === x.id) && fits(x));
+            const open = list.filter(x => !day.items.some(i => i.exId === x.id) && fits(x));
+            const usedP = new Set(day.items.map(i => exOf(i.exId)?.p));
+            const choice = open.filter(x => !usedP.has(x.p)).length ? open.filter(x => !usedP.has(x.p)) : open;
             const pick = choice.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choice[(round + variation) % Math.max(1, choice.length)];
             if (pick) { const n = day.items.length; add(pick); if (day.items.length > n) added = true; }
           }
@@ -1241,8 +1255,15 @@ window.RWPremium = (() => {
       }
       else for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const allChoices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
-        if (!allChoices.length) continue;
+        const fitting = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
+        if (!fitting.length) continue;
+        // Redundancy: a second exercise of a movement pattern already in the session (split squat after lunges,
+        // a second incline press, another pulldown grip) only when nothing else fits; and not the same exercise as
+        // the previous training day when an alternative exists.
+        const usedPatterns = new Set(day.items.map(i => movementFamily(exOf(i.exId)?.p)).filter(Boolean));
+        const fresh = fitting.filter(x => !usedPatterns.has(movementFamily(x.p)));
+        const rested = (fresh.length ? fresh : fitting).filter(x => !(cfg.prevDayIds || []).includes(x.id));
+        const allChoices = rested.length ? rested : fresh.length ? fresh : fitting;
         // Every other pick favors what they enjoy, so liked activities show up often without taking over the plan.
         const liked = allChoices.filter(x=>preferredActivity(x,cfg));
         const choices = liked.length && (cfg.onlyActivities || day.items.length % 2 === 0) ? liked : allChoices;
@@ -1262,6 +1283,31 @@ window.RWPremium = (() => {
         rest.splice(tail < 0 ? rest.length : tail, 0, ...grown);
         day.items.splice(0, day.items.length, ...rest);
       }
+      // Redundancy pass over the finished session (covers picks made before the role loop, like a liked activity):
+      // a repeated movement family is swapped for an unused pattern from the same day's roles, or dropped when the
+      // session still has enough lifting. Muscle-focus days keep repeats (that's what was asked for).
+      const dedupe = () => { if (dayFocus === "muscles") return;
+        const famOf = i => movementFamily(exOf(i.exId)?.p);
+        for (let k = day.items.length - 1; k >= 0; k--) {
+          const it = day.items[k];
+          if (it.kind !== "strength" || it.group || !day.items.some((j, n) => n < k && j.kind === "strength" && famOf(j) === famOf(it))) continue;
+          const used = new Set(day.items.map(famOf));
+          const swap = pool.find(x => roles.some(r => patternsByRole[r]?.includes(x.p)) && !used.has(movementFamily(x.p)) && x.p !== "cardio" &&
+            !day.items.some(j => j.exId === x.id) && !(dayIntent && window.RWIntent?.check(x, dayIntent)));
+          const strength = day.items.filter(j => j.kind === "strength").length;
+          if (swap) { const trial = day.items.slice(); trial[k] = movementFor(swap,cfg,phase); if (estMinutes({...day, items:trial}) <= +cfg.minutes) { day.items.splice(k, 1, trial[k]); continue; } }
+          if (strength > 3) day.items.splice(k, 1);
+        }
+      };
+      dedupe();
+      // Cardio placement: for strength and muscle goals, lifting comes first so the legs and lungs are fresh for the
+      // demanding sets and cardio follows; conditioning days lead with cardio; fat loss already puts it after the
+      // main lifts. Only the order changes.
+      const cardioAfter = ["strength","powerlifting","muscle","bodybuilding","general","consistency"].includes(cfg.goal) && dayFocus !== "conditioning" && !light;
+      if (cardioAfter && day.items.some(i => i.kind === "cardio") && day.items.some(i => i.kind === "strength")) {
+        const lifts = day.items.filter(i => i.kind !== "cardio"), cardio = day.items.filter(i => i.kind === "cardio");
+        day.items.splice(0, day.items.length, ...lifts, ...cardio);
+      }
       if (dayIntent && day.items.length) {
         const check = window.RWIntent.validateDay(day, dayIntent, exOf);
         if (!check.ok) {
@@ -1271,9 +1317,18 @@ window.RWPremium = (() => {
             class:again.ok && fixed.day.items.length ? "recovered" : "confirmed", recovered:again.ok && fixed.day.items.length > 0, detail:`${dayIntent.label}: ${check.violations.length} exercise(s) didn't fit`}); } catch {}
           if (!again.ok || !fixed.day.items.length) throw new Error(`I couldn't build ${dayIntent.label.toLowerCase()} with your equipment and time without including other muscles. Try more time or different equipment.`);
           day.items.splice(0, day.items.length, ...fixed.day.items);
+          // A repaired day can pick up a second exercise of a movement it already has; clean that up again.
+          dedupe();
         }
       }
       if (!day.items.length) throw new Error(`${day.name} has no eligible exercises within your time limit. Adjust your split, activity choices, equipment or time.`);
+      // Program day names say the objective: "Upper body — hypertrophy + cycling", "Lower body — strength".
+      if (!cfg.focus && !light && day.items.some(i => i.kind === "strength")) {
+        const desc = {strength:"strength", powerlifting:"strength", muscle:"hypertrophy", bodybuilding:"hypertrophy", fatloss:"strength & conditioning",
+          conditioning:"strength & conditioning", general:"strength", consistency:"strength"}[cfg.goal];
+        const [base, extra] = day.name.split(" + ");
+        if (desc && !/ — /.test(base)) day.name = `${base} — ${desc}${extra ? ` + ${extra}` : ""}`;
+      }
       return day;
     }
     function validatePlanBlocks(json, cfg, keys, phases) {
@@ -1398,6 +1453,7 @@ window.RWPremium = (() => {
       if (cfg.recentSets !== "" && (!Number.isInteger(+cfg.recentSets) || +cfg.recentSets < 0 || +cfg.recentSets > 40)) throw new Error("Enter 0 to 40 recent working sets or leave that field blank.");
       cfg.weekdays.sort((a,b)=>(a+6)%7-(b+6)%7);
       if (cfg.onlyActivities && !cfg.activities.length) throw new Error("Select at least one activity type to use in your plan.");
+      if (saysIndoorOnly(cfg) || cfg.indoorOnly) cfg.indoorOnly = true;
       const candidates = buildCandidates(cfg);
       if (!candidates.length) throw new Error("No exercises match your activity choices, equipment and exclusions. Check which equipment you can use or broaden your activity choices.");
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
@@ -1429,7 +1485,9 @@ window.RWPremium = (() => {
         cfg.growGroups = answers.groups;
         const quality = window.RWBuilderQuality, eligibleIds = new Set(candidates.map(x=>x.id));
         const make = (variation, budget) => {
-          const baseDays=cfg.weekdays.map((dow,index)=>splitCardioDay(offlineDay(candidates,budget,dow,index,0,variation),candidates,budget));
+          // Days are built in order so each can avoid repeating the previous training day's exercises.
+          const baseDays=[]; let prevDayIds=[];
+          cfg.weekdays.forEach((dow,index)=>{ const day=splitCardioDay(offlineDay(candidates,{...budget,prevDayIds},dow,index,0,variation),candidates,budget); baseDays.push(day); prevDayIds=day.items.map(i=>i.exId); });
           const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
           return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
           note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",

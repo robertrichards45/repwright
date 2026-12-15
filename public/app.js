@@ -16615,6 +16615,10 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
   const p = prog();
   if (plan.invalid) return coachPost(q, plan.invalid);
   const expected = JSON.stringify(p), blocks = plan.next.blocks, name = title;
+  // Coach changes share the builder's programming checks: a change that creates a new design problem (a second
+  // chest press on an upper day, cardio before lifting, pulldowns replacing every row) says so before it's saved.
+  const notes = coachProgrammingNotes(p, blocks);
+  if (notes.length) reason = `${reason || ""}${reason ? " " : ""}Review note: ${notes.join(" ")}`;
   return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
@@ -16625,6 +16629,17 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
       return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${label.toLowerCase()}). You can undo it here or in Edit history.`,
         undo:{type:"program", programId:p.id, after:JSON.stringify(r.stored), at:r.stored.revisions[0].at}};
     });
+}
+function coachProgrammingNotes(before, blocks) {
+  const Q = window.RWBuilderQuality;
+  if (!Q?.programIssues || !before) return [];
+  try {
+    const cfg = {goal:before.preferences?.goal || trainingProfile().goals?.[0] || "general"};
+    const had = new Set(Q.programIssues(before.blocks, cfg, {lookup:exOf}).filter(i => i.level === "hard").map(i => i.key));
+    const added = Q.programIssues(blocks, cfg, {lookup:exOf}).filter(i => i.level === "hard" && !had.has(i.key));
+    if (added.length) try { window.RWDiagRecord?.("builder.programming_note", {op:"coach-change", outcome:added[0].key.replace(/-\d.*$/, "").slice(0, 40), class:"suspected"}); } catch {}
+    return added.slice(0, 2).map(i => i.text);
+  } catch { return []; }
 }
 // Which exercise in the workout the athlete means: the longest phrase in what they said that names one of them.
 function coachActiveExercise(name, said = name) {
