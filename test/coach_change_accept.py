@@ -1803,11 +1803,14 @@ async def main():
             if url.endswith("/api/health"): return await r.fulfill(json={"ok":True, "ai":True, "provider":"openai", "passcode":False})
             if "/api/ai" in url or "/api/voice" in url or "/api/live-coach" in url or "/api/guided-voice" in url:
                 ai.append({"url":url, "body":r.request.post_data_json})
-                return await r.fulfill(json={"text":cloud["reply"]})
+                is_coach = "/api/ai" in url and (r.request.post_data_json or {}).get("task") == "coach"
+                reply = (cloud["reply"].pop(0) if is_coach else "Fixture advice.") if isinstance(cloud["reply"], list) else cloud["reply"]
+                if isinstance(cloud["reply"], list) and not cloud["reply"]: cloud["reply"] = "Fixture advice."
+                return await r.fulfill(json={"text":reply})
             await r.continue_()
         await ctx.route("**/*", route)
         page = await ctx.new_page(); page.set_default_timeout(8000)
-        errors = []; page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)[:200])); page.on("console", lambda m: "coach-retry" in m.text and print("CONSOLE", m.text[:400]))
         await page.goto(BASE); await page.wait_for_timeout(400)
         await page.evaluate(SEED)
         await page.goto(BASE + "/#coach"); await page.reload(); await page.wait_for_timeout(800)
@@ -2032,6 +2035,20 @@ async def main():
         check("#build" in page.url and await db("return (await RWDB.get('kv','state')).activeProgramId") == active_plan, "the new plan opens for review and the current plan stays active")
         await page.goto(BASE + "/#coach"); await page.wait_for_timeout(500)
         cloud["reply"] = "Fixture advice."
+        # Owner report: Coach said the changes were made, but nothing was. A claimed change with no reviewable block
+        # is asked for again; the block becomes a card, and the claim is never left standing.
+        block = "```beyondrep-change\n" + json.dumps({"title":"Rows for 5 sets", "reason":"More back work.", "scope":"program",
+            "operations":[{"op":"prescribe", "exercise":"Barbell bent-over row", "sets":5}]}) + "\n```"
+        cloud["reply"] = ["Done! I've updated your rows to 5 sets on all your upper days.", "Here's that change.\n" + block]
+        n_ai = len(ai)
+        r = await say("make my rows 5 sets")
+        check(len(ai) == n_ai + 2 and await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "I've updated" not in r and "Nothing is saved until you confirm" in r,
+              f"a claimed change is turned into a reviewable card, never left as 'done': {r[:200]}")
+        await tap("coachChangeCancel") if await page.locator("[data-act=coachChangeCancel]").count() else None
+        cloud["reply"] = ["I've changed your squat to 5 sets.", "Sure, sounds good."]
+        r = await say("make my squats 5 sets")
+        check("Nothing was changed" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, f"if no change can be produced, Coach says plainly nothing changed: {r[:200]}")
+        cloud["reply"] = "Fixture advice."
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
         calls_before = len(ai)
         r = await say("Coach, someone is using the bench press. Give me something else that works the same muscles.")
@@ -2117,7 +2134,7 @@ async def main():
         check(b["sets"] == 5 and b["reps"] == "3-5" and b["rest"] == 240 and b.get("load", "") != "9000 lb", "cloud proposal saved only after confirm, with validated values")
         cloud["reply"] = "Bench three times a week is fine."
         r = await say("What's a good bench press frequency?")
-        check("beyondrep-change" not in ai[-1]["body"]["system"], "25 plain questions don't pay for the change instructions")
+        check("beyondrep-change" in ai[-1]["body"]["system"], "25 with a plan, every question carries the change instructions so Coach can always act (owner decision)")
         # Owner report: Coach gave advice, then "do it" couldn't change anything. A follow-up after Coach's own advice
         # carries the change protocol with the exact names, and the proposal it returns is applied after confirm.
         cloud["reply"] = "For your knees I'd swap the leg press for a hack squat and add barbell hip thrusts on Lower A."
