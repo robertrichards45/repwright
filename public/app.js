@@ -24137,8 +24137,8 @@ function openCoachAfterWake(){
             // Keep a fresh wake on its exact missed workout check-in
             // rather than opening a general conversation or provider lease.
             if(guide.listenFromNativeWorkoutRecovery?.())return;
-            // Keep working-set check-ins local even when workout cues
-            // are spoken and playback can't be detected.
+            // Written guidance and explicitly selected Guided set check-ins
+            // use the existing local route when playback can't be detected.
             if(guide.listenFromNativeOpenLift?.())return;
             // Keep Guided on its mixing route during in-app music or
             // recently observed Apple Music playback. Don't open Live Coach.

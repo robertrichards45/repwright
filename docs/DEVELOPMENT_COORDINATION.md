@@ -209,4 +209,4 @@ Dot owns the native wake result check in the existing Live Coach panel and its l
 
 ### Guided wake routing for an open lift
 
-- Dot owns [#702](https://github.com/robertrichards45/repwright/pull/702), scoped to the installed wake route in `public/app.js` and `public/guided-session.js` and its simulated iPhone fixture. With spoken cues on, an intentional wake on an exact open strength set stays in Guided even when music is not detected. The separate Talk to Coach control remains available; no native build or physical-device pass is implied.
+- Dot owns [#702](https://github.com/robertrichards45/repwright/pull/702), scoped to the installed wake route in `public/app.js` and `public/guided-session.js` and its simulated iPhone fixture. With spoken cues on, users can opt into keeping intentional wakes on an open strength set in Guided even when music is not detected. The default wake route and separate Talk to Coach control remain available; no native build or physical-device pass is implied.

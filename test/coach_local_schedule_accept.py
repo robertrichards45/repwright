@@ -723,6 +723,10 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").set_checked(spoken)
+    if keep_open and spoken:
+        preferred=page.get_by_role("checkbox",name="Use Hey Coach for lifting set check-ins",exact=True)
+        await expect(preferred).not_to_be_checked()
+        await preferred.check()
     await page.locator("#guideEffort").uncheck()
     await page.get_by_role("button",name="Start guided workout").click()
     end=page.get_by_role("button",name="End guidance",exact=True)
@@ -733,6 +737,8 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
         await expect(resume).to_be_visible()
         await expect(end).to_have_count(0)
     saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+    if keep_open and spoken:
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideWakeSetCheckIn===true")
     before=await saved()
     if keep_open and spoken:
         # An explicit tap still opens general Coach while the same lift is open.
