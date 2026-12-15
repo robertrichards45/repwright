@@ -666,3 +666,19 @@ test('expired phase timers must be reviewed rather than paused',()=>{
  assert.equal(P.timerChange(w,{phase:'warmup',action:'review'},61000).elapsed,60);
  assert.deepEqual(P.summary(w),[]);
 });
+
+test("named planned phases pair the eligible activity with its duration and preserve optional controls",()=>{
+  const saved={...workout(),warmupNote:"private coach note",phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const original=JSON.stringify(saved), canUseActivity=id=>id==="spin-bike-steady"||id==="rowing-machine-steady";
+  const opening=P.nextGuidedCue(saved,{},1000,{canUseActivity});
+  const closing=P.nextGuidedCue({...saved,exercises:workout(true).exercises},null,1000,{canUseActivity});
+  assert.match(opening.message,/^Warm-up: stationary bike, 5 minutes\./i);
+  assert.match(opening.message,/“start warm-up”.*“skip warm-up”/i);
+  assert.match(closing.message,/^Cool-down: rowing machine, 3 minutes\./i);
+  assert.match(closing.message,/“start cool-down”.*“skip cool-down”/i);
+  assert.doesNotMatch(opening.message,/private coach note/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{canUseActivity:()=>false}).message,/stationary bike/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{limits:["avoid cycling"],canUseActivity}).message,/stationary bike/);
+  assert.equal(JSON.stringify(saved),original);
+});

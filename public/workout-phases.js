@@ -408,6 +408,12 @@
     }
     if(info.authoredWarmup&&activeTimer?.phase!==phase)
       return {phase,showNote:false,general:true,message:'Start with your planned warm-up. Your plan has optional written warm-up steps in Train. Say “show my warm-up steps” to open them, or “skip warm-up” to move on. Nothing starts automatically.'};
+    // A validated catalog activity with a saved duration is a plan entry,
+    // not interchangeable with a generic optional timer.
+    if(activity&&targets?.[phase]&&activeTimer?.phase!==phase){
+      const label=labels[phase], command=label.toLowerCase(), minutes=targets[phase];
+      return {phase,showNote:phase==='warmup'&&hasNote,message:`${label}: ${activityLabel(activity)}, ${minutes} ${minutes===1?"minute":"minutes"}. Keep it easy. Say “start ${command}” for a timer or “skip ${command}” to move on.`};
+    }
     if(generalWarmup){
       const steps=info.steps;
       const start=activity?'Before your first set, an optional warm-up. '+steps[0]:
