@@ -171,6 +171,17 @@
   }
 
   // "yesterday on my second bench press set, I did 225 pounds for eight reps, not 205"
+  // "Bench yesterday, add a set of 6 at 205", "bench yesterday I forgot a set of 6 at 205", "bench yesterday there was a
+  // 4th set": the lift and day come first, so they're put after the set, the way an addition is read.
+  function addAfterLift(t) {
+    t = t.replace(/\bi forgot (?=(?:a|an|one|another|two|three|four|\d+) (?:more |extra )?sets?\b)/, "i forgot to log ");
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const m = new RegExp(String.raw`^(?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?),? (${DAY}),? (?:(add|log|record|put in)|(i forgot to log|i also did|i did (?:another|one more|an extra|two more|three more|\d+ more))|there (?:was|were) (an?|another|one more|an extra|two more|three more|\d+ more)) (.+)$`).exec(t);
+    if (!m || !/\bsets?\b/.test(m[6]) || /\b(?:note|notes|feedback|warm ?-?ups?)\b/.test(m[6]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|add|log)\b/.test(m[1])) return t;
+    if (m[3]) return `${m[3]} ${m[6]} to ${m[1]} ${m[2]}`;
+    if (m[4]) return `${m[4]} ${m[6]} on ${m[1]} ${m[2]}`;
+    return `add ${m[5]} ${m[6]} to ${m[1]} ${m[2]}`;
+  }
   // Sets someone did but didn't log, said in everyday words. Returns {exercise, add:{count, reps, weight, unit}} or null.
   function historyAddition(t, WHEN) {
     // "3x12 at 20": a small first number written against the reps is sets × reps, as people write it in a log.
@@ -511,6 +522,7 @@
       const heavy = text != null && !listed ? weightsList(normalize(text)) : null, liftW = heavy && repsListLift(heavy.lead);
       if (liftW && liftW.exercise) return {...liftW, setList:heavy.weights.map(weight => ({weight, reps:null})), ...(heavy.unit ? {unit:heavy.unit} : {})};
     }
+    if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
     if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);
