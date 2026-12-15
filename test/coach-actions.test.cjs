@@ -2891,6 +2891,16 @@ test("a set named by what was logged, like \"the 205x7\", is that set", () => {
   assert.equal(P("the 7 on my workout yesterday should be 6"), null, "a workout isn't a lift");
 });
 
+test("a second exercise after \"and\" is named as waiting, not dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and the treadmill was 30 minutes", "bench yesterday set 3 was 6 reps and treadmill yesterday was 30 minutes"]) {
+    assert.deepEqual(P(q), {daysAgo:1, set:3, exercise:"bench", reps:6, otherExercise:"treadmill"}, q);
+    assert.match(plan(q).proposal.confirm, /I’ll correct that to 6 reps at 205 pounds\. Is that right\? After this, tell me the treadmill change on its own\.$/, q);
+  }
+  assert.equal(P("bench yesterday set 3 was 6 reps and set 2 was 9 reps").otherExercise, undefined, "two sets of one lift stay one request");
+  assert.equal(P("the last set of bench yesterday was 6 reps and it felt hard").otherExercise, undefined);
+});
+
 test("one set's weight and reps joined by \"and\" are one change", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   for (const q of ["bench yesterday set 3 was 6 reps and 225 lb", "set 3 of bench yesterday was 225 lb and 6 reps", "set 3 of bench yesterday was 225 and 6 reps",
