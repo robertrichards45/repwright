@@ -369,6 +369,23 @@
       ["bodyFatPct",/^what(?:'s| is) my (?:saved )?body fat(?: percentage)?$/]
     ].find(([,pattern])=>pattern.test(q))?.[0]||null;
   }
+  const activeRemovalLead=/^remove (.{1,80}?) from this workout[.!]?$/i;
+  function activeRemovalName(input){
+    return typeof input==="string"&&!/[?\r\n]/.test(input)?activeRemovalLead.exec(input.trim())?.[1]?.trim()??null:null;
+  }
+  function exactActiveRemoval(workout,name){
+    if(!Array.isArray(workout?.exercises)||workout.exercises.length<2||typeof name!=="string"||
+       workout.outdoorRun||workout.interval||workout.phaseTimer||workout.restEnd||workout.restPausedMs)return null;
+    const label=value=>typeof value==="string"?value.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase():"";
+    const named=workout.exercises.filter(e=>label(e?.name)===label(name));
+    if(!label(name)||named.length!==1)return null;
+    const [exercise]=named;
+    if(typeof exercise.uid!=="string"||!exercise.uid||workout.exercises.filter(e=>e?.uid===exercise.uid).length!==1||
+       !["strength","cardio","mobility"].includes(exercise.kind)||exercise.group||exercise.skipped||exercise.feedback||exercise.note||!Array.isArray(exercise.sets)||!exercise.sets.length||
+       exercise.sets.some(s=>!s||s.done!==false||s.at!=null||s.feedback||s.note||s.rir!=null||s.r||s.w||s.rpe||s.hr||s.dist||s.min||s.sec||s.interval)||
+       workout.restSource?.exercise===exercise.uid)return null;
+    return {exercise,index:workout.exercises.indexOf(exercise)};
+  }
   function parse(input, checkCompound=true) {
     const physicalField=savedPhysicalQuestion(input);
     if(physicalField)return {type:"get_saved_physical_field",field:physicalField};
@@ -937,7 +954,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

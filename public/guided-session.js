@@ -3515,6 +3515,22 @@ window.RWGuidedSession = (() => {
         "Use a fresh Guided Shortcut for the exact set skip. Nothing was skipped.":
         "Use a fresh Guided Shortcut for the exact set correction. Nothing changed.");
       if(completedDistanceWrite(old?.command?.type)){session.pending=null;render();return status(completedDistanceNoWrite,true);}
+      if(old?.kind==="active-removal"){
+        if(!fromButton)return status("Tap Confirm on that exact removal review. Nothing was removed.");
+        session.pending=null;
+        const scope=session, visit=routeEpoch;
+        const visible=()=>session===scope&&routeEpoch===visit&&window.location?.hash==="#train"&&
+          !document.hidden&&state().ACTIVE===old.workout&&Date.now()<old.expiry;
+        if(!visible()){render();return status("That removal review expired. Nothing was removed.");}
+        scope.applying=true;
+        let result;
+        try{result=await dispatchAction({...old.command,guidedReviewVisible:visible});}
+        catch{}
+        finally{scope.applying=false;}
+        if(session!==scope||routeEpoch!==visit)return;
+        render();
+        return status(result?.message||"I couldn’t verify the removal. Check Train before trying again.");
+      }
       const approved=!!old&&spokenApproval?.pending===old&&spokenApproval.visible();
       if(exactStrengthVoice(old?.command?.type)){
         if(!approved)return status(strengthNoWrite(old.command.type));
@@ -4453,6 +4469,22 @@ window.RWGuidedSession = (() => {
         if(currentPrompt())toast(stationHint);else status(stationHint);
         return;
       }
+      const removalName=RWGuided.activeRemovalName?.(text);
+      if(removalName||/^remove\b[^\r\n]*\bfrom this workout\b/i.test(text.trim())){
+        if(session.pending?.kind==="active-removal"){session.pending=null;render();}
+        if(!removalName)return status("Give one exact name: remove [exercise] from this workout. Nothing was removed.");
+        if(expectedPrompt||currentPrompt()||document.hidden||window.location?.hash!=="#train"||
+           session.conversation||resting()||pendingSetFeedbackDrafts().length||pendingExerciseFeedbackDrafts().length)
+          return status("Finish the current check-in or timer and review unsaved feedback first. Nothing was removed.");
+        const match=RWGuided.exactActiveRemoval(ACTIVE,removalName);
+        if(!match)return status("I couldn’t verify one untouched exercise by that exact name. Nothing was removed.");
+        const line=`Remove ${match.exercise.name} from this workout only? Logged sets and your program will stay unchanged. Tap Confirm or Cancel.`;
+        session.pending={kind:"active-removal",description:line,workout:ACTIVE,createdAt:Date.now(),expiry:Date.now()+30000,
+          command:{type:"apply_exact_active_removal",name:removalName,exercise:match.exercise.uid,target:workoutTarget(ACTIVE)}};
+        status(line);
+        render();
+        return;
+      }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
       const restFollowing=RWGuided.restFollowingRead?.(text);
@@ -5381,6 +5413,7 @@ window.RWGuidedSession = (() => {
            (!owner.listening||owner.listening.prompt===prompt))clearPrompt();
         return submit("confirm");
       }
+      if(pending?.kind==="active-removal")return trusted===true&&confirm(true);
       if(pending?.kind==="assisted")return confirm(trusted===true);
       if(pending?.repeatVoice||scopedWrite(type))return trusted===true&&confirm(true);
       return submit("confirm");
