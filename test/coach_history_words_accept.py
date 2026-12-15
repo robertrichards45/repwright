@@ -311,6 +311,11 @@ async def main():
         await expect(r).to_contain_text("for set 3. I’ll correct that to 9 reps at 205 pounds")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
+        # One set's reps and weight joined by "and"
+        r = await say("bench yesterday set 2 was 6 reps and 215 lb")
+        await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 215 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 2 as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
