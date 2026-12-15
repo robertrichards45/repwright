@@ -8,7 +8,7 @@ function createDetector(cfg){
   if(![low,high,minCycleMs,maxCycleMs,maxGapMs].every(Number.isFinite)||
      low>=high||minCycleMs<200||maxCycleMs<minCycleMs||maxCycleMs>30000||
      maxGapMs<=0||maxGapMs>=minCycleMs) throw new RangeError("Invalid calibration");
-  let last=null,phase="seek-low",start=null,peak=null,reps=0,invalid=0,totalMs=0,blocked=false;
+  let last=null,phase="seek-low",start=null,peak=null,reps=0,invalid=0,totalMs=0,blocked=false,finished=null;
   function resetCycle(){phase="seek-low";start=null;peak=null;}
   function result(){return {reps,invalid,meanCycleMs:reps?Math.round(totalMs/reps):null,usable:!blocked&&invalid===0&&reps>0};}
   return Object.freeze({
@@ -37,7 +37,7 @@ function createDetector(cfg){
       }
       return result();
     },
-    finish(){if(phase==="return-low"){invalid++;resetCycle();}blocked=true;return {...result(),usable:invalid===0&&reps>0&&reps<MAX_REPS};},
+    finish(){if(finished)return {...finished};if(phase==="return-low"){invalid++;resetCycle();}finished=result();blocked=true;return {...finished};},
     snapshot:result
   });
 }
