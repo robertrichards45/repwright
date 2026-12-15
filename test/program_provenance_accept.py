@@ -46,7 +46,7 @@ async def main():
         await page.wait_for_selector("#rwBuildCustomize"); await page.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")
         await page.locator("#rwBuildWeeks").select_option("4")
         await page.locator("#rwBuildSexNotes").fill("I’m currently pregnant and want help working out.")
-        await page.get_by_role("button",name="Design with AI",exact=True).click()
+        await page.get_by_role("button",name="Design with Coach",exact=True).click()
         await expect(page.locator(".toast")).to_contain_text("pregnancy or postpartum training")
         assert calls==[]
         await page.locator("#rwBuildSexNotes").fill("")
@@ -55,7 +55,7 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("injury rehabilitation")
         await expect(page.get_by_role("heading",name="Review your plan",exact=True)).to_have_count(0)
         await page.locator("#rwBuildHistory").fill("")
-        await page.get_by_role("button",name="Design with AI",exact=True).click()
+        await page.get_by_role("button",name="Design with Coach",exact=True).click()
         preview=page.locator(".builder-preview")
         await expect(preview).to_contain_text("2 × 6–8")
         assert UNAPPROVED not in await preview.inner_text()

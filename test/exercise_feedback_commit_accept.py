@@ -804,8 +804,8 @@ async def exercise_only_default(browser):
         if i<3:
             assert await page.evaluate("()=>effortCaptures.length") == 0
             assert not await page.evaluate("()=>effortQuestions.some(text=>/how did/i.test(text))")
-    await expect(page.locator("#guidedStatus")).to_contain_text("How did that exercise feel overall?")
-    await page.wait_for_function("()=>effortCaptures.length===1")
+    await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+    await page.wait_for_function("()=>effortCaptures.length===1 && effortQuestions.some(text=>text.includes('How did that exercise feel overall?'))")
     assert await page.evaluate("()=>effortQuestions.filter(text=>/how did/i.test(text)).length")==1
     note="It felt good but my lower back started hurting."
     await page.evaluate("""text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:effortCaptures[0],text}}))""",note)

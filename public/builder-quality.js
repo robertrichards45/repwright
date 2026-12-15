@@ -184,12 +184,17 @@
   const SPLIT_TEXT = {
     full: n => `Full-body sessions: with ${n} day${n === 1 ? "" : "s"} a week, each muscle still gets trained ${n > 1 ? `about ${n} times` : "once"} a week.`,
     upperLower: () => "Upper and lower body on alternating days, so each half recovers while you train the other.",
-    ppl: () => "Push, pull and legs on separate days, so each group gets focused work and two days to recover."
+    ppl: () => "Push, pull and legs on separate days, so each group gets focused work and two days to recover.",
+    upperLowerFull: () => "Upper body, lower body and a full-body day: each muscle gets trained twice a week with a day between.",
+    pplul: () => "Push, pull and legs, then an upper and a lower day: each muscle gets trained about twice a week.",
+    arnold: () => "Chest and back, shoulders and arms, then legs: big groups paired so each gets focused work.",
+    bodypart: () => "One muscle group a day: lots of focused work per group, each trained once a week with long recovery.",
+    torsoLimbs: () => "Torso days (chest, back, shoulders) alternate with limb days (legs and arms)."
   };
   function explainPlan(plan, cfg, ctx = {}) {
     const n = Number(cfg.days) || plan.blocks?.[0]?.days?.length || 0;
     const names = (plan.blocks?.[0]?.days || []).map(d => d.name).join(" ");
-    const split = /Upper body|Lower body/.test(names) ? "upperLower" : /\bPush\b|\bPull\b|\bLegs\b/.test(names) ? "ppl" : "full";
+    const split = SPLIT_TEXT[cfg.split] ? cfg.split : /Upper body|Lower body/.test(names) ? "upperLower" : /\bPush\b|\bPull\b|\bLegs\b/.test(names) ? "ppl" : "full";
     const lines = [SPLIT_TEXT[split](n)];
     if ((plan.blocks || []).length > 1) lines.push(`${plan.blocks.length} phases: the same main exercises carry through so your logged sets can guide progress, with ${plan.blocks.some(b => /Recovery/.test(b.name)) ? "a lighter recovery week in the middle" : "a review point between phases"}.`);
     if (cfg.maxCardioBlock) lines.push(`Cardio is split so you spend no more than ${cfg.maxCardioBlock} minutes on one machine.`);

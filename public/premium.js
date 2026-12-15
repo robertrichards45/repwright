@@ -498,7 +498,17 @@ window.RWPremium = (() => {
     const rememberCustomize = open => { customizeOpen = open; try { sessionStorage.setItem("br-builder-customize-v1", open ? "open" : "closed"); } catch {} };
     let generatedDraftGuard=null, lastRebuild=false;
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6], 7:[0,1,2,3,4,5,6]};
-    const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs"};
+    const splitLabels = {auto:"Let Coach choose", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs",
+      upperLowerFull:"Upper / lower / full body", pplul:"Push / pull / legs + upper / lower", arnold:"Chest & back / shoulders & arms / legs",
+      bodypart:"One muscle group a day (chest, back, legs, shoulders, arms)", torsoLimbs:"Torso / limbs"};
+    // Splits built from named days: each day says what it trains; RWIntent checks every exercise against it.
+    const SPLIT_DAYS = {
+      upperLowerFull:[{focus:"upper"}, {focus:"lower"}, {focus:"full"}],
+      pplul:[{groups:["chest","shoulders","triceps"], name:"Push"}, {groups:["back","biceps"], name:"Pull"}, {focus:"lower", name:"Legs"}, {focus:"upper"}, {focus:"lower"}],
+      arnold:[{groups:["chest","back"]}, {groups:["shoulders","arms"]}, {focus:"lower", name:"Legs"}],
+      bodypart:[{groups:["chest"]}, {groups:["back"]}, {focus:"lower", name:"Legs"}, {groups:["shoulders"]}, {groups:["arms"]}],
+      torsoLimbs:[{groups:["chest","back","shoulders"], name:"Torso"}, {groups:["legs","arms"], name:"Limbs"}],
+    };
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
     const blockWeeks = [4,6,8,12,16,24];
     const availableGear = Object.keys(RW.EQUIP);
@@ -587,6 +597,7 @@ window.RWPremium = (() => {
         ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button></div></div>`}
         ${rebuild?'<p class="small mute">Rebuild uses this plan’s goal and calendar. Logged workouts and locked sessions stay in place. Compare the new workouts before saving a version.</p>':""}
       </section>
+      ${planDraft ? builderPreview(rebuild) + `<p class="small mute builder-change-note">Want something different? Change your choices below and build again; this preview stays until you do.</p>` : ""}
       ${manual||rebuild?"":fitnessSetupBanner()+coachSetupBanner()}
       ${manual||rebuild?"":quickBuildCard(cfg,profile)}
       <nav class="builder-shortcuts" aria-label="Builder sections">
@@ -602,7 +613,7 @@ window.RWPremium = (() => {
           <label class="f">Primary goal<select id="rwBuildGoal" ${rebuild?"disabled":""}>${Object.entries(metricLabels).map(([k,v]) => option(k,v,cfg.goal)).join("")}</select></label>
           <label class="f">Experience<select id="rwBuildExperience">${Object.entries(RW.TRAINING_LEVELS).map(([key,label])=>option(key,label,cfg.experience)).join("")}</select></label>
         </div><label class="f">What do you want to accomplish?<input id="rwBuildOutcome" maxlength="220" placeholder="Example: do my first pull-up" value="${esc(cfg.outcome)}"></label>
-        <p class="small mute">Type your goal or tap the microphone on your iPhone keyboard to dictate it.</p>
+        <p class="small mute">Coach uses this: exercises you name get priority, muscles you want to grow get extra sets, and mentioning a break starts you gentler. The plan preview lists exactly what it used.</p>
         <label class="f">Exercises you want to prioritize<input id="rwBuildPrefer" maxlength="180" placeholder="Exercise names, separated by commas" value="${esc(cfg.prefer)}"></label>
         ${!manual ? `<fieldset class="fs stack"><legend>Training background</legend><div class="grid2">
           <label class="f">Preferred split<select id="rwBuildSplit">${Object.entries(splitLabels).map(([k,v])=>option(k,v,cfg.split)).join("")}</select></label>
@@ -612,9 +623,9 @@ window.RWPremium = (() => {
         </div>
           <label class="f">What have you been training lately?<input id="rwBuildHistory" maxlength="320" placeholder="Current lifts, weekly workload, recent breaks or competition experience" value="${esc(cfg.history)}"></label>
           <label class="f">Recent weekly working sets for a priority muscle or lift (optional)<input type="number" id="rwBuildRecentSets" min="0" max="40" step="1" value="${esc(cfg.recentSets)}"></label>
-          <label class="f">Any sex-specific considerations you want Coach to use?<input id="rwBuildSexNotes" maxlength="300" placeholder="Example: adjust on days when cycle symptoms affect training" value="${esc(cfg.sexNotes)}"></label>
+          <label class="f">Any sex-specific considerations you want Coach to use? <span class="small mute">(used when AI Coach drafts the plan)</span><input id="rwBuildSexNotes" maxlength="300" placeholder="Example: adjust on days when cycle symptoms affect training" value="${esc(cfg.sexNotes)}"></label>
         </fieldset>` : ""}
-        <fieldset class="fs stack"><legend>What do you enjoy doing?</legend><div class="checks">${Object.entries(RW.ACTIVITY_TYPES).map(([key,label])=>`<label><input type="checkbox" data-rw-activity value="${key}" ${cfg.activities.includes(key) ? "checked" : ""}> ${label}</label>`).join("")}</div>
+        <fieldset class="fs stack"><legend>What do you enjoy doing?</legend><p class="small mute" style="margin:0">Coach favors these but still uses other exercises when they fit your goal, unless you choose “Use only these activity types”.</p><div class="checks">${Object.entries(RW.ACTIVITY_TYPES).map(([key,label])=>`<label><input type="checkbox" data-rw-activity value="${key}" ${cfg.activities.includes(key) ? "checked" : ""}> ${label}</label>`).join("")}</div>
           <label class="switch"><input type="checkbox" id="rwOnlyActivities" ${cfg.onlyActivities ? "checked" : ""}> Use only these activity types</label>
           <label class="switch"><input type="checkbox" id="rwNoWeights" ${cfg.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
           <div class="row between builder-prefs"><span class="small">${(state().S.favorites||[]).length} favorite exercise${(state().S.favorites||[]).length===1?"":"s"} · ${(state().S.avoidExercises||[]).length} kept out of plans</span><button type="button" class="btn sm" data-act="exPrefs">Review exercise preferences</button></div>
@@ -645,10 +656,10 @@ window.RWPremium = (() => {
           <p class="small mute">Your saved Fitness profile restrictions also apply. These filters help narrow the catalog. Review any injury-related movement choices with the professional guiding your care.</p></fieldset>
       </section>
       </div></details>
-      <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with AI") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
+      <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with Coach") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
         ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
-        ${planDraft ? builderPreview(rebuild) : ""}</div>`;
+        </div>`;
     };
     // The profile can drive an automatic plan when it names a goal, an experience level and a schedule.
     function profileReady(profile){
@@ -674,11 +685,12 @@ window.RWPremium = (() => {
     }
     function planChecks(plan){
       const q = plan.quality;
-      if (!q && !plan.why?.length) return "";
+      if (!q && !plan.why?.length && !plan.answers?.length) return "";
       const warnings = q?.warnings || [];
       return `<div class="card stack builder-checks"><h4>${warnings.length ? "Worth a look before you start" : "Plan checks passed"}</h4>
         ${warnings.length ? `<ul class="small">${warnings.map(w=>`<li>${esc(w.text)}</li>`).join("")}</ul>` :
           `<p class="small mute">Checked on this device: ${esc((q?.checks||[]).join(", ").toLowerCase())}.</p>`}
+        ${plan.answers?.length ? `<div class="card stack builder-answers" style="gap:6px"><b>How Coach used your answers</b><ul class="small" style="margin:0;padding-left:18px">${plan.answers.map(line=>`<li>${esc(line)}</li>`).join("")}</ul></div>` : ""}
         ${plan.why?.length ? `<details class="builder-why"><summary>Why this plan is built this way</summary><ul class="small">${plan.why.map(line=>`<li>${esc(line)}</li>`).join("")}</ul></details>` : ""}</div>`;
     }
     function sessionWhy(day,cfg){
@@ -964,7 +976,7 @@ window.RWPremium = (() => {
       render();
       focusPanelHeading("rwBuildPreview");
     }
-    const foundational = cfg => ["new","returning"].includes(cfg.experience);
+    const foundational = cfg => ["new","returning"].includes(cfg.experience) || cfg.returningFromBreak === true;
     const timedIntervals = x => x.p === "cardio" && /interval|circuit/i.test(x.n);
     function movementFor(x, cfg, phase = 0) {
       if (timedIntervals(x)) {
@@ -1086,6 +1098,52 @@ window.RWPremium = (() => {
       }
       return next;
     }
+    // Free-text answers in the builder must change the plan, not just sit there. Read them deterministically:
+    // exercises named become priorities, muscles they want to grow get more sets, a break means a gentler start,
+    // and goal words that disagree with the chosen goal are pointed out. lines say what was used and what wasn't.
+    const EXERCISE_ALIASES = [[/\bpull[- ]?ups?\b|\bchin[- ]?ups?\b/, ["pull-up","assisted pull-up","negative pull-up","chin-up"]], [/\bpush[- ]?ups?\b/, ["push-up"]],
+      [/\bbench(?: press)?\b/, ["barbell bench press"]], [/\bsquats?\b/, ["back squat","goblet squat"]], [/\bdead ?lifts?\b/, ["conventional deadlift","trap bar deadlift"]],
+      [/\b(?:overhead|military|shoulder) press\b|\bohp\b/, ["overhead press"]], [/\bhip thrusts?\b/, ["barbell hip thrust","hip thrust"]], [/\bdips?\b/, ["dip"]],
+      [/\brows?\b/, ["barbell row","one-arm dumbbell row"]], [/\bplanks?\b/, ["front plank"]], [/\blunges?\b/, ["walking lunge","reverse lunge"]]];
+    function interpretAnswers(cfg, candidates) {
+      const said = [cfg.outcome, cfg.history].map(x => String(x || "").toLowerCase().replaceAll("’", "'")).join(" . ");
+      const out = {priority:[], groups:[], lines:[], unused:[]};
+      if (!said.replace(/[ .]/g, "")) return out;
+      const names = new Set(candidates.map(x => x.n.toLowerCase()));
+      for (const [re, list] of EXERCISE_ALIASES) if (re.test(said)) for (const n of list) {
+        const hit = [...names].find(name => name === n || name.startsWith(n + " ") || name.startsWith(n + " ("));
+        if (hit && !out.priority.includes(hit)) out.priority.push(hit);
+      }
+      // Muscles to grow are read with the named exercises taken out ("first pull-up" isn't a request for back work).
+      const muscleText = EXERCISE_ALIASES.reduce((t, [re]) => t.replace(new RegExp(re.source, "g"), " "), said);
+      const grow = /\b(?:bigger|grow|build|bring up|stronger|tone|bulk up|more muscular|thicker|wider)\b/.test(muscleText) && window.RWIntent?.parse(muscleText);
+      if (grow && grow.focus === "muscles") out.groups = grow.groups.filter(g => g !== "core" || /\b(?:abs|core)\b/.test(said));
+      const breakWords = /\b(?:break|time off|haven'?t (?:trained|worked out|lifted)|been a while|out of shape|getting back|coming back|just starting|starting over|months off|years off|returning)\b/.test(said);
+      if (out.priority.length) out.lines.push(`You mentioned ${out.priority.slice(0, 3).map(n => n.replace(/\b\w/, c => c.toUpperCase())).join(", ")}: ${out.priority.length === 1 ? "it's" : "they're"} prioritized where your days have room for ${out.priority.length === 1 ? "it" : "them"}.`);
+      if (out.groups.length) out.lines.push(`You want more ${out.groups.map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase()).join(" and ")}: those exercises get an extra set where the time allows.`);
+      if (breakWords && !foundational(cfg)) { cfg.returningFromBreak = true; out.lines.push("You're coming back from a break: the plan starts with fewer sets and lighter progression for the first weeks."); }
+      if (/\b(?:lose|losing|drop|cut|shed) (?:some )?(?:weight|fat|pounds|lbs|body ?fat)|\b(?:slim|lean) (?:down|out)\b/.test(said) && cfg.goal !== "fatloss")
+        out.lines.push(`You mentioned losing fat, but your primary goal is ${String(metricLabels[cfg.goal] || cfg.goal).toLowerCase()}. Choose Fat loss as the primary goal if that matters most; Coach didn't change it for you.`);
+      if (/\b(?:run|running|5k|10k|marathon|race|endurance|stamina|cardio)\b/.test(said) && !["conditioning","fatloss"].includes(cfg.goal))
+        out.lines.push("You mentioned running or endurance: choose Endurance & conditioning as the goal, or tick Cycling or Other cardio under What do you enjoy, to get more cardio.");
+      if (!out.lines.length) out.unused.push("Coach couldn't turn what you wrote into a specific change on this device, so the plan comes from the choices above. It's saved with the plan, and AI Coach can use it when AI is on.");
+      cfg.prefer = [cfg.prefer, ...out.priority].filter(Boolean).join(", ");
+      return out;
+    }
+    // More sets (up to 5) for the muscles they asked to grow, day by day, only while the day still fits the time.
+    function emphasizeGroups(blocks, groups, cfg) {
+      if (!groups.length || !window.RWIntent) return blocks;
+      const muscles = new Set(groups.flatMap(g => window.RWIntent.GROUPS[g] || []));
+      return blocks.map(block => ({...block, days:block.days.map(day => {
+        const next = {...day, items:day.items.map(i => ({...i}))};
+        for (const item of next.items) {
+          if (item.kind !== "strength" || !muscles.has(String(exOf(item.exId)?.m || "").toLowerCase()) || !(item.sets < 5)) continue;
+          item.sets += 1;
+          if (estMinutes(next) > Number(cfg.minutes)) item.sets -= 1;
+        }
+        return next;
+      })}));
+    }
     function offlineDay(candidates,cfg,dow,index,phase,variation) {
       const split = cfg.split === "auto" ? (cfg.goal!=="conditioning" && +cfg.days >= 5 && !foundational(cfg) ? "upperLower" : "full") : cfg.split;
       const upper = [1,2,1,2,4,5], lower = [0,3,0,3,4,5];
@@ -1093,19 +1151,26 @@ window.RWPremium = (() => {
       // Recovery-aware frequency: newer lifters training 5+ days alternate lifting with conditioning-and-core
       // days, and a 7-day week always keeps one lighter day mid-week instead of lifting every day.
       const light = cfg.split === "auto" && cfg.goal !== "conditioning" && ((+cfg.days >= 5 && foundational(cfg) && index % 2 === 1) || (+cfg.days === 7 && !foundational(cfg) && index === 3));
-      const focusRoles = {upper:[1,2,1,2,4], lower:[0,3,0,3,4], conditioning:[5,4,4], full:null}[cfg.focus];
+      // The day's own spec: the Workout-for-today focus, else the chosen split's day for this slot.
+      const splitDay = !cfg.focus && SPLIT_DAYS[split] ? SPLIT_DAYS[split][index % SPLIT_DAYS[split].length] : null;
+      const dayFocus = cfg.focus || (splitDay ? (splitDay.groups ? "muscles" : splitDay.focus) : null);
+      const dayGroups = cfg.focus ? (cfg.focusGroups || []) : splitDay?.groups || [];
+      const focusRoles = {upper:[1,2,1,2,4], lower:[0,3,0,3,4], conditioning:[5,4,4], full:null}[dayFocus] || (dayFocus === "full" ? full : null);
       const baseRoles = focusRoles ? focusRoles : light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
       // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
       const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
       // What this day is for, independent of how it's built: checked after building (RWIntent), never inferred from the result.
-      const dayIntent = !window.RWIntent ? null : cfg.focus ? window.RWIntent.intentFor(cfg.focus, cfg.focusGroups || [])
-        : light ? window.RWIntent.fromFocus("conditioning") : split === "upperLower" ? window.RWIntent.fromFocus(index % 2 ? "lower" : "upper")
-        : split === "ppl" ? [window.RWIntent.fromGroups(["chest","shoulders","triceps"],"Push"), window.RWIntent.fromGroups(["back","biceps"],"Pull"), window.RWIntent.fromFocus("lower")][index % 3] : null;
-      const day = {dow,name:cfg.focus === "muscles" ? (dayIntent?.label || "Muscle focus") : cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
+      const finisher = intent => intent && !cfg.focus ? {...intent, finisher:true} : intent;
+      const dayIntent = !window.RWIntent ? null : dayFocus ? finisher(dayFocus === "muscles" ? window.RWIntent.fromGroups(dayGroups, splitDay?.name) : window.RWIntent.fromFocus(dayFocus))
+        : light ? window.RWIntent.fromFocus("conditioning") : split === "upperLower" ? finisher(window.RWIntent.fromFocus(index % 2 ? "lower" : "upper"))
+        : split === "ppl" ? finisher([window.RWIntent.fromGroups(["chest","shoulders","triceps"],"Push"), window.RWIntent.fromGroups(["back","biceps"],"Pull"), window.RWIntent.fromFocus("lower")][index % 3]) : null;
+      const day = {dow,name:splitDay ? (splitDay.name || dayIntent?.label || "Workout") + (SPLIT_DAYS[split].length < +cfg.days ? ` ${Math.floor(index / SPLIT_DAYS[split].length) + 1}` : "") : cfg.focus === "muscles" ? (dayIntent?.label || "Muscle focus") : cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
         ? candidates.filter(isResistance) : [];
-      const pool = favorites.length && cfg.goal !== "powerlifting" ? favorites : candidates;
+      // What the person enjoys is favored, not a fence: the plan can use other exercises unless they chose
+      // "Use only these activity types" (buildCandidates already removes what they excluded or can't do).
+      const pool = cfg.onlyActivities && favorites.length ? favorites : candidates;
       const activeModes = cfg.activities.filter(mode=>pool.some(x=>exerciseModes(x,cfg.gear).includes(mode)));
       const emphasis = cfg.split === "auto" && cfg.goal !== "powerlifting" && activeModes.length ? activeModes[index % activeModes.length] : undefined;
       const priority = cfg.prefer.toLowerCase().split(",").map(p=>p.trim()).filter(Boolean);
@@ -1131,14 +1196,25 @@ window.RWPremium = (() => {
         const modePriority = emphasis === "cycling" ? choices.filter(x=>!timedIntervals(x)) : emphasis === "intervals" ? choices.filter(x=>!exerciseModes(x,cfg.gear).includes("cycling")) : choices;
         const preferred = modePriority.length ? modePriority : choices;
         add(preferred.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || preferred[(index+variation)%preferred.length]);
-        day.name = `${RW.ACTIVITY_TYPES[emphasis]} ${index+1}`;
+        // The name says what the day trains first; a cardio-type activity they enjoy is added to it ("Upper body + cycling").
+        const base = day.name, activity = {cycling:"cycling", intervals:"intervals", cardio:"cardio"}[emphasis];
+        day.name = activity ? `${base} + ${activity}` : base;
       }
       if (supplemental.length) {
         const optional = supplemental.find(x=>!day.items.some(item=>item.exId===x.id) && roles.some(role=>patternsByRole[role].includes(x.p)) &&
           estMinutes({items:[...day.items,movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (optional) add(optional);
       }
-      if (cfg.focus === "muscles" && dayIntent) {
+      // Muscles the person said they want to grow ("bigger arms") get one exercise on every day that trains them,
+      // chosen before the rest so the time limit can't squeeze them out.
+      const growIds = new Set();
+      for (const g of (!cfg.focus && window.RWIntent ? cfg.growGroups || [] : [])) {
+        const muscles = window.RWIntent.GROUPS[g] || [];
+        const pick = pool.filter(x => muscles.includes(String(x.m || "").toLowerCase()) && x.p !== "cardio" && !day.items.some(i => i.exId === x.id) && fits(x) && !(dayIntent && window.RWIntent.check(x, dayIntent)));
+        const choice = pick[(index + variation) % Math.max(1, pick.length)];
+        if (choice) { add(choice); growIds.add(choice.id); }
+      }
+      if (dayFocus === "muscles" && dayIntent) {
         // Named muscles ("biceps and triceps"): take turns between them, each time the next fitting exercise whose
         // primary muscle is that group, until the time is used or six exercises are in.
         const byGroup = dayIntent.groups.map(g => pool.filter(x => window.RWIntent.GROUPS[g].includes(String(x.m || "").toLowerCase()) && x.p !== "cardio"));
@@ -1158,13 +1234,18 @@ window.RWPremium = (() => {
           item.sets += 1;
           if (estMinutes(day) > +cfg.minutes) { item.sets -= 1; break; }
         }
+        // Program split days keep a short cardio finisher for fat loss and conditioning goals when it fits.
+        if (!cfg.focus && ["fatloss","conditioning"].includes(cfg.goal)) { const c = pool.find(x => x.p === "cardio" && fits(x)); if (c) add(c); }
         // Named muscles with nothing that fits are reported, never silently swapped for other muscles.
         day.missing = dayIntent.groups.filter(g => !day.items.some(i => window.RWIntent.GROUPS[g].includes(String(exOf(i.exId)?.m || "").toLowerCase())));
       }
       else for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
-        const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
-        if (!choices.length) continue;
+        const allChoices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
+        if (!allChoices.length) continue;
+        // Every other pick favors what they enjoy, so liked activities show up often without taking over the plan.
+        const liked = allChoices.filter(x=>preferredActivity(x,cfg));
+        const choices = liked.length && (cfg.onlyActivities || day.items.length % 2 === 0) ? liked : allChoices;
         const exercise = (role===5 && cfg.goal==="conditioning" && (foundational(cfg)||cfg.recovery==="limited") && choices.find(x=>!timedIntervals(x))) || (cfg.goal === "powerlifting" && choices.find(isPowerlift)) ||
           choices.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choices[(index+variation)%choices.length];
         add(exercise);
@@ -1173,6 +1254,13 @@ window.RWPremium = (() => {
       if (!day.items.length && favorites.length && !cfg.onlyActivities) {
         const next = candidates.find(x=>roles.some(role=>patternsByRole[role].includes(x.p)) && estMinutes({items:[movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (next) add(next);
+      }
+      // Muscles they asked to grow were given room first (see before the roles); place them after the main lifts.
+      if (growIds.size) {
+        const grown = day.items.filter(i => growIds.has(i.exId) && !i.group), rest = day.items.filter(i => !grown.includes(i));
+        const tail = rest.findIndex(i => i.kind === "cardio" || ["mobility","core","flexion"].includes(exOf(i.exId)?.p));
+        rest.splice(tail < 0 ? rest.length : tail, 0, ...grown);
+        day.items.splice(0, day.items.length, ...rest);
       }
       if (dayIntent && day.items.length) {
         const check = window.RWIntent.validateDay(day, dayIntent, exOf);
@@ -1300,9 +1388,11 @@ window.RWPremium = (() => {
       const originalProfile = JSON.stringify(state().S.profile);
       const rebuildExpected=routeArg()==="rebuild"?JSON.stringify(prog()):null;
       const cfg = withActivityPreferences(copy(builder)), profile = state().S.profile;
+      let answers = {priority:[], groups:[], lines:[], unused:[]};
       const scope = RW.automaticProgramScope(profile,cfg.scope,cfg);
       if (scope) throw new Error(scope);
       checkGeneratedIntake(cfg,profile);
+      if (SPLIT_DAYS[cfg.split] && cfg.weekdays.length < SPLIT_DAYS[cfg.split].length) throw new Error(`${splitLabels[cfg.split]} needs ${SPLIT_DAYS[cfg.split].length} training days a week so every day of the split gets trained. Choose more days or a different split.`);
       if (cfg.split === "ppl" && cfg.weekdays.length < 3) throw new Error("Push / pull / legs needs three scheduled days. Try full body or upper / lower with two days.");
       if (cfg.eventDate && (!dateValid(cfg.eventDate) || cfg.eventDate < ymd())) throw new Error("Enter an upcoming event date or leave it blank.");
       if (cfg.recentSets !== "" && (!Number.isInteger(+cfg.recentSets) || +cfg.recentSets < 0 || +cfg.recentSets > 40)) throw new Error("Enter 0 to 40 recent working sets or leave that field blank.");
@@ -1335,6 +1425,8 @@ window.RWPremium = (() => {
       } else {
         // Build three candidate plans and keep the one the deterministic review scores highest. Warm-up and
         // cool-down time is reserved from the session budget first; if that leaves too little room, retry without it.
+        answers = interpretAnswers(cfg, candidates);
+        cfg.growGroups = answers.groups;
         const quality = window.RWBuilderQuality, eligibleIds = new Set(candidates.map(x=>x.id));
         const make = (variation, budget) => {
           const baseDays=cfg.weekdays.map((dow,index)=>splitCardioDay(offlineDay(candidates,budget,dow,index,0,variation),candidates,budget));
@@ -1359,7 +1451,7 @@ window.RWPremium = (() => {
           if (best) break;
         }
         if (!best) throw lastError;
-        blocks = best.blocks;
+        blocks = answers.groups.length ? emphasizeGroups(best.blocks, answers.groups, {...cfg, minutes:String(Math.max(5, Number(cfg.minutes) - best.reserve.warmup - best.reserve.cooldown))}) : best.blocks;
         phaseDefaults = best.reserve;
       }
       if (route() !== "build" || state().S.profile !== profile || JSON.stringify(state().S.profile) !== originalProfile ||
@@ -1380,7 +1472,8 @@ window.RWPremium = (() => {
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
-      planDraft.why = window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [];
+      planDraft.answers = [...answers.lines, ...answers.unused];
+      planDraft.why = [...(window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [])];
       draftPhaseValues = {};
       if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);
       if (phaseDefaults.cooldown) draftPhaseValues.cooldown = String(phaseDefaults.cooldown);
