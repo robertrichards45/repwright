@@ -16436,6 +16436,14 @@ const COACH_UNDO = {
     if (r.ok && ["history","session","progress"].includes(route())) render();
     return r.ok ? {ok:true, message:"The effort is back to what it was."} : r;
   },
+  async history_sets_swapped(u) {
+    const session = SESS.find(s => s.id === u.sessionId);
+    if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
+    const original = JSON.parse(u.before);
+    const r = await coachHistoryReplaceWrite(u.sessionId, u.ei, u.after, {...original, prs:session.prs, coachReview:session.coachReview});
+    if (r.ok && ["history","session","progress"].includes(route())) render();
+    return r.ok ? {ok:true, message:"Those sets are back in their old order."} : r;
+  },
   async history_set_drop(u) {
     const session = SESS.find(s => s.id === u.sessionId);
     if (!session || JSON.stringify(session) !== u.after) return {ok:false, message:"That workout changed after the correction. Edit it in History."};
@@ -18852,6 +18860,17 @@ async function coachHistory(q, request) {
     return {ok:true, message:P.picked ? `Saved: ${P.picked} of ${P.exerciseName} now show RPE ${P.rpe}. Weights, reps and records didn’t change.`
       : `Saved: ${P.setIndexes.length > 1 ? `every set` : P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
       undo:{type:"history_set_rpe", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
+  });
+  if (P.op === "history_swap_sets") return offerCoachChange(q, P, async () => {
+    const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], sets = exercise?.sets;
+    const [a, b] = P.setIndexes;
+    if (!sets || exercise.exId !== P.exerciseId || !sets[a] || !sets[b]) return {ok:false, stale:true, message:"That workout changed. Ask me again."};
+    [sets[a], sets[b]] = [sets[b], sets[a]];
+    const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
+    if (!r.ok) return r;
+    if (["history","session","progress"].includes(route())) render();
+    return {ok:true, message:`Swapped and saved: ${P.picked} of ${P.exerciseName} have traded places. Volume and records stay the same; your plan didn’t change.`,
+      undo:{type:"history_sets_swapped", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_set_drop") return offerCoachChange(q, P, async () => {
     const draft = JSON.parse(P.expected), exercise = draft.exercises?.[P.exerciseIndex], set = exercise?.sets?.[P.setIndex];
