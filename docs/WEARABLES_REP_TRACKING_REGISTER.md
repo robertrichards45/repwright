@@ -71,3 +71,11 @@ Status: foundation started, not a release requirement for initial TestFlight. Th
 - [x] Added regression tests to standard npm test command. Hosted test execution not yet confirmed.
 - [ ] Connect the trusted native adapters to registry; maintain evidence dates and exact version coverage. No fixture may be promoted into production evidence.
 - [ ] Render preview and status in settings; wire warning tracker to existing Coach audio path, not a separate player. Verify accessibility, state transitions and physical-device behavior.
+
+## Experimental motion detector foundation
+- [x] Added local calibrated scalar cycle detector (public/wearable-motion.js) with hysteresis, duration bounds, incomplete-cycle rejection, duplicate/out-of-order timestamp and sensor-gap rejection, and mean cycle duration.
+- [x] Added synthetic fixtures to standard npm test. No live AI or device sensor access in this batch.
+- [ ] Verify the detector tests in CI; no physical-device or exercise accuracy evidence yet.
+- [ ] Implement trusted per-device/exercise sensor projection and calibration, orientation handling, sampling and noise filters, and labelled real motion validation. The synthetic scalar thresholds are not production calibration.
+- [ ] Connect detector to exact-set lifecycle with opt-in, disconnect and permission cancellation, stale capture rejection, manual correction and confirmed existing save path. Never translate detector usability into a fabricated numerical confidence score.
+- [ ] Validate partial repetitions, stationary wrists, non-exercise movement, variable tempo and interrupted sessions on real devices before enabling. Do not infer completion, weight or safe form from a cycle count.
