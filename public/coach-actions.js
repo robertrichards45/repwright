@@ -527,9 +527,10 @@
     // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
     const picked = /^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) /.test(normalize(text)) ? null : pickedSets(normalize(text));
     if (picked) {
-      // "The last two sets of bench yesterday were 6 and 5": one rep count for each picked set, in order.
-      const listed = repsList(picked.text), lift = listed && repsListLift(listed.lead);
-      if (lift && (lift.exercise || picked.name)) return {...lift, ...(!lift.exercise ? {exercise:picked.name} : {}), pick:picked.pick, pickReps:listed.reps};
+      // "The last two sets of bench yesterday were 6 and 5" (or "215 and 225"): one value for each picked set, in order.
+      const listed = repsList(picked.text), heavy = !listed && weightsList(picked.text), src = listed || heavy, lift = src && repsListLift(src.lead);
+      if (lift && (lift.exercise || picked.name)) return {...lift, ...(!lift.exercise ? {exercise:picked.name} : {}), pick:picked.pick,
+        pickValues:listed ? listed.reps.map(reps => ({weight:listed.weight ?? null, reps})) : heavy.weights.map(weight => ({weight, reps:null})), ...(src.unit ? {unit:src.unit} : {})};
       let r = parseHistoryCorrectionWords(picked.text);
       // A bare number over 30 for a run of sets is a weight, as it is for one named set.
       const bare = /\b(?:was|were|is|should(?:'ve| have)? be(?:en)?) (\d+(?:\.\d+)?)$/.exec(picked.text);
@@ -1352,18 +1353,25 @@
           confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for ${names} (${chosen.map(show).join(", ")}). Is that right?`}};
       }
       if (!chosen.every(({set}) => set.u === unit0)) return stop(`Those sets of ${exercise.name} are in more than one unit. Open the workout in History and correct them there.`);
-      if (Array.isArray(request.pickReps)) {
-        const list = request.pickReps, names = end - start === 1 ? `sets ${start} and ${end}` : `sets ${start}–${end}`;
+      if (Array.isArray(request.pickValues)) {
+        const list = request.pickValues, names = end - start === 1 ? `sets ${start} and ${end}` : `sets ${start}–${end}`;
+        const noWeights = list.every(v => v.weight == null), noReps = list.every(v => v.reps == null), kind = noWeights ? "rep counts" : noReps ? "weights" : "values";
         if (list.length !== chosen.length)
-          return {question:`You named ${chosen.length} sets and gave ${list.length} rep counts. Tell me the reps for each set, like “set ${start} was ${list[0]} and set ${start + 1} was ${list[1] ?? list[0]}”.`};
-        const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, after = (row, i) => `${row.set.w} ${unit0} × ${list[i]}`;
-        if (chosen.every((row, i) => Number(row.set.r) === list[i])) return stop(`${names[0].toUpperCase() + names.slice(1)} of ${exercise.name} already show that.`);
+          return {question:`You named ${chosen.length} sets and gave ${list.length} ${kind}. Tell me each set on its own, like “set ${start} was ${list[0].reps ?? list[0].weight} and set ${start + 1} was ${(list[1] ?? list[0]).reps ?? (list[1] ?? list[0]).weight}”.`};
+        if (!noWeights && request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weights in ${unit0}.`};
+        if (list.some(v => v.weight != null && !(v.weight > 0 && v.weight <= 2000))) return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
+        const fixed = chosen.map((row, i) => ({row, w:list[i].weight ?? Number(row.set.w), r:list[i].reps ?? Number(row.set.r)}));
+        const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, after = p => `${p.w} ${unit0} × ${p.r}`;
+        if (fixed.every(p => shown(p.row) === after(p))) return stop(`${names[0].toUpperCase() + names.slice(1)} of ${exercise.name} already show that.`);
+        const say = noWeights ? fixed.map((p, i) => `set ${start + i} to ${p.r} reps`).join(" and ") + ", and keep the weights"
+          : noReps ? fixed.map((p, i) => `set ${start + i} to ${p.w} ${unit0}`).join(" and ") + ", and keep the reps"
+          : fixed.map((p, i) => `set ${start + i} to ${after(p)}`).join(" and ");
         return {proposal:{...base, op:"history_strength_sets", setIndexes:chosen.map(({index}) => index), weight:null, reps:null, unit:unit0, picked:names,
-          values:chosen.map((row, i) => ({w:Number(row.set.w), r:list[i]})),
+          values:fixed.map(p => ({w:p.w, r:p.r})),
           title:`Correct ${when} ${exercise.name}, ${names}`,
-          rows:chosen.map((row, i) => ({label:`Set ${start + i}`, before:shown(row), after:after(row, i)})),
+          rows:fixed.map((p, i) => ({label:`Set ${start + i}`, before:shown(p.row), after:after(p)})),
           reason:"Volume and personal records are recalculated. Your other sets and future plan targets don’t change.", major:false,
-          confirm:`I found ${when} ${exercise.name} with ${sets.length} logged sets (${sets.map(shown).join(", ")}). I’ll change ${chosen.map((row, i) => `set ${start + i} to ${list[i]} reps`).join(" and ")}, and keep the weights. Is that right?`,
+          confirm:`I found ${when} ${exercise.name} with ${sets.length} logged sets (${sets.map(shown).join(", ")}). I’ll change ${say}. Is that right?`,
           label:`Sets ${start}–${end}`}};
       }
       const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;

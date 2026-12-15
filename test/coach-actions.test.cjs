@@ -2949,7 +2949,11 @@ test("a list of reps alone keeps each set's weight, and fits the sets someone pi
     assert.match(p.confirm, /I’ll change set 2 to 6 reps and set 3 to 5 reps, and keep the weights/, q);
     assert.deepEqual(p.values, [{w:205, r:6}, {w:205, r:5}], q);
   }
-  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts/);
+  // Weights for the picked sets keep their reps, and one weight after the reps goes on each picked set.
+  for (const q of ["the last two sets of bench yesterday were 215 and 225", "sets 2 and 3 of bench yesterday were 215 and 225"])
+    assert.match(plan(q).proposal.confirm, /I’ll change set 2 to 215 lb and set 3 to 225 lb, and keep the reps/, q);
+  assert.match(plan("the last two sets of bench yesterday were 6 and 5 at 215").proposal.confirm, /I’ll change set 2 to 215 lb × 6 and set 3 to 215 lb × 5\./);
+  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts\./);
   // One set with two rep counts is a question, not the first number alone.
   assert.match(plan("set 3 of bench yesterday was 6 and 9").question, /Set 3 of Barbell bench press can show one rep count\. Was it 6 reps or 9\?/);
 });
