@@ -3008,6 +3008,13 @@ test("a list of reps alone keeps each set's weight, and fits the sets someone pi
     assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 7\./, q);
   }
   assert.equal(P("bench yesterday i did 8 8 6 at 15"), null);
+  // A reps list and a weights list together pair up set by set, either way round; lists of different lengths aren't read.
+  for (const q of ["bench yesterday reps were 8 8 6 and weights 205 215 225", "bench yesterday the weights were 205, 215 and 225 and the reps were 8, 8 and 6",
+    "bench yesterday i did 8, 8 and 6 at 205, 215 and 225"]) {
+    assert.deepEqual(P(q).setList, [{weight:205, reps:8}, {weight:215, reps:8}, {weight:225, reps:6}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 6\./, q);
+  }
+  assert.equal(P("bench yesterday i did 8 8 6 at 205 215"), null);
   // A different count of sets changes nothing, and a list with no lift named isn't read as one.
   assert.match(plan("bench yesterday i did 8 and 6").invalid, /shows 3 logged sets .* and you gave 2/);
   for (const q of ["yesterday was 8 9", "the workout yesterday was 8 8 6"]) assert.equal(P(q), null, q);

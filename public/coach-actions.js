@@ -443,6 +443,20 @@
     if (weights.some(n => !(n > 30 && n <= 2000))) return null;
     return {lead:m[1].trim(), weights, unit:m[3] || null};
   }
+  // "Bench yesterday reps were 8 8 6 and weights 205 215 225", "… I did 8, 8 and 6 at 205, 215 and 225": each set's reps
+  // and weight in order. Returns null unless both lists have the same number of sets.
+  function pairedLists(t) {
+    const R = String.raw`(\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})`, W = String.raw`(\d+(?:\.\d+)?(?: (?:and |then )?\d+(?:\.\d+)?){1,7})`, U = String.raw`(?: ?(lb|kg))?`;
+    const LIST = String.raw`(?:the |my )?`, VERB = String.raw`(?: (?:were|was))?`;
+    let lead, reps, weights, unit, m;
+    if ((m = new RegExp(String.raw`^(.*?) ${LIST}reps${VERB} ${R},? and ${LIST}weights?${VERB} ${W}${U}$`).exec(t))) [, lead, reps, weights, unit] = m;
+    else if ((m = new RegExp(String.raw`^(.*?) ${LIST}weights?${VERB} ${W}${U},? and ${LIST}reps${VERB} ${R}$`).exec(t))) [, lead, weights, unit, reps] = m;
+    else if ((m = new RegExp(String.raw`^(.*?) (?:i )?(?:only |just |actually )?(?:did|got|had|hit) ${R}(?: reps?)? (?:at|with|@) ${W}${U}$`).exec(t))) [, lead, reps, weights, unit] = m;
+    else return null;
+    const r = reps.match(/\d+/g).map(Number), w = weights.match(/\d+(?:\.\d+)?/g).map(Number);
+    if (r.length !== w.length || r.some(n => n < 1 || n > 30) || w.some(n => !(n > 30 && n <= 2000))) return null;
+    return {lead:lead.trim(), sets:r.map((reps, i) => ({weight:w[i], reps})), unit:unit || null};
+  }
   // The day and lift in front of a reps list, read the way "bench yesterday all sets were 5 reps" is read.
   function repsListLift(lead) {
     if (!lead || /\d/.test(lead.replace(/\b\d+ days? ago\b/, "")) || /\b(?:set|sets|rpe|note|notes|minutes?|mins?|miles?|km|run|ran|warm[ -]?ups?|and|not)\b/.test(lead)) return null;
@@ -559,6 +573,8 @@
   function parseHistoryCorrection(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
+      const paired = text != null ? pairedLists(normalize(text)) : null, liftP = paired && repsListLift(paired.lead);
+      if (liftP && liftP.exercise) return {...liftP, setList:paired.sets, ...(paired.unit ? {unit:paired.unit} : {})};
       const listed = text != null ? repsList(normalize(text)) : null, lift = listed && repsListLift(listed.lead);
       if (lift && lift.exercise) return {...lift, setList:listed.reps.map(reps => ({weight:listed.weight ?? null, reps})), ...(listed.unit ? {unit:listed.unit} : {})};
       const heavy = text != null && !listed ? weightsList(normalize(text)) : null, liftW = heavy && repsListLift(heavy.lead);
