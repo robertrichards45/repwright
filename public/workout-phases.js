@@ -652,7 +652,7 @@
     return collapsed?`<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary>${body}</details>`
       :`<section class="stack" aria-label="Plan warm-up note"><b>Plan warm-up note</b>${body}</section>`;
   }
-  function renderPlannedDay(day,limits=[],category='general',canUseActivity){
+  function renderPlannedDay(day,limits=[],category='general',canUseActivity,concrete=null){
     if(!Array.isArray(day?.items))return '';
     const work=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest');
     if(!work.length)return '';
@@ -673,7 +673,9 @@
       <p class="small mute">For ${esc(day.name||'your next workout')}. Preview optional preparation and recovery. Saved phase times contribute to the workout estimate.</p>
       ${phases.map(phase=>{
         const info=plans[phase];
-        const steps=`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
+        // What the workout's warm-up and cool-down cards will list (unless the plan wrote its own or saved a sequence).
+        const list=!info.authoredWarmup&&!info.routine&&Array.isArray(concrete?.[phase])&&concrete[phase].length?concrete[phase]:info.steps;
+        const steps=`<ul class="small">${list.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
         const content=info.warning?`<p>${esc(info.warning)}</p>`:info.authoredWarmup
           ?`<section class="stack" aria-label="Plan warm-up note">${steps}<p class="small mute">This written guide does not set a timer or record activity.</p></section>`:steps;
         return `<h3>${labels[phase]}</h3>${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:""}${content}`;

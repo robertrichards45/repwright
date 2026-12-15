@@ -1240,7 +1240,7 @@ VIEWS.today = () => {
     ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
     ${todayNutritionShortcut()}
     ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
+    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id),plannedPhasePreview(ns,nx)) : ""}
     ${progress}
   </div>
   ${releaseNoticeCard()}
@@ -7192,6 +7192,16 @@ function concretePhase(workout,phase){
   return items;
 }
 // The items on the workout: the saved ones once anything was checked, otherwise today's suggestion.
+// The planned day's warm-up and cool-down as the same concrete items the workout will show (Today's preview).
+function plannedPhasePreview(day,next){
+  try{
+    const exercises=day.items.filter(i=>i.kind!=="warmup"&&i.kind!=="rest"&&EXI.get(i.exId)).map(i=>{const x=EXI.get(i.exId);
+      return {uid:"p-"+i.exId,exId:i.exId,name:x.n,kind:kindOf(x)==="strength"?"strength":kindOf(x),target:{sets:i.sets,reps:i.reps,rest:i.rest},
+        sets:Array.from({length:Math.max(1,Number(i.sets)||1)},(_,n)=>({id:"p"+n,t:"n",w:"",u:S.settings.units,r:"",done:false}))};});
+    const pseudo={id:"preview",programId:S.activeProgramId,wk:next?.wk,dow:day.dow,start:Date.now(),exercises};
+    return {warmup:concretePhase(pseudo,"warmup").map(i=>i.text),cooldown:concretePhase(pseudo,"cooldown").map(i=>i.text)};
+  }catch{return null;}
+}
 function phaseItemsOf(workout,phase){
   const saved=workout?.phaseItems?.version===1&&Array.isArray(workout.phaseItems[phase])?workout.phaseItems[phase]:null;
   return saved||concretePhase(workout,phase);
