@@ -388,7 +388,8 @@
   function parseHistoryCorrection(text) {
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
-    const picked = pickedSets(normalize(text));
+    // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
+    const picked = /^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) /.test(normalize(text)) ? null : pickedSets(normalize(text));
     if (picked) {
       let r = parseHistoryCorrectionWords(picked.text);
       // A bare number over 30 for a run of sets is a weight, as it is for one named set.
@@ -464,6 +465,12 @@
     if (fewer && (fewer[1] || fewer[2] || fewer[5]) && !/\b(?:reps?|sets?|warm ?ups?)\b/.test(fewer[4])) {
       const keep = num(fewer[3]), was = fewer[5] ? num(fewer[5]) : null;
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
+    }
+    // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
+    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(?:last|final) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
+    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[2])) {
+      const k = num(dropped[1]);
+      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[2].trim(), dropLast:k};
     }
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
@@ -1216,10 +1223,10 @@
         reason:"Warm-ups don’t count toward volume or personal records, so both are recalculated. Your plan doesn’t change.", major:false,
         confirm:`I found ${when} ${exercise.name} with ${n} working sets. I’ll mark ${which} as ${k === 1 ? "a warm-up" : "warm-ups"}, so ${rest} working ${rest === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
-    if (Number.isInteger(request.keepSets)) {
+    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");
-      const n = sets.length, keep = request.keepSets;
+      const n = sets.length, keep = Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
       if (request.wasSets != null && request.wasSets !== n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"} that day, not ${request.wasSets}. Tell me which set to remove.`);
       if (keep === n) return stop(`${exercise.name} already shows ${n} logged ${n === 1 ? "set" : "sets"}.`);
       if (keep > n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"}. To add the missing ones, tell me the reps and weight, like “add a set of 8 at 135 to ${when} ${exercise.name.toLowerCase()}”.`);
