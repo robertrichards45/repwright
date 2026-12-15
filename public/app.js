@@ -7320,8 +7320,9 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   try {
     const exactTalkLease=options.exactTalkFeedbackLease;
     const interruptedBpm=type==="heartRate"&&typeof target.interruptedRecoveryBpmLease==="function";
-    const scopedAnswer=interruptedBpm||typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
-    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true)&&
+    const scopedAnswer=interruptedBpm||target.completedOnly===true||typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
+    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&
+      (!target.completedOnly||ACTIVE===workout&&!document.hidden&&route()==="train")&&(!exactTalkLease||exactTalkLease()===true)&&
       (!interruptedBpm||target.interruptedRecoveryBpmLease()===true):undefined;
     // Older cached Guided code sends this exact Shortcut lease without a
     // policy marker. The lease itself identifies the private voice write.
@@ -11221,7 +11222,7 @@ async function restoreBackup(d, preferences) {
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
-    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
+    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
     customEx:[...new Map([...(d.state?.customEx || []), ...(local.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
@@ -13046,7 +13047,7 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
             !pausedLiftingRestMs(workout)&&restEnd===deadline&&(!deadline||deadline-Date.now()>=8000)&&
             S.voiceEngine!=="device"&&S.settings.deviceRoutineReadback!==true&&hasAiConsent("openai"),
           selectedReceiptVerify:async()=>guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===savedKey,
-          offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
+          offerFeedback:shortcut||repeat?()=>releaseWakeFeedback?.(workout,e,z,foreground,!shortcut):undefined,
           receiptAllowed:()=>foreground()&&ACTIVE===workout&&guidedWorkoutKey(workout)===savedKey&&
             !timerMedia&&!nativeGuidedCaptureId&&restEnd===deadline&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&

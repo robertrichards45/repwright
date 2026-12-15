@@ -513,6 +513,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(bool(handoff))
+    await page.locator("#guideEachSetFeedback").set_checked(bool(handoff))
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).set_checked(bool(handoff))
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
@@ -738,7 +739,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async interrupted=>{
       const s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,
+      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,guideEachSetFeedback:true,
         guideSpoken:true,guideHeartRate:true,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
         coachMicMuted:false,coachWakeEnabled:interrupted,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
@@ -754,6 +755,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
