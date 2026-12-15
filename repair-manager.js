@@ -22,8 +22,7 @@ function planRepairs(events, {statuses = {}, now = Date.now()} = {}) {
     seen.add(e.id);
     const [feature,severity] = D.CODES[e.code];
     // Ignore arbitrary stage/operation/detail from clients for repair grouping.
-    safe.push({code:e.code, feature, severity, at:e.at, tester:e.tester,
-      class:e.class, recovered:e.recovered === true});
+    safe.push({code:e.code, feature, severity, at:e.at, class:e.class, recovered:e.recovered === true});
   }
   const jobs = [];
   for (const issue of D.aggregate(safe, {statuses, now})) {
