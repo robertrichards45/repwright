@@ -201,6 +201,9 @@ async def main():
         await expect(r).to_contain_text("I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 6")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the reps and weights as logged")
+        r = await say("move bench from yesterday to today")
+        await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
+        check(await page.evaluate(SETS) == original, "a lift that shares its workout stays where it was")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")

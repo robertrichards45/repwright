@@ -457,6 +457,24 @@
     if (r.length !== w.length || r.some(n => n < 1 || n > 30) || w.some(n => !(n > 30 && n <= 2000))) return null;
     return {lead:lead.trim(), sets:r.map((reps, i) => ({weight:w[i], reps})), unit:unit || null};
   }
+  // "Move bench from yesterday to today", "bench yesterday was actually on Monday", "I logged bench yesterday but it was today":
+  // one lift logged on the wrong day. The planner moves its workout when that lift is the only one in it.
+  function liftMove(t) {
+    const TARGET = String.raw`(yesterday|today|earlier today|this morning|(\d+|[a-z]+) days? ago|(?:on )?(?:last )?(sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    let m, lead;
+    if ((m = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|shift|put) (?:my |the )?(.+?) to (?:the )?${TARGET}$`).exec(t))) lead = m[1].replace(/ from (?=\S+)/, " ");
+    else if ((m = new RegExp(String.raw`^i (?:logged|put|entered|recorded|saved) (?:my |the )?(.+?),? but it was (?:actually |really )?(?:on |done on )?${TARGET}$`).exec(t))) lead = m[1];
+    else if ((m = new RegExp(String.raw`^(?:my |the )?([a-z][a-z' ]*?) (?:was|were) (?:actually |really )?(?:on |done on )?${TARGET},? not (?:on )?(yesterday|today|(?:\d+|[a-z]+) days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$`).exec(t))) lead = `${m[1]} ${m[5]}`;
+    else if ((m = new RegExp(String.raw`^(?:my |the )?(.+?) (?:was|were|happened|should(?:'ve| have)? been|should be) (?:actually |really )?(?:on |done on )?${TARGET}$`).exec(t))) lead = m[1];
+    else return null;
+    const [, , target, ago, weekday] = m;
+    if (/\b(?:workout|workouts|session|sessions|training)\b/.test(lead)) return null;
+    const moveTo = weekday && !/\b(?:today|yesterday|ago|morning)\b/.test(target) ? {weekday:DAYS.findIndex(d => d.startsWith(weekday))}
+      : /\byesterday\b/.test(target) ? {daysAgo:1} : /\b(?:today|morning)\b/.test(target) ? {daysAgo:0} : {daysAgo:num(ago)};
+    if (!(moveTo.weekday >= 0 || Number.isInteger(moveTo.daysAgo) && moveTo.daysAgo >= 0)) return null;
+    const lift = repsListLift(lead.trim());
+    return lift && lift.exercise && !FELT.test(lift.exercise) ? {...lift, moveTo, moveLift:true} : null;
+  }
   // The day and lift in front of a reps list, read the way "bench yesterday all sets were 5 reps" is read.
   function repsListLift(lead) {
     if (!lead || /\d/.test(lead.replace(/\b\d+ days? ago\b/, "")) || /\b(?:set|sets|rpe|note|notes|minutes?|mins?|miles?|km|run|ran|warm[ -]?ups?|and|not)\b/.test(lead)) return null;
@@ -573,6 +591,8 @@
   function parseHistoryCorrection(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
+      const moved = text != null ? liftMove(normalize(text)) : null;
+      if (moved) return moved;
       const paired = text != null ? pairedLists(normalize(text)) : null, liftP = paired && repsListLift(paired.lead);
       if (liftP && liftP.exercise) return {...liftP, setList:paired.sets, ...(paired.unit ? {unit:paired.unit} : {})};
       const listed = text != null ? repsList(normalize(text)) : null, lift = listed && repsListLift(listed.lead);
@@ -1131,8 +1151,19 @@
     }
     if (request.moveTo) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
-      if (pool.length > 1) return stop(`You logged ${pool.length} workouts that day. Open History to move the right one.`);
-      const session = pool[0];
+      let lift = null, holding = pool;
+      // "Move bench from yesterday to today": only a workout that holds that lift alone can move without splitting it.
+      if (request.moveLift) {
+        const want = matchExercise(request.exercise, library, pool.flatMap(s => s.exercises.map(e => e.exId)));
+        holding = want ? pool.filter(s => s.exercises.some(e => !e.skipped && e.exId === want.id)) : [];
+        if (!holding.length) return stop(`I couldn’t find ${want ? want.n : request.exercise} in that workout.`);
+        if (holding.length > 1) return stop(`More than one workout that day has ${want.n}. Open History to move the right one.`);
+        lift = holding[0].exercises.find(e => !e.skipped && e.exId === want.id);
+        const others = holding[0].exercises.filter(e => !e.skipped && e.exId !== want.id).length;
+        if (others) return stop(`${lift.name} shares that workout with ${others === 1 ? "1 other exercise" : `${others} other exercises`}, and I can only move a whole workout. Ask me to move the whole workout if all of it belongs on the other day.`);
+      }
+      if (holding.length > 1) return stop(`You logged ${holding.length} workouts that day. Open History to move the right one.`);
+      const session = holding[0];
       if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so its date stays as that app recorded it.");
       const target = new Date(now);
       if (request.moveTo.daysAgo != null) target.setDate(target.getDate() - request.moveTo.daysAgo);
@@ -1151,7 +1182,8 @@
         title:`Move ${when} ${name} to ${show(to)}`,
         rows:[{label:"Date", before:show(from), after:show(to)}],
         reason:"The workout keeps its sets and time of day. Records are recalculated in date order; your plan stays the same.", major:false,
-        confirm:`I found ${when} ${name} on ${show(from)}. I’ll move it to ${show(to)} at the same time of day and recalculate your records. Is that right?`}};
+        confirm:lift ? `I found ${lift.name}, the only exercise in ${when} ${name}, on ${show(from)}. I’ll move that workout to ${show(to)} at the same time of day and recalculate your records. Is that right?`
+          : `I found ${when} ${name} on ${show(from)}. I’ll move it to ${show(to)} at the same time of day and recalculate your records. Is that right?`}};
     }
     if (Number.isFinite(request.durationMin)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
