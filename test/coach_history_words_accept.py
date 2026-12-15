@@ -276,6 +276,14 @@ async def main():
         await expect(r).to_contain_text("I’ll add a set of 205 lb × 6 after them")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the three logged sets")
+        # A set number beside the lift, before or after it, keeps both
+        r = await say("bench set 3 yesterday was 6 reps")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        r = await say("set 3 bench yesterday 6 reps")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
