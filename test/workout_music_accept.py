@@ -70,7 +70,7 @@ async def quiet_launch_and_music_controls(browser):
 
 
 
-async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False, guided=False, aged_countdown=False):
+async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=False, unexpected=False, expired=None, suspended=False, guided=False, aged_countdown=False, manual_set=None):
     """Rest and cardio alarms protect observed iPhone workout music."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
@@ -111,7 +111,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
-    await page.evaluate("""async ([guided,countdown])=>{
+    await page.evaluate("""async ([guided,countdown,manual])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=guided&&!countdown?'coral':'device';s.volumeBasisVersion=1;
       Object.assign(s.settings,{coachWakeEnabled:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:!guided,
@@ -123,9 +123,14 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         target:{sets:2,reps:'8',rest:90},sets:[{id:'set-a',t:'n',done:true,at:n-1000,w:'135',u:'lb',r:'8'},{id:'set-b',t:'n',done:false}]};
       const interval={clockId:'aged-countdown',work:90,recovery:60,exercise:'bike',exId:bike.exId,sets:['round-a','round-b'],index:0,phase:'work',end:n+90000};
       const rest={restEnd:n+90000,restFor:lift.name,restSource:{exercise:'press',set:'set-a',at:n-1000}};
+      if(manual){
+        lift.sets[0].done=false;
+        delete lift.sets[0].at;
+        if(manual==='final'){lift.target.sets=1;lift.target.rest=0;lift.sets.pop();}
+      }
       await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:!guided,start:n-15000,
-        ...(countdown?{interval}:rest),swaps:[],exercises:countdown?[bike]:[lift,bike]});
-    }""",[guided,aged_countdown])
+        ...(manual?{}:countdown?{interval}:rest),swaps:[],exercises:countdown?[bike]:[lift,bike]});
+    }""",[guided,aged_countdown,manual_set])
     await page.reload()
     await expect(page.get_by_role("button",name="Guided Coach",exact=True)).to_be_visible()
     if guided:
@@ -174,6 +179,46 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
     initial=await page.evaluate("()=>RWDB.get('kv','active')")
     resume=page.get_by_role("button",name="Resume workout music",exact=True)
     await expect(resume).to_be_hidden()
+    if manual_set:
+        # Install the spy after setup: the trusted Done Set click itself
+        # must not create or resume a context over the playing file.
+        await page.evaluate("""()=>{
+          window.manualSetAudioCreates=0;
+          window.manualSetAudioResumes=0;
+          window.AudioContext=class {
+            constructor(){manualSetAudioCreates++; this.state='suspended';}
+            resume(){manualSetAudioResumes++; this.state='running'; musicGuardTrack.pause(); return Promise.resolve();}
+            close(){this.state='closed';return Promise.resolve();}
+          };
+        }""")
+        await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
+        await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].done")
+        saved=await page.evaluate("()=>RWDB.get('kv','active')")
+        lift=saved["exercises"][0]
+        logged=lift["sets"][0]
+        assert logged["id"]=="set-a" and logged["w"]=="135" and logged["u"]=="lb" and logged["r"]=="8",logged
+        assert lift["sets"][1:]==initial["exercises"][0]["sets"][1:]
+        assert saved["exercises"][1:]==initial["exercises"][1:]
+        uninterrupted="""n=>!manualSetAudioCreates&&!manualSetAudioResumes&&
+          musicGuardPlayers.length===n&&!musicGuardTrack.paused&&
+          !musicGuardVoice.length&&!musicGuardPackets.some(m=>m.type==='guidedListen'||m.type==='coachWakePoll')"""
+        assert await page.evaluate(uninterrupted,num)
+        if manual_set=="final":
+            assert not saved.get("restEnd") and not saved.get("restSource")
+            await page.clock.run_for(2000)
+        else:
+            assert saved["restSource"]=={"exercise":"press","set":"set-a","at":logged["at"]}
+            assert saved["restEnd"]==logged["at"]+90000
+            await page.clock.fast_forward(saved["restEnd"]-await page.evaluate("()=>Date.now()")+400)
+            await expect(page.locator("#restCompletion")).to_contain_text("Rest is over")
+            await expect(page.locator("#restCompletion")).to_contain_text("Chime skipped to protect music")
+            assert await page.evaluate("()=>musicGuardPackets.some(m=>m.type==='haptic')")
+        assert await page.evaluate(uninterrupted,num)
+        assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"]==saved["exercises"]
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS Coach-off manual Done Set preserves music", manual_set)
+        return
     if unexpected:
         await page.evaluate("()=>{musicGuardTrack.pause();window.musicGuardPauseAt=musicGuardTrack.currentTime;}")
         await expect(resume).to_be_visible()
@@ -2193,6 +2238,8 @@ async def run():
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
         await coach_off_timer_preserves_workout_music(browser)
+        for finality in ("with-rest","final"):
+            await coach_off_timer_preserves_workout_music(browser,manual_set=finality)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
         await coach_off_timer_preserves_workout_music(browser,suspended=True)
         await coach_off_timer_preserves_workout_music(browser,suspended=True,paused=True)

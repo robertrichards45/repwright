@@ -447,3 +447,22 @@ test('opening and leaving the exercise guide do not arm workout audio',()=>{
   interaction();
   assert.equal(count,1);
 });
+
+test('logging a set does not acquire workout audio over observed iPhone music',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0,playing=true,aged=false;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{
+    armWorkoutAudio(){count++;},
+    protectWorkoutMusicFromTimerMedia(){return playing;},
+    staleWorkoutAppleMusic(){return aged;}
+  });
+  const interaction=()=>route({isTrusted:true,target:{closest:s=>s==='[data-act="doneSet"]'?{}:null}});
+  interaction();
+  assert.equal(count,0,'do not acquire audio over verified playback');
+  playing=false;aged=true;
+  interaction();
+  assert.equal(count,0,'do not acquire audio over an expired playback observation');
+  aged=false;
+  interaction();
+  assert.equal(count,1,'without observed music, prepare the existing audio path');
+});
