@@ -485,10 +485,11 @@
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
     }
     // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
-    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(?:last|final) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
-    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[2])) {
-      const k = num(dropped[1]);
-      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[2].trim(), dropLast:k};
+    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(last|final|first) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
+    // "Delete the first two sets of bench yesterday" removes sets from the start instead.
+    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[3])) {
+      const k = num(dropped[2]);
+      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[3].trim(), [dropped[1] === "first" ? "dropFirst" : "dropLast"]:k};
     }
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
@@ -1241,21 +1242,22 @@
         reason:"Warm-ups don’t count toward volume or personal records, so both are recalculated. Your plan doesn’t change.", major:false,
         confirm:`I found ${when} ${exercise.name} with ${n} working sets. I’ll mark ${which} as ${k === 1 ? "a warm-up" : "warm-ups"}, so ${rest} working ${rest === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
-    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast)) {
+    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast) || Number.isInteger(request.dropFirst)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");
-      const n = sets.length, keep = Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
+      const first = Number.isInteger(request.dropFirst);
+      const n = sets.length, keep = first ? n - request.dropFirst : Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
       if (request.wasSets != null && request.wasSets !== n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"} that day, not ${request.wasSets}. Tell me which set to remove.`);
       if (keep === n) return stop(`${exercise.name} already shows ${n} logged ${n === 1 ? "set" : "sets"}.`);
       if (keep > n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"}. To add the missing ones, tell me the reps and weight, like “add a set of 8 at 135 to ${when} ${exercise.name.toLowerCase()}”.`);
       if (keep < 1) return stop(`To take ${exercise.name} out completely, say “remove ${exercise.name.toLowerCase()} from ${when} workout”.`);
-      const gone = sets.slice(keep), k = gone.length;
+      const gone = first ? sets.slice(0, n - keep) : sets.slice(keep), k = gone.length, from = first ? 0 : keep;
       const show = set => set.t === "n" ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
       return {proposal:{...base, op:"history_trim_sets", setIndexes:gone.map(({index}) => index), keep,
         title:`Keep ${keep} ${keep === 1 ? "set" : "sets"} of ${when} ${exercise.name}`,
-        rows:gone.map(({set}, i) => ({label:`Set ${keep + i + 1}`, before:show(set), after:"removed"})),
-        reason:"Volume and personal records are recalculated. Your first sets and future plan targets don’t change.", major:false,
-        confirm:`I found ${when} ${exercise.name} with ${n} logged sets. I’ll remove the last ${k === 1 ? "one" : k} (${gone.map(({set}) => show(set)).join(", ")}), so ${keep} ${keep === 1 ? "set stays" : "sets stay"}. Is that right?`}};
+        rows:gone.map(({set}, i) => ({label:`Set ${from + i + 1}`, before:show(set), after:"removed"})),
+        reason:`Volume and personal records are recalculated. Your ${first ? "later" : "first"} sets and future plan targets don’t change.`, major:false,
+        confirm:`I found ${when} ${exercise.name} with ${n} logged sets. I’ll remove the ${first ? "first" : "last"} ${k === 1 ? "one" : k} (${gone.map(({set}) => show(set)).join(", ")}), so ${keep} ${keep === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
     if (request.remove) {
       if (sparse) return {invalid:"I couldn’t verify that exact recorded set. Open the workout in History and choose its saved row. No set was changed.", historyCorrectionNoWrite:true};

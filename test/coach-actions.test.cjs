@@ -2826,6 +2826,13 @@ test("the last few sets of a past lift can be removed by count", () => {
   assert.match(plan("drop the last 3 sets of bench yesterday").invalid, /out completely/);
   assert.deepEqual(P("the last two sets of bench yesterday were 6 reps").pick, {last:2});
   assert.equal(P("drop the last set of bench yesterday").remove, true);
+  // "The first two sets" come off the start of the list.
+  assert.deepEqual(P("delete the first two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropFirst:2});
+  const f = plan("delete the first two sets of bench yesterday").proposal;
+  assert.deepEqual([f.op, f.setIndexes, f.keep, f.rows.map(r => r.label)], ["history_trim_sets", [0, 1], 1, ["Set 1", "Set 2"]]);
+  assert.match(f.confirm, /remove the first 2 \(205 lb × 8, 205 lb × 8\), so 1 set stays/);
+  assert.match(plan("drop the first 3 sets of bench yesterday").invalid, /out completely/);
+  assert.equal(P("remove the first set of bench yesterday").remove, true);
 });
 
 test("a run of sets named after the lift and day is read like one named before it", () => {
