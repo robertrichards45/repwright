@@ -416,7 +416,13 @@
         const b = parseHistoryCorrectionWords(picked.text + " lb");
         r = b && b.weight === Number(bare[1]) ? {...b, unit:null} : r;
       }
-      if (!r || r.set != null || r.add || r.setList || r.allSets || !(Number.isFinite(r.weight) || Number.isInteger(r.reps))) return null;
+      // "The last two sets of bench yesterday were RPE 9": effort for a run of sets, read as it is for one set.
+      if ((!r || !(Number.isFinite(r.weight) || Number.isInteger(r.reps))) && /\brpe\b/.test(picked.text) && !/ and /.test(picked.text)) {
+        const e = parseHistoryCorrectionWords(`set 1 of ${picked.text.replace(/\bwere\b/, "was")}`);
+        if (e && e.set === 1 && Number.isFinite(e.rpe) && Object.keys(e).every(k => ["daysAgo", "weekday", "last", "set", "exercise", "rpe"].includes(k)))
+          r = (({set, ...rest}) => rest)(e);
+      }
+      if (!r || r.set != null || r.add || r.setList || r.allSets || !(Number.isFinite(r.weight) || Number.isInteger(r.reps) || Number.isFinite(r.rpe))) return null;
       const out = {...r, ...(!r.exercise && picked.name ? {exercise:picked.name} : {}), pick:picked.pick};
       return out.exercise ? out : null;
     }
@@ -1099,13 +1105,24 @@
     // "The last two sets of bench yesterday were 6 reps", "sets 2 and 3 of bench were 195": only those sets change.
     if (request.pick) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
-      if (cardioAsk || request.feedback || request.rpe != null || request.remove) return {question:"Tell me one set at a time for that, like “set 2 of bench yesterday”."};
+      const effortOnly = request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps);
+      if (cardioAsk || request.feedback || request.rpe != null && !effortOnly || request.remove) return {question:"Tell me one set at a time for that, like “set 2 of bench yesterday”."};
       if (sparse || !sets.length || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify those recorded sets. Open the workout in History and correct the sets there.");
       const {from, to, last} = request.pick;
       const start = last ? sets.length - last + 1 : from, end = last ? sets.length : to;
       if (!(start >= 1 && end <= sets.length && start < end))
         return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} ${when === "your last" ? "in your last workout" : "that day"}. Which sets should I correct?`};
       const chosen = sets.slice(start - 1, end), unit0 = chosen[0].set.u;
+      if (effortOnly) {
+        const value = String(request.rpe), names = end - start === 1 ? `sets ${start} and ${end}` : `sets ${start}–${end}`;
+        const had = set => set.rpe !== "" && set.rpe != null ? String(set.rpe) : "not recorded", show = ({set}) => `${set.w} ${set.u} × ${set.r}`;
+        if (chosen.every(({set}) => Number(set.rpe) === request.rpe)) return stop(`Sets ${start}–${end} of ${exercise.name} already show RPE ${value}.`);
+        return {proposal:{...base, op:"history_set_rpe", setIndexes:chosen.map(({index}) => index), rpe:value, picked:names,
+          title:`Record effort for ${names} of ${when} ${exercise.name}`,
+          rows:chosen.map(({set}, i) => ({label:`Set ${start + i} RPE`, before:had(set), after:value})),
+          reason:"Coach uses how hard your sets felt when it suggests your next weights. Weights, reps and records stay as logged.", major:false,
+          confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for ${names} (${chosen.map(show).join(", ")}). Is that right?`}};
+      }
       if (!chosen.every(({set}) => set.u === unit0)) return stop(`Those sets of ${exercise.name} are in more than one unit. Open the workout in History and correct them there.`);
       const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
       if (weight == null && reps == null) return {question:"What should those sets show? Say the weight, the reps, or both."};
