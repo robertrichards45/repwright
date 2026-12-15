@@ -40,6 +40,11 @@ async def main():
                     kinds = [i["kind"] for i in d["items"] if i["kind"] in ("strength", "cardio")]
                     if "strength" in kinds and "cardio" in kinds:
                         check(kinds.index("cardio") > max(i for i, k in enumerate(kinds) if k == "strength"), f"{goal}: {d['title']} lifts before cardio")
+        # Regression: "bigger arms" put a curl first on an upper day (the liked cycling sat first when arms were placed).
+        arms = await build(page, owner, days=5, activities=["cycling", "weights", "cardio"], outcome="I want bigger arms")
+        hard = await page.evaluate(ISSUES, arms)
+        check(not hard, f"bigger arms: main lifts still come first {json.dumps(hard)[:300]}")
+        await build(page, owner, days=5, activities=["cycling", "weights", "cardio"])
         why = await page.locator("details.builder-why", has_text="Why this plan is built this way").first.text_content()
         check("different movements" in why or "lifting" in why.lower(), "the plan explains its strategy")
         check("Progression:" in why, "the plan explains how it progresses")

@@ -1320,7 +1320,10 @@ window.RWPremium = (() => {
       // Muscles they asked to grow were given room first (see before the roles); place them after the main lifts.
       if (growIds.size) {
         const grown = day.items.filter(i => growIds.has(i.exId) && !i.group), rest = day.items.filter(i => !grown.includes(i));
-        const tail = rest.findIndex(i => i.kind === "cardio" || ["mobility","core","flexion"].includes(exOf(i.exId)?.p));
+        // After the last main lift: before trailing core or mobility work, never ahead of the lifts (a liked cardio
+        // activity can sit first at this point and is moved after the lifts below).
+        const lastLift = rest.map(i => i.kind === "strength" && !["mobility","core","flexion"].includes(exOf(i.exId)?.p)).lastIndexOf(true);
+        const tail = lastLift + 1;
         rest.splice(tail < 0 ? rest.length : tail, 0, ...grown);
         day.items.splice(0, day.items.length, ...rest);
       }
@@ -1348,6 +1351,15 @@ window.RWPremium = (() => {
         }
       };
       dedupe();
+      // Exercise order: main multi-joint lifts first while fresh, then smaller exercises, then core. Only the
+      // strength slots are reordered (cardio keeps its place until cardio placement below); supersets stay as built.
+      if (!day.items.some(i => i.group)) {
+        const COMPOUND_P = ["squat","legpress","lunge","hinge","hpush","vpush","ipush","hpull","vpull","olympic"];
+        const rank = i => { const p = exOf(i.exId)?.p; return COMPOUND_P.includes(p) ? 0 : ["core","flexion","mobility","carry"].includes(p) ? 2 : 1; };
+        const slots = day.items.map((i, n) => i.kind === "strength" ? n : -1).filter(n => n >= 0);
+        const ordered = slots.map(n => day.items[n]).map((it, n) => ({it, n})).sort((a, b) => rank(a.it) - rank(b.it) || a.n - b.n).map(x => x.it);
+        slots.forEach((n, k) => { day.items[n] = ordered[k]; });
+      }
       // Cardio placement: for strength and muscle goals, lifting comes first so the legs and lungs are fresh for the
       // demanding sets and cardio follows; conditioning days lead with cardio; fat loss already puts it after the
       // main lifts. Only the order changes.

@@ -83,6 +83,11 @@
           for (const [f, names] of byFamily) if (names.length > 1)
             add(`redundant-${day.dow}-${f}`, "hard", `${name} has ${names.length} ${FAMILY_NAME[f] || `${f} exercises`} (${list(names)}). One is enough; the time is better spent on a different movement.`);
         }
+        if (BROAD.test(String(day.name || ""))) {
+          const first = strength[0], firstP = first && lookup(first.exId)?.p;
+          if (firstP && !COMPOUND.includes(firstP) && !REPEAT_OK.includes(firstP) && strength.some(i => COMPOUND.includes(lookup(i.exId)?.p)))
+            add(`order-first-${day.dow}`, "hard", `${name} starts with ${first.ex || "an isolation exercise"} before the main lifts. Main lifts go first while you're fresh.`);
+        }
         const firstCardio = items.findIndex(i => i.kind === "cardio"), lastLift = items.map(i => i.kind).lastIndexOf("strength");
         if (liftFirst && strength.length >= 2 && firstCardio >= 0 && firstCardio < lastLift && !/conditioning/i.test(name))
           add(`cardio-first-${day.dow}`, "hard", `${name} puts cardio before lifting. For your goal, lift first while you're fresh and do cardio after.`);

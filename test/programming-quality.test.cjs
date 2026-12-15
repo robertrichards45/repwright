@@ -101,3 +101,9 @@ test("progression: heavy lifts get small steps with a reset, moderate lifts doub
   assert.equal(Q.progressionNote({items: [item("front-plank")].map(i => ({...i, kind: "mobility"}))}, {goal: "general"}, {lookup}), "");
   assert.match(Q.progressionSummary({blocks: [{days: [d]}]}, {goal: "strength", experience: "intermediate"}), /double progression/);
 });
+
+test("regression: a broad day that opens with an isolation exercise before its main lifts is flagged", () => {
+  const r = issues([day(1, "Upper body — strength + cycling", ["barbell-curl", "barbell-bench-press", "seated-cable-row"])]);
+  assert.ok(r.some(i => i.key === "order-first-1" && i.level === "hard"));
+  assert.ok(!issues([day(1, "Arms", ["barbell-curl", "cable-triceps-pressdown-bar"])]).some(i => i.key.startsWith("order-first")));
+});

@@ -83,6 +83,11 @@ Still open:
   (`progressionNote`, `progressionSummary` in builder-quality.js). In-workout weight suggestions are the existing
   Coach progression review in app.js and were not changed.
 
+- (done 2026-12-15) Exercise order: main multi-joint lifts first, then smaller exercises, then core, on every
+  generated day (supersets untouched). Found on iPhone-width review: "bigger arms" put a curl first on an upper day,
+  and alternating full-body days opened with glute bridges or leg curls in about half of the matrix profiles.
+  `programIssues` now flags an isolation-first broad day as hard; the matrix fails on it.
+
 Next up in this lane: the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
 ## Other outstanding Claude work
