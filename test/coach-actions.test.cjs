@@ -2848,6 +2848,19 @@ test("the middle set is found from how many sets were logged", () => {
   assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
 });
 
+test("two sets named after the lift and day both change, with neither dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const both = [{set:1, bare:215}, {set:2, bare:225}];
+  assert.deepEqual(P("yesterday's bench, the first set was 215 and the second was 225").perSet, both);
+  assert.deepEqual(P("yesterday's bench was 215 for the first set and 225 for the second").perSet, both);
+  assert.deepEqual(P("bench yesterday was 6 reps on the second set and 5 reps on the third").perSet, [{set:2, reps:6}, {set:3, reps:5}]);
+  assert.match(plan("yesterday's bench, the first set was 215 and the second was 225").proposal.confirm,
+    /change set 1 from 205 lb × 8 to 215 lb × 8 and set 2 from 205 lb × 8 to 225 lb × 8/);
+  // One set named that way keeps its lift, and a day alone still isn't a lift.
+  assert.equal(P("yesterday's bench, the first set was 215").exercise, "bench");
+  assert.equal(P("on bench yesterday the second set was 210").exercise, "bench");
+});
+
 test("two sets logged in the wrong order can trade places", () => {
   const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
   assert.deepEqual(P("swap sets 2 and 3 of bench yesterday"), {daysAgo:1, exercise:"bench", swap:[2, 3]});

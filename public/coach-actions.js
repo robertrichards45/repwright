@@ -402,6 +402,22 @@
     const lift = lead ? `${lead[2]} ${lead[1]}` : m[1];
     return `the ${m[2]} of ${lift} ${m[3] || "were"} ${m[4]}`;
   }
+  // Two sets named after the lift and day: "yesterday's bench, the first set was 215 and the second was 225",
+  // "bench yesterday was 215 for the first set and 225 for the second". Both read like
+  // "the first set of yesterday's bench was 215 and the second was 225", so no set is dropped.
+  function pairAfterLift(t) {
+    const O = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const V = String.raw`\d[\w .×@]*?`;
+    const liftOk = lift => new RegExp(String.raw`\b${DAY}\b`).test(lift) && !/^(?:on|for|in|at|from|during|after|before) /.test(lift)
+      && /[a-z]{2}/.test(lift.replace(new RegExp(String.raw`\b${DAY}(?:'s)?\b|\b(?:my|the)\b`, "g"), ""))
+      && !/\b(?:i|workout|session|sets?|was|were|is|are|should|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|drop|swap|move|note|notes|felt)\b/.test(lift);
+    let m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?)(?: :)? (?:the |my )?(${O}) set (was|were|is|should(?:'ve| have)? be(?:en)?) (.+)$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[2]} set of ${m[1]} ${m[3]} ${m[4]}`;
+    m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) (was|were) (${V}) (?:for|on) (?:the |my )?(${O}) set,? and (?:then )?(${V}) (?:for|on) (?:the |my )?(${O})(?: set| one)?$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[4]} set of ${m[1]} was ${m[3]} and the ${m[6]} was ${m[5]}`;
+    return t;
+  }
   const SWAP_WORDS = /^(?:please |can you |could you )?(?:swap|switch|flip)\b|\b(?:(?:are|were|is|got) (?:in the wrong order|backwards|swapped|switched|mixed up|the wrong way round|out of order))\b/;
   function historySwap(t, WHEN) {
     if (!SWAP_WORDS.test(t)) return null;
@@ -426,6 +442,7 @@
       return r && r.set === 2 ? {...r, set:"middle"} : null;
     }
     if (text != null && runAfterLift(normalize(text)) !== normalize(text)) text = runAfterLift(normalize(text));
+    if (text != null && pairAfterLift(normalize(text)) !== normalize(text)) text = pairAfterLift(normalize(text));
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
     // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
