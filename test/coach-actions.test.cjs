@@ -2611,6 +2611,16 @@ test("a lift logged under the wrong name, said with actually or should have been
   assert.deepEqual(parse("bench yesterday was actually 2 sets"), {daysAgo:1, exercise:"bench", keepSets:2});
 });
 
+test("two set changes said with change … to read the same as two with was", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["change set 2 of bench yesterday to 6 reps and set 3 to 5 reps", "change set 2 of bench yesterday to 6 reps and set 3 to 5"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]}, q);
+  assert.deepEqual(parse("change set 2 of bench yesterday to 215 for 6 and set 3 to 225 for 5").perSet,
+    [{set:2, weight:215, unit:null, reps:6}, {set:3, weight:225, unit:null, reps:5}]);
+  assert.match(plan("change set 2 of bench yesterday to 6 reps and set 3 to 5").proposal.confirm,
+    /I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
