@@ -3917,8 +3917,10 @@ function exCard(e, ei) {
     </tbody></table>
     ${e.sets.map((set,i) => set.done ? setFeedbackSummary(set,labs[i]) : "").join("")}
     ${overallExerciseFeedback(e.feedback)}
-    ${e.kind === "cardio" ? missedIntervalHeartRateFields(e,labs) : ""}
-    ${e.kind === "cardio" ? `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
+    ${e.kind === "cardio" && !healthHeartRate() ? missedIntervalHeartRateFields(e,labs) : ""}
+    ${e.kind === "cardio" ? healthHeartRate()
+      ? `<p class="small mute hr-health" data-hr-health>${ic("heart",14)} ${e.sets.some(z => z.hr) ? e.sets.map((z, si) => z.hr ? `Set ${labs[si]}: ${esc(z.hr)} bpm` : "").filter(Boolean).join(" · ") + " from Apple Health." : "Heart rate comes from Apple Health after you log each set."}</p>`
+      : `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
     <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
@@ -4202,6 +4204,9 @@ function canFillIntervalHeartRate(workout,exercise,set) {
   return !!guide.unsavedIntervalHeartRate?.(workout,exercise,set)&&!timer.steady&&timer.exercise===exercise.uid&&
     index>=0&&Number.isInteger(timer.index)&&timer.index>index;
 }
+// iPhone app with Apple Watch import on: heart rate comes from Apple Health, so Train shows no typing boxes for it.
+// The web app, and the iPhone app with import off, keep them.
+const healthHeartRate = () => !!(window.RW_NATIVE?.heartRateAuto && S.settings.autoHeartRateSince);
 function missedIntervalHeartRateFields(exercise,labels) {
   const workout=ACTIVE;
   const choices=exercise.sets.flatMap((set,index)=>{
@@ -10702,7 +10707,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3 id="settingsAppleHealth" tabindex="-1">Apple Health</h3>
     <label class="switch"><input type="checkbox" id="autoHeartRate" ${st.autoHeartRateSince ? "checked" : ""} ${window.RW_NATIVE?.heartRateAuto ? "" : "disabled"}> Automatically import Apple Watch heart rate</label>
     <p class="small mute">${window.RW_NATIVE?.heartRateAuto
-      ? "After cardio, BeyondRep checks Apple Health for heart rate during your logged set. It checks again when you reopen BeyondRep, for up to seven days."
+      ? "After cardio, BeyondRep checks Apple Health for heart rate during your logged set. It checks again when you reopen BeyondRep, for up to seven days. While this is on, Train doesn’t ask you to type heart rate; you can still correct a reading in History."
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
