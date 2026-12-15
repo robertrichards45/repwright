@@ -171,6 +171,17 @@
   }
 
   // "yesterday on my second bench press set, I did 225 pounds for eight reps, not 205"
+  // "Bench yesterday I only did 2 sets", "bench yesterday was 2 sets, not 3": the lift and day come first, so they're
+  // put after the count, the way "I only did 2 sets of bench yesterday" is read.
+  function setCountAfterLift(t) {
+    const N = "one|two|three|four|five|six|seven|eight|\\d{1,2}";
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const m = new RegExp(String.raw`^(?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?),? (${DAY}),? (?:i (only |actually |really )?did |(?:it )?(?:was|were) (only |actually )?|(should (?:be|have been) )(?:only )?)(${N}) (?:working )?sets?(?:,? not (${N}))?$`).exec(t);
+    if (!m || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were)\b/.test(m[1])) return t;
+    if (m[7]) return `${m[2]} i did ${m[6]} sets of ${m[1]} not ${m[7]}`;
+    // Without the old count, only words that say it was a correction ("only", "actually", "should") read as one.
+    return m[3] || m[4] || m[5] ? `i only did ${m[6]} sets of ${m[1]} ${m[2]}` : t;
+  }
   // "Bench yesterday, add a set of 6 at 205", "bench yesterday I forgot a set of 6 at 205", "bench yesterday there was a
   // 4th set": the lift and day come first, so they're put after the set, the way an addition is read.
   function addAfterLift(t) {
@@ -523,6 +534,7 @@
       if (liftW && liftW.exercise) return {...liftW, setList:heavy.weights.map(weight => ({weight, reps:null})), ...(heavy.unit ? {unit:heavy.unit} : {})};
     }
     if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
+    if (text != null && setCountAfterLift(normalize(text)) !== normalize(text)) text = setCountAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
     if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);

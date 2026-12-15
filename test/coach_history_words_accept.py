@@ -164,6 +164,11 @@ async def main():
         check(set(await page.evaluate(BENCH_U)) == {"lb"}, "undo put pounds back")
         vol = await page.evaluate("async () => (await RWDB.get('sessions','y')).volumeLb")
         check(vol == 205 * 24, f"volume back after undo {vol}")
+        # The same count said after the lift and day offers the same trim
+        r = await say("bench yesterday I only did 2 sets")
+        await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps every set")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")

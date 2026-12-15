@@ -2578,6 +2578,17 @@ test("extra logged sets are trimmed from the end of a past exercise only after r
   assert.match(plan("I only did 4 sets of bench yesterday").invalid, /tell me the reps and weight/);
 });
 
+test("a set count said after the lift and day trims the same way", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday i only did 2 sets", "bench yesterday was only 2 sets", "bench yesterday should have been 2 sets"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", keepSets:2}, q);
+  for (const q of ["bench yesterday i did 2 sets not 3", "bench yesterday was 2 sets, not 3"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", keepSets:2, wasSets:3}, q);
+  assert.match(plan("bench yesterday i only did 2 sets").proposal.confirm, /I’ll remove the last one \(205 lb × \d+\), so 2 sets stay/);
+  // A plain report still isn't a correction.
+  assert.equal(parse("bench yesterday i did 3 sets"), null);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
