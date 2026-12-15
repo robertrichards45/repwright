@@ -245,6 +245,11 @@ async def main():
         await expect(r).to_contain_text("Those sets are back")
         check(await page.evaluate(SETS) == original, "undo put both sets back")
         # Removing the last few sets by count
+        r = await say("delete the first two sets of bench yesterday")
+        await expect(r).to_contain_text("I’ll remove the first 2 (205 lb × 8, 205 lb × 8), so 1 set stays")
+        check(await page.evaluate(SETS) == original, "nothing removed before yes")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps every set")
         r = await say("delete the last two sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last 2 (205 lb × 8, 205 lb × 8), so 1 set stays")
         check(await page.evaluate(SETS) == original, "nothing removed before yes")
