@@ -265,7 +265,10 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing changed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the logged reps")
-        # Two sets logged in the wrong order trade places, and undo puts them back
+        # Two sets logged in the wrong order trade places, and undo puts them back. The saved chat keeps
+        # the latest 200 messages, so start a new chat here too to keep every answer countable.
+        await page.locator("[data-act=clearChat]").click()
+        await expect(answers).to_have_count(0)
         r = await say("swap sets 1 and 2 of bench yesterday")
         await expect(r).to_contain_text("show the same thing (205 lb × 8). Nothing changed.")
         check(await page.evaluate(SETS) == original, "identical sets are left alone")
