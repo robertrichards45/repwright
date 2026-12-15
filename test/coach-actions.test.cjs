@@ -2817,6 +2817,17 @@ test("two sets with their own fixes in one message change both, or Coach asks fo
   assert.deepEqual(P("sets 2 and 3 of bench yesterday were 6 reps").pick, {from:2, to:3});
 });
 
+test("the last few sets of a past lift can be removed by count", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("delete the last two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropLast:2});
+  assert.deepEqual(P("remove the last 2 sets of yesterday's bench"), {daysAgo:1, exercise:"bench", dropLast:2});
+  const p = plan("delete the last two sets of bench yesterday").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.keep], ["history_trim_sets", [1, 2], 1]);
+  assert.match(plan("drop the last 3 sets of bench yesterday").invalid, /out completely/);
+  assert.deepEqual(P("the last two sets of bench yesterday were 6 reps").pick, {last:2});
+  assert.equal(P("drop the last set of bench yesterday").remove, true);
+});
+
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
