@@ -2848,6 +2848,18 @@ test("the middle set is found from how many sets were logged", () => {
   assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
 });
 
+test("a fix word before the lift, or a small number someone did, reads the set it names", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("change bench yesterday set 2 to 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.deepEqual([P("fix bench yesterday, the last set should be 6 reps").exercise, P("fix bench yesterday, the last set should be 6 reps").set], ["bench", -1]);
+  assert.match(plan("change bench yesterday set 2 to 6 reps").proposal.confirm, /for set 2\. I’ll correct that to 6 reps at 205 pounds/);
+  // "I did 6 on set 2" is 6 reps, not 6 pounds; "I did 215 not 205 on set 2" is the weight.
+  assert.match(plan("I did 6 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 6 not 8 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 215 not 205 on set 2 of bench yesterday").proposal.confirm, /correct that to 8 reps at 215 pounds/);
+  assert.equal(P("bench yesterday set 2 was 6 reps").exercise, "bench");
+});
+
 test("two sets named after the lift and day both change, with neither dropped", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const both = [{set:1, bare:215}, {set:2, bare:225}];

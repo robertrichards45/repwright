@@ -491,3 +491,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .phase-card .phase-steps li .btn{display:flex;margin-top:8px}
 .phase-card .phase-options>summary{font-size:.9rem}
 .phase-card.phase-done{opacity:.85}
+.phase-card .phase-ex{padding:12px 0 4px;border-top:1px solid var(--line,rgba(255,255,255,.08))}
+.phase-card .phase-ex:first-of-type{border-top:0}
+.phase-card .phase-ex .nm{display:flex;align-items:center;gap:12px;font-weight:700}
+.phase-card .phase-ex .sets input:disabled,.phase-card .phase-ex .ck:disabled{opacity:.45}

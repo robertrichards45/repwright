@@ -1994,6 +1994,21 @@ async def main():
 
         print("Workout in progress (7–11, 18, 23, 26)")
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
+        # Owner report: Coach couldn't edit the workout in progress from its own advice. A "today" proposal opens the
+        # same review sheet as Adjust today; Accept changes the open workout and never the saved plan.
+        plan_before = json.dumps((await prog())["blocks"])
+        cloud["reply"] = ("Swap the dumbbell lateral raise for a cable lateral raise today.\n```beyondrep-change\n" + json.dumps({"title":"Cable laterals today",
+            "reason":"Smoother tension for your shoulders.", "scope":"today", "operations":[{"op":"replace", "from":"Dumbbell lateral raise", "to":"Cable lateral raise"}]}) + "\n```")
+        n_ai = len(ai)
+        r = await say("can you change today's workout like you said")
+        check(len(ai) == n_ai + 1 and "Today's workout in progress" in ai[-1]["body"]["system"] and "scope \"today\"" in ai[-1]["body"]["system"], f"a change to today's workout sends today's exercise names and the today scope: {len(ai)-n_ai} call(s), reply {r[:200]}")
+        await expect(page.locator("[data-act=propAccept]")).to_be_visible()
+        await page.locator("[data-act=propAccept]").click(); await page.wait_for_timeout(700)
+        act = await db("return await RWDB.get('kv','active')")
+        check(any(e["exId"] == "cable-lateral-raise" for e in act["exercises"]) and not any(e["exId"] == "dumbbell-lateral-raise" and not e.get("skipped") for e in act["exercises"]), "Coach's change is applied to the open workout")
+        check(json.dumps((await prog())["blocks"]) == plan_before, "the saved plan is unchanged by a today-only change")
+        cloud["reply"] = "Fixture advice."
+        await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)
         calls_before = len(ai)
         r = await say("Coach, someone is using the bench press. Give me something else that works the same muscles.")
         check("work the same muscles as Barbell bench press" in r and await page.locator("[data-act=coachChoice]").count() >= 1, "7 offers alternatives for the busy bench")
