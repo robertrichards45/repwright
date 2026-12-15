@@ -35,8 +35,10 @@
     if (/\b(?:cardio|conditioning|hiit|endurance)\b/.test(t) && !WORDS.some(([re]) => re.test(t))) return fromFocus("conditioning");
     if (/\bupper(?:[- ]body)?\b/.test(t) && !/\blower\b/.test(t)) return fromFocus("upper");
     if (/\blower(?:[- ]body)?\b/.test(t) && !/\bupper\b/.test(t)) return fromFocus("lower");
-    if (/\bpush\b/.test(t) && !/\bpull\b/.test(t)) return fromGroups(["chest", "shoulders", "triceps"], "Push");
-    if (/\bpull\b/.test(t) && !/\bpush\b/.test(t)) return fromGroups(["back", "biceps"], "Pull");
+    // "push day" / "pull day", not "push-ups" or "pull-ups".
+    const push = /\bpush\b(?![- ]?ups?\b)/.test(t), pull = /\bpull\b(?![- ]?ups?\b)/.test(t);
+    if (push && !pull) return fromGroups(["chest", "shoulders", "triceps"], "Push");
+    if (pull && !push) return fromGroups(["back", "biceps"], "Pull");
     const groups = [];
     for (const [re, g] of WORDS) if (re.test(t) && !groups.includes(g)) groups.push(g);
     // "arms" already covers biceps and triceps when both are named.
@@ -63,6 +65,8 @@
     if (!intent || intent.focus === "full") return null;
     const m = String(exercise.m || "").toLowerCase(), p = exercise.p;
     if (intent.focus === "conditioning") return CONDITIONING_PATTERNS.has(p) ? null : `${exercise.n} is a strength lift, not conditioning or core work`;
+    // Program split days may end with core work or a short cardio finisher; a person's own request doesn't.
+    if (intent.finisher && (PATTERN_CARDIO.has(p) || m === "cardio" || CORE.includes(m) || p === "mobility")) return null;
     if (PATTERN_CARDIO.has(p) || m === "cardio") return `${exercise.n} is cardio, not ${intent.label.toLowerCase()} work`;
     if (p === "mobility" || m === "mobility") return intent.focus === "muscles" ? `${exercise.n} is mobility work, not ${intent.label.toLowerCase()}` : null;
     if (p === "olympic" || m === "full body") return `${exercise.n} trains the whole body, not only ${intent.label.toLowerCase()}`;
