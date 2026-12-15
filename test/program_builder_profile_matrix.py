@@ -132,6 +132,11 @@ INSTALL = """() => {
       if(fixture.mustRefuse)problems.push(['outside-approved-scope',fixture.mustRefuse]);
       const unique=[...new Map(problems.map(problem=>[JSON.stringify(problem),problem])).values()];
       const result={id:fixture.id,status:unique.length?'invalid':'valid',problems:unique};
+      // Programming quality (redundant movements, cardio before lifting, generic names, pulldowns without rows):
+      // the device builder corrects every hard defect it can; what's left is counted and capped below.
+      const lookupEx=id=>catalog.get(id);
+      result.programming=(window.RWBuilderQuality.programIssues(proposed.blocks,proposed.preferences||{goal:fixture.goal},{lookup:lookupEx})||[])
+        .filter(i=>i.level==='hard').map(i=>[i.key.replace(/-[0-9].*$/,''),i.text]);
       if(quality&&!unique.length){
         const review=diagnose(proposed,fixture,rules);
         if(review.critical.length){
@@ -214,8 +219,18 @@ def main():
     results=asyncio.run(run(args.base.rstrip("/"),selected,args.quality))
     breakdown=Counter(row["status"] for row in results)
     problems=Counter(problem[0] for row in results for problem in row.get("problems",[]))
-    print(json.dumps({"profiles":len(results),"outcomes":breakdown,"problems":problems},sort_keys=True))
+    programming=Counter(issue[0] for row in results for issue in row.get("programming",[]))
+    print(json.dumps({"profiles":len(results),"outcomes":breakdown,"problems":problems,"programming":programming},sort_keys=True))
+    if os.environ.get("RW_SHOW_PROGRAMMING"):
+        shown=Counter()
+        for row in results:
+            for issue in row.get("programming",[]):
+                if shown[issue[0]]<3: shown[issue[0]]+=1; print(json.dumps({"programming":issue,"id":row["id"]}))
     findings=[row for row in results if row["status"] not in {"valid","explained-refusal"}]
+    # Programming defects the device builder is expected to correct itself (directive: advanced programming).
+    for row in results:
+        if row.get("programming") and row["status"]=="valid":
+            row["status"]="programming"; row["problems"]=row["programming"]; findings.append(row)
     if args.quality:
         report=quality_report(results)
         scenarios={row["id"]:row for row in report["scenarios"]}

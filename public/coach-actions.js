@@ -402,8 +402,47 @@
     const lift = lead ? `${lead[2]} ${lead[1]}` : m[1];
     return `the ${m[2]} of ${lift} ${m[3] || "were"} ${m[4]}`;
   }
+  // Two sets named after the lift and day: "yesterday's bench, the first set was 215 and the second was 225",
+  // "bench yesterday was 215 for the first set and 225 for the second". Both read like
+  // "the first set of yesterday's bench was 215 and the second was 225", so no set is dropped.
+  function pairAfterLift(t) {
+    const O = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const V = String.raw`\d[\w .×@]*?`;
+    const liftOk = lift => new RegExp(String.raw`\b${DAY}\b`).test(lift) && !/^(?:on|for|in|at|from|during|after|before) /.test(lift)
+      && /[a-z]{2}/.test(lift.replace(new RegExp(String.raw`\b${DAY}(?:'s)?\b|\b(?:my|the)\b`, "g"), ""))
+      && !/\b(?:i|workout|session|sets?|was|were|is|are|should|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|drop|swap|move|note|notes|felt)\b/.test(lift);
+    let m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?)(?: :)? (?:the |my )?(${O}) set (was|were|is|should(?:'ve| have)? be(?:en)?) (.+)$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[2]} set of ${m[1]} ${m[3]} ${m[4]}`;
+    m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) (was|were) (${V}) (?:for|on) (?:the |my )?(${O}) set,? and (?:then )?(${V}) (?:for|on) (?:the |my )?(${O})(?: set| one)?$`).exec(t);
+    if (m && liftOk(m[1])) return `the ${m[4]} set of ${m[1]} was ${m[3]} and the ${m[6]} was ${m[5]}`;
+    return t;
+  }
+  const SWAP_WORDS = /^(?:please |can you |could you )?(?:swap|switch|flip)\b|\b(?:(?:are|were|is|got) (?:in the wrong order|backwards|swapped|switched|mixed up|the wrong way round|out of order))\b/;
+  function historySwap(t, WHEN) {
+    if (!SWAP_WORDS.test(t)) return null;
+    const S = "\\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
+    const n = w => /^(?:last|final)$/.test(w) ? -1 : ORD[w] ?? NUM[w] ?? Number(w);
+    const PAIR = String.raw`(?:(?:the )?sets? (${S}) (?:and|&|with) (?:the )?(?:set )?(${S})(?: set)?|(?:the |my )?(${S}) (?:and|&|with) (?:the )?(${S}) sets|(?:the |my )?(last|final|first) (?:two|2) sets)`;
+    const LIFT = String.raw`(?:of|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?`;
+    const m = new RegExp(String.raw`^(?:please |can you |could you )?(?:swap|switch|flip) ${PAIR} ${LIFT}$`).exec(t)
+      || new RegExp(String.raw`^${PAIR} ${LIFT} (?:are|were|is|got) (?:in the wrong order|backwards|swapped|switched|mixed up|the wrong way round|out of order)$`).exec(t);
+    if (!m || /\b(?:reps?|sets?|workout|session)\b/.test(m[6])) return null;
+    // "The last two sets" are the final pair (-2 is the one before the last); "the first two" are sets 1 and 2.
+    const ends = m[5] ? (m[5] === "first" ? [1, 2] : [-2, -1]) : null;
+    const a = ends ? ends[0] : n(m[1] ?? m[3]), b = ends ? ends[1] : n(m[2] ?? m[4]);
+    return Number.isInteger(a) && Number.isInteger(b) ? {exercise:m[6].trim(), swap:[a, b]} : null;
+  }
   function parseHistoryCorrection(text) {
+    if (text != null && SWAP_WORDS.test(normalize(text))) return parseHistoryCorrectionWords(text);
+    // "The middle set of bench yesterday was 6 reps": the planner finds the middle once it sees how many sets there are.
+    const middle = text != null && !/ and /.test(normalize(text)) && /\b(?:the |my )?middle set\b/.test(normalize(text));
+    if (middle) {
+      const r = parseHistoryCorrection(normalize(text).replace(/\b(?:the |my )?middle set\b/, "set 2"));
+      return r && r.set === 2 ? {...r, set:"middle"} : null;
+    }
     if (text != null && runAfterLift(normalize(text)) !== normalize(text)) text = runAfterLift(normalize(text));
+    if (text != null && pairAfterLift(normalize(text)) !== normalize(text)) text = pairAfterLift(normalize(text));
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
     // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
@@ -416,7 +455,13 @@
         const b = parseHistoryCorrectionWords(picked.text + " lb");
         r = b && b.weight === Number(bare[1]) ? {...b, unit:null} : r;
       }
-      if (!r || r.set != null || r.add || r.setList || r.allSets || !(Number.isFinite(r.weight) || Number.isInteger(r.reps))) return null;
+      // "The last two sets of bench yesterday were RPE 9": effort for a run of sets, read as it is for one set.
+      if ((!r || !(Number.isFinite(r.weight) || Number.isInteger(r.reps))) && /\brpe\b/.test(picked.text) && !/ and /.test(picked.text)) {
+        const e = parseHistoryCorrectionWords(`set 1 of ${picked.text.replace(/\bwere\b/, "was")}`);
+        if (e && e.set === 1 && Number.isFinite(e.rpe) && Object.keys(e).every(k => ["daysAgo", "weekday", "last", "set", "exercise", "rpe"].includes(k)))
+          r = (({set, ...rest}) => rest)(e);
+      }
+      if (!r || r.set != null || r.add || r.setList || r.allSets || !(Number.isFinite(r.weight) || Number.isInteger(r.reps) || Number.isFinite(r.rpe))) return null;
       const out = {...r, ...(!r.exercise && picked.name ? {exercise:picked.name} : {}), pick:picked.pick};
       return out.exercise ? out : null;
     }
@@ -475,6 +520,9 @@
     // "I forgot to log a set of squats on Monday: 5 reps at 225": a finished set that was never logged.
     const added = historyAddition(t, WHEN);
     if (added) return {...dayIn(t), ...added};
+    // "Swap sets 2 and 3 of bench yesterday", "sets 2 and 3 of bench yesterday are in the wrong order": the two sets trade places.
+    const swapped = historySwap(t, WHEN);
+    if (swapped) return {...dayIn(t), ...swapped};
     const unitFix = historyUnitFix(t, WHEN);
     if (unitFix) return {...dayIn(t), ...unitFix};
     // "Yesterday I only did 3 sets of squats", "I did 3 sets of bench yesterday, not 4": extra sets were logged.
@@ -485,10 +533,11 @@
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
     }
     // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
-    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(?:last|final) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
-    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[2])) {
-      const k = num(dropped[1]);
-      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[2].trim(), dropLast:k};
+    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(last|final|first) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
+    // "Delete the first two sets of bench yesterday" removes sets from the start instead.
+    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[3])) {
+      const k = num(dropped[2]);
+      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[3].trim(), [dropped[1] === "first" ? "dropFirst" : "dropLast"]:k};
     }
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
@@ -574,13 +623,15 @@
     const ORDS = "first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final";
     const SETN = String.raw`\d+|one|two|three|four|five|six`;
     const stop = String.raw`(?:,| i | it | was | were | should| to | from | took | lasted | ${WHEN}\b|$)`;
+    // "Change bench yesterday set 2 to 6 reps": a fix word in front isn't part of the lift's name.
+    const FIXV = String.raw`(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?`;
     const setWord = new RegExp(String.raw`\b(${ORDS}) set (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
       || new RegExp(String.raw`\b(${ORDS}) ([a-z][a-z' -]*?) set\b`).exec(t)
       || new RegExp(String.raw`\bset (${SETN}) (?:of|on|for) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)${stop}`).exec(t)
       || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`\b(?:${WHEN}'s |my |the )([a-z][a-z' -]*?) set (${SETN})\b`).exec(t))
       // "Bench yesterday set 2 should be 210", "my squat on monday, set three was 230"
-      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the )?set (${SETN})\b`).exec(t))
-      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the |my )?(${ORDS}) set\b`).exec(t));
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^${FIXV}(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the )?set (${SETN})\b`).exec(t))
+      || (x => x && [x[0], x[2], x[1]])(new RegExp(String.raw`^${FIXV}(?:on |for )?(?:(?:my|the) )?(?!(?:i|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN},? (?:on )?(?:the |my )?(${ORDS}) set\b`).exec(t));
     const clean = name => name.replace(/^(?:my|the) /, "").replace(new RegExp(String.raw` ${WHEN}$`), "").trim();
     if (setWord) { out.set = ORD[setWord[1]] ?? num(setWord[1]); out.exercise = clean(setWord[2]); }
     else {
@@ -613,12 +664,12 @@
         // A bare number is a weight only when the sentence says so: "was 215 not 205", "change … to 215", "did 210 on bench".
         || /\b(?:was|were) (\d+(?:\.\d+)?) ?(lb|kg)? not \d/.exec(t)
         || /\b(?:change|fix|correct|update|edit) .+? (?:from \d+(?:\.\d+)? ?(?:lb|kg)? )?to (\d+(?:\.\d+)?) ?(lb|kg)?$/.exec(t)
-        || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)? (?:on|for) (?!\d)/.exec(t)
+        || /\b(?:did|lifted|used) (\d+(?:\.\d+)?) ?(lb|kg)?(?: not \d+(?:\.\d+)? ?(?:lb|kg)?)? (?:on|for) (?!\d)/.exec(t)
         || (verb ? new RegExp(String.raw`\bi ${verb[1]} (\d+(?:\.\d+)?) ?(lb|kg)?\b`).exec(t) : null);
       if (w && Number(w[1]) >= 1 && !/\breps?\b/.test(t.slice(w.index, w.index + w[0].length + 6))) {
         out.weight = Number(w[1]); out.unit = w[2] || null;
         // "Set 3 of bench was 6 not 7": a bare number after "was" or "to" may be the reps, so the planner checks the logged set.
-        if (!w[2] && out.set && /^(?:was|were|change|fix|correct|update|edit)\b/.test(w[0])) out.bareWeight = true;
+        if (!w[2] && out.set && /^(?:was|were|did|change|fix|correct|update|edit)\b/.test(w[0])) out.bareWeight = true;
       }
       // With one set named, "set 2 should be 210" or "the second set was 225 lb" gives its weight;
       // a small bare number could be reps, so it stays unread.
@@ -1066,6 +1117,11 @@
     if(!wholeExerciseFeedback && (exercise.sides===true||exercise.sets?.some(row=>row?.side!=null)))
       return sidedHistoryRefusal();
     const sets = workingSets(exercise);
+    // "The middle set" is set 2 of 3; with an even count there is no middle, so Coach asks.
+    if (request.set === "middle") {
+      if (sets.length < 3 || sets.length % 2 === 0) return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"}, so there isn’t one middle set. Which set do you mean, like “set 2”?`};
+      request = {...request, set:(sets.length + 1) / 2};
+    }
     // In a kilogram gym "2 plates" means a 20 kg bar with two 20 kg plates a side.
     if (request.plates && request.unit === "lb" && sets.length && sets.every(({set}) => set?.u === "kg")) {
       const wasPlates = request.was != null && Number.isInteger((request.was - 45) / 90) && request.was > 45 ? (request.was - 45) / 90 : null;
@@ -1095,16 +1151,42 @@
     const when = request.daysAgo === 1 ? "yesterday’s" : request.daysAgo === 0 ? "today’s" : `${date.toLocaleDateString(undefined, {weekday:"long"})}’s`;
     const base = {kind:"history", sessionId:session.id, sessionStart:session.start, exerciseIndex:ei, exerciseId:exercise.exId,
       exerciseName:exercise.name, expected:JSON.stringify(session), scope:"history", scopeLabel:`${session.name || "Workout"} · ${date.toDateString()}`};
+    // "Swap sets 2 and 3 of bench yesterday": the two logged sets trade places, nothing else changes.
+    if (request.swap) {
+      const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
+      if (sparse || cardioAsk) return stop("I couldn’t verify those recorded sets. Open the workout in History and reorder them there.");
+      const [a, b] = request.swap.map(k => k < 0 ? sets.length + 1 + k : k).sort((x, y) => x - y);
+      if (!(a >= 1 && b <= sets.length && a < b)) return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} that day. Which two sets should trade places?`};
+      const show = set => set.t === "n" || set.w != null ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
+      const A = sets[a - 1], B = sets[b - 1];
+      if (show(A.set) === show(B.set) && String(A.set.rpe ?? "") === String(B.set.rpe ?? "") && A.set.t === B.set.t) return stop(`Sets ${a} and ${b} of ${exercise.name} show the same thing (${show(A.set)}).`);
+      return {proposal:{...base, op:"history_swap_sets", setIndexes:[A.index, B.index], picked:`sets ${a} and ${b}`,
+        title:`Swap sets ${a} and ${b} of ${when} ${exercise.name}`,
+        rows:[{label:`Set ${a}`, before:show(A.set), after:show(B.set)}, {label:`Set ${b}`, before:show(B.set), after:show(A.set)}],
+        reason:"Only the order changes. Volume and records stay the same, and your plan doesn’t change.", major:false,
+        confirm:`I found ${when} ${exercise.name}. I’ll swap sets ${a} and ${b}, so set ${a} shows ${show(B.set)} and set ${b} shows ${show(A.set)}. Is that right?`}};
+    }
     // "The last two sets of bench yesterday were 6 reps", "sets 2 and 3 of bench were 195": only those sets change.
     if (request.pick) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
-      if (cardioAsk || request.feedback || request.rpe != null || request.remove) return {question:"Tell me one set at a time for that, like “set 2 of bench yesterday”."};
+      const effortOnly = request.rpe != null && !Number.isFinite(request.weight) && !Number.isInteger(request.reps);
+      if (cardioAsk || request.feedback || request.rpe != null && !effortOnly || request.remove) return {question:"Tell me one set at a time for that, like “set 2 of bench yesterday”."};
       if (sparse || !sets.length || !sets.every(({set}) => set.t === "n")) return stop("I couldn’t verify those recorded sets. Open the workout in History and correct the sets there.");
       const {from, to, last} = request.pick;
       const start = last ? sets.length - last + 1 : from, end = last ? sets.length : to;
       if (!(start >= 1 && end <= sets.length && start < end))
         return {question:`${exercise.name} has ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} ${when === "your last" ? "in your last workout" : "that day"}. Which sets should I correct?`};
       const chosen = sets.slice(start - 1, end), unit0 = chosen[0].set.u;
+      if (effortOnly) {
+        const value = String(request.rpe), names = end - start === 1 ? `sets ${start} and ${end}` : `sets ${start}–${end}`;
+        const had = set => set.rpe !== "" && set.rpe != null ? String(set.rpe) : "not recorded", show = ({set}) => `${set.w} ${set.u} × ${set.r}`;
+        if (chosen.every(({set}) => Number(set.rpe) === request.rpe)) return stop(`Sets ${start}–${end} of ${exercise.name} already show RPE ${value}.`);
+        return {proposal:{...base, op:"history_set_rpe", setIndexes:chosen.map(({index}) => index), rpe:value, picked:names,
+          title:`Record effort for ${names} of ${when} ${exercise.name}`,
+          rows:chosen.map(({set}, i) => ({label:`Set ${start + i} RPE`, before:had(set), after:value})),
+          reason:"Coach uses how hard your sets felt when it suggests your next weights. Weights, reps and records stay as logged.", major:false,
+          confirm:`I found ${when} ${exercise.name}. I’ll record RPE ${value} for ${names} (${chosen.map(show).join(", ")}). Is that right?`}};
+      }
       if (!chosen.every(({set}) => set.u === unit0)) return stop(`Those sets of ${exercise.name} are in more than one unit. Open the workout in History and correct them there.`);
       const weight = Number.isFinite(request.weight) ? request.weight : null, reps = Number.isInteger(request.reps) ? request.reps : null;
       if (weight == null && reps == null) return {question:"What should those sets show? Say the weight, the reps, or both."};
@@ -1241,21 +1323,22 @@
         reason:"Warm-ups don’t count toward volume or personal records, so both are recalculated. Your plan doesn’t change.", major:false,
         confirm:`I found ${when} ${exercise.name} with ${n} working sets. I’ll mark ${which} as ${k === 1 ? "a warm-up" : "warm-ups"}, so ${rest} working ${rest === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
-    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast)) {
+    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast) || Number.isInteger(request.dropFirst)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");
-      const n = sets.length, keep = Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
+      const first = Number.isInteger(request.dropFirst);
+      const n = sets.length, keep = first ? n - request.dropFirst : Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
       if (request.wasSets != null && request.wasSets !== n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"} that day, not ${request.wasSets}. Tell me which set to remove.`);
       if (keep === n) return stop(`${exercise.name} already shows ${n} logged ${n === 1 ? "set" : "sets"}.`);
       if (keep > n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"}. To add the missing ones, tell me the reps and weight, like “add a set of 8 at 135 to ${when} ${exercise.name.toLowerCase()}”.`);
       if (keep < 1) return stop(`To take ${exercise.name} out completely, say “remove ${exercise.name.toLowerCase()} from ${when} workout”.`);
-      const gone = sets.slice(keep), k = gone.length;
+      const gone = first ? sets.slice(0, n - keep) : sets.slice(keep), k = gone.length, from = first ? 0 : keep;
       const show = set => set.t === "n" ? `${set.w} ${set.u} × ${set.r}` : `${set.r || ""}`.trim() || "logged";
       return {proposal:{...base, op:"history_trim_sets", setIndexes:gone.map(({index}) => index), keep,
         title:`Keep ${keep} ${keep === 1 ? "set" : "sets"} of ${when} ${exercise.name}`,
-        rows:gone.map(({set}, i) => ({label:`Set ${keep + i + 1}`, before:show(set), after:"removed"})),
-        reason:"Volume and personal records are recalculated. Your first sets and future plan targets don’t change.", major:false,
-        confirm:`I found ${when} ${exercise.name} with ${n} logged sets. I’ll remove the last ${k === 1 ? "one" : k} (${gone.map(({set}) => show(set)).join(", ")}), so ${keep} ${keep === 1 ? "set stays" : "sets stay"}. Is that right?`}};
+        rows:gone.map(({set}, i) => ({label:`Set ${from + i + 1}`, before:show(set), after:"removed"})),
+        reason:`Volume and personal records are recalculated. Your ${first ? "later" : "first"} sets and future plan targets don’t change.`, major:false,
+        confirm:`I found ${when} ${exercise.name} with ${n} logged sets. I’ll remove the ${first ? "first" : "last"} ${k === 1 ? "one" : k} (${gone.map(({set}) => show(set)).join(", ")}), so ${keep} ${keep === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
     if (request.remove) {
       if (sparse) return {invalid:"I couldn’t verify that exact recorded set. Open the workout in History and choose its saved row. No set was changed.", historyCorrectionNoWrite:true};
@@ -2285,18 +2368,24 @@
   function parseBuildToday(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
-    const m = /^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?(?:(full[- ]body|upper[- ]body|upper|lower[- ]body|lower|leg|legs|chest|back|shoulders?|arms?|push|pull|glutes?|cardio|conditioning|core|abs) )?(?:workout|session|training session)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$/.exec(t);
+    const AREA = "full[- ]body|upper[- ]body|upper|lower[- ]body|lower|legs?|chest|back|shoulders?|arms?|biceps?|triceps?|push|pull|glutes?|cardio|conditioning|core|abs|hamstrings?|quads?|calves";
+    const m = new RegExp(`^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?((?:(?:${AREA})(?:,? (?:and|&|plus) |, | ))*?(?:${AREA}) )?(?:workout|session|training session|day)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$`).exec(t);
     if (!m) return null;
     if (!m[1] && !m[2] && !/\b(?:today|right now|now|tonight|this (?:morning|afternoon|evening))\b/.test(t)) return null;
-    const area = m[2] || "";
-    const focus = /full/.test(area) ? "full" : /upper|chest|back|shoulder|arm|push|pull/.test(area) ? "upper" : /lower|leg|glute/.test(area) ? "lower" : /cardio|conditioning/.test(area) ? "conditioning" : "auto";
+    const area = (m[2] || "").trim();
     const minutes = m[1] ? Math.max(10, Math.min(60, Number(m[1]))) : null;
-    return {focus, minutes, area:area || null};
+    // Muscles named ("biceps and triceps", "chest", "push") become a muscle focus; regions stay a region focus.
+    const I = typeof module === "object" && module.exports ? require("./workout-intent.js") : (typeof window !== "undefined" ? window.RWIntent : null);
+    const intent = area && I ? I.parse(area) : null;
+    if (intent?.focus === "muscles") return {focus:"muscles", groups:intent.groups, minutes, area};
+    const focus = intent?.focus || "auto";
+    return {focus, groups:[], minutes, area:area || null};
   }
   // "Redesign my entire workout program", "build me a new plan": a new plan through the Builder.
   function parseRebuild(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
+    if (/^(?:i (?:want|need|'?d like)|give me|let'?s (?:do|start|make)|time for|i'?m ready for) (?:a |an )?(?:new|brand new|different|fresh) (?:workout |training )?(?:program|plan|routine)(?: please)?$/.test(t)) return {};
     return /^(?:(?:i (?:want|need|'?d like) (?:to|you to)|can you|could you|please|let'?s) )?(?:redesign|rebuild|redo|remake|start over (?:with|on)|make me|give me|build me|create|write me|design me|design) (?:my |a |an )?(?:new |brand new |whole new |completely new |different )?(?:entire |whole |full )?(?:new )?(?:workout |training )?(?:program|plan|routine)(?: from scratch| for me)?(?: please)?$/.test(t) ? {} : null;
   }
   // "I'm traveling next week", "I'll be at a hotel for 4 days", "on a work trip this weekend". Returns when:
@@ -2993,7 +3082,7 @@
   }
 
   const EXACT_EFFORT = /^(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard)|just right|about right|right on target|good|fine|okay|ok|pain|no pain)$/;
-  const FELT_EFFORT = /^(?:it|this (?:set|exercise)|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|okay|ok|just right|about right)$/;
+  const FELT_EFFORT = /^(?:it|this (?:set|exercise)|(?:that|the) exercise|(?:that|the|my last) (?:set|rep|interval)|that) (?:felt|was) (?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?(?:easy|hard|good|heavy|light)|fine|okay|ok|just right|about right)$/;
   const REP_EFFORT = /^(?:(?:it|that (?:set|rep)|that) (?:felt|was) )?(?:too (?:easy|hard|heavy|light)|(?:very |pretty |really )?hard) (?:after|on|by) (?:the |my )?(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last|final|\d{1,2}(?:st|nd|rd|th)?) reps?|(?:rep|set|interval) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))$/;
   const STOPPED_EFFORT = /^i stopped(?: (?:that|the|my) (?:set|rep|interval))?(?: early)? because (?:my grip slipped|(?:it|that set) (?:felt|was) too (?:hard|heavy))$/;
   const BODY_EFFORT = /^(?:my (?:left |right )?(?:knees?|shoulders?|wrists?|elbows?|ankles?|hips?|(?:lower |upper )?back|neck|feet|foot|hamstrings?|calves|calf|quads?|chest) (?:really )?(?:hurts?|hurt a little|started hurting|felt (?:sore|painful)|(?:is|are) (?:(?:a little|very) )?sore)(?: (?:on|during|after) (?:that|the last|my last) (?:rep|set|interval))?)$/;

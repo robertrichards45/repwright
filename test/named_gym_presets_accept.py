@@ -87,7 +87,12 @@ async def spoken_exact_reserved_gym(browser):
     assert travel[1:]==changed[1:] and travel[0]["exercises"][0]["sets"][0]==changed[0]["exercises"][0]["sets"][0]
     await say("I’m at Holiday Gym today")
     await expect(status).to_contain_text("set this workout up for Holiday Gym")
-    assert await read()==travel
+    actual=await read()
+    if actual!=travel:
+        differences=[(name,sorted(k for k in set(old)|set(new) if old.get(k)!=new.get(k))
+                      if isinstance(old,dict) and isinstance(new,dict) else "value differs")
+                     for name,old,new in zip(("active","gym presets","sessions","state"),travel,actual) if old!=new]
+        raise AssertionError(f"Unconfirmed gym preview changed fixture storage: {differences}")
     await say("confirm")
     await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).equipmentToday?.gym?.id==='holiday'""")
     holiday=await read()

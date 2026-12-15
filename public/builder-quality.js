@@ -45,6 +45,87 @@
     return {sets, muscles, byDay};
   }
 
+  /* Programming checks shared by the builder, AI drafts and Coach changes: what makes a plan well designed rather
+     than merely valid. programIssues(blocks, cfg, ctx) → [{key, level:"hard"|"advisory", text}]. "hard" items are
+     defects the device builder always corrects before showing a plan; in other plans (AI drafts, manual plans,
+     Coach edits) they are shown as review notes instead of blocking, because the person chose or approved them.
+     Movement families: flat and incline presses are both chest pressing; split squats and lunges are both lunges. */
+  const FAMILY = p => ({hpush: "chestpress", ipush: "chestpress"}[p] || p);
+  const FAMILY_NAME = {chestpress: "chest presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
+    legpress: "leg presses", legext: "leg extensions", vpull: "pulldowns or pull-ups", hpull: "rows", vpush: "overhead presses", fly: "chest flies",
+    glute: "glute bridges or hip thrusts", calf: "calf raises", biceps: "curls", triceps: "triceps extensions", latraise: "lateral raises", reardelt: "rear-delt raises", shrug: "shrugs"};
+  const REPEAT_OK = ["cardio", "mobility", "core", "flexion", "carry", "plyo", "olympic"];
+  // Broad sessions (upper, lower, full body, legs) should cover different movements; a day that is about chosen
+  // muscles (Push, Arms, Chest) is meant to repeat them.
+  const BROAD = /^(?:upper body|lower body|full body|legs|full-body)\b/i;
+  const GENERIC_NAME = /^(?:day|workout|session|training)\s*\d+$|^(?:cycling|other cardio|weights and strength machines|intervals|cardio|bodyweight|bands|swimming|sports)\s*\d*$/i;
+  const LOWER_HEAVY = ["squat", "hinge", "legpress", "lunge"];
+  const AREA_OF = {hpush: "chest", ipush: "chest", fly: "chest", hpull: "back", vpull: "back", squat: "quads", legpress: "quads", lunge: "quads", legext: "quads",
+    hinge: "posterior", hamcurl: "posterior", glute: "posterior", vpush: "shoulders", latraise: "shoulders", reardelt: "shoulders"};
+  // Shoulders aren't floored: pressing already trains the front of the shoulders.
+  const AREA_LABEL = {chest: "Chest", back: "Back", quads: "Quads", posterior: "Hamstrings and glutes"};
+  const AREA_GROUPS = {chest: ["chest"], back: ["back"], quads: ["quads"], posterior: ["hamstrings", "glutes"], shoulders: ["shoulders"]};
+  function programIssues(blocks, cfg, ctx = {}) {
+    const lookup = ctx.lookup || (() => null), out = [], seen = new Set();
+    const add = (key, level, text) => { if (!seen.has(key)) { seen.add(key); out.push({key, level, text}); } };
+    const liftFirst = ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal);
+    const eligible = ctx.eligible ? [...ctx.eligible].map(id => lookup(id)).filter(Boolean) : [];
+    for (const block of blocks || []) {
+      const days = block.days || [];
+      for (const day of days) {
+        const name = day.name || "A session", items = day.items || [];
+        const strength = items.filter(i => i.kind === "strength");
+        if (GENERIC_NAME.test(String(day.name || "").trim()))
+          add(`name-${day.dow}`, "hard", `${name} is a generic name. A session name should say what it trains, like "Upper body — strength".`);
+        if (BROAD.test(String(day.name || ""))) {
+          const byFamily = new Map();
+          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
+          for (const [f, names] of byFamily) if (names.length > 1)
+            add(`redundant-${day.dow}-${f}`, "hard", `${name} has ${names.length} ${FAMILY_NAME[f] || `${f} exercises`} (${list(names)}). One is enough; the time is better spent on a different movement.`);
+        }
+        if (BROAD.test(String(day.name || ""))) {
+          const first = strength[0], firstP = first && lookup(first.exId)?.p;
+          if (firstP && !COMPOUND.includes(firstP) && !REPEAT_OK.includes(firstP) && strength.some(i => COMPOUND.includes(lookup(i.exId)?.p)))
+            add(`order-first-${day.dow}`, "hard", `${name} starts with ${first.ex || "an isolation exercise"} before the main lifts. Main lifts go first while you're fresh.`);
+        }
+        const firstCardio = items.findIndex(i => i.kind === "cardio"), lastLift = items.map(i => i.kind).lastIndexOf("strength");
+        if (liftFirst && strength.length >= 2 && firstCardio >= 0 && firstCardio < lastLift && !/conditioning/i.test(name))
+          add(`cardio-first-${day.dow}`, "hard", `${name} puts cardio before lifting. For your goal, lift first while you're fresh and do cardio after.`);
+      }
+      // Weekly: vertical pulling isn't a substitute for rows when rows are available.
+      const all = days.flatMap(d => (d.items || []).filter(i => i.kind === "strength").map(i => lookup(i.exId)?.p));
+      const hpush = all.filter(p => p === "hpush" || p === "ipush").length;
+      if (all.includes("vpull") && !all.includes("hpull") && hpush >= 2)
+        add("rows", eligible.some(x => x.p === "hpull") ? "hard" : "advisory", "This week has pulldowns or pull-ups but no rows. Rows balance chest pressing and support posture.");
+      // Weekly volume floor per major area for resistance goals (hard sets). Conservative minimums, not targets:
+      // muscle goals 6 sets, other lifting goals 3. Only judged when the week has 2+ lifting days.
+      const liftDays = days.filter(d => (d.items || []).some(i => i.kind === "strength")).length;
+      const floor = ["muscle", "bodybuilding"].includes(cfg.goal) ? 6 : ["strength", "powerlifting", "general", "consistency"].includes(cfg.goal) ? 3 : 0;
+      if (floor && liftDays >= 2) {
+        const sets = {};
+        for (const d of days) for (const it of d.items || []) {
+          if (it.kind !== "strength") continue;
+          const area = AREA_OF[lookup(it.exId)?.p]; if (area) sets[area] = (sets[area] || 0) + (Number(it.sets) || 0);
+        }
+        for (const [area, label] of Object.entries(AREA_LABEL)) if ((sets[area] || 0) < floor)
+          add(`low-volume-${area}`, "advisory", `${label} get${label.endsWith("s") ? "" : "s"} ${sets[area] || 0} hard sets this week. About ${floor} or more a week works better for your goal.`);
+      }
+      // Recovery: the same heavy lower-body pattern, or the same exercise, on back-to-back days.
+      const sorted = [...days].sort((a, b) => a.dow - b.dow);
+      for (let i = 0; i < sorted.length && sorted.length > 1; i++) {
+        const a = sorted[i], b = sorted[(i + 1) % sorted.length];
+        if ((b.dow - a.dow + 7) % 7 !== 1) continue;
+        const pats = d => new Set((d.items || []).filter(x => x.kind === "strength").map(x => lookup(x.exId)?.p).filter(p => LOWER_HEAVY.includes(p)));
+        const pa = pats(a), shared = [...pats(b)].filter(p => pa.has(p));
+        if (shared.length) add(`lower-recovery-${a.dow}`, "advisory", `${a.name || "One session"} and ${b.name || "the next"} both load the legs with ${list(shared.map(p => FAMILY_NAME[p] || p))} on back-to-back days. Legs recover better with a day between hard sessions.`);
+        const idsA = new Set((a.items || []).filter(x => x.kind === "strength").map(x => x.exId));
+        const again = (b.items || []).filter(x => x.kind === "strength" && idsA.has(x.exId)).map(x => x.ex || x.exId);
+        if (again.length) add(`repeat-${a.dow}`, "advisory", `${list(again)} ${again.length === 1 ? "is" : "are"} trained on back-to-back days.`);
+      }
+    }
+    return out;
+  }
+
   /* review(blocks, cfg, {lookup, estMinutes, eligible}) → {critical:[...], warnings:[...], checks:[...]} */
   function review(blocks, cfg, ctx) {
     const lookup = ctx.lookup || (() => null), est = ctx.estMinutes || (() => 0);
@@ -99,7 +180,13 @@
       if (CARDIO_GOALS.includes(goal) && !sets.cardioMin && !sets.intervalSessions)
         warn("cardio", "Your goal benefits from some cardio, but this plan has none. Consider adding a short ride, walk or intervals.");
     }
-    checks.push("Restrictions and equipment", "Time per session", "Duplicates", "Cardio structure", "Warm-ups", "Exercise order", "Push / pull balance", "Weekly volume", "Recovery between sessions");
+    // Programming quality: hard defects block only when the caller asks for strict review (the device builder,
+    // which corrects them itself); otherwise everything is a plain-language note.
+    for (const issue of programIssues(blocks, cfg, ctx)) {
+      if (issue.level === "hard" && ctx.strictProgramming) critical.push({key: issue.key, text: issue.text});
+      else warn(issue.key, issue.text);
+    }
+    checks.push("Restrictions and equipment", "Time per session", "Duplicates", "Cardio structure", "Warm-ups", "Exercise order", "Push / pull balance", "Weekly volume", "Recovery between sessions", "No redundant movements", "Lifting before cardio", "Rows with pulldowns", "Session names say what they train");
     return {critical, warnings, checks};
   }
 
@@ -114,8 +201,8 @@
     const preferred = ctx.preferred ? days.flatMap(d => d.items || []).filter(i => ctx.preferred(i)).length : 0;
     const parts = {
       safety: 30,
-      balance: 15 - 5 * r.warnings.filter(w => /^(balance|lower|order)/.test(w.key)).length,
-      recovery: 15 - 5 * r.warnings.filter(w => /^(recovery|volume)/.test(w.key)).length,
+      balance: 15 - 5 * r.warnings.filter(w => /^(balance|lower|order|rows|redundant|cardio-first|name-)/.test(w.key)).length,
+      recovery: 15 - 5 * r.warnings.filter(w => /^(recovery|volume|lower-recovery|repeat)/.test(w.key)).length,
       time: Math.round(15 * Math.max(0, 1 - Math.abs(0.85 - use) / 0.85)),
       variety: Math.min(10, variety),
       preference: Math.min(10, preferred * 2),
@@ -181,15 +268,53 @@
     if (["muscle", "bodybuilding"].includes(cfg.goal)) return "Moderate reps taken close to effort build muscle.";
     return "";
   }
+  /* How to progress the lifts and cardio in one session, in plain words: heavy lifts use small load steps with a
+     reset, moderate-rep work uses double progression (reps first, then load), new or under-recovered lifters
+     progress more slowly, and cardio adds a little time or one bout. Conventions to review with a qualified coach,
+     not validated limits. */
+  const rangeOf = reps => { const m = /^(\d+)\s*[–-]\s*(\d+)$/.exec(String(reps || "")); return m ? [Number(m[1]), Number(m[2])] : null; };
+  function progressionNote(day, cfg, ctx = {}) {
+    const lookup = ctx.lookup || (() => null), items = day.items || [], out = [];
+    const lifts = items.filter(i => i.kind === "strength" || i.kind === "main");
+    const heavy = lifts.filter(i => { const r = rangeOf(i.reps); return r && r[1] <= 8; });
+    const moderate = lifts.filter(i => { const r = rangeOf(i.reps); return r && r[1] > 8; });
+    const slow = ["new", "returning"].includes(cfg.experience) || cfg.returningFromBreak || cfg.recovery === "limited";
+    if (heavy.length) {
+      const lower = heavy.some(i => LOWER_HEAVY.includes(lookup(i.exId)?.p));
+      out.push(`Heavy lifts (${list(heavy.slice(0, 3).map(i => i.ex))}): when every set reaches the top of the range with good form, add the smallest weight step${lower ? " (about 5 lb or 2.5 kg for presses and rows, 5–10 lb or 2.5–5 kg for squats and deadlifts)" : " (about 5 lb or 2.5 kg)"}. If you miss reps two sessions in a row, drop about 10% and build back up.`);
+    }
+    if (moderate.length) {
+      const [lo, hi] = rangeOf(moderate[0].reps);
+      out.push(`Other lifts: add a rep at a time until every set reaches ${hi}, then add the smallest weight step and start again near ${lo}.`);
+    }
+    if (lifts.length && slow) out.push(cfg.recovery === "limited" ? "Because recovery is limited, move up no more than once a week." : "While you're building the habit, add weight only when your last set still had about 3 reps left.");
+    const steady = items.filter(isSteady), intervals = items.filter(isInterval);
+    if (steady.length) out.push("Cardio: add 2–3 minutes a week while it still feels sustainable, without going past your session time.");
+    if (intervals.length) out.push("Intervals: add one work bout a week while the recovery still feels easy.");
+    return out.join(" ");
+  }
+  function progressionSummary(plan, cfg) {
+    const items = (plan.blocks?.[0]?.days || []).flatMap(d => d.items || []).filter(i => i.kind === "strength");
+    const heavy = items.some(i => (rangeOf(i.reps) || [0, 99])[1] <= 8);
+    const base = heavy ? "Progression: main lifts add a small weight step when every set reaches the top of its range, with a 10% reset after two missed sessions; other lifts add reps first, then weight (double progression)."
+      : "Progression: add reps first until every set reaches the top of the range, then add the smallest weight step and start again at the bottom (double progression).";
+    return items.length ? base + (["new", "returning"].includes(cfg.experience) || cfg.recovery === "limited" ? " Steps are smaller and slower to start." : "") : "";
+  }
+
   const SPLIT_TEXT = {
     full: n => `Full-body sessions: with ${n} day${n === 1 ? "" : "s"} a week, each muscle still gets trained ${n > 1 ? `about ${n} times` : "once"} a week.`,
     upperLower: () => "Upper and lower body on alternating days, so each half recovers while you train the other.",
-    ppl: () => "Push, pull and legs on separate days, so each group gets focused work and two days to recover."
+    ppl: () => "Push, pull and legs on separate days, so each group gets focused work and two days to recover.",
+    upperLowerFull: () => "Upper body, lower body and a full-body day: each muscle gets trained twice a week with a day between.",
+    pplul: () => "Push, pull and legs, then an upper and a lower day: each muscle gets trained about twice a week.",
+    arnold: () => "Chest and back, shoulders and arms, then legs: big groups paired so each gets focused work.",
+    bodypart: () => "One muscle group a day: lots of focused work per group, each trained once a week with long recovery.",
+    torsoLimbs: () => "Torso days (chest, back, shoulders) alternate with limb days (legs and arms)."
   };
   function explainPlan(plan, cfg, ctx = {}) {
     const n = Number(cfg.days) || plan.blocks?.[0]?.days?.length || 0;
     const names = (plan.blocks?.[0]?.days || []).map(d => d.name).join(" ");
-    const split = /Upper body|Lower body/.test(names) ? "upperLower" : /\bPush\b|\bPull\b|\bLegs\b/.test(names) ? "ppl" : "full";
+    const split = SPLIT_TEXT[cfg.split] ? cfg.split : /Upper body|Lower body/.test(names) ? "upperLower" : /\bPush\b|\bPull\b|\bLegs\b/.test(names) ? "ppl" : "full";
     const lines = [SPLIT_TEXT[split](n)];
     if ((plan.blocks || []).length > 1) lines.push(`${plan.blocks.length} phases: the same main exercises carry through so your logged sets can guide progress, with ${plan.blocks.some(b => /Recovery/.test(b.name)) ? "a lighter recovery week in the middle" : "a review point between phases"}.`);
     if (cfg.maxCardioBlock) lines.push(`Cardio is split so you spend no more than ${cfg.maxCardioBlock} minutes on one machine.`);
@@ -213,6 +338,20 @@
     const rules = (cfg.limits || []).length + String(cfg.avoid || "").split(",").filter(x => x.trim()).length;
     if (rules) lines.push(`Your ${rules} movement rule${rules === 1 ? "" : "s"} removed exercises that load those areas; nothing on this plan conflicts with them.`);
     if (ctx.keptOut) lines.push(`${ctx.keptOut} exercise${ctx.keptOut === 1 ? " you kept" : "s you kept"} out of your plans ${ctx.keptOut === 1 ? "was" : "were"} never considered.`);
+    // Strategy: how sessions are built, not just what's in them.
+    if (ctx.lookup && strength.length) {
+      const broad = days.filter(d => BROAD.test(String(d.name || "")));
+      const clean = broad.length && !programIssues([{days: broad}], cfg, ctx).some(i => i.key.startsWith("redundant"));
+      if (clean) lines.push("Each session trains different movements (for example a squat or leg press, a hip hinge, a press and a row) instead of several versions of the same one, so every exercise adds something.");
+      const combined = days.filter(d => (d.items || []).some(i => i.kind === "cardio") && (d.items || []).some(i => i.kind === "strength"));
+      if (combined.length) lines.push(["strength", "powerlifting", "muscle", "bodybuilding", "general", "consistency"].includes(cfg.goal)
+        ? "On days with lifting and cardio, the lifting comes first so your hardest sets get your best effort; cardio follows."
+        : cfg.goal === "fatloss" ? "Cardio follows the first main lifts, so the lifting that protects muscle isn't what gets cut when time runs short." : "Cardio leads on conditioning days because it's the main work.");
+      const legDays = [...days].filter(d => (d.items || []).some(i => i.kind === "strength" && LOWER_HEAVY.includes(ctx.lookup(i.exId)?.p))).map(d => d.dow).sort((a, b) => a - b);
+      const backToBack = legDays.some((d, i) => legDays.includes((d + 1) % 7));
+      if (legDays.length > 1 && !backToBack) lines.push("Hard leg sessions have at least a day between them so your legs recover before the next one.");
+    }
+    const prog = progressionSummary(plan, cfg); if (prog) lines.push(prog);
     lines.push("Weights progress only after your logged sets show you're ready, never past your equipment's limits.");
     return lines;
   }
@@ -228,7 +367,7 @@
     return Array.from({length: count}, (_, i) => ({machine: machines[i], minutes: base + (i < extra ? 1 : 0)}));
   }
 
-  const api = {review, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {review, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));

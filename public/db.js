@@ -22,12 +22,16 @@ window.RWDB = (() => {
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
-  async function tx(store, mode, fn, alongside) {
+  // Local diagnostic bookkeeping holds no workout or settings state. Broadcasting it
+  // as a workout write can revoke a microphone, readback, or timer in another tab.
+  const localDiagnosticKeys = new Set(["diagQueue","diagTester","crashTimes","ownerKey"]);
+  const shouldAnnounceWrite = (store,key) => store !== "kv" || !localDiagnosticKeys.has(key);
+  async function tx(store, mode, fn, alongside, notify = true) {
     const d = await open();
     return new Promise((res, rej) => {
       const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
-      t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      t.oncomplete = () => { res(out); if (mode === "readwrite" && notify) announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
   const allowsRestFeedbackShortcut=state=>{
@@ -295,7 +299,7 @@ window.RWDB = (() => {
         if(reviewProgram)reviewProgram(saved);
       }
       await req(records.put(value,key));
-    },store==="programs"&&reviewProgram?"kv":undefined),
+    },store==="programs"&&reviewProgram?"kv":undefined,shouldAnnounceWrite(store,key)),
     isArchivedPlan,
     createSavedPlan: plan => tx("programs","readwrite",store=>req(store.add(plan,plan.id))),
     programLockConflict,
@@ -1227,7 +1231,7 @@ window.RWDB = (() => {
         }catch(error){tx.abort();reject(error);}
       });
     },
-    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); },undefined,shouldAnnounceWrite(store,key)),
     readActiveAndSessions: () => tx("kv","readonly",(kv,sessions)=>
       Promise.all([req(kv.get("active")),req(sessions.getAll())]),"sessions"),
     keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),

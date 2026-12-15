@@ -53,6 +53,8 @@
     "timer.stalled":["timers", "error", "A timer stopped counting"],
     "music.interrupted":["music", "warn", "Music stopped without being asked to"],
     "builder.invalid":["builder", "error", "A generated plan failed its safety and fit checks"],
+    "builder.intent_violation":["builder", "critical", "A generated workout didn't match what was asked for"],
+    "builder.programming_note":["builder", "info", "A Coach change created a programming note (shown to the person before saving)"],
     "builder.timeout":["builder", "error", "Plan generation took too long"],
     "builder.save_failed":["builder", "critical", "A plan couldn't be saved"],
     "nutrition.failed":["nutrition", "error", "A food couldn't be logged"],

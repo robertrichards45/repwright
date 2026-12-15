@@ -49,7 +49,8 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await page.clock.fast_forward(max(0,workout.get("restEnd",0)-await page.evaluate("()=>Date.now()"))+1000)
     gates=await page.evaluate("()=>['warmup','cooldown'].map(p=>RWWorkoutPhases.canChange(window.__rw.state.ACTIVE,p))")
     assert gates==[False,True],gates
-    section=page.get_by_role("region",name="Workout preparation and recovery")
+    await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
+    section=page.locator("#view:has([data-phase-card])")
     await section.locator("#phaseMinutes_cooldown").fill("3")
     await section.get_by_role("button",name="Log cool-down",exact=True).click()
     await expect(section).to_contain_text("Cool-down: 3 min")
@@ -113,7 +114,9 @@ async def main():
         await page.locator("#pickSafe").uncheck();await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        g=page.get_by_role("region",name="Workout preparation and recovery")
+        # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
+        g=page.locator("#view:has([data-phase-card])")
         await expect(g).to_contain_text("confirmed working weight")
         await page.evaluate("""async()=>{
           const before=await RWDB.get('kv','active');

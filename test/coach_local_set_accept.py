@@ -1207,7 +1207,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(selected or music_device)
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         if selected:
             await asyncio.wait_for(cache_ready.wait(),timeout=10)
@@ -1317,7 +1317,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.evaluate("()=>Object.assign(window.__rw.state.S.settings,{deviceVoiceFallback:true,deviceRoutineReadback:true})")
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
@@ -1424,7 +1424,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         await dictate(phrase)
@@ -1696,6 +1696,7 @@ async def spoken_amrap(browser,mode):
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(mode=="online")
+    await page.locator("#guideEachSetFeedback").set_checked(mode=="online")
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     await expect(status).to_be_visible()
@@ -2232,6 +2233,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.locator("#guideSpoken").check()
     if mode=="shortcut-effort" or mode.startswith("reuse-feedback-") and mode!="reuse-feedback-off":
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
     else:
         await page.locator("#guideEffort").uncheck()
     if mode=="shortcut-mic-off":
@@ -2905,6 +2907,7 @@ async def talk_feedback_shortcut(browser,mode):
         await page.locator("#guideEffort").uncheck()
     else:
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
     if mode=="mic-off":
         await page.locator("#guideConfirmationMic").uncheck()
     else:
@@ -3541,6 +3544,7 @@ async def same_weight_shortcut_receipt(browser,mode):
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(mode=="effort")
+    await page.locator("#guideEachSetFeedback").set_checked(mode=="effort")
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     await expect(status).to_be_visible()
@@ -3852,7 +3856,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         async def local_checkin(words):
             await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -3876,7 +3880,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         await dictate(explicit)
@@ -3981,7 +3985,7 @@ async def same_weight_review(browser):
     await page.goto(BASE+"/#train")
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await read()
     await dictate(second)
@@ -4019,7 +4023,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         prior=await read()
         assert len(prior[0]["exercises"][1]["sets"])==2
@@ -4092,7 +4096,7 @@ async def timed_guided_review(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideConfirmationMic:true,guideEffort:true,guidedWarmupOffer:false});
+        guideConfirmationMic:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'timed-positive',name:'Timed practice',start:Date.now()-1000,swaps:[],
         exercises:[{uid:'plank',exId:'plank',name:'Plank',kind:'strength',timed:true,target:{sets:2,reps:'30',rest:30},
@@ -4240,7 +4244,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'voice-timed-hold',name:'Timed hold fixture',start:now-600000,swaps:[],
         exercises:[{uid:'plank',exId:'front-plank',name:'Front plank',kind:'time',
@@ -4252,7 +4256,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -4384,7 +4388,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -4399,7 +4403,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
     if spoken:
         await page.locator("#guideConfirmationMic").check()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -4716,14 +4720,14 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     # rows, muted mic or rest into the four-part approved action.
     await page.evaluate("""async workout=>{
       const s=await RWDB.get('kv','state');
-      Object.assign(s.settings,{guideEffort:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
+      Object.assign(s.settings,{guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{...workout,id:'numbered-set-with-effort-reserve-and-rest'});
     }""",baseline[0])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     baseline_all=await read()
     await page.evaluate("""()=>{
@@ -4801,7 +4805,7 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
     before=await read()
@@ -4889,7 +4893,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
         await page.locator("#guideConfirmationMic").check()
         await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     async def say(words):
         await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -5055,7 +5059,7 @@ async def guided_superset_set_order(browser, voice_case=None):
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(bool(voice_case))
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
 
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
@@ -5384,7 +5388,7 @@ async def written_preview_is_not_spoken_echo(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     now=await page.evaluate("()=>new Date().toISOString()")
     await page.clock.install(time=now)
@@ -5580,7 +5584,7 @@ async def main():
         }""")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         checkin=page.get_by_role("dialog",name="Coach check-in")
@@ -5664,7 +5668,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         timed_snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         before_timed=await timed_snapshot()

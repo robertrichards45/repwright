@@ -104,7 +104,8 @@
   // the marker on the answer only, so skip its immediately preceding user question too.
   function outboundChat(messages) {
     if(!Array.isArray(messages))return [];
-    const recent=messages.slice(-12);
+    // Enough of the conversation for Coach to follow a discussion across several turns (owner request).
+    const recent=messages.slice(-24);
     return recent.flatMap((item,i)=>{
       if(!item||item.local===true||typeof item.content!=="string"||!["user","assistant"].includes(item.role))return [];
       if(item.role==="assistant"&&(recent[i-1]?.role!=="user"||recent[i-1].local===true))return [];

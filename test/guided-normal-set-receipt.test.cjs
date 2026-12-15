@@ -132,7 +132,7 @@ test("automatic Guided effort ignores unrelated words and leaves the exact promp
   const guide=window.RWGuidedSession.install({
     state:()=>({S,ACTIVE,SERVER:{online:false},restEnd:Date.now()+60000}),
     currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set:first}),setNumber:()=>1,
-    sheet:()=>({querySelector(id){if(!settings.has(id))settings.set(id,{checked:["#guideSpoken","#guideEffort"].includes(id)});return settings.get(id);}}),
+    sheet:()=>({querySelector(id){if(!settings.has(id))settings.set(id,{checked:["#guideSpoken","#guideEffort","#guideEachSetFeedback"].includes(id)});return settings.get(id);}}),
     native:event=>native.push(event),closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
     savePromptAnswer:async(target,text)=>{saved.push([target.set,text]);return {ok:true};},
     noteReportedCoachCutoff:async()=>{incidents.push("voice");return true;},
@@ -203,7 +203,7 @@ function recurringPreloadFixture() {
   const guide=window.RWGuidedSession.install({
     state:()=>({S,ACTIVE,SERVER,restEnd:now+60000}),
     currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set}),setNumber:()=>1,
-    sheet:()=>({querySelector(sel){if(!controls.has(sel))controls.set(sel,{checked:["#guideSpoken","#guideEffort"].includes(sel)});return controls.get(sel);}}),
+    sheet:()=>({querySelector(sel){if(!controls.has(sel))controls.set(sel,{checked:["#guideSpoken","#guideEffort","#guideEachSetFeedback"].includes(sel)});return controls.get(sel);}}),
     closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native(){},playWorkoutPrompt:async()=>true,
   });
   return {guide,S,SERVER,navigator,document,requests,set,exercise,
