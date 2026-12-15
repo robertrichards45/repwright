@@ -194,6 +194,11 @@
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
     return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
   }
+  // "Make set 2 of bench yesterday 6 reps": "make" with no "to" reads as "set 2 of bench yesterday was 6 reps".
+  function makeSetValue(t) {
+    const m = /^(?:please )?make ((?:the |my )?(?:(?:last|final|first|second|third|fourth|fifth|sixth|\d{1,2}(?:st|nd|rd|th)) set|set \d{1,2}) (?:of|on|for) .+?) (\d+(?:\.\d+)?(?: ?(?:reps?|lb|lbs|kg|pounds?|kilos?))?(?: (?:for|x) \d+(?: reps?)?)?)$/.exec(t);
+    return m ? `${m[1]} was ${m[2]}` : t;
+  }
   // "Bench yesterday, remove the last set", "remove set 2 from bench yesterday": a set to delete, said with the lift and
   // day first or joined by "from", is put the way "remove the last set of bench yesterday" is read.
   function removeAfterLift(t) {
@@ -562,6 +567,7 @@
     if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
     if (text != null && removeAfterLift(normalize(text)) !== normalize(text)) text = removeAfterLift(normalize(text));
     if (text != null && actualLift(normalize(text)) !== normalize(text)) text = actualLift(normalize(text));
+    if (text != null && makeSetValue(normalize(text)) !== normalize(text)) text = makeSetValue(normalize(text));
     if (text != null && setCountAfterLift(normalize(text)) !== normalize(text)) text = setCountAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
@@ -984,7 +990,7 @@
     // "Remove curls from yesterday's workout", "delete yesterday's curls", "I didn't do face pulls yesterday": a whole logged exercise.
     if (!measurements && !out.feedback && !out.set && !setWord) {
       const verb = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off) (?:my |the |${WHEN}'s )?(?!(?:it|that|this|workout|session|set|sets)\b)([a-z][a-z' -]*?)(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous|past) (?:workout|session))| ${WHEN})?$`).exec(t)
-        || new RegExp(String.raw`^i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
+        || new RegExp(String.raw`^(?:(?:on )?${WHEN},? )?i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets|workout|workouts|session|much|anything|everything|all|well|enough|great|good|my|the|any)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
       if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
     }
     return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise||out.rpe!=null&&out.exercise?out:null;
