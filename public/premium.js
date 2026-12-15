@@ -2943,6 +2943,15 @@ window.RWPremium = (() => {
         ${apple?`<section class="card"><h4>Apple Music</h4>
         <p class="small mute">Play resumes what you were listening to in Apple Music. No song selection needed.</p>
         <div class="row"><button class="btn pri" data-apple-music="resume">Play music</button><button class="btn" data-apple-music="pause">Pause music</button><button class="btn" data-apple-music="next">Skip</button><button class="btn" data-apple-music="status">Now playing</button></div>
+        <button class="btn" data-apple-player="open" id="rwNowOpen">Now playing and controls</button>
+        <div class="music-player stack" id="rwNowPlaying" hidden aria-label="Now playing">
+          <div class="row music-now"><img id="rwNowArt" alt="" width="64" height="64" hidden><div class="grow"><b id="rwNowTitle"></b><span class="small mute" id="rwNowArtist"></span></div></div>
+          <input type="range" id="rwNowSeek" min="0" max="1" step="1" value="0" aria-label="Song position">
+          <div class="row between small mute"><span id="rwNowPos">0:00</span><span id="rwNowDur">0:00</span></div>
+          <div class="row wrap music-controls"><button class="btn" data-apple-player="previous" aria-label="Previous song">Previous</button><button class="btn pri" data-apple-player="toggle" id="rwNowToggle">Pause</button><button class="btn" data-apple-player="next" aria-label="Next song">Next</button></div>
+          <div class="row wrap"><button class="btn sm" data-apple-player="shuffle" id="rwNowShuffle" aria-pressed="false">Shuffle off</button><button class="btn sm" data-apple-player="repeat" id="rwNowRepeat">Repeat off</button><button class="btn sm" data-apple-player="playlists">Playlists</button></div>
+          <div class="list" id="rwPlaylistList" hidden></div>
+        </div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
         <details><summary>Find different music</summary>
@@ -2983,6 +2992,58 @@ window.RWPremium = (() => {
           }
         };
         authorizer.onclick=()=>run("authorize");
+        // Now playing, like a music app: cover, song, position you can drag, play/pause, previous/next, shuffle,
+        // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
+        const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
+        let now=null,dragging=false,busy=false;
+        const show=r=>{
+          if(!r?.ok||!dialog.isConnected||r.title===undefined)return;
+          now=r;player.hidden=false;$("#rwNowOpen",dialog).hidden=true;
+          $("#rwNowTitle",dialog).textContent=r.title||"";$("#rwNowArtist",dialog).textContent=[r.artist,r.album].filter(Boolean).join(" · ");
+          const art=$("#rwNowArt",dialog);if(typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,")){art.src=r.artwork;art.hidden=false;}else art.hidden=true;
+          if(!dragging){seek.max=String(Math.max(1,Math.round(r.duration||0)));seek.value=String(Math.round(r.position||0));}
+          $("#rwNowPos",dialog).textContent=clock(dragging?seek.value:r.position);$("#rwNowDur",dialog).textContent=clock(r.duration);
+          $("#rwNowToggle",dialog).textContent=r.state==="playing"?"Pause":"Play";
+          const sh=$("#rwNowShuffle",dialog);sh.textContent=r.shuffle==="on"?"Shuffle on":"Shuffle off";sh.setAttribute("aria-pressed",String(r.shuffle==="on"));
+          $("#rwNowRepeat",dialog).textContent={off:"Repeat off",one:"Repeat one",all:"Repeat all"}[r.repeat]||"Repeat off";
+        };
+        const act=async(action,term="")=>{
+          if(busy||pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
+          busy=true;
+          try{
+            const r=await requestAppleMusic(action,{term},panelLife.signal);
+            if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
+            if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
+            if(r?.ok&&action!=="playlists")show(r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r);
+            return r;
+          }finally{busy=false;}
+        };
+        for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
+          const a=button.dataset.applePlayer;
+          if(a==="open"){startPolling();return act("status");}
+          if(a==="toggle")return act(now?.state==="playing"?"pause":"resume");
+          if(a==="shuffle")return act("shuffle",now?.shuffle==="on"?"off":"on");
+          if(a==="repeat")return act("repeat",{off:"all",all:"one",one:"off"}[now?.repeat||"off"]);
+          if(a==="playlists"){
+            const list=$("#rwPlaylistList",dialog);
+            if(!list.hidden){list.hidden=true;return;}
+            const r=await act("playlists");
+            if(!r?.ok)return;
+            list.innerHTML=(r.playlists||[]).map(name=>`<button class="li" data-apple-playlist="${esc(name)}">${esc(name)}</button>`).join("")||'<p class="small mute">No playlists in your library.</p>';
+            list.hidden=false;
+            for(const item of list.querySelectorAll("[data-apple-playlist]"))item.onclick=async()=>{const r2=await act("playlist",item.dataset.applePlaylist);if(r2?.ok)list.hidden=true;};
+            return;
+          }
+          return act(a);
+        };
+        seek.oninput=()=>{dragging=true;$("#rwNowPos",dialog).textContent=clock(seek.value);};
+        seek.onchange=async()=>{const to=seek.value;dragging=false;await act("seek",String(to));};
+        let poll=null;
+        function startPolling(){
+          if(poll)return;
+          poll=setInterval(()=>{if(!dialog.isConnected||panelLife.signal.aborted){clearInterval(poll);return;}if(!document.hidden&&!busy&&!pending)void act("status");},2000);
+          panelLife.signal.addEventListener("abort",()=>clearInterval(poll),{once:true});
+        }
         for(const button of dialog.querySelectorAll("[data-apple-music]"))button.onclick=()=>run(button.dataset.appleMusic);
         $("#rwAppleTerm",dialog).addEventListener("keydown",event=>{
           if(event.isTrusted&&event.key==="Enter"){event.preventDefault();void run("search");}

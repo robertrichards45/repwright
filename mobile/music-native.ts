@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
-type MusicResult = { ok: boolean; state?: string; reason?: string; title?: string; artist?: string; count?: number; kind?: string };
+type MusicResult = { ok: boolean; state?: string; reason?: string; title?: string; artist?: string; album?: string; count?: number; kind?: string;
+  duration?: number; position?: number; shuffle?: string; repeat?: string; index?: number; artwork?: string; playlists?: string[] };
 type MusicModule = {
   authorize(): Promise<boolean>;
   command(action: string, kind: string, term: string): Promise<MusicResult>;
@@ -12,13 +13,15 @@ export const nativeMusicAvailable = !!music;
 export async function nativeMusicCommand(message: unknown, current: () => boolean): Promise<MusicResult> {
   const m = message as { action?: unknown; kind?: unknown; term?: unknown } | null;
   const action = m?.action;
-  if (typeof action !== 'string' || !['authorize','search','play','resume','pause','stop','next','previous','status'].includes(action))
+  if (typeof action !== 'string' || !['authorize','search','play','resume','pause','stop','next','previous','status','shuffle','repeat','seek','playlists','playlist'].includes(action))
     return {ok:false,reason:'unsupported'};
   if (!music || !current()) return {ok:false,reason:'unavailable'};
   if (action === 'authorize') return {ok:await music.authorize(),reason:'permission'};
   const kind = m?.kind ?? 'any', term = m?.term ?? '';
   if (typeof kind !== 'string' || !['any','song','artist','album','playlist'].includes(kind) ||
-      typeof term !== 'string' || term.length > 120 || (action === 'search' && !term.trim()))
+      typeof term !== 'string' || term.length > 120 || ((action === 'search' || action === 'playlist') && !term.trim()) ||
+      (action === 'shuffle' && !['on','off'].includes(term)) || (action === 'repeat' && !['off','one','all'].includes(term)) ||
+      (action === 'seek' && !/^\d{1,5}(?:\.\d{1,2})?$/.test(term)))
     return {ok:false,reason:'query'};
   if (!current()) return {ok:false,reason:'unavailable'};
   return music.command(action,kind,term.trim());
