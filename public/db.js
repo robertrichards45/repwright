@@ -3,19 +3,34 @@ window.RWDB = (() => {
   const NAME = "repwright", VER = 2;
   const STORES = ["kv", "programs", "sessions", "meals", "clips", "progressPhotos"];
   let dbp = null;
+  // Recover a lost IndexedDB connection without replaying a workout or other write.
+  // Failed opens must not poison the cached promise for the rest of the session.
+  const transientOpenError = e => ["AbortError", "UnknownError", "InvalidStateError"].includes(e?.name);
   function open() {
     if (dbp) return dbp;
-    dbp = new Promise((res, rej) => {
-      const r = indexedDB.open(NAME, VER);
-      r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
-      r.onsuccess = () => {
-        const db = r.result;
-        db.onversionchange = () => { db.close(); dbp = null; };
-        res(db);
-      };
-      r.onerror = () => rej(r.error);
+    function attempt() {
+      return new Promise((res, rej) => {
+        const r = indexedDB.open(NAME, VER);
+        r.onupgradeneeded = () => { const d = r.result; for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
+        r.onsuccess = () => {
+          const db = r.result;
+          const invalidate = () => { if (dbp === pending) dbp = null; };
+          db.onversionchange = () => { invalidate(); db.close(); };
+          db.onclose = invalidate;
+          res(db);
+        };
+        r.onerror = () => rej(r.error);
+      });
+    }
+    const pending = attempt().catch(e => {
+      if (!transientOpenError(e)) throw e;
+      return attempt();
+    }).catch(e => {
+      if (dbp === pending) dbp = null;
+      throw e;
     });
-    return dbp;
+    dbp = pending;
+    return pending;
   }
   // RW-16.03/RW-42.03: tell this app's other open windows that stored data changed, so a stale window
   // reloads before it can overwrite newer work. BroadcastChannel never delivers to the sender.
@@ -23,9 +38,19 @@ window.RWDB = (() => {
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
   async function tx(store, mode, fn, alongside) {
-    const d = await open();
+    let d = await open(), t;
+    const connection = dbp;
+    const stores = alongside ? [store, alongside] : store;
+    try { t = d.transaction(stores, mode); }
+    catch (e) {
+      if (e?.name !== "InvalidStateError") throw e;
+      // No transaction or callback has started: reopening once cannot duplicate a write.
+      if (dbp === connection) { dbp = null; try { d.close(); } catch {} }
+      d = await open();
+      t = d.transaction(stores, mode);
+    }
     return new Promise((res, rej) => {
-      const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
+      const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
       t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
