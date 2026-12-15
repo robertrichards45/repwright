@@ -62,6 +62,24 @@ async def main():
             await until(pa, "async()=>((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
             await pa.evaluate("()=>RWDiagFlush()")
             check("coach.no_response" in await pa.evaluate(queue) and not any(e["code"] == "coach.no_response" for e in lines(store)), "offline: the event waits on the device")
+            # A real same-origin peer would treat a generic kv write as a
+            # workout change and could revoke an in-progress Coach action.
+            peer = await ca.new_page()
+            await peer.goto(base + "/api/health")
+            await peer.evaluate("""()=>{ window.diagPeerPulses=[];
+              window.diagPeerChannel=new BroadcastChannel("beyondrep-data");
+              diagPeerChannel.onmessage=event=>diagPeerPulses.push(event.data.store);
+            }""")
+            await pa.evaluate("()=>RWDiagRecord('app.freeze',{ms:9000,class:'suspected'})")
+            await until(pa, "async()=>((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='app.freeze')")
+            await pa.evaluate("()=>RWDiagFlush()")
+            await until(pa, "async()=>!((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='app.freeze')")
+            # Await a normal write from the same sender. Channel ordering makes
+            # it a barrier for any earlier diagnostic queue or ack broadcasts.
+            await pa.evaluate("async()=>{const saved=await RWDB.get('kv','state');await RWDB.put('kv','state',saved);}")
+            await until(peer, "()=>diagPeerPulses.includes('kv')")
+            check(await peer.evaluate("()=>diagPeerPulses") == ["kv"], "diagnostic queue and ack stay quiet; a normal state write still notifies a peer")
+            await peer.close()
             # Typed words never travel, even in a Coach request.
             await ca.set_offline(False)
             await pa.evaluate("()=>window.dispatchEvent(new Event('online'))")
