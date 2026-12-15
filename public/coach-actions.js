@@ -368,6 +368,12 @@
   // Returns the words before the list and the reps, or null when the numbers aren't a short list of rep counts.
   function repsList(t) {
     const m = /^(.*?) (?:(?:the |my )?reps (?:were|was) |(?:i )?(?:only |just |actually )?(?:did|got|had|managed|hit) |(?:were|was) |should(?:'ve| have)? (?:been |had )?)(\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})(?: reps?)?$/.exec(t);
+    // "I did 8, 8 and 6 on bench yesterday": the list comes first and the lift and day after it.
+    const first = !m && /^(?:i )?(?:only |just |actually )?(?:did|got|had|managed|hit) (\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})(?: reps?)? (?:on|for|in) (?:my |the )?([a-z].*)$/.exec(t);
+    if (first) {
+      const reps = first[1].match(/\d+/g).map(Number);
+      return reps.some(n => n < 1 || n > 30) ? null : {lead:first[2].trim(), reps};
+    }
     if (!m) return null;
     const reps = m[2].match(/\d+/g).map(Number);
     if (reps.some(n => n < 1 || n > 30)) return null;
