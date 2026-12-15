@@ -1240,7 +1240,7 @@ VIEWS.today = () => {
     ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
     ${todayNutritionShortcut()}
     ${ACTIVE?"":'<div id="fitnessGoalToday"></div>'}
-    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id)) : ""}
+    ${!ACTIVE&&!S.pause&&ns&&window.RWWorkoutPhases ? RWWorkoutPhases.renderPlannedDay(ns,trainingProfile().limits||[],workoutCategory(ns)||'general',id=>plannedPhaseActivityFits(id),plannedPhasePreview(ns,nx)) : ""}
     ${progress}
   </div>
   ${releaseNoticeCard()}
@@ -7192,6 +7192,16 @@ function concretePhase(workout,phase){
   return items;
 }
 // The items on the workout: the saved ones once anything was checked, otherwise today's suggestion.
+// The planned day's warm-up and cool-down as the same concrete items the workout will show (Today's preview).
+function plannedPhasePreview(day,next){
+  try{
+    const exercises=day.items.filter(i=>i.kind!=="warmup"&&i.kind!=="rest"&&EXI.get(i.exId)).map(i=>{const x=EXI.get(i.exId);
+      return {uid:"p-"+i.exId,exId:i.exId,name:x.n,kind:kindOf(x)==="strength"?"strength":kindOf(x),target:{sets:i.sets,reps:i.reps,rest:i.rest},
+        sets:Array.from({length:Math.max(1,Number(i.sets)||1)},(_,n)=>({id:"p"+n,t:"n",w:"",u:S.settings.units,r:"",done:false}))};});
+    const pseudo={id:"preview",programId:S.activeProgramId,wk:next?.wk,dow:day.dow,start:Date.now(),exercises};
+    return {warmup:concretePhase(pseudo,"warmup").map(i=>i.text),cooldown:concretePhase(pseudo,"cooldown").map(i=>i.text)};
+  }catch{return null;}
+}
 function phaseItemsOf(workout,phase){
   const saved=workout?.phaseItems?.version===1&&Array.isArray(workout.phaseItems[phase])?workout.phaseItems[phase]:null;
   return saved||concretePhase(workout,phase);
@@ -18712,7 +18722,10 @@ async function coachChangeTurnInner(q, stage = "all") {
       if(timing){coachChangeQuestion=null;await coachCardioSection(q,{...asked.request,timing},{key:asked.key,i:asked.i});return true;}
     }
     if (asked.kind === "history" && asked.request) {
-      const set = /\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd|4th|5th|6th)\b/.exec(text) || /\bset (\d+)\b/.exec(text);
+      // A whole new correction ("change bench yesterday set 2 to 6 reps") is its own request, not the answer to "which set".
+      const fresh = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
+      const set = fresh && (fresh.exercise || fresh.daysAgo != null || fresh.weekday != null) ? null
+        : /\b(first|second|third|fourth|fifth|sixth|last|1st|2nd|3rd|4th|5th|6th)\b/.exec(text) || /\bset (\d+)\b/.exec(text);
       if (set) { coachChangeQuestion = null; return coachHistory(q, {...asked.request, set:({first:1,"1st":1,second:2,"2nd":2,third:3,"3rd":3,fourth:4,"4th":4,fifth:5,"5th":5,sixth:6,"6th":6,last:-1})[set[1]] ?? Number(set[1])}).then(() => true); }
     }
     if (parsed.type === "cancel") { coachChangeQuestion = null; await coachPost(q, "OK, I didn’t change anything."); return true; }
