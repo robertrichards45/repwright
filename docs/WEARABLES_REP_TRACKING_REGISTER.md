@@ -79,3 +79,12 @@ Status: foundation started, not a release requirement for initial TestFlight. Th
 - [ ] Implement trusted per-device/exercise sensor projection and calibration, orientation handling, sampling and noise filters, and labelled real motion validation. The synthetic scalar thresholds are not production calibration.
 - [ ] Connect detector to exact-set lifecycle with opt-in, disconnect and permission cancellation, stale capture rejection, manual correction and confirmed existing save path. Never translate detector usability into a fabricated numerical confidence score.
 - [ ] Validate partial repetitions, stationary wrists, non-exercise movement, variable tempo and interrupted sessions on real devices before enabling. Do not infer completion, weight or safe form from a cycle count.
+
+## Exact-set capture lifecycle foundation
+- [x] Added wearable-capture.js: bounded in-memory capture manager binds a capture to exact device identity, connection epoch, workout revision, session, exercise and set.
+- [x] Cancels on opt-out, permission/connection loss, changed exercise/workout/device, expiry or unreliable stream. Ignores unrelated late packets. Capture IDs cannot be reused within the manager lifetime.
+- [x] Returns review-only experimental counts and estimated cycle duration; explicit confirmation may correct the count and returns a single save candidate. Does not write any workout or trigger rest.
+- [x] Added synthetic lifecycle regression tests to standard npm test.
+- [ ] Integrate with trusted native adapter, reviewed exercise-specific calibration registry and actual application settings/active workout state; prevent caller-supplied fabricated validation or confirmations. Production feature remains off.
+- [ ] Wire lifecycle updates to every relevant context change including background/pause and wearable disconnect; use unique non-reusable capture IDs across restarts. Existing atomic set writer must independently revalidate revision, enforce durable idempotency and read back successful save before Coach announces completion or starts rest.
+- [ ] Verify hosted regression suite and physical watch/phone behavior. These fixtures prove only the synthetic state-machine contract, not device accuracy or end-to-end behavior.
