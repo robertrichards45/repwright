@@ -116,7 +116,9 @@ Still open:
 
 Owner queue (in order):
 1. Music: verify the new player on an iPhone build; an "up next" queue view isn't possible with the system player.
-2. GitHub issue #792: "How it felt" notes carry over to the next time that exercise comes up, and Coach uses them.
+2. (done) GitHub issue #792: last time's note shows on the exercise card; a stated next load ("move up to 450") is
+   offered as today's target for review; Coach sees the number only (`statedNextLoad`, `lastExerciseNote`,
+   `coachStatedTargets`; test feedback_carryover_accept.py). iPhone build 11 (music controls) built successfully.
 
 Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 

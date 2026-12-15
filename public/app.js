@@ -2202,6 +2202,12 @@ function feedbackProposal(workout, exercise, sessions = SESS) {
   const load = lastSets.at(-1);
   const units = S.settings.units;
   if (!load || load.u !== units) return null;
+  // What they said for next time ("felt good, next time I want 450") is offered first, within a sane range of what
+  // they lifted and their equipment limit (issue #792). Nothing changes until they choose it.
+  const stated = statedNextLoad(last, units);
+  if (stated && stated.weight >= Number(load.w) * 0.7 && stated.weight <= Number(load.w) * 1.3 + 20 && !RWGuided.exceedsEquipmentLoadLimit(exercise, stated.weight, units))
+    return {type:"load", value:String(stated.weight), label:`${stated.weight} ${units}`,
+      reason:`Last time you wrote: “${stated.note}”`, sources:[[latest.id,latest.date]]};
   const hard = last.feedback?.effort === "hard" || lastSets.filter(set => set.feedback?.effort === "hard").length >= 2;
   const easy = last.feedback?.effort === "easy" || lastSets.filter(set => set.feedback?.effort === "easy").length >= 2;
   const match = String(exercise.target?.reps || "").match(/^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/);
@@ -2225,6 +2231,30 @@ function feedbackProposal(workout, exercise, sessions = SESS) {
     reason:increase ? `You reached ${ceiling} reps at ${load.w} ${units} in two recent workouts. You reported that the last workout felt easy.` :
       `You reported that your last work at ${load.w} ${units} felt hard.`,
     sources:increase ? [[latest.id,latest.date],[earlier.id,earlier.date]] : [[latest.id,latest.date]]};
+}
+// A load the person said they want next time, from their exercise or set feedback notes on the last session.
+function statedNextLoad(exercise, units) {
+  const notes = [exercise?.feedback?.note, ...(exercise?.sets || []).map(set => set?.feedback?.note)].filter(n => typeof n === "string" && n.trim());
+  for (const note of notes.reverse()) {
+    const m = /\b(?:next (?:time|week|session|workout)|move (?:it )?up|go (?:up|heavier)|bump (?:it )?(?:up)?|increase|add weight|go to|try)\b[^.!?]{0,40}?\b(\d{2,4}(?:\.\d)?)\s*(lb|lbs|pounds?|kg|kgs|kilos?)?\b/i.exec(note);
+    if (!m) continue;
+    const unit = m[2] ? (/^k/i.test(m[2]) ? "kg" : "lb") : units;
+    if (unit !== units) continue;
+    return {weight:Number(m[1]), note:note.trim().slice(0, 160)};
+  }
+  return null;
+}
+// The last time's own words about this exercise, shown on its card the next time (issue #792).
+function lastExerciseNote(workout, exercise) {
+  if (!exercise || exercise.sets.some(set => set.done)) return "";
+  const prior = SESS.filter(s => !s.completionOnly && s.start < (workout?.start || Infinity)).sort((a,b) => b.start - a.start);
+  for (const session of prior) {
+    const e = session.exercises?.find(x => x.exId === exercise.exId && !x.skipped);
+    if (!e) continue;
+    const note = [e.feedback?.note, ...(e.sets || []).map(z => z?.feedback?.note)].filter(n => typeof n === "string" && n.trim()).at(-1);
+    return note ? note.trim().slice(0, 200) : "";
+  }
+  return "";
 }
 function canChangeFeedbackTarget(workout, exercise) {
   return !workout.interval && !workout.outdoorRun && !exercise.skipped && !exerciseReportedPain(exercise) &&
@@ -3917,6 +3947,7 @@ function exCard(e, ei) {
     ${limit?`<p class="small" data-workout-limit-warning role="status" ${overLimit?"":"hidden"}>A working weight is above the equipment limit. Review it before your next set.</p>`:""}
     ${previousPartial ? `<p class="small mute" data-last-before-skip>${esc(previousPartial)}</p>` : ""}
     ${e.feedbackAdjustment ? `<p class="small mute">${esc(e.feedbackAdjustment)}</p>` : ""}
+    ${(lastNote => lastNote ? `<p class="small last-note" data-last-note>Last time you noted: “${esc(lastNote)}”</p>` : "")(lastExerciseNote(ACTIVE, e))}
     ${adjustment ? `<div class="row"><span class="small mute">Coach suggests ${esc(adjustment.label)} today.</span><button class="btn sm" data-act="reviewFeedbackTarget" data-ei="${ei}">Review target</button></div>` : ""}
     ${e.feedbackDecision?.previous && canChangeFeedbackTarget(ACTIVE,e) ? `<button class="btn sm ghost" data-act="undoFeedbackTarget" data-ei="${ei}">Undo target change</button>` : ""}
     ${recentEnjoyment(e.exId) === "different" && e.sets.some(set=>!recordedSet(e,set)) ? `<div class="row"><span class="small mute">You wanted a different exercise last time.</span><button class="btn sm" data-act="swapEx" data-ei="${ei}">See alternatives</button></div>` : ""}
@@ -12950,6 +12981,16 @@ function coachRecentPlanTalk(){
 // What has actually changed, from the app's own records: plan edits (with dates) and change cards with their outcome,
 // plus adjustments to the workout in progress. Coach uses this to remember what was decided, and must not claim a
 // change that isn't listed as saved.
+// Loads the athlete said they want next time, read from their last session of each lift (numbers only; note text
+// stays on the phone). Coach can bring them up and propose them.
+function coachStatedTargets(){
+  const seen=new Set(),out=[];
+  for(const session of SESS.slice(0,30))for(const e of session.exercises||[]){
+    if(e.kind!=="strength"||seen.has(e.exId))continue;seen.add(e.exId);
+    const t=statedNextLoad(e,S.settings.units);if(t)out.push(`${e.name}: ${t.weight} ${S.settings.units}`);
+  }
+  return out.length?"Next-time loads the athlete asked for (from their own notes): "+out.slice(0,10).join("; ")+". Mention them when relevant and propose them as a change if they want.":"";
+}
 function coachChangeHistory(){
   const p=prog(), lines=[];
   for(const r of (p?.revisions||[]).slice(0,10))if(r?.label)lines.push(`${ymd(new Date(r.at))}: plan edit "${String(r.label).slice(0,80)}" (saved)`);
@@ -13010,7 +13051,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
-${coachChangeHistory()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}`; }
+${coachChangeHistory()}\n${coachStatedTargets()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
   const l = SERVER.limits || {};

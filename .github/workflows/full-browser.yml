@@ -162,6 +162,7 @@ jobs:
             test/coach_plain_change_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
+            test/feedback_carryover_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \
