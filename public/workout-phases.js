@@ -411,8 +411,9 @@
     // A validated catalog activity with a saved duration is a plan entry,
     // not interchangeable with a generic optional timer.
     if(activity&&targets?.[phase]&&activeTimer?.phase!==phase){
-      const label=labels[phase], command=label.toLowerCase(), minutes=targets[phase];
-      return {phase,showNote:phase==='warmup'&&hasNote,message:`${label}: ${activityLabel(activity)}, ${minutes} ${minutes===1?"minute":"minutes"}. Keep it easy. Say “start ${command}” for a timer or “skip ${command}” to move on.`};
+      const command=labels[phase].toLowerCase(), minutes=targets[phase];
+      const intro=phase==='warmup'?'Start with your planned warm-up':'Your planned cool-down';
+      return {phase,showNote:phase==='warmup'&&hasNote,message:`${intro}: ${activityLabel(activity)}, ${minutes} ${minutes===1?"minute":"minutes"}. Keep it easy. Say “start ${command}” for a timer or “skip ${command}” to move on.`};
     }
     if(generalWarmup){
       const steps=info.steps;
@@ -639,13 +640,25 @@
   }
   function renderPlannedDay(day,limits=[],category='general',canUseActivity){
     if(!Array.isArray(day?.items))return '';
-    const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind,exId})=>({kind,exId}));
-    if(!exercises.length)return '';
+    const work=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest');
+    if(!work.length)return '';
+    const exercises=work.map(({kind,exId})=>({kind,exId}));
     const state={exercises,authoredWarmup:scheduledWarmup(day),phaseActivities:scheduledActivities(day),phaseRoutines:scheduledRoutines(day),phaseStepOrder:scheduledSequence(day)?day.phaseStepOrder:undefined};
-    return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
+    const targets=scheduledTargets(day), plans=Object.fromEntries(phases.map(phase=>[phase,plan(phase,category,state,limits,canUseActivity)]));
+    const namedRow=phase=>{
+      const info=plans[phase];
+      const entries=info.routine||(info.preferred&&targets?.[phase]?[{id:info.preferred,minutes:targets[phase]}]:[]);
+      if(!entries.length)return "";
+      const descriptions=entries.map(({id,minutes})=>`${activityLabel(id)}, ${minutes} min`);
+      return `<li data-planned-phase="${phase}"><b>${labels[phase]}</b>: ${esc(descriptions.join('; then '))} <span class="mute">(skippable)</span></li>`;
+    };
+    const start=namedRow('warmup'),end=namedRow('cooldown');
+    const ordered=start||end?`<section class="fp-card stack" aria-label="Workout order"><h3>Workout order</h3>
+      <ol class="small">${start}${work.map(item=>typeof item.ex==='string'&&item.ex.trim()?`<li>${esc(item.ex.trim())}</li>`:'').join('')}${end}</ol></section>`:'';
+    return ordered+`<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. Preview optional preparation and recovery. Saved phase times contribute to the workout estimate.</p>
       ${phases.map(phase=>{
-        const info=plan(phase,category,state,limits,canUseActivity);
+        const info=plans[phase];
         const steps=`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
         const content=info.warning?`<p>${esc(info.warning)}</p>`:info.authoredWarmup
           ?`<section class="stack" aria-label="Plan warm-up note">${steps}<p class="small mute">This written guide does not set a timer or record activity.</p></section>`:steps;

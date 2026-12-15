@@ -71,6 +71,9 @@ async def main():
           await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
+        order=page.get_by_role("region",name="Workout order")
+        await expect(order.locator("ol > li").first).to_contain_text("Warm-up: rowing machine, 7 min")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
         # Stage one exact lift for one named week before saving the day.
         plans_before=await page.evaluate("()=>RWDB.all('programs')")
         seeded=plans_before[0][1]
