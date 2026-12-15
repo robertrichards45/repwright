@@ -4,17 +4,19 @@
 const {settings,compatibility,MAX_REPS}=require("./wearable-reps");
 const {createDetector}=require("./wearable-motion");
 const {identity}=require("./wearable-devices");
+const {productionCalibrations,calibrationKey}=require("./wearable-calibration");
 const FIELDS=["sessionId","setId","exerciseId","captureId","workoutRevision","connectionEpoch"];
 const validId=v=>typeof v==="string"&&v.length>0&&v.length<=128;
 function binding(c){
   const device=identity(c?.device);
   if(!device||!FIELDS.every(k=>validId(c[k])))return null;
-  return JSON.stringify([device,...FIELDS.map(k=>c[k])]);
+  const calibration=calibrationKey(c);
+  return calibration?JSON.stringify([calibration,...FIELDS.map(k=>c[k])]):null;
 }
 function allowed(c,p){
   return settings(p).enabled&&c?.active===true&&compatibility(c).available&&binding(c)!==null;
 }
-function createCaptureManager({clock=Date.now,maxCaptureMs=180000}={}){
+function createCaptureManager({clock=Date.now,maxCaptureMs=180000,calibrations=productionCalibrations}={}){
   if(!Number.isFinite(maxCaptureMs)||maxCaptureMs<=0||maxCaptureMs>300000)throw new RangeError("Invalid capture duration");
   let state=null;
   const used=new Set();
@@ -29,12 +31,12 @@ function createCaptureManager({clock=Date.now,maxCaptureMs=180000}={}){
     return {ok:true};
   }
   return Object.freeze({
-    start(c,p,calibration){
+    start(c,p){
       if(state)return fail("capture-already-active");
       if(!allowed(c,p))return fail("unavailable");
       if(used.has(c.captureId)||used.size>=MAX_CAPTURES)return fail("capture-id-unavailable");
       let detector;
-      try{detector=createDetector(calibration);}catch{return fail("calibration-unavailable");}
+      try{detector=createDetector(calibrations.lookup(c));}catch{return fail("calibration-unavailable");}
       const started=clock();
       if(!Number.isFinite(started))return fail("clock-unavailable");
       used.add(c.captureId);
