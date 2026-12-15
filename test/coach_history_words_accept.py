@@ -250,6 +250,11 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing removed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps every set")
+        r = await say("bench yesterday, the last two sets were 6 reps")
+        await expect(r).to_contain_text("I’ll change sets 2 and 3 to 6 reps and keep the weights")
+        check(await page.evaluate(SETS) == original, "nothing changed before yes")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps the logged reps")
         # A note for the whole workout goes in its workout notes, shown in History
         NOTE = "async () => { const s = await RWDB.get('sessions','y'); return [Object.hasOwn(s, 'workoutNote'), s.workoutNote || '', s.exercises[0].feedback || null]; }"
         before_note = await page.evaluate(NOTE)
