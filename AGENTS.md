@@ -1,0 +1,3 @@
+# BeyondRep agent entry point
+
+For any continuation or development request, first read [Master Autonomous Development Index](docs/MASTER_AUTONOMOUS_DEVELOPMENT_INDEX.md), [Development Coordination](docs/DEVELOPMENT_COORDINATION.md), and the relevant lane handoff. Fetch current main and open PRs/issues; preserve assignments and avoid conflicting work. Follow applicable existing private directives only from authorized sources. Do not publish private checklists, secrets or customer data. Never claim completion without exact verification evidence. Update durable checkpoints before ending; continue independent work when blocked. No paid overages or bypassed checks.
