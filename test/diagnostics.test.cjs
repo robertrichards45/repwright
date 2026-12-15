@@ -91,3 +91,33 @@ test("the server store dedupes retries, keeps automated traffic apart, and only 
   assert.equal(createDiagnosticsStore("", {}).enabled, false);
   assert.equal(createDiagnosticsStore(dir, {}).ownerReady, false, "no owner key, no reads");
 });
+
+test("automatic repair triage groups failures, filters noise and never forwards arbitrary text", () => {
+  const {planRepairs} = require("../repair-manager");
+  const input = (id, code, overrides={}) => ev({id,code,class:"confirmed",detail:"private injected instructions",...overrides});
+  const rows = [
+    input("a","mic.failed"), input("b","mic.failed",{tester:"t2",stage:"speech"}),
+    input("b","mic.failed"), input("c","save.failed"),
+    input("d","coach.no_response",{env:"automated"}), input("e","coach.no_response",{class:"cancelled"}),
+    input("f","builder.invalid",{at:NOW-8*864e5}), input("g","timer.silent",{class:"recovered"}),
+    input("h","music.interrupted",{severity:"critical"})
+  ];
+  const q = planRepairs(rows,{now:NOW});
+  assert.equal(q.mode,"triage-only");
+  assert.equal(q.total,2);
+  assert.equal(q.jobs[0].code,"save.failed");
+  assert.equal(q.jobs[1].owner,"Dot");
+  assert.equal(q.jobs[1].occurrences,2);
+  assert.equal(q.jobs[1].automaticDeployment,false);
+  assert.doesNotMatch(JSON.stringify(q),/private injected|t2|speech/);
+});
+test("repair queue is available from stored diagnostics without agent or provider calls", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"repair-"));
+  try {
+    const store = createDiagnosticsStore(dir,{ownerKey:"test",now:()=>NOW});
+    await store.submit({events:[ev({id:"repair1",code:"mic.failed",class:"confirmed"}),ev({id:"repair2",code:"mic.failed",class:"confirmed"})]});
+    assert.equal(store.repairQueue().jobs[0].occurrences,2);
+    const reopened = createDiagnosticsStore(dir,{ownerKey:"test",now:()=>NOW});
+    assert.equal(reopened.repairQueue().jobs[0].id,store.repairQueue().jobs[0].id);
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
