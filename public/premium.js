@@ -1325,7 +1325,11 @@ window.RWPremium = (() => {
       auditGeneratedPlan(blocks,cfg,candidates,phases);
       if (!phaseDefaults) { const reserve = recommendedPhases(cfg); phaseDefaults = blocks.every(block=>block.days.every(day=>estMinutes({...day,phaseTargets:phaseTargetsOf(reserve)})<=Number(cfg.minutes))) ? reserve : {warmup:0,cooldown:0}; }
       const reviewed = window.RWBuilderQuality?.review(withPhases(blocks,phaseDefaults), cfg, {lookup:exOf, estMinutes, eligible:new Set(candidates.map(x=>x.id))});
-      if (reviewed?.critical.length) throw new Error(`${reviewed.critical[0].text} Adjust your settings and build again.`);
+      if (reviewed?.critical.length) {
+        // A generated plan that fails its own safety and fit checks is a builder defect, not the person's choice.
+        try { window.RWDiagRecord?.("builder.invalid", {op:"generate", outcome:String(reviewed.critical[0].key || "critical").slice(0, 40), class:"confirmed"}); } catch {}
+        throw new Error(`${reviewed.critical[0].text} Adjust your settings and build again.`);
+      }
       const tradeoffs = [...new Set(blocks.flatMap(block=>{const ids=new Set(block.days.flatMap(day=>day.items.map(item=>item.exId)));return activityTradeoffs(cfg,candidates,candidates.filter(x=>ids.has(x.id)));}))];
       planDraft = {id:uid(),name:`${metricLabels[cfg.goal] || "Training"} · ${weeks} weeks`,weeksTotal:weeks,
         source:useAI ? "AI-designed · restrictions checked" : "Built on this device",

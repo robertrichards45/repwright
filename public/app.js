@@ -290,7 +290,8 @@ async function checkServer() {
     const j = await readServerHealth();
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
     SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
-      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : []};
+      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
+    if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
     lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
       S.settings.aiConsent = false;
@@ -374,6 +375,7 @@ async function requestAi(body,provider,signal) {
   const both = signal && limit && AbortSignal.any ? AbortSignal.any([signal, limit]) : signal || limit || undefined;
   let r;
   const startedAt = Date.now(), task = String(body?.task || "ai").replace(/[^\w-]/g, "").slice(0, 30);
+  diagAiStage("ai-sent");
   try {
     r = await fetch("/api/ai", {
       method:"POST", signal:both,
@@ -386,6 +388,7 @@ async function requestAi(body,provider,signal) {
     throw Object.assign(new Error(limit?.aborted ? AI_TROUBLE.timeout : AI_TROUBLE.offline), {status:0, retryable:true});
   }
   const j = await r.json().catch(() => ({}));
+  diagAiStage("ai-received", Date.now() - startedAt);
   if (!r.ok && (r.status === 429 || r.status >= 500))
     noteIncident("ai.provider", {op:task, duration:Date.now() - startedAt, outcome:`http-${r.status}`, cause:"provider", confidence:r.status === 429 ? "high" : "medium",
       alternatives:r.status >= 500 ? ["code", "connectivity"] : [], detail:String(j.reason || "").replace(/[^\w-]/g, "").slice(0, 40)});
@@ -892,7 +895,7 @@ function render() {
     if(cardioCompletion&&!ownsCardioCompletion(cardioCompletion,ACTIVE))cardioCompletion=null;
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
-  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
@@ -10134,7 +10137,123 @@ function launchTimingsHtml() {
     ${launches.map(l => { const ev = n => l.events?.some(e => e.e === n);
       return `<tr><td>${esc(new Date(l.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}</td><td align="center">${l.warm ? "warm" : "cold"}</td><td align="center">${at(l, "intro-shown")}</td><td align="center">${at(l, "impact")}</td><td align="center">${esc(audio(l))}</td><td align="center">${at(l, "app-ready")}</td><td align="center">${ev("startup-failure") ? "failed" : ev("recovery-completed") ? "recovered" : ev("app-ready") ? "ok" : "–"}</td></tr>`; }).join("")}</table></div></details>`;
 }
+// One-tap tester feedback: what went wrong, attached to the last Coach request's technical trail (no words sent).
+let diagLastCoach = null;
+function quickIssueSheet() {
+  const kinds = window.RWDiagnostics ? Object.entries(RWDiagnostics.FEEDBACK_KINDS) : [];
+  sheet(`<h3>What went wrong?</h3><p class="small mute" style="margin:0">One tap is enough. BeyondRep attaches the technical details of your last request (timing and which step it reached), never what you said.</p>
+    <div class="stack" style="gap:8px">${kinds.map(([k, l]) => `<button class="btn" data-act="quickIssueSend" data-kind="${esc(k)}">${esc(l)}</button>`).join("")}</div>
+    ${diagOn() ? "" : '<p class="small" style="margin:0">Anonymous diagnostics are off in Settings, so this stays on this device.</p>'}
+    <button class="btn ghost" data-act="close">Cancel</button>`);
+}
+async function quickIssueSend(kind) {
+  const last = diagLastCoach && Date.now() - diagLastCoach.at < 30 * 60e3 ? diagLastCoach : null;
+  const info = {kind, class:"suspected", op:"tester-feedback", ...(last ? {corr:last.corr, lastStage:last.stage, ms:last.ms} : {})};
+  noteIncident("feedback.tester", info);
+  closeSheet();
+  toast(diagOn() && SERVER.diagnostics ? "Thanks. Sent with the technical details." : "Thanks. Saved on this device.");
+}
+/* ---- live sandbox diagnostics (TestFlight QA) ----
+   Technical events go to a bounded on-device queue and are sent in batches to /api/diagnostics when the server
+   collects them; offline they wait and retry with backoff. Off when the person turns "Share anonymous diagnostics"
+   off. A tester is a random id for this install, never the account. No workout, meal, health or conversation
+   content: RWDiagnostics.sanitize drops every field outside its schema. */
+let diagQueueWrite = Promise.resolve(), diagFlushT = 0, diagFailures = 0, diagNextAt = 0, diagFlushing = false, diagTester = "";
+const diagEnv = () => navigator.webdriver ? "automated" : window.RW_NATIVE ? "testflight" : /^(?:localhost|127\.|192\.168\.)/.test(location.hostname) ? "development" : "web";
+const diagOn = () => !!window.RWDiagnostics && S?.settings?.shareDiagnostics !== false;
+function diagBase() {
+  return {session:INCIDENT_SESSION, tester:diagTester || undefined, env:diagEnv(),
+    build:SERVER.commit ? `${window.RW_NATIVE?.version ? window.RW_NATIVE.version + "/" : ""}${WEB_BUILD}+${SERVER.commit}` : String(WEB_BUILD),
+    platform:RWReport.platformOf(navigator.userAgent, window.RW_NATIVE), os:String(window.RW_NATIVE?.os || "").slice(0, 24),
+    screen:routeName(), online:navigator.onLine !== false};
+}
+function diagRecord(code, info = {}) {
+  try {
+    if (!diagOn() || !window.RWDB) return false;
+    const raw = {id:RWDiagnostics.randomId(), at:Date.now(), code, ...diagBase(), ...info};
+    diagQueueWrite = diagQueueWrite.then(async () => {
+      let q = [];
+      try { q = (await RWDB.get("kv", "diagQueue")) || []; } catch {}
+      q = RWDiagnostics.enqueue(q, raw);
+      try { await RWDB.put("kv", "diagQueue", q); } catch {}
+    }).catch(() => {});
+    clearTimeout(diagFlushT); diagFlushT = setTimeout(() => void diagFlush(), ["critical", "error"].includes(RWDiagnostics.CODES[code]?.[1]) ? 2000 : 15000);
+    return true;
+  } catch { return false; }
+}
+// One batch at a time; the server answers with the ids it stored (or already had), and exactly those leave the queue.
+async function diagFlush({force = false} = {}) {
+  if (diagFlushing || !diagOn() || !SERVER.diagnostics || navigator.onLine === false) return false;
+  if (window.RW_NATIVE && !S.settings.diagNoticeSeen) return false;      // nothing leaves before the tester has been told
+  if (!force && Date.now() < diagNextAt) return false;
+  diagFlushing = true;
+  try {
+    await diagQueueWrite;
+    let q = [];
+    try { q = (await RWDB.get("kv", "diagQueue")) || []; } catch { return false; }
+    const batch = RWDiagnostics.takeBatch(q);
+    if (!batch.length) return true;
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+    let acked = null;
+    try {
+      const r = await fetch("api/diagnostics", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({events:batch}), signal:ctl.signal, keepalive:true});
+      if (r.ok) acked = (await r.json())?.acked || [];
+    } catch {} finally { clearTimeout(timer); }
+    if (!acked) { diagFailures++; diagNextAt = Date.now() + RWDiagnostics.backoffMs(diagFailures); return false; }
+    diagFailures = 0; diagNextAt = 0;
+    diagQueueWrite = diagQueueWrite.then(async () => {
+      let latest = [];
+      try { latest = (await RWDB.get("kv", "diagQueue")) || []; } catch {}
+      try { await RWDB.put("kv", "diagQueue", RWDiagnostics.acknowledge(latest, acked)); } catch {}
+    });
+    await diagQueueWrite;
+    if (batch.length === RWDiagnostics.MAX_BATCH) setTimeout(() => void diagFlush(), 1000);
+    return true;
+  } finally { diagFlushing = false; }
+}
+// Shared interface for other modules (Coach voice, guided workouts, nutrition, builder): RWDiagRecord(code, info).
+window.RWDiagRecord = (code, info = {}) => diagRecord(code, info);
+window.RWDiagFlush = () => diagFlush({force:true});
+async function diagStart() {
+  try {
+    if (!window.RWDiagnostics) return;
+    diagTester = await RWDB.get("kv", "diagTester").catch(() => null);
+    if (!diagTester) { diagTester = "t" + RWDiagnostics.randomId(15); await RWDB.put("kv", "diagTester", diagTester).catch(() => {}); }
+    diagRecord("session.start", {class:"confirmed"});
+    addEventListener("online", () => void diagFlush({force:true}));
+    document.addEventListener("visibilitychange", () => { if (document.hidden) void diagFlush({force:true}); });
+    setInterval(() => void diagFlush(), 60000);
+    // An unanswered tap: the main thread didn't get back for 8 s or more (a freeze), measured without polling the UI.
+    let last = performance.now();
+    setInterval(() => { const n = performance.now(), gap = n - last - 2000; last = n; if (gap > 8000 && !document.hidden) diagRecord("app.freeze", {ms:Math.round(gap), class:"suspected"}); }, 2000);
+  } catch {}
+}
+// Coach lifecycle (text and anything routed through ask): each request gets a correlation id and stages; a
+// request that never produces an answer, a sheet, a page change or a message is reported at the stage it reached.
+// Waiting on the AI is only "no response" after the AI time limit; the person cancelling or leaving isn't a defect.
+let diagCoachTurn = null;
+function diagAiStage(stage, ms) { if (diagCoachTurn && !diagCoachTurn.ended) { diagCoachTurn.stage = stage; if (ms != null) diagCoachTurn.aiMs = ms; } }
+async function diagWatchCoach(q, run) {
+  if (!window.RWDiagnostics || coachBusy) return run();
+  const turn = diagCoachTurn = {corr:RWDiagnostics.randomId(12), start:Date.now(), stage:"requested", ended:false};
+  const snap = () => [CHAT.length, !!document.getElementById("sheet"), location.hash, document.querySelector(".toast")?.textContent || ""].join("|");
+  const before = snap(), hiddenAtStart = document.hidden;
+  const watchdog = setTimeout(() => {
+    if (turn.ended || document.hidden) return;
+    diagRecord("coach.no_response", {corr:turn.corr, stage:turn.stage, lastStage:turn.stage, op:"text", ms:Date.now() - turn.start, class:turn.stage === "ai-sent" ? "suspected" : "confirmed"});
+  }, 60000);
+  try { return await run(); }
+  finally {
+    turn.ended = true; clearTimeout(watchdog);
+    const ms = Date.now() - turn.start;
+    diagLastCoach = {corr:turn.corr, stage:turn.stage, ms, at:Date.now()};
+    if (snap() !== before) diagRecord("coach.done", {corr:turn.corr, stage:turn.aiMs != null ? "ai-received" : "interpreted", op:"text", ms:turn.aiMs ?? ms, class:"confirmed"});
+    else if (!hiddenAtStart && !document.hidden && route() === "coach") diagRecord("coach.unprocessed", {corr:turn.corr, stage:turn.stage, op:"text", ms, class:"suspected"});
+    if (diagCoachTurn === turn) diagCoachTurn = null;
+  }
+}
 function noteIncident(code, info = {}) {
+  try { diagRecord(code, {...info, class:info.class || "confirmed"}); } catch {}
   try {
     if (!window.RWIncidents || !window.RWDB) return;
     const key = code + "|" + (info.detail || "") + "|" + (info.reason || "");
@@ -10625,8 +10744,77 @@ const moreGroups = () => [
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
   ["You & your data", [["profile","Fitness profile"],["settings","Settings"],["connect","Connections: calendar, Alice, Apple Health"],["share","Share with a trainer"]]],
-  ["Help", [["help","Help, status & report a problem"],["about","What's in this release"]]],
+  ["Help", [["help","Help, status & report a problem"],["about","What's in this release"],...(SERVER.owner ? [["owner","Owner Center: testing & reliability"]] : [])]],
 ];
+/* ---- Owner Center: live sandbox testing & reliability ----
+   Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
+   events; "Not measured yet" means no data, never zero. Automated test traffic is shown only when asked for. */
+let ownerData = null, ownerError = "", ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
+const ownerKey = async () => (await RWDB.get("kv", "ownerKey").catch(() => null)) || "";
+async function ownerFetch(path, init = {}) {
+  const key = await ownerKey();
+  const r = await fetch(path, {...init, headers:{...(init.headers || {}), "x-owner-key":key, "content-type":"application/json"}, cache:"no-store"});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), {status:r.status});
+  return j;
+}
+async function ownerLoad() {
+  ownerError = "";
+  try {
+    const q = new URLSearchParams(Object.entries(ownerFilters).filter(([, v]) => v));
+    ownerData = await ownerFetch("api/owner/diagnostics?" + q);
+  } catch (e) { ownerData = null; ownerError = e.status === 401 ? "key" : e.status === 503 ? "setup" : e.message || "error"; }
+  if (routeName() === "owner") render();
+}
+const ownerMetric = (v, suffix = "") => v == null ? '<span class="mute">Not measured yet</span>' : `<b>${esc(String(v))}${suffix}</b>`;
+VIEWS.owner = () => {
+  const d = ownerData, o = d?.overview || {}, f = ownerFilters;
+  const sel = (key, label, opts) => `<label class="f">${label}<select data-owner-filter="${key}"><option value="">All</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+  const head = `<header><span class="lib-kicker">Owner Center</span><h1>Testing & reliability</h1><p class="small mute" style="margin:0">Live results from testers’ devices. Technical facts only; no workouts, meals, health data, conversations or accounts.</p></header>`;
+  if (!SERVER.owner || ownerError === "setup") return `<div class="stack owner-center">${head}<div class="card stack"><h3>Not set up on this server</h3><p>Add a long random <code>RW_OWNER_KEY</code> variable to the BeyondRep service in Railway, then enter the same key here. Testers’ diagnostics are ${SERVER.diagnostics ? "already being collected" : "not being collected yet (the server has no private data folder)"}.</p></div></div>`;
+  if (!d) return `<div class="stack owner-center">${head}<form class="card stack" id="ownerKeyForm"><h3>Owner key</h3>${ownerError === "key" ? '<p class="small" style="color:var(--warn);margin:0">That key wasn’t accepted.</p>' : ownerError ? `<p class="small" style="color:var(--warn);margin:0">${esc(ownerError)}</p>` : ""}
+    <label class="f">Key<input type="password" id="ownerKeyIn" autocomplete="off" required></label><p class="small mute" style="margin:0">Kept only on this device.</p><button class="btn pri" type="submit">Open</button></form></div>`;
+  const sev = {critical:"Critical", error:"High", warn:"Medium", info:"Low"};
+  const tile = (label, value) => `<div class="owner-tile"><span class="small mute">${label}</span>${value}</div>`;
+  const statusOpts = ["new", "investigating", "assigned", "fix-in-progress", "resolved", "wont-fix"];
+  const feats = Object.entries(d.features || {});
+  const cmp = d.comparison;
+  const usage = d.usage;
+  return `<div class="stack owner-center">${head}
+    <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
+      <div class="owner-tiles">
+        ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
+        ${tile("Crash-free sessions", ownerMetric(o.crashFree, "%"))}${tile("Coach requests answered", ownerMetric(o.coachSuccess, "%"))}${tile("Silent failures", ownerMetric(o.silentFailure, "%"))}${tile("Average AI reply", o.aiResponseMs == null ? ownerMetric(null) : ownerMetric((o.aiResponseMs / 1000).toFixed(1), " s"))}
+        ${tile("Unresolved issues", `<b>${d.issues.filter(i => i.unresolved).length}</b>`)}${tile("Critical & high", `<b>${d.issues.filter(i => i.unresolved && ["critical", "error"].includes(i.severity)).length}</b>`)}${tile("Recovered automatically", `<b>${o.recovered || 0}</b>`)}${tile("Recoveries that failed", `<b>${o.recoveryFailed || 0}</b>`)}
+      </div>
+      <p class="small mute" style="margin:0">${d.totalEvents} recorded events${d.automatedEvents ? ` · ${d.automatedEvents} from automated tests kept separate` : ""}. Generated ${esc(new Date(d.generated).toLocaleString())}.</p></section>
+    <section class="card stack"><h2>Filters</h2><div class="owner-filters">
+      ${sel("env", "Environment", [["testflight", "iPhone beta"], ["web", "Web"], ["development", "Development"], ["automated", "Automated tests"], ["all", "Everything"]])}
+      ${sel("build", "Build", (d.builds || []).map(b => [b, b]))}${sel("feature", "Feature", (window.RWDiagnostics?.FEATURES || []).map(x => [x, x]))}
+      ${sel("severity", "At least", [["critical", "Critical"], ["error", "High"], ["warn", "Medium"]])}${sel("platform", "Device", (d.platforms || []).map(p => [p, p]))}</div></section>
+    <section class="card stack"><h2>Feature reliability</h2><div class="list">${feats.map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${v ? `${v.events} events · ${v.failures} failures${v.recovered ? ` · ${v.recovered} recovered` : ""}` : '<span class="mute">Not measured yet</span>'}</span></div>`).join("")}</div></section>
+    <section class="card stack"><div class="row between"><h2>Issues</h2><button class="btn sm" data-act="ownerExport">Export report</button></div>
+      ${d.issues.length ? d.issues.map(i => `<details class="owner-issue sev-${esc(i.severity)}"><summary><span class="owner-sev">${sev[i.severity] || i.severity}</span><b>${esc(i.label)}</b><span class="small mute">${i.count}× · ${i.testers || "?"} tester${i.testers === 1 ? "" : "s"} · ${esc(i.status)}${i.returned ? " · came back" : ""}</span></summary>
+        <p class="small">Feature: ${esc(i.feature)}${i.stage ? ` · stopped at: ${esc(i.stage)}` : ""}${i.op ? ` · operation: ${esc(i.op)}` : ""}<br>First ${esc(new Date(i.first).toLocaleString())} · last ${esc(new Date(i.last).toLocaleString())}<br>Builds: ${esc(i.builds.join(", ") || "unknown")} · Devices: ${esc(i.devices.join(", "))}${i.recovered ? `<br>Recovered automatically ${i.recovered} of ${i.count} times${i.stillFailing ? "; the underlying defect is still there" : ""}` : ""}</p>
+        <div class="row"><label class="f" style="margin:0">Status<select data-owner-status="${esc(i.id)}">${statusOpts.map(x => `<option ${x === i.status || (i.status === "reopened" && x === "new") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <button class="btn sm" data-act="ownerDirective" data-id="${esc(i.id)}">Repair directive</button></div></details>`).join("") : '<p class="mute">No issues recorded for these filters.</p>'}</section>
+    <section class="card stack"><h2>Build comparison</h2>${cmp ? `<p>${esc(cmp.older.build)}: ${cmp.older.issues} issues, ${cmp.older.events} events, ${cmp.older.sessions} sessions<br>${esc(cmp.newer.build)}: ${cmp.newer.issues} issues, ${cmp.newer.events} events, ${cmp.newer.sessions} sessions</p>
+      ${cmp.introduced.length ? `<p><b>New in ${esc(cmp.newer.build)}:</b> ${cmp.introduced.map(x => esc(x.label)).join("; ")}</p>` : "<p>No new issues in the latest build.</p>"}${cmp.returned.length ? `<p><b>Came back:</b> ${cmp.returned.map(x => esc(x.label)).join("; ")}</p>` : ""}` : '<p class="mute">Needs events from at least two builds.</p>'}</section>
+    <section class="card stack"><h2>AI usage</h2>${usage ? `<div class="list">${Object.entries(usage.week).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="li row between"><span>${esc(k)}</span><span class="small">${usage.day[k] || 0} today · ${v} this week</span></div>`).join("") || '<p class="mute">No AI requests this week.</p>'}</div><p class="small mute" style="margin:0">Request counts from the server’s usage ledger. Limits: Settings on the server (daily request limit and pause switch).</p>` : '<p class="mute">The server isn’t keeping a usage ledger.</p>'}</section>
+    <section class="card stack"><h2>Automatic recovery</h2><p class="small mute" style="margin:0">Approved strategies; each is bounded and never deletes data, bypasses sign-in, raises spending or runs downloaded code.</p>
+      <div class="list">${Object.entries(window.RWDiagnostics?.STRATEGIES || {}).map(([k, v]) => `<div class="li"><b>${esc(k)}</b><span class="small mute"> up to ${v.maxAttempts}× · verified when ${esc(v.verify)}</span></div>`).join("")}</div></section>
+    <button class="btn ghost" data-act="ownerForget">Forget the owner key on this device</button>
+  </div>`;
+};
+VIEWS.owner.after = () => {
+  $("#ownerKeyForm")?.addEventListener("submit", async e => { e.preventDefault(); await RWDB.put("kv", "ownerKey", $("#ownerKeyIn").value.trim()); await ownerLoad(); });
+  $$("[data-owner-filter]").forEach(el => el.onchange = () => { ownerFilters[el.dataset.ownerFilter] = el.value; void ownerLoad(); });
+  $$("[data-owner-status]").forEach(el => el.onchange = async () => {
+    try { await ownerFetch("api/owner/diagnostics/status", {method:"POST", body:JSON.stringify({id:el.dataset.ownerStatus, status:el.value})}); toast(`Saved: ${el.value}.`); await ownerLoad(); }
+    catch (e) { toast(`Not saved: ${e.message}`); }
+  });
+  if (!ownerData && !ownerError && SERVER.owner) void ownerLoad();
+};
 VIEWS.more = () => {
   const shortcuts = [["plan","Plans","train"],["fuel","Nutrition","fuel"],["profile","Profile","you"],["settings","Settings","more"]];
   const groups = moreGroups();
@@ -10731,6 +10919,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
   </div>
+  <div class="card stack"><h3 id="settingsDiagnostics" tabindex="-1">Testing diagnostics</h3>
+    <label class="switch"><input type="checkbox" data-set="shareDiagnostics" ${st.shareDiagnostics !== false ? "checked" : ""}> Share anonymous diagnostics</label>
+    <p class="small mute" style="margin:0">When something doesn’t work (Coach doesn’t answer, a save fails, a timer goes quiet), BeyondRep sends the technical facts to the app owner: what failed, at which step, the app version and device type. Never your workouts, meals, health data, what you say to Coach, audio or account. Kept up to 90 days.</p></div>
   <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
@@ -13419,7 +13610,8 @@ VIEWS.coach = () => {
     <p class="fp-foot">When you opt in, AI replies use your messages, plan, avoidance rules and relevant saved Coach notes. Chat and Live voice use structured workout results. Separate AI workout reviews can use written feedback from your log. Chat doesn’t attach separate food logs, body measurements or photos. <a href="#help">Help & status</a></p>
   </details>
   <div class="row"><button class="btn sm ghost" data-act="coachFeedback">Give ${cname} feedback</button>
-    <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button></div></div>`;
+    <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button>
+    <button class="btn sm ghost" data-act="quickIssue">Something went wrong?</button></div></div>`;
 };
 VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
   e.preventDefault();
@@ -15816,6 +16008,15 @@ async function confirmCoachChange(id, trusted=false) {
   try { result = await handler.apply(id); }
   catch (error) { console.warn("Coach change failed", error?.name || "error"); result = {ok:false, message:"The change couldn’t be written on this device."}; }
   finally { coachChangeBusy = false; }
+  // Verified action execution: a program change is read back from storage independently before Coach says "Saved".
+  if (result?.ok && result.undo?.type === "program" && result.undo.programId) {
+    let stored = null;
+    try { stored = await RWDB.get("programs", result.undo.programId); } catch {}
+    if (!stored || JSON.stringify(stored) !== result.undo.after) {
+      diagRecord("coach.action_unverified", {op:"program-change", outcome:"readback-mismatch", class:"confirmed", stage:"persisted"});
+      result = {ok:false, reason:"unverified", message:"I couldn’t confirm that change was saved. Open Plan to check it before trying again."};
+    }
+  }
   if (result?.ok) {
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
@@ -20720,7 +20921,8 @@ async function coachFromFeedback(q, want) {
   return true;
 }
 
-async function ask(q,{typedHere=false}={}) {
+async function ask(q,options={}) { return diagWatchCoach(q, () => askUnwatched(q, options)); }
+async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){
     if(await handleSingleSetRefusal(q,"answers"))return;
@@ -22232,6 +22434,15 @@ document.addEventListener("click", async e => {
     case "startDeviceTimerCheck": startDeviceTimerCheck(); break;
     case "cancelDeviceTimerCheck": stopDeviceTimerCheck("Timer check cancelled."); break;
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
+    case "quickIssue": quickIssueSheet(); break;
+    case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
+    case "ownerForget": await RWDB.del("kv", "ownerKey").catch(() => {}); ownerData = null; ownerError = ""; render(); break;
+    case "ownerExport": if (ownerData) download(`beyondrep-diagnostics-${ymd()}.json`, JSON.stringify({generated:ownerData.generated, overview:ownerData.overview, features:ownerData.features, comparison:ownerData.comparison, issues:ownerData.issues}, null, 2), "application/json"); break;
+    case "ownerDirective": try { const {text} = await ownerFetch("api/owner/diagnostics/directive?id=" + encodeURIComponent(b.dataset.id)); sheet(`<h3>Repair directive</h3><p class="small mute" style="margin:0">Sanitized. Paste it into a GitHub issue or give it to the agent that owns this area.</p><textarea readonly rows="14" style="width:100%">${esc(text)}</textarea><div class="row"><button class="btn pri" data-act="ownerCopy">Copy</button><button class="btn ghost" data-act="close">Close</button></div>`); } catch (e) { toast(e.message); } break;
+    case "ownerCopy": { const t = $("#sheet textarea"); if (t) { try { await navigator.clipboard.writeText(t.value); toast("Copied."); } catch { t.select(); toast("Select and copy the text."); } } break; }
+    case "quickIssueSend": await quickIssueSend(b.dataset.kind); break;
+    case "diagNoticeOk": S.settings.diagNoticeSeen = true; await saveState(); closeSheet(); break;
+    case "diagNoticeOff": S.settings.diagNoticeSeen = true; S.settings.shareDiagnostics = false; await saveState(); await RWDB.put("kv", "diagQueue", []).catch(() => {}); closeSheet(); toast("Anonymous diagnostics are off. You can turn them on in Settings."); break;
     case "reportRetry": await sendReport(b.dataset.id, true); render(); break;
     case "reportShare": shareReport(b.dataset.id); break;
     case "reportDelete": S.reportOutbox = (S.reportOutbox || []).filter(x => x.report.id !== b.dataset.id); await saveState(); render(); break;
@@ -23701,8 +23912,23 @@ const premiumBridge=RWPremium.install({
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; window.__brLaunch?.mark("storage-failed"); dispatchEvent(new Event("br-app-ready")); return; }
   appLoaded = true;
   setTimeout(checkStoredTotals, 5000);
+  void diagStart();
+  // One-time disclosure for testers (the iPhone beta), before anything is sent. Web users see the switch in Settings.
+  if (window.RW_NATIVE && !S.settings.diagNoticeSeen && !navigator.webdriver) setTimeout(() => { if (!document.getElementById("sheet")) sheet(`<h3>Help test BeyondRep</h3>
+    <p>While you test, BeyondRep sends anonymous technical facts when something fails, like which step Coach got stuck on, the app version and device type. It never sends your workouts, meals, health data, what you say to Coach, audio or account.</p>
+    <div class="row"><button class="btn pri" data-act="diagNoticeOk">OK</button><button class="btn" data-act="diagNoticeOff">Turn it off</button></div>`); }, 4000);
   // BR3-20: the native wrapper may report that the previous run ended in a crash. Only recorded when it says so.
   if (window.RW_NATIVE?.previousExit === "crash") noteIncident("native.crash", {detail:String(window.RW_NATIVE.previousExitReason || "").slice(0, 80)});
+  // Self-repair: a workout that was running when the app closed unexpectedly is restored from its on-device
+  // checkpoint (the saved active workout); record that it was recovered. Repeated crashes are a crash loop.
+  if (window.RW_NATIVE?.previousExit === "crash") {
+    if (ACTIVE) diagRecord("workout.restored", {class:"recovered", recovered:true, strategy:"workout.restore-checkpoint", op:"after-crash"});
+    try {
+      const recent = ((await RWDB.get("kv", "crashTimes").catch(() => null)) || []).filter(t => Date.now() - t < 10 * 60e3);
+      recent.push(Date.now()); await RWDB.put("kv", "crashTimes", recent.slice(-5));
+      if (recent.length >= 2) diagRecord("startup.crash_loop", {class:"confirmed", attempt:recent.length});
+    } catch {}
+  }
   guide.pruneSetFeedbackDrafts?.();
   restoreSavedRestClock(ACTIVE);
   const restoredPhase=livePhaseCue();

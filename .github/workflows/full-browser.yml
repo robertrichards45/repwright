@@ -151,6 +151,7 @@ jobs:
             test/coach_gear_outdoor_accept.py \
             test/health_heart_rate_accept.py \
             test/blank_build_accept.py \
+            test/diagnostics_pipeline_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \

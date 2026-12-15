@@ -468,3 +468,13 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .load-bar em{position:absolute;bottom:-20px;left:-6px;right:-6px;text-align:center;font:600 11px/1 "Barlow Condensed","Inter",sans-serif;font-style:normal;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
 .load-usual{position:absolute;left:0;right:0;bottom:calc(22px + (100% - 42px) * var(--u) / 100);border-top:1.5px dashed light-dark(rgba(20,21,24,.35),rgba(255,255,255,.35));pointer-events:none}
 .recovery-check ul{margin:4px 0}
+/* Owner Center */
+.owner-center .owner-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.owner-center .owner-tile{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+.owner-center .owner-tile b{font-size:1.35rem}
+.owner-center .owner-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.owner-center .owner-issue{border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px;margin:0 0 8px}
+.owner-center .owner-issue summary{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;cursor:pointer;min-height:44px}
+.owner-center .owner-sev{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08)}
+.owner-center .sev-critical .owner-sev{background:rgba(220,38,38,.25);color:#fca5a5}
+.owner-center .sev-error .owner-sev{background:rgba(234,88,12,.22);color:#fdba74}
