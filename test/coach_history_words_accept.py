@@ -169,6 +169,10 @@ async def main():
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps every set")
+        r = await say("bench yesterday drop the last set")
+        await expect(r).to_contain_text("I’ll remove that set from the record")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps the last set")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")

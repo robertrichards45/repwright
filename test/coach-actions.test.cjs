@@ -2589,6 +2589,17 @@ test("a set count said after the lift and day trims the same way", () => {
   assert.equal(parse("bench yesterday i did 3 sets"), null);
 });
 
+test("a set to remove, said after the lift and day or joined by from, is read the same way", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday drop the last set", "bench yesterday, delete the last set", "remove the last set from bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", set:-1, remove:true}, q);
+  for (const q of ["bench yesterday remove set 2", "bench yesterday, remove the second set", "remove set 2 from my bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", set:2, remove:true}, q);
+  assert.match(plan("bench yesterday drop the last set").proposal.confirm, /Set 3 shows 205 lb for 7 reps\. I’ll remove that set/);
+  // Other requests after the lift and day keep their own meaning.
+  assert.equal(parse("bench yesterday remove the note"), null);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});

@@ -182,6 +182,20 @@
     // Without the old count, only words that say it was a correction ("only", "actually", "should") read as one.
     return m[3] || m[4] || m[5] ? `i only did ${m[6]} sets of ${m[1]} ${m[2]}` : t;
   }
+  // "Bench yesterday, remove the last set", "remove set 2 from bench yesterday": a set to delete, said with the lift and
+  // day first or joined by "from", is put the way "remove the last set of bench yesterday" is read.
+  function removeAfterLift(t) {
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const VERB = "delete|remove|drop|erase|get rid of|take out|take off";
+    const SET = String.raw`(?:the |my )?(?:(?:last|final|first|second|third|fourth|fifth|sixth|\d{1,2}(?:st|nd|rd|th)) set|set \d{1,2})`;
+    const LIFT = String.raw`([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?)`;
+    const bad = lift => /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|from|was|were|my|the)\b/.test(lift);
+    let m = new RegExp(String.raw`^(?:my |the )?${LIFT},? (${DAY}),? (?:please |can you |could you )?(${VERB}) (${SET})$`).exec(t);
+    if (m && !bad(m[1])) return `${m[3]} ${m[4]} of ${m[1]} ${m[2]}`;
+    m = new RegExp(String.raw`^(?:please |can you |could you )?(${VERB}) (${SET}) from (?:my |the )?${LIFT} (${DAY})$`).exec(t);
+    if (m && !bad(m[3])) return `${m[1]} ${m[2]} of ${m[3]} ${m[4]}`;
+    return t;
+  }
   // "Bench yesterday, add a set of 6 at 205", "bench yesterday I forgot a set of 6 at 205", "bench yesterday there was a
   // 4th set": the lift and day come first, so they're put after the set, the way an addition is read.
   function addAfterLift(t) {
@@ -534,6 +548,7 @@
       if (liftW && liftW.exercise) return {...liftW, setList:heavy.weights.map(weight => ({weight, reps:null})), ...(heavy.unit ? {unit:heavy.unit} : {})};
     }
     if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
+    if (text != null && removeAfterLift(normalize(text)) !== normalize(text)) text = removeAfterLift(normalize(text));
     if (text != null && setCountAfterLift(normalize(text)) !== normalize(text)) text = setCountAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
