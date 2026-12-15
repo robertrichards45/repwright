@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-15",
+  "source": "docs/MASTER_AUTONOMOUS_DEVELOPMENT_INDEX.md",
+  "coverage": "topic-level; private requirement reconciliation outstanding",
+  "requirements": [
+    {
+      "id": "COACH-01",
+      "scope": "unified typed/live/guided intelligence; natural low-latency conversation, context/memory/profile/history, custom name/wake, interruptibility, implied and multi-part requests; no competing microphone/audio controllers.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-02",
+      "scope": "hands-free complete workout: prescribed warm-up, skip on request, actual planned weight/reps/sets, logging with independently verified save, rest countdown and audible end cue, exercise-level feedback after final set, optional per-set mode, cardio intervals and heart-rate handling, cooldown, automatic recap and adaptation.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-03",
+      "scope": "full manual and conversational editing: individual sets, exercise substitutions/add/remove/reorder, rest and tempo, whole-day/program changes, today versus future scope, equipment caps, limitations, correction/undo and protected completed history; no unverified claims.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-04",
+      "scope": "music playback in-app where supported, audio coexistence, wake cue and permission state, recovery from silence or interruption, app/lock/background lifecycle, headphones and actual device acceptance.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-05",
+      "scope": "client preferences: coach personalities, voice style/intensity, optional adult language, appropriate safety tone, notification preferences, exercise cadence where licensed; coherent settings and wake-name handling.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-06",
+      "scope": "workout history intelligence, next-occurrence load, verified prior performance, adaptive programming and recovery; day rollover setting and calendar consistency including overnight workouts.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "COACH-07",
+      "scope": "device release gate: consecutive complete realistic workouts with actual iPhone/voice/music, no lost data or crashes; report unsupported workflows explicitly.",
+      "owner": "Dot",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BUILD-01",
+      "scope": "personalized single-day and multiday programming for goals, experience, schedule, equipment, injuries/preferences; indoor/outdoor, cardio intervals, equipment ceilings and alternative exercises; never mismatch requested muscle focus.",
+      "owner": "Claude",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BUILD-02",
+      "scope": "scientifically grounded progression, movement-family redundancy, weekly volume/balance, fatigue/recovery/deload, exercise ordering, strength/cardio integration, time fit, sensible names, explanations, professional review and evidence provenance; hard vs advisory validation; repair/revalidate or explain refusal.",
+      "owner": "Claude",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BUILD-03",
+      "scope": "shared builder/editor/Coach contract, durable exact saves, independent verification, all client creation and editing paths; randomized profiles and full UI scenarios.",
+      "owner": "Claude",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BUILD-04",
+      "scope": "exercise library, correct movement classifications, demonstrations/illustrations, verified commercial rights, accessibility; do not use unlicensed assets or claim unfinished coverage.",
+      "owner": "Claude",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "FIT-01",
+      "scope": "metrics, body measurements, camera coaching, fitness tests, records, load trends, history, calendar, reminders and progress reports; manual corrections and independent calculations.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "NUTR-01",
+      "scope": "main-page nutrition entry, barcode/photo/restaurant recognition, portion and serving math, ingredient/recipe help, meal preferences and fasting, editable diary, nutrition source provenance, duplicate prevention, uncertainty/fallback and user review.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "WEAR-01",
+      "scope": "optional device-specific rep counting, separate settings, verified capabilities/permissions, exercise calibration, confidence/quality checks, exact-set capture, corrections, verified save, rest once, set detection, tempo, wrist controls, haptics and spoken progress; default off until validated.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "WEAR-02",
+      "scope": "plain-language conditional warnings only when relevant; distinguish unknown from unsupported; no blanket brand assumptions; fit/clothing issues only when reported or verified; avoid repeated notices, retain voice/manual fallback and unrelated metrics.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "WEAR-03",
+      "scope": "Apple Watch companion/native sensors, HealthKit heart rate and read-only weight/sleep/energy imports; real watch acceptance, privacy, revocation, no duplicate data, no raw motion uploads by default.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "WEAR-04",
+      "scope": "Garmin, Wear OS/Samsung/Pixel, Fitbit, Amazfit, WHOOP, Oura and Bluetooth HR capability-specific adapters; supported APIs, OS/device pairing limits, vendor terms, no fees without approval. Never advertise untested functionality.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-01",
+      "scope": "opt-in/disclosed technical diagnostics during normal use, safe bounded offline queue, correlation IDs, privacy/redaction, central aggregation, exact build and environment, severity and recurrence, Owner Center and sanitized export. Verify owner authorization and retention.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-02",
+      "scope": "cover voice/wake/mic silence, no transcript, incomplete requests, action/save verification, incorrect builder intent, skipped phases, silent/stalled timers, music interruptions, nutrition/sync, native crashes/freezes and recovery. Distinguish suspected vs confirmed and user cancellation.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-03",
+      "scope": "deterministic bounded recovery, no replay of uncertain writes or destructive actions; verify result and surface failure. Review database recovery [PR #783](https://github.com/robertrichards45/repwright/pull/783).",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-04",
+      "scope": "repair queue [PR #784](https://github.com/robertrichards45/repwright/pull/784): validate grouping/priority/ownership against actual schema, deduplicate, persistent state, authenticated access, automatic GitHub issue creation, secure agent dispatch, spending limits, audit, retry/backoff, pause/kill, verified eligible low-risk merge/deploy and rollback. No arbitrary diagnostic-supplied commands. Current candidate is triage only, not automated dispatch.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-05",
+      "scope": "external real-device exploratory tests (Apptest.ai): latest eligible IPA, synthetic test profile, isolate data, record exact build, video/screenshots, device logs, test steps and expected vs actual, optional redacted network capture/performance. Check costs and provider restrictions before running. Keep raw reports private. Intentional automation restarts are not crashes. Reproduce confirmed defects and add permanent regression tests. Do not claim full coverage or voice/Watch/Bluetooth verification from generic exploration.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-06",
+      "scope": "expand existing browser user-workflow automation and optional isolated QA build from same source, separate identity/data/backend, no real HealthKit writes or purchases. Scenario library across Coach, builder, guided, nutrition, persistence, navigation, recovery and settings; mocked AI by default, controlled live runs only with authorization. External service first; no duplicate app rewrite or unnecessary TestFlight delay.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "QA-07",
+      "scope": "independently verify actual user workflow, not just passing code tests. Separate source/fixture/browser/device/live-provider/deployed/installed verification; evidence on exact candidate. Preserve failed tests and don't weaken assertions to pass.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "SYS-01",
+      "scope": "authentication/account isolation, secure sync, durable migrations/backups/restore/undo, history/record integrity, offline/online recovery, privacy/consent/deletion, permissions, rate limits, secrets and audit.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "SYS-02",
+      "scope": "AI spending: feature/model/session/account usage, full-session Realtime metering and enforcement, request admission/reservations, caps including active voice, emergency pause, alerts, model routing, local timers/logging/calculations, caching and duplicate prevention. No extra charges without approval. Issue #541 and PR #60.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "SYS-03",
+      "scope": "reliability, startup, performance, accessibility, premium responsive UX, onboarding and discoverability, metric/imperial, reminders/timezone/rollover, notification permissions, device and network failures.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "SYS-04",
+      "scope": "Apple Health/Watch, native permissions, background behavior, application updates and stable identity; verify actual build and installed version rather than assuming web deployment updates native code.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-01",
+      "scope": "Owner Center secure role-based access, MFA where supported, audit, delegated staff, subscriber management, support, system health, security, incidents and release management.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-02",
+      "scope": "operating costs and revenue dashboards, per-user AI costs, usage alerts/cutoffs, cash flow, payout reconciliation, reserves, banking integration and owner distributions subject to authorized financial decisions; no automatic unauthorized money movement or recharge.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-03",
+      "scope": "approved subscription tiers, trials, founding offers, tester lifetime entitlements, family plans and switching/restoration; StoreKit sandbox/receipt and server reconciliation, individual privacy, revocation and entitlement history. Verify private commercial configuration before implementation; no fabricated prices or terms.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-04",
+      "scope": "vendor management, model/deprecation monitoring, sandbox and staged rollouts/rollback, cost controls, approval for material changes, owner retains accounts/IP, executive reporting and continuity.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-05",
+      "scope": "AI business advisor, customer relations, professional services, compliance, hiring, risk, contracts, emergency operations; informational guidance and owner approval for consequential actions.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "BIZ-06",
+      "scope": "launch assets, ASO keyword research and accurate listing, screenshots/video, Apple featuring nomination, product-page tests, referral/QR, campaign attribution, conversion/retention and review monitoring, spend limits and privacy. No paid campaigns or misleading claims without approval.",
+      "owner": "Claude Duet",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "REL-01",
+      "scope": "current integrated candidate CI, exact source SHA and version/build manifest, verified signed/unsigned status, stable bundle/data identity, SHA-256 and existing automatic desktop delivery; no duplicate artifacts.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "REL-02",
+      "scope": "TestFlight signing/distribution, install and upgrade on real device, small trusted beta followed by expanded cohort if core Coach stable, feedback and diagnostics, regression and privacy gates, review requirements and rollback. Schedule dates are targets, not guarantees.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    },
+    {
+      "id": "REL-03",
+      "scope": "final commercial readiness: subscriptions, privacy/disclosures, App Store metadata, support, security, performance, native and live tests, release blockers and residual risks; no premature completion or bypassing Apple review.",
+      "owner": "Codex",
+      "status": "needs-reconciliation",
+      "evidence": [],
+      "next": "Inspect current implementation, linked registers and authorized requirements; record exact evidence and remaining work."
+    }
+  ]
+}
