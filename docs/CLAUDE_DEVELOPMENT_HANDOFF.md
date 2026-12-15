@@ -1,5 +1,7 @@
 # Claude development handoff (BeyondRep)
 
+**All continuation runs:** read the [Master Autonomous Development Index](MASTER_AUTONOMOUS_DEVELOPMENT_INDEX.md) before choosing work; reconcile its scope with the current private requirements and open candidates. Preserve existing lane assignments.
+
 This file lets an unattended Claude session pick up Claude's lane with no access to earlier conversations. Every
 scheduled run reads it first and updates it at the end. It is public: never put credentials, personal or health
 data, billing details or the contents of private checklists and directives here. Those live in the owner's private
