@@ -52,3 +52,13 @@ Status: foundation started, not a release requirement for initial TestFlight. Th
 - [ ] Local deterministic motion analysis; no AI request per repetition. Verify battery/performance and API costs. Use actual measurements, not simulated results, for user-facing claims.
 - [ ] Keep feature disabled until code, UI, end-to-end and physical wearable verification passes. Report each verification level separately. Do not block core TestFlight on expansion.
 - [ ] Update this register and agent handoff after every batch, mark completed only with evidence and PR/test references.
+
+## Conditional compatibility guidance — supplemental owner requirement
+- [x] Add deterministic natural-language guidance for unsupported or unverified device capabilities, disconnected watch, missing motion permission, unsupported movement, known fit issue, and poor signal quality. Validated ready context produces no warning. Gate rejects unavailable captures.
+- [ ] Populate capability facts from validated model/firmware/phone OS and exercise-specific adapters; never assume a Garmin or any other brand is incompatible solely from its name.
+- [ ] On viewing or attempting to enable a feature, show only relevant limitations. Explain what works, what cannot be counted reliably, why if known, and the voice/manual alternative. Distinguish "not supported" from "not tested yet"; no fabricated device diagnosis.
+- [ ] Let users select or identify their exact watch model when automatic identification is unavailable. Use a verified compatibility matrix with source and verification date. If no device is selected, show setup guidance rather than blanket warnings.
+- [ ] Use plain language in settings and optional spoken Coach prompts. No technical codes or unexplained confidence values in user copy. Don't repeat the same notice every set; notify once per meaningful status change and allow viewing again. Keep persistent unavailable state visible.
+- [ ] When a garment, wrist strap, watch fit, or exercise interferes with tracking, provide specific practical guidance only if reported by the user or supported by validated sensor evidence. Do not pretend to detect clothing or fit from unavailable data. Avoid unsafe tightening or removing protective gear.
+- [ ] Recheck on device/firmware change, permission revocation, reconnect and exercise change. Never enable unsupported capture, silently guess repetitions, disable unrelated supported metrics, or prevent ordinary workout use.
+- [ ] Add user-interface, accessibility, spoken prompt deduplication, and real-device acceptance tests. No warnings for a validated compatible watch in a supported exercise with good signal.
