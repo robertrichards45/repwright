@@ -93,6 +93,18 @@ Still open:
 
 Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
+## Release gate: no data loss on migration (owner requirement 2026-12-15)
+
+Moving from the Sideloadly IPA to TestFlight and later the App Store, reinstalling, switching phones or switching
+to Android must preserve all client data. Confirmed data loss blocks release. Status and evidence are in
+`docs/DATA_MIGRATION_RELEASE_GATE.md`. The checklist is Gate M in `docs/testflight-device-acceptance.md`, and the
+evidence tool has a `migration` phase.
+- (done) The backup now carries private workout notes, the Coach conversation and reminders. A new install restores
+  profile, Coach memory and active plan by default. Populated-account suite: `test/populated_migration_accept.py`.
+  Coverage guard: `test/data-coverage.test.cjs`.
+- Open: physical iPhone Gate M (owner). Cloud sync for file-free device switching (Codex lane) must pass the same
+  populated suite when it ships. The Android shell must load the same origin.
+
 ## Other outstanding Claude work
 
 - Premium UI: every page "super premium" and iPhone-optimized. Checkpoint doc is in Project docs.

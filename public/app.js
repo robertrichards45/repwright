@@ -11120,11 +11120,14 @@ VIEWS.settings.after = () => {
       if (!isCurrentSelection()) return;
       const preview=await backupRestorePreview(backup);
       if (!isCurrentSelection()) return;
+      // A new install (after reinstalling, a TestFlight switch or a new phone) restores everything by default.
+      const freshDevice=!SESS.length&&!Object.keys(PROGS).length&&!Object.keys(FOOD).length;
       const dialog = sheet(`<h3>Restore backup</h3><p class="small mute">${esc(file.name)}</p><p>Review what this file can add on this device. Local records with the same key stay as they are.</p>
         <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${esc(label)}:</b> ${esc(stats.summary ?? `${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}`)}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
-        <label class="switch"><input type="checkbox" id="restorePreferences"> Restore preferences and choose the backup’s active plan</label>
+        <label class="switch"><input type="checkbox" id="restorePreferences" ${freshDevice?"checked":""}> Restore your profile, Coach memory, preferences and the backup’s active plan</label>
+        ${freshDevice?`<p class="small mute">This device has no workouts or plans yet, so everything from the backup is selected.</p>`:""}
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
       const confirm = dialog.querySelector("#restoreConfirm");
       confirm.onclick = async () => {
@@ -11142,6 +11145,20 @@ VIEWS.settings.after = () => {
     } catch (error) { if (isCurrentSelection()) toast(error.message); }
   };
 };
+// Saved lists restored only onto a device that has none yet (a new install or another device), so a restore never
+// mixes two Coach conversations or two reminder schedules.
+const BACKUP_DEVICE_LISTS=["chat","workoutReminders","bodyReminder"];
+const emptyDeviceValue=value=>value==null||(Array.isArray(value)&&!value.length);
+async function backupDeviceLists(backup){
+  const out=[];
+  for(const key of BACKUP_DEVICE_LISTS){
+    if(!Object.hasOwn(backup,key)||emptyDeviceValue(backup[key]))continue;
+    if(key==="chat"&&(!Array.isArray(backup.chat)||backup.chat.some(m=>!m||typeof m!=="object")))continue;
+    const local=await RWDB.get("kv",key);
+    out.push({key,value:backup[key],add:emptyDeviceValue(local)});
+  }
+  return out;
+}
 async function backupLocalLists(backup){
   const types=[
     ["workoutTargets","Workout targets",window.RWWorkoutTargets?.mergeBackup],
@@ -11198,6 +11215,10 @@ async function backupRestorePreview(backup){
     rows.push(["Gym presets",merged]);
   }
   for(const result of await backupLocalLists(backup))rows.push([result.label,result]);
+  const deviceLabels={chat:"Coach conversation",workoutReminders:"Workout reminders",bodyReminder:"Body check-in reminder"};
+  for(const item of await backupDeviceLists(backup))rows.push([deviceLabels[item.key],{summary:item.add?"Will be restored":"This device’s own stays in place"}]);
+  const notes=(backup.sessions||[]).filter(x=>x?.overallFeedback?.note).length;
+  if(notes)rows.push(["Private workout notes",{summary:`${notes} saved with their workouts`}]);
   return rows;
 }
 async function restoreBackup(d, preferences) {
@@ -11237,12 +11258,14 @@ async function restoreBackup(d, preferences) {
   }
   const openHere = await RWDB.get("kv","active");
   const active = d.active && !openHere && !existingSessions.has(d.active.id) && !sessions.has(d.active.id) ? d.active : null;
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : [])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge,localLists);
+  const deviceLists=(await backupDeviceLists(d)).filter(item=>item.add);
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : []), ...deviceLists.map(item=>[item.key,item.value])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge,localLists);
   for(const item of localLists){
     if(item.key==="workoutTargets")workoutTargets=item.next;
     if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
   }
   next.body = bodyResult.records;
+  for(const item of deviceLists){if(item.key==="chat")CHAT=item.value;if(item.key==="workoutReminders")workoutReminders=item.value;if(item.key==="bodyReminder")bodyReminder=item.value;}
   Object.assign(S,next);
   for (const [id,program] of programs) PROGS[id] = program;
   for (const exercise of S.customEx) registerEx(exercise);
@@ -22966,8 +22989,11 @@ document.addEventListener("click", async e => {
         const settings={...state.settings};
         for(const key of ["aiPass","aiConsent","aiConsentProvider","liveVoiceConsent"])delete settings[key];
         backup={app:"Repwright",version:1,exported:new Date(at).toISOString(),state:{...state,settings},
-          programs:saved.programs,sessions:saved.sessions.map(({overallFeedback,...session})=>session).sort((a,b)=>b.start-a.start),meals:saved.meals,
-          ...(saved.active ? {active:Object.fromEntries(Object.entries(saved.active).filter(([key])=>key!=="overallFeedback"))} : {})};
+          // Everything the person entered moves with them to a new install or device: private workout notes,
+          // the Coach conversation and reminder schedules included (release gate: no data loss on migration).
+          programs:saved.programs,sessions:saved.sessions.slice().sort((a,b)=>b.start-a.start),meals:saved.meals,
+          ...(saved.active ? {active:saved.active} : {})};
+        for(const key of BACKUP_DEVICE_LISTS){const value=await RWDB.get("kv",key);if(value!=null)backup[key]=key==="chat"&&Array.isArray(value)?value.slice(-400):value;}
         if(saved.fitnessTests!=null)backup.fitnessTests=(await RWFitnessTests.prepareBackupMerge(undefined,saved.fitnessTests)).next;
         if(saved.gymProfiles!=null)backup.gymProfiles=RWNamedGyms.normalize(saved.gymProfiles,Object.keys(RW.EQUIP));
         if(saved.workoutTargets!=null)backup.workoutTargets=RWWorkoutTargets.mergeBackup(null,saved.workoutTargets).next;
