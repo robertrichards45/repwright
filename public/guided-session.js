@@ -398,9 +398,15 @@ window.RWGuidedSession = (() => {
         return speakPrompt([target.exercise?.name,target.question].filter(Boolean).join(". "),scope,signal,
           stable?()=>feedback()===target&&!micMuted():undefined,stable);
       };
-      release.offerPassiveSetFeedback = (workout,exercise,set,visible) => {
+      release.offerPassiveSetFeedback = (workout,exercise,set,visible,overallOnly=false) => {
         if(!workout||!exercise||!set||!visible()||!ownsPanel()||scope.pending||scope.deferredPrompt||currentPrompt())return null;
         const final=exercise.sets.every(row=>row.done===true);
+        if(!scope.askEachSet){
+          if(!final||lastLoggedSet(workout)?.set!==set)return null;
+          void exerciseDone(exercise);
+          return scope.deferredPrompt?.exercise===exercise&&!scope.deferredPrompt.set?scope.deferredPrompt:null;
+        }
+        if(overallOnly)return null;
         const noOverall=()=>!final||(!exercise.feedback&&!unsavedExerciseFeedback(exercise));
         const deadline=state().restEnd, exact=workoutTarget(workout), visit=routeEpoch;
         const consent=()=>scope.spoken&&scope.askEffort&&!scope.quiet&&!micMuted()&&
@@ -1099,10 +1105,18 @@ window.RWGuidedSession = (() => {
       // An overall check-in belongs to a particular run of this exercise.
       // Reopened sets, a substitution or a newer note invalidate an old answer,
       // even if the athlete is still looking at the original Coach panel.
-      const snapshot = () => JSON.stringify([exercise.exId,exercise.feedback??null,
-        exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
-      const expected=snapshot();
-      return askPrompt({type:"effort", exercise, explicitFeedback:manual, textOnly:chain?.textOnly, finalSetOverall:!!chain, cardioHandoff, steadyHandoff,
+      const completion = () => JSON.stringify([exercise.exId,exercise.sets.map(set=>[set.id,!!set.done,set.at??null])]);
+      const snapshot = () => JSON.stringify([completion(),exercise.feedback??null]);
+      const expected=snapshot(), signature=completion();
+      const completedOnly=!session.askEachSet&&!manual;
+      if(completedOnly){
+        if(session.quiet||document.hidden||unsavedExerciseFeedback(exercise)||
+           !exercise.sets.length||!exercise.sets.every(set=>set.done===true))return;
+        const questions=session.completedExerciseQuestions;
+        if(questions.get(exercise)===signature)return;
+        questions.set(exercise,signature);
+      }
+      return askPrompt({type:"effort", exercise, explicitFeedback:manual, textOnly:chain?.textOnly, finalSetOverall:!!chain, completedOnly, cardioHandoff, steadyHandoff,
         valid:() => snapshot()===expected&&(!chain||chain.valid())&&(!steadyHandoff||steadyHandoff()),
         question:"How did that exercise feel overall? Tell me what went well or why you stopped, or say skip."});
     }
@@ -1260,12 +1274,13 @@ window.RWGuidedSession = (() => {
       if(privateSetStatusRequested?.(text)||actualRirIntent?.(text))
         return explicit?submit(text,target,true):status("Use Voice check-in or type the set question. Nothing was saved.");
       if (target.type === "heartRate") return logHeartRate(text,target,nativeAnswer);
-      if(target.type==="effort"&&(target.finalSetFollowUp||target.finalSetOverall)){
+      if(target.type==="effort"&&(target.finalSetFollowUp||target.finalSetOverall||target.completedOnly)){
         const classify=window.RWCoachActions?.explicitEffortOwner;
         // A mixed cached build cannot weaken this exact two-prompt fence.
         if(typeof classify!=="function")return status("This check-in needs an app update. Nothing was saved. Use the matching feedback editor in Train.");
         const owner=classify(text);
-        if(owner&&owner.subject!==effortScope(target))
+        const subject=effortScope(target);
+        if(owner&&owner.subject!==(subject==="cardio-exercise"?"exercise":subject))
           return status(target.set?"This check-in is for the last set. Give set feedback or say skip. Nothing was saved.":
             "This check-in is for the overall exercise. Give exercise feedback or say skip. Nothing was saved.");
       }
@@ -1430,7 +1445,8 @@ window.RWGuidedSession = (() => {
       }
       let result;
       try {
-        result = await savePromptAnswer(target,value,set?{...options,verifyReviewedSet:true}:options);
+        result = await savePromptAnswer(target,value,set?{...options,verifyReviewedSet:true}:
+          target.completedOnly?{...options,preserveRecordedCardioTime:true}:options);
       }
       catch { result = {ok:false,reason:(set||options?.spokenHeartRate===true)?"unverified":"storage"}; }
       if(!result.ok)onFailure?.(result.reason);
@@ -1956,16 +1972,18 @@ window.RWGuidedSession = (() => {
         void askHeartRate(exercise, set, () => set.done, finished ? () => exerciseDone(exercise) : undefined);
         return;
       }
+      if(finished&&!session.askEachSet&&exercise&&
+         (prompted?.completedOnly&&prompted.exercise===exercise||session.deferredPrompt?.completedOnly&&session.deferredPrompt.exercise===exercise))return;
       clearPrompt();
       if (finished && session.askEffort) {
-        if(!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
+        if(!session.askEachSet||!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
         return;
       }
       if(skipAutomaticSetQuestion)return;
-      if (exercise?.kind === "strength" && askSetEffort(exercise,set)) return;
+      if (session.askEachSet && exercise?.kind === "strength" && askSetEffort(exercise,set)) return;
       if(suppressFallbackCue)return;
       const filmed = cameraSet();
-      if (filmed?.z === set) {
+      if (session.askEachSet && filmed?.z === set) {
         render();
         void say(`How did that ${filmed.e.name} set feel? Too hard, about right, or too easy?`);
       } else if (!state().restEnd && !session.applying) void nextCue();
@@ -1988,7 +2006,7 @@ window.RWGuidedSession = (() => {
       revokeTypedPortionLease();
       const {S} = state();
       session = {workout:workout.id, workoutStart:workout.start, style:S.voiceStyle || "motivational", voice:RWGuided.preferredVoice(S),
-        ...options, quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
+        ...options, completedExerciseQuestions:new WeakMap(), quiet:!!S.settings.guideQuiet, line:Math.floor(Math.random() * 6), rests:0,
         status:micMuted() ? "Coach’s microphone is muted." : "Guided Coach is ready.", history:[]};
       if(silentResume){
         if(session.quiet)status("Guided Coach resumed in quiet mode.");
@@ -2011,7 +2029,7 @@ window.RWGuidedSession = (() => {
     }
     function savedGuidanceOptions(settings) {
       return {spoken:!!settings.guideSpoken, cardio:settings.guideCardio !== false,
-        askEffort:settings.guideEffort === true, askHeartRate:!!settings.guideHeartRate,
+        askEffort:settings.guideEffort === true, askEachSet:settings.guideEachSetFeedback === true, askHeartRate:!!settings.guideHeartRate,
         followUp:canListen() && !!settings.guideConfirmationMic};
     }
     function autoStart({restored=false} = {}) {
@@ -2048,7 +2066,8 @@ window.RWGuidedSession = (() => {
         <label class="switch"><input type="checkbox" id="guideSpoken" ${(S.settings.guideSpoken ?? audioReady()) ? "checked" : ""}> Speak workout cues</label>
         ${canListen() ? '<p class="small mute">In the Coach panel, spoken feedback questions open a brief on-device listening window after the question finishes.</p>' : ""}
         <label class="switch"><input type="checkbox" id="guideCardio" ${S.settings.guideCardio !== false ? "checked" : ""}> Encourage me during cardio</label>
-        <label class="switch"><input type="checkbox" id="guideEffort" ${S.settings.guideEffort !== false ? "checked" : ""}> Ask how lifting sets and completed exercises felt</label>
+        <label class="switch"><input type="checkbox" id="guideEffort" ${S.settings.guideEffort !== false ? "checked" : ""}> Ask how each completed exercise felt</label>
+        <label class="switch"><input type="checkbox" id="guideEachSetFeedback" ${S.settings.guideEachSetFeedback === true ? "checked" : ""}> Also ask how individual lifting sets felt</label>
         <p class="small mute">When enabled, feedback prompts carry into future workouts.</p>
         ${canListen() ? `<label class="switch"><input type="checkbox" id="guideConfirmationMic" ${S.settings.guideConfirmationMic ? "checked" : ""}> Listen briefly after Coach asks for confirmation</label>
           <p class="small mute">Opens an on-device listening window after a spoken confirmation prompt. Only confirm or cancel is accepted in that window.</p>` : ""}
@@ -2062,6 +2081,7 @@ window.RWGuidedSession = (() => {
         if (!A) { closeSheet(); return; }
         const options = {spoken:settings.querySelector("#guideSpoken").checked, cardio:settings.querySelector("#guideCardio").checked,
           askEffort:settings.querySelector("#guideEffort")?.checked ?? false,
+          askEachSet:settings.querySelector("#guideEachSetFeedback")?.checked === true,
           askHeartRate:settings.querySelector("#guideHeartRate").checked,
           followUp:canListen() && !!settings.querySelector("#guideConfirmationMic")?.checked};
         startButton.disabled = true;
@@ -2074,6 +2094,7 @@ window.RWGuidedSession = (() => {
         S.settings.guideHeartRate = options.askHeartRate;
         if (canListen()) S.settings.guideConfirmationMic = options.followUp;
         S.settings.guideEffort = options.askEffort;
+        S.settings.guideEachSetFeedback = options.askEachSet;
         S.settings.guideSpoken = options.spoken;
         S.settings.guideCardio = options.cardio;
         void saveState();

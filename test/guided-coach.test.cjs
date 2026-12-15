@@ -392,7 +392,7 @@ test("exercise feedback interprets an early cardio stop and motivation names the
   assert.match(RWGuided.exerciseEncouragement('calm', 0, {name:'Bench press',kind:'strength'}), /Bench press.*rep controlled/);
 });
 
-test("guided coach asks for lifting set feedback in rest and for feedback after the full exercise", async () => {
+test("opt-in set questions still work during rest and after the full exercise", async () => {
   const settings = new Map(), listeners = new Map(), prompts = [], messages = [], answers = [];
   const window = {
     RWCoachActions:require("../public/coach-actions.js"), RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
@@ -411,7 +411,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
     state:() => ({ACTIVE,S,SERVER:{online:false},restEnd}), currentSet:() => ({e:exercise,si:1}),
     lastLoggedSet:() => ({set:second.done ? second : first}),
     setNumber:() => 2, sheet:() => ({querySelector(selector) {
-      if (!settings.has(selector)) settings.set(selector,{checked:['#guideEffort','#guideSpoken'].includes(selector)});
+      if (!settings.has(selector)) settings.set(selector,{checked:['#guideEffort','#guideSpoken','#guideEachSetFeedback'].includes(selector)});
       return settings.get(selector);
     }}),
     native:message => messages.push(message), closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
@@ -437,6 +437,59 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   assert.equal(answers[1].set, undefined);
   assert.equal(answers[1].e, exercise);
   await new Promise(resolve => setImmediate(resolve));
+  guide.stop();
+});
+
+test("default Guided feedback asks once after four working sets and saves exercise evidence", async () => {
+  const prompts=[], messages=[], listeners=new Map(), saved=[];
+  const actions=require("../public/coach-actions.js");
+  const window={RWCoachActions:actions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},
+    addEventListener:(event,callback)=>listeners.set(event,callback),
+    SpeechSynthesisUtterance:class { constructor(text){this.text=text;} },
+    speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(cue){prompts.push(cue.text);cue.onend();}}};
+  const document={hidden:false,querySelector:()=>null,addEventListener(){}};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+    window,document,RWGuided,AbortController,setTimeout,clearTimeout,navigator:{language:"en-US"},
+  });
+  const now=Date.now();
+  const sets=Array.from({length:4},(_,index)=>({id:"set-"+index,t:"n",done:false,w:"135",r:"8",u:"lb"}));
+  const exercise={uid:"lift",exId:"bench",name:"Bench press",kind:"strength",target:{sets:4,reps:"8"},sets};
+  const ACTIVE={id:"workout",start:now-60000,exercises:[exercise]};
+  const S={settings:{guideEffort:true,guideSpoken:true}}; // Existing users have no new opt-in.
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE,S,SERVER:{online:false},restEnd:now+60000}),
+    currentSet:()=>({e:exercise,si:sets.findIndex(row=>!row.done)}),
+    lastLoggedSet:()=>({exercise,set:sets.findLast(row=>row.done)}),
+    native:message=>messages.push(message),render(){},saveState(){},
+    savePromptAnswer:async ({exercise:e,set},text,options)=>{
+      assert.equal(set,undefined);
+      assert.equal(e,exercise);
+      assert.equal(options.preserveRecordedCardioTime,true);
+      e.feedback=RWGuided.parseFeedback(text); saved.push(text);
+      return {ok:true};
+    },
+  });
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  guide.autoStart();
+  for(let index=0;index<sets.length;index++){
+    Object.assign(sets[index],{done:true,at:now-10+index});
+    guide.afterSet(sets[index],exercise);
+    await flush();
+    assert.equal(messages.filter(m=>m.type==="guidedListen").length,index===3?1:0);
+    assert.equal(prompts.filter(line=>/how did/i.test(line)).length,index===3?1:0);
+  }
+  guide.afterSet(sets[3],exercise);
+  await flush();
+  assert.equal(prompts.filter(line=>/how did that exercise feel overall/i.test(line)).length,1);
+  const id=messages.find(m=>m.type==="guidedListen").id;
+  const complete="It felt good but my lower back started hurting.";
+  listeners.get("rw-guided-result")({detail:{id,text:complete}});
+  await flush();
+  assert.deepEqual(saved,[complete]);
+  assert.ok(sets.every(row=>!row.feedback));
+  const signals=actions.feedbackSignals([ACTIVE],"bench",4,{now});
+  assert.equal(signals.concern,true);
+  assert.match(actions.feedbackProposal(signals,{name:exercise.name,load:135}).safety,/won’t add load/);
   guide.stop();
 });
 
@@ -732,7 +785,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
       state:()=>({S,ACTIVE,SERVER:{online:true,ai:true,provider:"openai",guidedCueLookup:true},restEnd:Date.now()+60000}),
       currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set:first}),setNumber:()=>1,
       sheet:()=>({querySelector(selector){
-        if(!controls.has(selector)) controls.set(selector,{checked:["#guideSpoken","#guideEffort"].includes(selector)});
+        if(!controls.has(selector)) controls.set(selector,{checked:["#guideSpoken","#guideEffort","#guideEachSetFeedback"].includes(selector)});
         return controls.get(selector);
       }}),
       closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
@@ -942,7 +995,7 @@ test("typed Guided food reviews are one-use, exact, local and do not steal worko
       if(current)current.isConnected=false;
       const nodes=new Map();
       current={isConnected:true,html,querySelector(s){
-        if(!nodes.has(s))nodes.set(s,{checked:s==="#guideEffort",value:"",addEventListener(){}});
+        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideEachSetFeedback"].includes(s),value:"",addEventListener(){}});
         return nodes.get(s);
       }};
       return current;
@@ -1074,7 +1127,7 @@ test("only the exact screened final result from the on-screen Guided Voice check
       if(current)current.isConnected=false;
       const nodes=new Map();
       current={isConnected:true,html,querySelector(s){
-        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideSpoken","#guideHeartRate"].includes(s)||
+        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideSpoken","#guideHeartRate","#guideEachSetFeedback"].includes(s)||
           (s==="#guideConfirmationMic"&&allowConfirmMic),value:"",addEventListener(){}});
         return nodes.get(s);
       }};

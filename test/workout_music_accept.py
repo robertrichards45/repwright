@@ -389,7 +389,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=chosenWithoutDevice?'coral':'device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,guideEachSetFeedback:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:true,vibrate:workingRest});
       await RWDB.put('kv','state',s);
       const roundCount=typeof intervalIdentity==='string'&&intervalIdentity.startsWith('rounds'), one=intervalIdentity==='rounds-final';
@@ -427,6 +427,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     if cooldown:
         await page.clock.install()
+        # The timer length sits under "Timer and options" on the cool-down card.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await page.locator("#phaseTarget_cooldown").fill("1")
         await page.get_by_role("button",name="Start cool-down timer").click()
         await expect(page.locator("#phaseClock")).to_be_visible()

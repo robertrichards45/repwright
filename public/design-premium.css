@@ -443,6 +443,8 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .builder-ex{display:flex;align-items:center;gap:10px;min-width:0}
 .builder-ex .nm-art{width:40px;height:40px}
 .builder-ex .small{display:block}
+.plan-exercises .li.plan-ex-art{display:flex;align-items:center;gap:12px}
+.plan-exercises .plan-ex-art .nm-art{width:40px;height:40px}
 @media (min-width:900px){
   .lib-list{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
   .lib-list>.lib-group,.lib-list>.lib-more-btn,.lib-list>.lib-empty{grid-column:1/-1}
@@ -478,3 +480,18 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .owner-center .owner-sev{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08)}
 .owner-center .sev-critical .owner-sev{background:rgba(220,38,38,.25);color:#fca5a5}
 .owner-center .sev-error .owner-sev{background:rgba(234,88,12,.22);color:#fdba74}
+/* Workout for today: muscle picks */
+.today-muscles{display:flex;flex-wrap:wrap;gap:8px}
+.today-muscles .chip{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+/* Warm-up and cool-down as cards in the workout flow */
+.phase-card h3{margin:0}
+.phase-card .phase-steps{margin:0;padding-left:22px;display:grid;gap:10px}
+.phase-card .phase-steps li{line-height:1.4}
+.phase-card .phase-steps li .btn{display:flex;margin-top:8px}
+.phase-card .phase-options>summary{font-size:.9rem}
+.phase-card.phase-done{opacity:.85}
+.phase-card .phase-ex{padding:12px 0 4px;border-top:1px solid var(--line,rgba(255,255,255,.08))}
+.phase-card .phase-ex:first-of-type{border-top:0}
+.phase-card .phase-ex .nm{display:flex;align-items:center;gap:12px;font-weight:700}
+.phase-card .phase-ex .sets input:disabled,.phase-card .phase-ex .ck:disabled{opacity:.45}

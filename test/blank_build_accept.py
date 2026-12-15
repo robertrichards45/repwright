@@ -60,7 +60,7 @@ async def main():
         await page.locator("#coachIn").fill("build me a 30 minute chest workout for today"); await page.locator("#coachIn").press("Enter")
         dialog = page.get_by_role("dialog", name="Workout for today")
         await expect(dialog).to_be_visible()
-        await expect(dialog.get_by_role("group", name="Focus").get_by_role("button", name="Upper", exact=True)).to_have_attribute("aria-pressed", "true")
+        await expect(dialog.get_by_role("group", name="Muscles").get_by_role("button", name="Chest", exact=True)).to_have_attribute("aria-pressed", "true")
         await expect(dialog.get_by_role("group", name="Time available").get_by_role("button", name="30 min", exact=True)).to_have_attribute("aria-pressed", "true")
         await expect(page.get_by_role("region", name="Today's workout")).to_be_visible()
         check(await page.evaluate("()=>!window.__rw.state.ACTIVE"), "Coach opens the reviewed workout; nothing starts before Start")

@@ -33,7 +33,7 @@ async def paired_automatic_feedback(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{restDefault:90,guideAutoStart:false,guideQuiet:false,
-        guideSpoken:true,guideEffort:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
+        guideSpoken:true,guideEffort:true,guideEachSetFeedback:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
         automaticWorkoutReviews:false,coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
     }""")
@@ -47,6 +47,7 @@ async def paired_automatic_feedback(browser):
     await page.get_by_role("button",name="Add set",exact=True).click()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideStart").click()
     active=lambda: page.evaluate("()=>RWDB.get('kv','active')")
@@ -134,6 +135,7 @@ async def main():
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button", name="Guided Coach", exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
 
@@ -360,6 +362,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","8")]:
@@ -417,6 +420,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","7")]:
@@ -457,6 +461,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","8")]:

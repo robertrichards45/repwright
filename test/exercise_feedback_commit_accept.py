@@ -36,7 +36,7 @@ async def repeat_and_acknowledge_working_set_feedback(browser, selected_unavaila
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async unavailable=>{
       const s=window.__rw.state.S; s.voiceEngine=unavailable?'coral':'device';
-      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideSpoken:true,
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
         guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
       const now=Date.now();
       const sets=Array.from({length:3},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
@@ -169,7 +169,7 @@ async def same_turn_selected_feedback_receipt(browser, result):
     await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
     await page.evaluate("""async final=>{
       const s=window.__rw.state.S;s.voiceEngine='coral';
-      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideSpoken:true,
+      Object.assign(s.settings,{guideAutoStart:false,guideQuiet:false,guideEffort:true,guideEachSetFeedback:true,guideSpoken:true,
         guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false,
         aiConsent:true,aiConsentProvider:'openai'});
       const now=Date.now(), sets=Array.from({length:final?1:2},(_,i)=>({id:'set'+(i+1),t:'n',r:'8',w:'135',u:'lb',done:false}));
@@ -334,6 +334,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").check()
         if mode=="cardio-hr":
             await page.locator("#guideHeartRate").check()
@@ -755,10 +756,72 @@ async def manual_early_cardio_preserves_measured_time(browser):
     assert not posts,posts
     await ctx.close()
 
+async def exercise_only_default(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
+    paid=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            paid.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""
+      window.RW_NATIVE={platform:'ios',guidedCoach:true};
+      window.effortQuestions=[];window.effortCaptures=[];
+      window.ReactNativeWebView={postMessage(raw){const m=JSON.parse(raw);
+        if(m.type==='guidedListen')effortCaptures.push(m.id);
+      }};
+      window.SpeechSynthesisUtterance=class{constructor(text){this.text=text;}};
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        getVoices:()=>[{name:'Installed voice',lang:'en-US',localService:true}],
+        cancel(){},speak(u){effortQuestions.push(u.text);queueMicrotask(()=>u.onend?.());}
+      }});
+    """)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#train")
+    await expect(page.get_by_role("button",name="Blank workout",exact=True)).to_be_visible()
+    await page.evaluate("""async()=>{const s=window.__rw.state.S,now=Date.now();
+      s.voiceEngine='device';
+      Object.assign(s.settings,{guideAutoStart:false,guideEffort:true,guideQuiet:false,guideSpoken:true,
+        guideConfirmationMic:true,coachMicMuted:false,deviceRoutineReadback:true,deviceVoiceFallback:true,
+        automaticWorkoutReviews:false,shareDiagnostics:false,sound:false});
+      delete s.settings.guideEachSetFeedback;
+      const sets=Array.from({length:4},(_,i)=>({id:'row-'+i,t:'n',r:'8',w:'135',u:'lb',done:false}));
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'exercise-only-default',name:'Fixture workout',start:now-10000,swaps:[],
+        exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
+          target:{sets:4,reps:8,rest:0},sets}]});
+    }""")
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await expect(page.locator("#guideEachSetFeedback")).not_to_be_checked()
+    await page.locator("#guideStart").click()
+    for i in range(4):
+        await page.locator(f'[data-act=doneSet][data-ei="0"][data-si="{i}"]').click()
+        await page.wait_for_function("async i=>(await RWDB.get('kv','active')).exercises[0].sets[i].done===true",arg=i)
+        if i<3:
+            assert await page.evaluate("()=>effortCaptures.length") == 0
+            assert not await page.evaluate("()=>effortQuestions.some(text=>/how did/i.test(text))")
+    await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
+    await page.wait_for_function("()=>effortCaptures.length===1 && effortQuestions.some(text=>text.includes('How did that exercise feel overall?'))")
+    assert await page.evaluate("()=>effortQuestions.filter(text=>/how did/i.test(text)).length")==1
+    note="It felt good but my lower back started hurting."
+    await page.evaluate("""text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:effortCaptures[0],text}}))""",note)
+    await expect(page.locator("#guidedStatus")).to_contain_text("I saved how that felt")
+    saved=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0]")
+    assert saved["feedback"]=={"effort":"pain","note":note,"stoppedEarly":False}
+    assert all(row["done"] and not row.get("feedback") and row["r"]=="8" and row["w"]=="135" for row in saved["sets"])
+    assert not paid,paid
+    await ctx.close()
+    print("PASS default exercise-only voice: four verified sets, one saved overall report, no provider")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         await manual_early_cardio_preserves_measured_time(browser)
+        await exercise_only_default(browser)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
         posts = []
         async def route(r):
@@ -864,6 +927,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         done=page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]')

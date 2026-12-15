@@ -2826,6 +2826,80 @@ test("the last few sets of a past lift can be removed by count", () => {
   assert.match(plan("drop the last 3 sets of bench yesterday").invalid, /out completely/);
   assert.deepEqual(P("the last two sets of bench yesterday were 6 reps").pick, {last:2});
   assert.equal(P("drop the last set of bench yesterday").remove, true);
+  // "The first two sets" come off the start of the list.
+  assert.deepEqual(P("delete the first two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropFirst:2});
+  const f = plan("delete the first two sets of bench yesterday").proposal;
+  assert.deepEqual([f.op, f.setIndexes, f.keep, f.rows.map(r => r.label)], ["history_trim_sets", [0, 1], 1, ["Set 1", "Set 2"]]);
+  assert.match(f.confirm, /remove the first 2 \(205 lb × 8, 205 lb × 8\), so 1 set stays/);
+  assert.match(plan("drop the first 3 sets of bench yesterday").invalid, /out completely/);
+  assert.equal(P("remove the first set of bench yesterday").remove, true);
+});
+
+test("the middle set is found from how many sets were logged", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("the middle set of bench yesterday was 6 reps"), {daysAgo:1, set:"middle", exercise:"bench", reps:6});
+  const p = plan("the middle set of bench yesterday was 6 reps").proposal;
+  assert.deepEqual([p.op, p.setIndex, p.reps], ["history_strength", 1, 6]);
+  assert.equal(plan("remove the middle set of bench yesterday").proposal.setIndex, 1);
+  assert.deepEqual(plan("the middle set of bench yesterday was rpe 9").proposal.setIndexes, [1]);
+  // Four sets have no single middle set, so Coach asks which one.
+  const four = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7], [205, 6]])];
+  assert.match(plan("the middle set of bench yesterday was 6 reps", four).question, /isn’t one middle set/);
+  assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
+});
+
+test("a fix word before the lift, or a small number someone did, reads the set it names", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("change bench yesterday set 2 to 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.deepEqual([P("fix bench yesterday, the last set should be 6 reps").exercise, P("fix bench yesterday, the last set should be 6 reps").set], ["bench", -1]);
+  assert.match(plan("change bench yesterday set 2 to 6 reps").proposal.confirm, /for set 2\. I’ll correct that to 6 reps at 205 pounds/);
+  // "I did 6 on set 2" is 6 reps, not 6 pounds; "I did 215 not 205 on set 2" is the weight.
+  assert.match(plan("I did 6 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 6 not 8 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 215 not 205 on set 2 of bench yesterday").proposal.confirm, /correct that to 8 reps at 215 pounds/);
+  assert.equal(P("bench yesterday set 2 was 6 reps").exercise, "bench");
+});
+
+test("two sets named after the lift and day both change, with neither dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const both = [{set:1, bare:215}, {set:2, bare:225}];
+  assert.deepEqual(P("yesterday's bench, the first set was 215 and the second was 225").perSet, both);
+  assert.deepEqual(P("yesterday's bench was 215 for the first set and 225 for the second").perSet, both);
+  assert.deepEqual(P("bench yesterday was 6 reps on the second set and 5 reps on the third").perSet, [{set:2, reps:6}, {set:3, reps:5}]);
+  assert.match(plan("yesterday's bench, the first set was 215 and the second was 225").proposal.confirm,
+    /change set 1 from 205 lb × 8 to 215 lb × 8 and set 2 from 205 lb × 8 to 225 lb × 8/);
+  // One set named that way keeps its lift, and a day alone still isn't a lift.
+  assert.equal(P("yesterday's bench, the first set was 215").exercise, "bench");
+  assert.equal(P("on bench yesterday the second set was 210").exercise, "bench");
+});
+
+test("two sets logged in the wrong order can trade places", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("swap sets 2 and 3 of bench yesterday"), {daysAgo:1, exercise:"bench", swap:[2, 3]});
+  assert.deepEqual(P("sets 2 and 3 of bench yesterday were in the wrong order").swap, [2, 3]);
+  assert.deepEqual(P("swap the last two sets of bench yesterday").swap, [-2, -1]);
+  const p = plan("swap sets 2 and 3 of bench yesterday").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.picked], ["history_swap_sets", [1, 2], "sets 2 and 3"]);
+  assert.match(p.confirm, /swap sets 2 and 3, so set 2 shows 205 lb × 7 and set 3 shows 205 lb × 8/);
+  assert.deepEqual(plan("swap the last two sets of bench yesterday").proposal.setIndexes, [1, 2]);
+  assert.deepEqual(plan("swap set 1 and the last set of bench yesterday").proposal.setIndexes, [0, 2]);
+  // Identical sets change nothing, a set that wasn't logged is asked about, and two lifts aren't a set swap.
+  assert.match(plan("swap sets 1 and 2 of bench yesterday").invalid, /show the same thing/);
+  assert.match(plan("swap sets 2 and 5 of bench yesterday").question, /Which two sets should trade places/);
+  assert.equal(P("swap bench and squat yesterday"), null);
+});
+
+test("how hard a run of sets felt is recorded for just those sets", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("the last two sets of bench yesterday were rpe 9"), {daysAgo:1, exercise:"bench", rpe:9, pick:{last:2}});
+  assert.deepEqual(P("bench yesterday sets 2 and 3 were rpe 8").pick, {from:2, to:3});
+  const p = plan("the last two sets of bench yesterday were rpe 9").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.rpe, p.picked], ["history_set_rpe", [1, 2], "9", "sets 2 and 3"]);
+  assert.match(p.confirm, /record RPE 9 for sets 2 and 3 \(205 lb × 8, 205 lb × 7\)/);
+  assert.deepEqual(plan("the first two sets of bench yesterday were rpe 7").proposal.setIndexes, [0, 1]);
+  // Effort with a new weight or reps is told one set at a time, and the plain fixes are unchanged.
+  assert.equal(P("the last two sets of bench yesterday were rpe 9 and 6 reps"), null);
+  assert.equal(P("the last two sets of bench yesterday were 6 reps").reps, 6);
 });
 
 test("a run of sets named after the lift and day is read like one named before it", () => {

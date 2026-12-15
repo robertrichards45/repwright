@@ -20,7 +20,7 @@ const ctx = more => ({lookup, estMinutes, eligible: new Set(Object.keys(CAT)), .
 
 test("a balanced, timed plan passes with no critical failures or warnings", () => {
   const r = Q.review(plan([
-    {dow: 1, name: "Full body 1", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("rdl", 2)]},
+    {dow: 1, name: "Full body 1", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("rdl", 3)]},
     {dow: 3, name: "Full body 2", phaseTargets: W, items: [S("rdl"), S("ohp"), S("pulldown"), S("squat", 2)]},
     {dow: 5, name: "Full body 3", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("curl", 2)]}
   ]), cfg(), ctx());

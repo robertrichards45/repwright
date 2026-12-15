@@ -62,7 +62,7 @@ async def scenario(pw,width):
           blocks:[{...base.blocks[0],weeks:[1],days:[monday]}]};
         await RWDB.put('programs',plan.id,plan);
         Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
-        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideHeartRate:true});
+        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideEachSetFeedback:true,guideHeartRate:true});
       }else{
         await RWDB.put('kv','active',{id:'mixed',name:'Mixed training fixture',start:now,swaps:[],
           exercises:[
@@ -108,6 +108,7 @@ async def scenario(pw,width):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideStart").click()
     async def one_command(words):
         await page.get_by_role("button",name="Voice check-in",exact=True).click()
@@ -119,7 +120,7 @@ async def scenario(pw,width):
     await one_command("log warm-up for one minute")
     await expect(status).to_contain_text("Confirm or cancel")
     await one_command("confirm")
-    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Warm-up: 1 min")
+    await expect(page.locator("#view:has([data-phase-card])")).to_contain_text("Warm-up: 1 min")
     if width==390:
         before_progress=await page.evaluate("()=>RWDB.get('kv','active')")
         await one_command("How many sets do I have left in my workout?")
@@ -413,7 +414,7 @@ async def scenario(pw,width):
         await one_command("log cool-down for two minutes")
         await expect(status).to_contain_text("Confirm or cancel")
         await one_command("confirm")
-        await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Cool-down: 2 min")
+        await expect(page.locator("#view:has([data-phase-card])")).to_contain_text("Cool-down: 2 min")
     else:
         # Enter a time different from the planned 10 minutes, so a missing
         # manual entry cannot pass just because the app fills the planned value.
@@ -698,7 +699,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     status=page.locator("#guidedStatus")
@@ -717,7 +718,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     await expect(status).to_contain_text("planned warm-up")
     await prepare("Log warm-up for one minute","Confirm or cancel")
     await confirm.click()
-    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text("Warm-up: 1 min")
+    await expect(page.locator("#view:has([data-phase-card])")).to_contain_text("Warm-up: 1 min")
     await prepare("First set done: 8 reps at 135 pounds, then rest for 10 seconds","10-second rest timer")
     await confirm.click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
@@ -741,7 +742,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     assert not pending_cooldown[0]["prePost"].get("cooldown") and pending_cooldown[1]==[]
     await prepare("Skip cool-down" if skip_cooldown else "Log cool-down for two minutes","Confirm or cancel")
     await confirm.click()
-    await expect(page.get_by_role("region",name="Workout preparation and recovery")).to_contain_text(
+    await expect(page.locator("#view:has([data-phase-card])")).to_contain_text(
         "Cool-down: skipped" if skip_cooldown else "Cool-down: 2 min")
     exact_before_finish=(await read())[0]["exercises"]
     await prepare("Finish workout","Finish the workout and save your logged sets?")
