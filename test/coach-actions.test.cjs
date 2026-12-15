@@ -2835,6 +2835,19 @@ test("the last few sets of a past lift can be removed by count", () => {
   assert.equal(P("remove the first set of bench yesterday").remove, true);
 });
 
+test("the middle set is found from how many sets were logged", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("the middle set of bench yesterday was 6 reps"), {daysAgo:1, set:"middle", exercise:"bench", reps:6});
+  const p = plan("the middle set of bench yesterday was 6 reps").proposal;
+  assert.deepEqual([p.op, p.setIndex, p.reps], ["history_strength", 1, 6]);
+  assert.equal(plan("remove the middle set of bench yesterday").proposal.setIndex, 1);
+  assert.deepEqual(plan("the middle set of bench yesterday was rpe 9").proposal.setIndexes, [1]);
+  // Four sets have no single middle set, so Coach asks which one.
+  const four = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7], [205, 6]])];
+  assert.match(plan("the middle set of bench yesterday was 6 reps", four).question, /isn’t one middle set/);
+  assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
+});
+
 test("how hard a run of sets felt is recorded for just those sets", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   assert.deepEqual(P("the last two sets of bench yesterday were rpe 9"), {daysAgo:1, exercise:"bench", rpe:9, pick:{last:2}});
