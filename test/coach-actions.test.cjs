@@ -2848,6 +2848,22 @@ test("the middle set is found from how many sets were logged", () => {
   assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
 });
 
+test("a set named with only the day keeps its number, and \"add a fourth set\" adds the next set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("the second set yesterday was 6 reps"), {daysAgo:1, set:2, reps:6});
+  assert.equal(P("yesterday the first set was 215").set, 1);
+  assert.equal(P("yesterday the first set was 215").exercise, undefined);
+  assert.equal(P("my last set yesterday was 6 reps").set, -1);
+  // With two lifts that day, Coach asks which one instead of guessing.
+  const row = {exId:"barbell-row", name:"Barbell row", kind:"strength", sets:[{id:"r0", t:"n", w:"155", u:"lb", r:"10", done:true}]};
+  const two = SESSIONS.map(s => s.id === "y" ? {...s, exercises:[...s.exercises, row]} : s);
+  assert.match(plan("the second set yesterday was 6 reps", two).question || "", /Which one/);
+  // "Add a fourth set" is the next set after three logged ones; "add a third set" would be a set that's already there.
+  assert.deepEqual(P("add a fourth set to bench yesterday, 205 for 6").add, {count:1, reps:6, weight:205, unit:null, nth:4});
+  assert.equal(plan("add a fourth set to bench yesterday, 205 for 6").proposal.op, "history_add_sets");
+  assert.match(plan("add a third set to bench yesterday, 205 for 6").invalid, /a new set would be set 4/);
+});
+
 test("a fix word before the lift, or a small number someone did, reads the set it names", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   assert.deepEqual(P("change bench yesterday set 2 to 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
