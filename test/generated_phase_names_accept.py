@@ -33,14 +33,17 @@ async def scenario(browser, bike):
     await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
     await page.locator("#rwPlanName").fill("Generated phases fixture")
     await page.get_by_role("button",name="Save for later",exact=True).click()
-    snapshot=await page.wait_for_function("""async()=>{
-      const p=(await RWDB.all('programs')).find(p=>p.name==='Generated phases fixture');
+    await expect(page.locator(".toast")).to_contain_text("Plan saved for later")
+    await page.reload()
+    await page.wait_for_function("()=>!!window.__rw?.state.S")
+    data=await page.evaluate("""async()=>{
+      const entry=(await RWDB.all('programs')).find(([,p])=>p?.name==='Generated phases fixture');
+      const p=entry && await RWDB.get('programs',entry[0]);
       if(!p)return null;
       return {same:JSON.stringify(p.original)===JSON.stringify(p.blocks),
         days:p.blocks.flatMap(b=>b.days.map(d=>({targets:d.phaseTargets, phases:d.phaseActivities})))};
     }""")
-    data=await snapshot.json_value()
-    assert data["same"] and data["days"]
+    assert data and data["same"] and data["days"]
     for day in data["days"]:
         assert day["targets"]["warmup"]>0 and day["targets"]["cooldown"]>0
         if bike:
