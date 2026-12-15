@@ -666,3 +666,35 @@ test('expired phase timers must be reviewed rather than paused',()=>{
  assert.equal(P.timerChange(w,{phase:'warmup',action:'review'},61000).elapsed,60);
  assert.deepEqual(P.summary(w),[]);
 });
+
+test("named planned phases pair the eligible activity with its duration and preserve optional controls",()=>{
+  const saved={...workout(),warmupNote:"private coach note",phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const original=JSON.stringify(saved), canUseActivity=id=>id==="spin-bike-steady"||id==="rowing-machine-steady";
+  const opening=P.nextGuidedCue(saved,{},1000,{canUseActivity});
+  const closing=P.nextGuidedCue({...saved,exercises:workout(true).exercises},null,1000,{canUseActivity});
+  assert.match(opening.message,/^Start with your planned warm-up: stationary bike, 5 minutes\./i);
+  assert.match(opening.message,/“start warm-up”.*“skip warm-up”/i);
+  assert.match(closing.message,/^Your planned cool-down: rowing machine, 3 minutes\./i);
+  assert.match(closing.message,/“start cool-down”.*“skip cool-down”/i);
+  assert.doesNotMatch(opening.message,/private coach note/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{canUseActivity:()=>false}).message,/stationary bike/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{limits:["avoid cycling"],canUseActivity}).message,/stationary bike/);
+  assert.equal(JSON.stringify(saved),original);
+});
+
+test("named plan phases bookend the actual working exercises without changing the plan",()=>{
+  const day={name:"Session",items:[{ex:"Bench press",kind:"strength"},{ex:"<b>Row</b>",kind:"strength"}],
+    phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const prior=JSON.stringify(day), shown=P.renderPlannedDay(day,[],"general",()=>true);
+  const opening=shown.indexOf('data-planned-phase="warmup"'), first=shown.indexOf("<li>Bench press</li>");
+  const second=shown.indexOf("<li>&lt;b&gt;Row&lt;/b&gt;</li>"), ending=shown.indexOf('data-planned-phase="cooldown"');
+  assert.ok(opening>=0&&opening<first&&first<second&&second<ending);
+  assert.match(shown,/stationary bike, 5 min.*skippable/);
+  assert.match(shown,/rowing machine, 3 min.*skippable/);
+  const denied=P.renderPlannedDay(day,[],"general",id=>id!=="spin-bike-steady");
+  assert.doesNotMatch(denied,/data-planned-phase="warmup"/);
+  assert.match(denied,/data-planned-phase="cooldown"/);
+  assert.equal(JSON.stringify(day),prior);
+});

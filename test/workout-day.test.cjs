@@ -194,3 +194,32 @@ test("an unrelated save from another tab cannot reset the configured workout-day
   const initial=await write({settings:{workoutDayStart:"03:00"},body:[]});
   assert.equal(initial.settings.workoutDayStart,"03:00");
 });
+
+test("diagnostic bookkeeping does not announce a workout change to other tabs",async()=>{
+  const pulses=[],rows=new Map();
+  const db={transaction(){
+    const tx={objectStore(){return {
+      put(value,key){rows.set(key,value);const request={};queueMicrotask(()=>request.onsuccess?.());return request;},
+      delete(key){rows.delete(key);}
+    };}};
+    setImmediate(()=>tx.oncomplete?.());
+    return tx;
+  }};
+  const indexedDB={open(){const request={result:db};queueMicrotask(()=>request.onsuccess?.());return request;}};
+  class Channel {postMessage(message){pulses.push(message.store);}}
+  const fixture={};
+  new Function("window","BroadcastChannel","indexedDB",fs.readFileSync(require.resolve("../public/db.js"),"utf8"))(fixture,Channel,indexedDB);
+  const d=fixture.RWDB;
+  for(const key of ["diagQueue","diagTester","crashTimes","ownerKey"]){
+    await d.put("kv",key,"fixture");
+    assert.equal(rows.get(key),"fixture");
+    await d.del("kv",key);
+    assert.equal(rows.has(key),false);
+  }
+  assert.deepEqual(pulses,[]);
+  await d.put("kv","state",{settings:{deviceRoutineReadback:false}});
+  await d.put("kv","active",{id:"new-workout"});
+  await d.del("kv","active");
+  await d.put("sessions","saved-session",{id:"saved-session"});
+  assert.deepEqual(pulses,["kv","kv","kv","sessions"]);
+});
