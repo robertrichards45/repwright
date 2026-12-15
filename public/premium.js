@@ -1196,7 +1196,9 @@ window.RWPremium = (() => {
         const modePriority = emphasis === "cycling" ? choices.filter(x=>!timedIntervals(x)) : emphasis === "intervals" ? choices.filter(x=>!exerciseModes(x,cfg.gear).includes("cycling")) : choices;
         const preferred = modePriority.length ? modePriority : choices;
         add(preferred.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || preferred[(index+variation)%preferred.length]);
-        day.name = `${RW.ACTIVITY_TYPES[emphasis]} ${index+1}`;
+        // The name says what the day trains first; a cardio-type activity they enjoy is added to it ("Upper body + cycling").
+        const base = day.name, activity = {cycling:"cycling", intervals:"intervals", cardio:"cardio"}[emphasis];
+        day.name = activity ? `${base} + ${activity}` : base;
       }
       if (supplemental.length) {
         const optional = supplemental.find(x=>!day.items.some(item=>item.exId===x.id) && roles.some(role=>patternsByRole[role].includes(x.p)) &&
