@@ -702,7 +702,8 @@ window.RWPremium = (() => {
         return why ? `<li><b>${esc(item.ex)}</b>: ${esc(why)}</li>` : "";
       }).join("");
       const dose = day.items.some(item=>item.kind==="strength") ? Q.doseNote(cfg) : "";
-      return rows ? `<details class="builder-why"><summary>Why these exercises</summary>${dose?`<p class="small">${esc(dose)}</p>`:""}<ul class="small">${rows}</ul></details>` : "";
+      const progress = Q.progressionNote ? Q.progressionNote(day, cfg, {lookup:exOf}) : "";
+      return rows ? `<details class="builder-why"><summary>Why these exercises</summary>${dose?`<p class="small">${esc(dose)}</p>`:""}<ul class="small">${rows}</ul>${progress?`<p class="small builder-progress"><b>How to progress:</b> ${esc(progress)}</p>`:""}</details>` : "";
     }
     function builderPreview(rebuild){
       const plan=planDraft;

@@ -88,3 +88,16 @@ test("weekly volume floor: a muscle-goal week that barely trains an area gets an
   assert.ok(thin.filter(i => i.key.startsWith("low-volume")).every(i => i.level === "advisory"));
   assert.ok(!issues([day(1, "Upper body — hypertrophy", ["barbell-bench-press"])], "muscle").some(i => i.key.startsWith("low-volume")), "one lifting day is not judged");
 });
+
+test("progression: heavy lifts get small steps with a reset, moderate lifts double progression, cardio adds time", () => {
+  const d = {dow: 1, name: "Lower body — strength", items: [
+    {...item("back-squat"), reps: "5–8"}, {...item("romanian-deadlift-barbell"), reps: "8–12"}, item("spin-bike-steady")]};
+  const n = Q.progressionNote(d, {goal: "strength", experience: "intermediate"}, {lookup});
+  assert.match(n, /Back squat/); assert.match(n, /10%/); assert.match(n, /2\.5–5 kg/);
+  assert.match(n, /every set reaches 12, then add the smallest weight step and start again near 8/);
+  assert.match(n, /2–3 minutes a week/);
+  assert.match(Q.progressionNote(d, {goal: "strength", experience: "new"}, {lookup}), /3 reps left/);
+  assert.match(Q.progressionNote(d, {goal: "strength", experience: "intermediate", recovery: "limited"}, {lookup}), /no more than once a week/);
+  assert.equal(Q.progressionNote({items: [item("front-plank")].map(i => ({...i, kind: "mobility"}))}, {goal: "general"}, {lookup}), "");
+  assert.match(Q.progressionSummary({blocks: [{days: [d]}]}, {goal: "strength", experience: "intermediate"}), /double progression/);
+});

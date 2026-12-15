@@ -42,6 +42,9 @@ async def main():
                         check(kinds.index("cardio") > max(i for i, k in enumerate(kinds) if k == "strength"), f"{goal}: {d['title']} lifts before cardio")
         why = await page.locator("details.builder-why", has_text="Why this plan is built this way").first.text_content()
         check("different movements" in why or "lifting" in why.lower(), "the plan explains its strategy")
+        check("Progression:" in why, "the plan explains how it progresses")
+        prog = await page.locator(".builder-progress").first.text_content()
+        check("How to progress" in prog and ("weight step" in prog or "minutes a week" in prog), f"each session says how to progress: {prog[:120]}")
         # Full gym, several splits and day counts: no redundant movements, rows present.
         for days_n, split in ((4, "upperLower"), (5, "auto"), (6, "auto"), (3, "full"), (5, "ppl")):
             days = await build(page, {"goals": ["muscle"], "equipment": GYM, "sessionMin": 75}, split=split, days=days_n)

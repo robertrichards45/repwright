@@ -77,8 +77,13 @@ Still open:
   `test/advanced_programming_accept.py` covers general, strength, muscle and fat-loss goals on the owner's 5-day plan
   plus gym splits.
 
-Next up in this lane: deeper progression models (per-lift load and rep progression by goal and experience); then
-the premium UI pass below.
+- (done 2026-12-15) Progression explained per session ("How to progress" under Why these exercises) and per plan:
+  heavy lifts take small load steps with a 10% reset after two missed sessions, moderate lifts use double progression,
+  new or under-recovered lifters progress more slowly, cardio adds 2–3 minutes or one interval a week
+  (`progressionNote`, `progressionSummary` in builder-quality.js). In-workout weight suggestions are the existing
+  Coach progression review in app.js and were not changed.
+
+Next up in this lane: the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
 ## Other outstanding Claude work
 

@@ -263,6 +263,39 @@
     if (["muscle", "bodybuilding"].includes(cfg.goal)) return "Moderate reps taken close to effort build muscle.";
     return "";
   }
+  /* How to progress the lifts and cardio in one session, in plain words: heavy lifts use small load steps with a
+     reset, moderate-rep work uses double progression (reps first, then load), new or under-recovered lifters
+     progress more slowly, and cardio adds a little time or one bout. Conventions to review with a qualified coach,
+     not validated limits. */
+  const rangeOf = reps => { const m = /^(\d+)\s*[–-]\s*(\d+)$/.exec(String(reps || "")); return m ? [Number(m[1]), Number(m[2])] : null; };
+  function progressionNote(day, cfg, ctx = {}) {
+    const lookup = ctx.lookup || (() => null), items = day.items || [], out = [];
+    const lifts = items.filter(i => i.kind === "strength" || i.kind === "main");
+    const heavy = lifts.filter(i => { const r = rangeOf(i.reps); return r && r[1] <= 8; });
+    const moderate = lifts.filter(i => { const r = rangeOf(i.reps); return r && r[1] > 8; });
+    const slow = ["new", "returning"].includes(cfg.experience) || cfg.returningFromBreak || cfg.recovery === "limited";
+    if (heavy.length) {
+      const lower = heavy.some(i => LOWER_HEAVY.includes(lookup(i.exId)?.p));
+      out.push(`Heavy lifts (${list(heavy.slice(0, 3).map(i => i.ex))}): when every set reaches the top of the range with good form, add the smallest weight step${lower ? " (about 5 lb or 2.5 kg for presses and rows, 5–10 lb or 2.5–5 kg for squats and deadlifts)" : " (about 5 lb or 2.5 kg)"}. If you miss reps two sessions in a row, drop about 10% and build back up.`);
+    }
+    if (moderate.length) {
+      const [lo, hi] = rangeOf(moderate[0].reps);
+      out.push(`Other lifts: add a rep at a time until every set reaches ${hi}, then add the smallest weight step and start again near ${lo}.`);
+    }
+    if (lifts.length && slow) out.push(cfg.recovery === "limited" ? "Because recovery is limited, move up no more than once a week." : "While you're building the habit, add weight only when your last set still had about 3 reps left.");
+    const steady = items.filter(isSteady), intervals = items.filter(isInterval);
+    if (steady.length) out.push("Cardio: add 2–3 minutes a week while it still feels sustainable, without going past your session time.");
+    if (intervals.length) out.push("Intervals: add one work bout a week while the recovery still feels easy.");
+    return out.join(" ");
+  }
+  function progressionSummary(plan, cfg) {
+    const items = (plan.blocks?.[0]?.days || []).flatMap(d => d.items || []).filter(i => i.kind === "strength");
+    const heavy = items.some(i => (rangeOf(i.reps) || [0, 99])[1] <= 8);
+    const base = heavy ? "Progression: main lifts add a small weight step when every set reaches the top of its range, with a 10% reset after two missed sessions; other lifts add reps first, then weight (double progression)."
+      : "Progression: add reps first until every set reaches the top of the range, then add the smallest weight step and start again at the bottom (double progression).";
+    return items.length ? base + (["new", "returning"].includes(cfg.experience) || cfg.recovery === "limited" ? " Steps are smaller and slower to start." : "") : "";
+  }
+
   const SPLIT_TEXT = {
     full: n => `Full-body sessions: with ${n} day${n === 1 ? "" : "s"} a week, each muscle still gets trained ${n > 1 ? `about ${n} times` : "once"} a week.`,
     upperLower: () => "Upper and lower body on alternating days, so each half recovers while you train the other.",
@@ -313,6 +346,7 @@
       const backToBack = legDays.some((d, i) => legDays.includes((d + 1) % 7));
       if (legDays.length > 1 && !backToBack) lines.push("Hard leg sessions have at least a day between them so your legs recover before the next one.");
     }
+    const prog = progressionSummary(plan, cfg); if (prog) lines.push(prog);
     lines.push("Weights progress only after your logged sets show you're ready, never past your equipment's limits.");
     return lines;
   }
@@ -328,7 +362,7 @@
     return Array.from({length: count}, (_, i) => ({machine: machines[i], minutes: base + (i < extra ? 1 : 0)}));
   }
 
-  const api = {review, programIssues, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {review, programIssues, progressionNote, progressionSummary, AREA_GROUPS, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));
