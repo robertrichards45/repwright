@@ -385,7 +385,21 @@
       : {set:first.set, ...(Number.isFinite(first.weight) ? {weight:first.weight, unit:first.unit ?? null} : {}), ...(Number.isInteger(first.reps) ? {reps:first.reps} : {})};
     return {...day, exercise:first.exercise, perSet:[a, {set:second, ...fix}]};
   }
+  // "Bench yesterday, the last two sets were 6 reps", "yesterday bench sets 2 and 3 were 200":
+  // a run of sets named after the lift and day reads as "the last two sets of bench yesterday were …".
+  function runAfterLift(t) {
+    const N = "one|two|three|four|five|six|[1-6]";
+    const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) ?[,:]? (?:the |my )?((?:last|final) (?:${N}) sets|sets (?:${N}) (?:and|&|to|through|-) (?:${N}))(?: (was|were|are|is|should(?:'ve| have)? be(?:en)?))? (.+)$`).exec(t);
+    if (!m || /^(?:of|for|on|in|from) /.test(m[4]) || !new RegExp(String.raw`\b${DAY}\b`).test(m[1])) return t;
+    if (/\b(?:i|workout|session|sets?|was|were|is|are|should|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|drop|swap|move|note|notes|felt)\b/.test(m[1])) return t;
+    // "Yesterday bench …" names the day first.
+    const lead = new RegExp(String.raw`^(${DAY}) (?:my |the )?(.+)$`).exec(m[1]);
+    const lift = lead ? `${lead[2]} ${lead[1]}` : m[1];
+    return `the ${m[2]} of ${lift} ${m[3] || "were"} ${m[4]}`;
+  }
   function parseHistoryCorrection(text) {
+    if (text != null && runAfterLift(normalize(text)) !== normalize(text)) text = runAfterLift(normalize(text));
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
     // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.

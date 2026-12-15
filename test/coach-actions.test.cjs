@@ -2828,6 +2828,20 @@ test("the last few sets of a past lift can be removed by count", () => {
   assert.equal(P("drop the last set of bench yesterday").remove, true);
 });
 
+test("a run of sets named after the lift and day is read like one named before it", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const want = {daysAgo:1, exercise:"bench", reps:6, pick:{last:2}};
+  assert.deepEqual(P("bench yesterday the last two sets were 6 reps"), want);
+  assert.deepEqual(P("yesterday's bench, the last two sets were 6 reps"), want);
+  assert.deepEqual(P("yesterday bench last two sets 6 reps"), want);
+  assert.deepEqual(P("bench yesterday sets 2 and 3 were 6 reps"), {...want, pick:{from:2, to:3}});
+  assert.deepEqual(P("bench yesterday: the last 2 sets were 200"), {daysAgo:1, exercise:"bench", weight:200, unit:null, pick:{last:2}});
+  assert.deepEqual(plan("bench yesterday the last two sets were 6 reps").proposal.setIndexes, [1, 2]);
+  // The usual order and talk that isn't about a past lift read as before.
+  assert.deepEqual(P("on monday the last two sets of squat were 5 reps").exercise, "squat");
+  assert.equal(P("today the last two sets were hard"), null);
+});
+
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
