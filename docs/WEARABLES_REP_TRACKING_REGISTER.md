@@ -88,3 +88,10 @@ Status: foundation started, not a release requirement for initial TestFlight. Th
 - [ ] Integrate with trusted native adapter, reviewed exercise-specific calibration registry and actual application settings/active workout state; prevent caller-supplied fabricated validation or confirmations. Production feature remains off.
 - [ ] Wire lifecycle updates to every relevant context change including background/pause and wearable disconnect; use unique non-reusable capture IDs across restarts. Existing atomic set writer must independently revalidate revision, enforce durable idempotency and read back successful save before Coach announces completion or starts rest.
 - [ ] Verify hosted regression suite and physical watch/phone behavior. These fixtures prove only the synthetic state-machine contract, not device accuracy or end-to-end behavior.
+
+## Reviewed exercise calibration foundation
+- [x] Added wearable-calibration.js: exact device identity, exercise ID, wrist, crown orientation and projection-version calibration lookup; validates detector parameters and requires evidence reference and verification date. Conflicting entries fail closed.
+- [x] Capture manager now selects calibration from registry, not arbitrary caller thresholds; cancels if wrist/orientation/projection changes during capture.
+- [x] Synthetic tests cover missing evidence, mismatches, duplicate records, production default-off and context changes.
+- [ ] Actual production calibration entries remain empty. Before adding any, collect labelled physical-device traces, document per-exercise error rates and independent validation, review evidence and approved thresholds; no synthetic fixtures in production.
+- [ ] Implement native sensor projection and calibrated stream transport, validate device registry and authenticated connection at runtime, integrate verified writer and settings. No native access or workout writes in this batch.
