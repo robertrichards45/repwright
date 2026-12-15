@@ -114,3 +114,26 @@ client needs:
 | Editing an active workout | `test/substitution_accept.py`, `test/pre_workout_edit_accept.py` |
 | Modifying all future workouts | `test/future_swap_accept.py`, `test/coach_change_accept.py` |
 | Long programs, 7-day weeks, 10-minute sessions | `test/program_length_accept.py`, `test/exercise_preferences_accept.py` |
+
+## Advanced programming checks (2026-12-15)
+
+`RWBuilderQuality.programIssues()` is the shared programming check for the device builder, AI drafts, manual plans and Coach plan changes. It separates **hard** defects from **advisories**.
+
+| Check | Level | Builder behavior | Tests |
+|---|---|---|---|
+| Two or more exercises from one movement family in a broad session (lunges and split squats; flat, incline and machine chest presses; leg curls; pulldown grips) | hard | Avoided during selection, then swapped or dropped on the finished session and again after intent repair. Days built around chosen muscles (Push, Arms, Chest) may repeat on purpose. | `test/programming-quality.test.cjs`, `test/programming_quality_accept.py`, profile matrix (fails on any hard defect) |
+| Cardio before lifting on strength, muscle or general days | hard | Lifting comes first and cardio follows. Conditioning days lead with cardio. Fat loss puts cardio after the first main lifts. | same |
+| Generic or activity-numbered day names ("Cycling 1", "Day 2") | hard | Names state the objective: "Upper body — strength + cycling". | same |
+| Pulldowns or pull-ups with no rows in a week with chest pressing | hard when rows are available, advisory otherwise | Two pull slots prefer different patterns. | same |
+| The same heavy leg pattern, or the same exercise, on back-to-back days | advisory | Each day avoids the previous training day's exercises when it has alternatives. | unit |
+| Outdoor exercises when the person says they train indoors | removed from candidates | Any free-text answer counts ("I only train indoors", "no outdoor"). Coach's "keep me indoors" saves the same rule permanently. | `test/programming_quality_accept.py` |
+
+`review()` blocks only with `strictProgramming`. Elsewhere these appear as plain-language notes. The person chose or approved those plans, and an equipment set with only one lunge pattern must still produce a plan. A Coach change that creates a new hard defect shows a "Review note" before saving and records `builder.programming_note`.
+
+### Needs review by a qualified professional
+
+- Movement-family groupings and the hard/advisory split are programming conventions, not validated limits.
+- Weekly set ranges by experience (`WEEKLY_SET_FLAG`) and the 1–2 day spacing between hard leg sessions.
+- Plans for older adults, people returning from injury, and anyone with a medical limitation. The app filters by stated limits, but those filters are not a clinical assessment.
+- Programming for minors is refused.
+- Equipment load limits are enforced at workout time (`planEquipmentCap`), not when the plan is built.

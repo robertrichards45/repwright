@@ -155,6 +155,8 @@ jobs:
             test/plan_entry_accept.py \
             test/workout_intent_accept.py \
             test/builder_splits_answers_accept.py \
+            test/programming_quality_accept.py \
+            test/advanced_programming_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \

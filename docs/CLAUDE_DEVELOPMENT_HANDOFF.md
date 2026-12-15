@@ -65,15 +65,25 @@ Done in this batch:
 - Tests: `test/programming-quality.test.cjs`, plus the profile matrix, which now fails on any hard programming defect.
 
 Still open:
-- A browser regression suite that builds the owner's 5-day plan (activities cycling, weights and cardio) through
-  the real UI and asserts no hard issues, meaningful names, cardio after lifting, and an indoor-only plan with no
-  outdoor items.
-- Enforce equipment maximum loads at plan level where gym profiles record limits. Today this is enforced at workout
-  time by `planEquipmentCap`.
-- Weekly set-volume targets per muscle by goal and experience. Deeper progression models.
-- Feed `programIssues` into the AI draft path, so AI drafts are auto-corrected and not only annotated.
-- Update `docs/PROGRAM_BUILDER_REGISTER.md`, including what needs review by a qualified coach (exercise science,
-  medical limitations, youth and older-adult programming).
+- (done) Browser regression suite `test/programming_quality_accept.py`.
+- Equipment maximum loads: plans don't prescribe loads, so limits are enforced when a workout starts
+  (`planEquipmentCap`; QA's PR #748 extends this at workout start). No plan-level change is needed unless the builder
+  starts prescribing weights.
+- (done) Weekly volume floor per major area (advisory; the builder adds sets where time allows). Still open: deeper progression models.
+- (done) AI drafts: repeated movement families dropped, lifting before cardio, day names from content (`tidyAiProgram`).
+- (done) Register updated with the checks and what needs professional review.
+- (done 2026-12-15) Strength-goal fix: short strength sessions kept a second chest press when the first replacement
+  didn't fit the time. The redundancy pass now tries every unused pattern that fits, including a shorter accessory.
+  `test/advanced_programming_accept.py` covers general, strength, muscle and fat-loss goals on the owner's 5-day plan
+  plus gym splits.
+
+- (done 2026-12-15) Progression explained per session ("How to progress" under Why these exercises) and per plan:
+  heavy lifts take small load steps with a 10% reset after two missed sessions, moderate lifts use double progression,
+  new or under-recovered lifters progress more slowly, cardio adds 2–3 minutes or one interval a week
+  (`progressionNote`, `progressionSummary` in builder-quality.js). In-workout weight suggestions are the existing
+  Coach progression review in app.js and were not changed.
+
+Next up in this lane: the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
 ## Other outstanding Claude work
 
@@ -89,9 +99,19 @@ Still open:
 Installed-iPhone behavior: audio, lock screen, background timers, HealthKit permissions, wake word, Sideloadly
 install of each new build. Cloud tests cannot prove these.
 
+## Run lock (prevents two sessions working at once)
+
+The hourly scheduled task "BeyondRep — Permanent Autonomous Development" and any interactive session share one lock:
+the branch `automation/claude-run-lock`, file `LOCK`, with one line `<UTC ISO time> <session label>`.
+- At the start: `git fetch origin automation/claude-run-lock`. If the lock is newer than 75 minutes and the label isn't
+  yours, another session is working: do only read-only checks (failed CI, Railway deploy status) and stop.
+- Otherwise take it: commit a new `LOCK` line on top of the branch (normal push, never force) and refresh it about
+  every 30 minutes while working. If the push is rejected, someone else just took it: stop.
+- At the end, commit `LOCK` with `released <time>`.
+
 ## Each scheduled run
 
-1. Read this file and `DEVELOPMENT_COORDINATION.md`.
+1. Take the run lock (above), then read this file and `DEVELOPMENT_COORDINATION.md`.
 2. Fetch main and check open PRs.
 3. Pick the highest open item in Claude's lane that nobody else holds.
 4. Implement it, test it (unit plus the relevant browser suites), push to main and confirm the deploy.
