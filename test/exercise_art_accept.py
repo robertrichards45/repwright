@@ -68,6 +68,11 @@ async def main():
         await page.evaluate("() => exDetail('barbell-bench-press')")
         await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
         await page.evaluate("() => closeSheet()")
+        # Everkinetic artwork is credited to Everkinetic.
+        await page.evaluate("() => exDetail('jm-press')")
+        await expect(page.locator("#sheet .ex-art figcaption")).to_contain_text("Everkinetic · CC BY-SA 4.0. Recolored and resized for the app.")
+        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
+        await page.evaluate("() => closeSheet()")
 
         # Offline: an illustration already seen still shows.
         await page.wait_for_timeout(800)

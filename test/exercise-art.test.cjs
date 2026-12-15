@@ -45,3 +45,14 @@ test("close matches name what the picture shows, and only mapped exercises are c
   const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   assert.match(app, /Similar movement shown:/);
 });
+
+test("Everkinetic-sourced folders are credited to Everkinetic and documented", () => {
+  const ek = art.everkinetic || [];
+  assert.ok(ek.length >= 10);
+  const used = new Set(Object.values(art.map));
+  for (const slug of ek) assert.ok(used.has(slug), `${slug} listed but unused`);
+  const attribution = fs.readFileSync(path.join(dir, "ATTRIBUTION.md"), "utf8");
+  assert.match(attribution, /Everkinetic illustrations[\s\S]*Greg Priday[\s\S]*CC BY-SA 4\.0/);
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /RW_EXERCISE_ART\?\.everkinetic[\s\S]{0,400}Recolored and resized for the app/);
+});

@@ -2567,8 +2567,10 @@ function todayGear() {
   if (todayPick.where === "said" && Array.isArray(todayPick.gear)) return todayPick.gear.filter(k => k !== "bw");
   return todayGyms.find(g => g.id === todayPick.where)?.equipment || null;
 }
+// An empty blank workout can be filled from the same builder ("Let Coach build today's workout").
+const blankFillable = () => !!ACTIVE && !ACTIVE.exercises.some(e => !e.skipped) && !ACTIVE.programId;
 function todayWorkoutSheet(generate = false) {
-  if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); return; }
+  if (ACTIVE && !blankFillable()) { go("train"); toast("Finish or discard your current workout first"); return; }
   let error = "";
   if (generate) { try { todayDraft = premiumBridge.todayWorkout({...todayPick, gear:todayGear()}); } catch (e) { todayDraft = null; error = e.message; } }
   const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" data-act="todayPick" data-key="${key}" data-val="${esc(String(v))}" class="${String(todayPick[key]) === String(v) ? "on" : ""}" aria-pressed="${String(todayPick[key]) === String(v)}">${esc(l)}</button>`).join("")}</div>`;
@@ -2585,11 +2587,25 @@ function todayWorkoutSheet(generate = false) {
     ${d ? `<section class="card stack today-preview" aria-label="Today's workout"><div class="row between"><h4>${esc(d.name)}</h4><span class="small mute">about ${estMinutes(d)} min</span></div>
       ${d.reason ? `<p class="small mute">${esc(d.reason)}</p>` : ""}${d.feeling === "tired" ? '<p class="small mute">Feeling tired: fewer sets and more reps in reserve today.</p>' : ""}
       <div class="list">${d.items.map(it => `<div class="li row between"><span class="builder-ex">${exerciseArt(exOf(it.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(it.exId))}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span>${esc(it.ex)}<span class="small mute">${it.group ? `Superset ${esc(it.group)} · ` : ""}${esc(it.load || "")}${it.rest ? ` · ${it.rest}s rest` : ""}</span></span></span><b>${esc(String(it.sets))} × ${esc(it.reps)}</b></div>`).join("")}</div>
-      <button class="btn pri" data-act="todayStart">Start this workout</button></section>` : ""}
+      <button class="btn pri" data-act="todayStart">${blankFillable() ? "Add to this workout" : "Start this workout"}</button></section>` : ""}
   </div>`);
 }
 async function startTodayWorkout() {
-  const d = todayDraft; if (!d || ACTIVE) return;
+  const d = todayDraft; if (!d) return;
+  if (ACTIVE) {
+    // Fill the empty blank workout that's already running instead of starting another.
+    if (!blankFillable()) return toast("Finish or discard your current workout first");
+    ACTIVE.exercises = d.items.map(makeExercise);
+    ACTIVE.name = `Today · ${d.name}`;
+    ACTIVE.adaptive = {focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where};
+    const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
+    if (planned) ACTIVE.phaseTargets = planned;
+    prefillCoachLoads(ACTIVE);
+    todayDraft = null;
+    try { await saveActive(); } catch { toast("I couldn’t save that on this device."); return; }
+    closeSheet(); render(); toast(`Added ${d.items.length} exercises to this workout.`);
+    return true;
+  }
   const draft = {id:uid(), name:`Today · ${d.name}`, start:Date.now(), exercises:d.items.map(makeExercise), swaps:[], adaptive:{focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where === "usual" || todayPick.where === "bodyweight" ? todayPick.where : "gym"}};
   const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
   if (planned) draft.phaseTargets = planned;
@@ -3370,6 +3386,7 @@ VIEWS.train = () => {
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
     ${totalSets ? `<div class="train-progress"><label for="trainSets">${loggedSets} of ${totalSets} sets logged</label><progress id="trainSets" value="${loggedSets}" max="${totalSets}"></progress></div>` : '<p class="small mute">Add an exercise to start logging sets.</p>'}
+    ${!busy.length ? `<div class="card blank-build stack" style="gap:8px"><b>${ic("spark",18)} Let Coach build today’s workout</b><p class="small mute" style="margin:0">Pick what you want to work on, your time and how you feel. You’ll see the exercises before they’re added. Works without AI.</p><button class="btn pri" data-act="blankBuild">Build today’s workout</button></div>` : ""}
     <div class="row train-tools">
       <button class="btn sm" data-act="addEx">${ic("plus",18)} Add exercise</button>
       <button class="btn sm" data-act="adjust">Adjust today</button>
@@ -9330,7 +9347,9 @@ function exerciseArtFigure(x) {
     <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
     <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
       <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
-    <figcaption class="small mute">Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.</figcaption></figure>`;
+    <figcaption class="small mute">${(window.RW_EXERCISE_ART?.everkinetic || []).includes(art)
+      ? `Illustration: <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Recolored and resized for the app.`
+      : `Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.`}</figcaption></figure>`;
 }
 function libRow(x, usage) {
   const fav = S.favorites.includes(x.id), u = usage.get(x.id), lvl = libLevel(x), equip = libEquipLabel(x);
@@ -18203,6 +18222,8 @@ async function coachChangeTurn(q, stage = "all") {
     const exercise = coachActiveExercise(null, text);
     if (exercise) { await coachOfferSubstitutes(q, exercise, "busy"); return true; }
   }
+  const buildToday = C.parseBuildToday(q);
+  if (buildToday) { await coachBuildToday(q, buildToday); return true; }
   if (C.parseNoOutdoor(q)) { await coachNoOutdoor(q); return true; }
   const gearToday = C.parseGearToday(q);
   if (gearToday) { await coachGearToday(q, gearToday); return true; }
@@ -18226,6 +18247,17 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
+}
+// "Build me a chest workout for today": Workout for today with the focus and time set; the person reviews it there.
+// With an empty blank workout running, the exercises are added to it.
+async function coachBuildToday(q, {focus, minutes, area}) {
+  if (ACTIVE && !blankFillable()) return coachPost(q, "You already have a workout in progress. Finish or discard it first, or ask me to swap or add an exercise.");
+  const sizes = [10, 15, 20, 30, 45, 60], fit = minutes ? sizes.reduce((a, b) => Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a) : null;
+  todayPick = {...todayPick, focus, ...(fit ? {minutes:fit} : {})}; todayDraft = null;
+  const said = area && !["upper","lower","full body","full-body","cardio","conditioning","upper body","lower body"].includes(area) ? ` (${focus} body, which covers ${area})` : "";
+  await coachPost(q, `Here’s a workout for today${said}. Review it and tap ${ACTIVE ? "Add to this workout" : "Start this workout"}; nothing starts until you do.`);
+  await openTodayWorkout();
+  return todayWorkoutSheet(true);
 }
 // "I don't want to work out outside": the outdoor exercises join the kept-out list after a choice, and any in the
 // current plan can be replaced with the best indoor exercise of the same kind through the plan review.
@@ -22253,6 +22285,7 @@ document.addEventListener("click", async e => {
     case "todayPick": todayPick = {...todayPick, [b.dataset.key]: b.dataset.key === "minutes" ? +b.dataset.val : b.dataset.val}; todayDraft = null; todayWorkoutSheet(); break;
     case "todayBuild": todayWorkoutSheet(true); $("#sheet .today-preview h4")?.focus?.(); break;
     case "todayStart": await startTodayWorkout(); break;
+    case "blankBuild": await openTodayWorkout(); break;
     case "repeat": if (ACTIVE) { go("train"); toast("Finish or discard your current workout first"); break; } startBlank(SESS.find(s => s.id === b.dataset.id)); break;
     case "welcomeDismiss": S.welcomeDismissed = true; await saveState(); render(); break;
     case "tour": showTour(0); break;

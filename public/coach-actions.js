@@ -388,7 +388,8 @@
   function parseHistoryCorrection(text) {
     const two = / and /.test(String(text || "")) ? twoSetChanges(normalize(text)) : null;
     if (two) return two;
-    const picked = pickedSets(normalize(text));
+    // "Delete the last two sets of bench yesterday" removes sets, so it is read whole below, not as a run of sets to correct.
+    const picked = /^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) /.test(normalize(text)) ? null : pickedSets(normalize(text));
     if (picked) {
       let r = parseHistoryCorrectionWords(picked.text);
       // A bare number over 30 for a run of sets is a weight, as it is for one named set.
@@ -464,6 +465,12 @@
     if (fewer && (fewer[1] || fewer[2] || fewer[5]) && !/\b(?:reps?|sets?|warm ?ups?)\b/.test(fewer[4])) {
       const keep = num(fewer[3]), was = fewer[5] ? num(fewer[5]) : null;
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
+    }
+    // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
+    const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(?:last|final) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
+    if (dropped && !/\b(?:reps?|sets?|warm ?ups?|workout|session)\b/.test(dropped[2])) {
+      const k = num(dropped[1]);
+      if (Number.isInteger(k) && k >= 1) return {...dayIn(t), exercise:dropped[2].trim(), dropLast:k};
     }
     // "Delete yesterday's workout": the whole workout is removed in History, where it can be seen first.
     if (new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|erase|clear|get rid of) (?:my |the |that )?(?:whole |entire )?(?:${WHEN}'s )?(?:whole |entire )?(?:workout|session)(?: (?:from |on )?${WHEN})?$`).test(t))
@@ -1216,10 +1223,10 @@
         reason:"Warm-ups don’t count toward volume or personal records, so both are recalculated. Your plan doesn’t change.", major:false,
         confirm:`I found ${when} ${exercise.name} with ${n} working sets. I’ll mark ${which} as ${k === 1 ? "a warm-up" : "warm-ups"}, so ${rest} working ${rest === 1 ? "set stays" : "sets stay"}. Is that right?`}};
     }
-    if (Number.isInteger(request.keepSets)) {
+    if (Number.isInteger(request.keepSets) || Number.isInteger(request.dropLast)) {
       const stop = text => ({invalid:`${text} Nothing changed.`, historyCorrectionNoWrite:true});
       if (sparse) return stop("I couldn’t verify those recorded sets. Open the workout in History and remove the extra rows there.");
-      const n = sets.length, keep = request.keepSets;
+      const n = sets.length, keep = Number.isInteger(request.dropLast) ? n - request.dropLast : request.keepSets;
       if (request.wasSets != null && request.wasSets !== n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"} that day, not ${request.wasSets}. Tell me which set to remove.`);
       if (keep === n) return stop(`${exercise.name} already shows ${n} logged ${n === 1 ? "set" : "sets"}.`);
       if (keep > n) return stop(`${exercise.name} shows ${n} logged ${n === 1 ? "set" : "sets"}. To add the missing ones, tell me the reps and weight, like “add a set of 8 at 135 to ${when} ${exercise.name.toLowerCase()}”.`);
@@ -2254,6 +2261,19 @@
     return /^(?:i )?(?:don'?t|do not|never|no longer) (?:want to |like to |wanna )?(?:work ?out|train|exercise|run|ride|bike|cycle|do (?:cardio|anything|workouts?)) (?:outside|outdoors)(?: anymore| again)?$/.test(t)
       || /^(?:no more|stop giving me|stop programming|never program) outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)$/.test(t)
       || /^(?:keep me|i want to train|i only (?:want to )?(?:train|work ?out)) indoors?(?: only)?$/.test(t) ? {} : null;
+  }
+  // "Build me a chest workout for today", "make me a 30 minute leg workout", "give me a workout for today":
+  // one workout for today through Workout for today. focus is auto, upper, lower, full or conditioning.
+  function parseBuildToday(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    const m = /^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?(?:(full[- ]body|upper[- ]body|upper|lower[- ]body|lower|leg|legs|chest|back|shoulders?|arms?|push|pull|glutes?|cardio|conditioning|core|abs) )?(?:workout|session|training session)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$/.exec(t);
+    if (!m) return null;
+    if (!m[1] && !m[2] && !/\b(?:today|right now|now|tonight|this (?:morning|afternoon|evening))\b/.test(t)) return null;
+    const area = m[2] || "";
+    const focus = /full/.test(area) ? "full" : /upper|chest|back|shoulder|arm|push|pull/.test(area) ? "upper" : /lower|leg|glute/.test(area) ? "lower" : /cardio|conditioning/.test(area) ? "conditioning" : "auto";
+    const minutes = m[1] ? Math.max(10, Math.min(60, Number(m[1]))) : null;
+    return {focus, minutes, area:area || null};
   }
   // "Redesign my entire workout program", "build me a new plan": a new plan through the Builder.
   function parseRebuild(text) {
@@ -4267,7 +4287,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

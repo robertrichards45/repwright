@@ -107,3 +107,10 @@ test("equipment for today, indoors only, a new plan and a fat-loss-with-muscle g
   assert.deepEqual(C.planProfileChange({goals:["general"]}, {setGoals:["fatloss", "muscle"]}, labels).next, ["fatloss", "muscle", "general"]);
   assert.ok(C.planProfileChange({goals:["fatloss", "muscle"]}, {setGoals:["fatloss", "muscle"], offerRebuild:true}, labels).invalid);
 });
+
+test("a workout for today is read with its focus and time; programs and questions are left alone", () => {
+  assert.deepEqual(C.parseBuildToday("build me a chest workout for today"), {focus:"upper", minutes:null, area:"chest"});
+  assert.deepEqual(C.parseBuildToday("make me a 30 minute leg workout"), {focus:"lower", minutes:30, area:"leg"});
+  assert.deepEqual(C.parseBuildToday("give me a workout for today"), {focus:"auto", minutes:null, area:null});
+  for (const q of ["plan a workout", "what workout should I do today?", "build me a new program"]) assert.equal(C.parseBuildToday(q), null, q);
+});

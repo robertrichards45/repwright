@@ -244,6 +244,12 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Those sets are back")
         check(await page.evaluate(SETS) == original, "undo put both sets back")
+        # Removing the last few sets by count
+        r = await say("delete the last two sets of bench yesterday")
+        await expect(r).to_contain_text("I’ll remove the last 2 (205 lb × 8, 205 lb × 8), so 1 set stays")
+        check(await page.evaluate(SETS) == original, "nothing removed before yes")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps every set")
         # A note for the whole workout goes in its workout notes, shown in History
         NOTE = "async () => { const s = await RWDB.get('sessions','y'); return [Object.hasOwn(s, 'workoutNote'), s.workoutNote || '', s.exercises[0].feedback || null]; }"
         before_note = await page.evaluate(NOTE)
