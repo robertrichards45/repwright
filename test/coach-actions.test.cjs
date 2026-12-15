@@ -2600,6 +2600,17 @@ test("a set to remove, said after the lift and day or joined by from, is read th
   assert.equal(parse("bench yesterday remove the note"), null);
 });
 
+test("a lift logged under the wrong name, said with actually or should have been, is offered for review", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday was actually incline bench", "my bench yesterday was actually incline", "yesterday's bench was really incline bench", "bench yesterday should have been incline bench"])
+    assert.deepEqual(parse(q), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"}, q);
+  assert.match(plan("bench yesterday was actually incline bench").proposal.confirm, /I’ll change it to Incline barbell bench press and keep the weights and reps as logged/);
+  // How the lift went, a number or a set type isn't a new name, and without "actually" a plain description stays out.
+  for (const q of ["bench yesterday was actually heavy", "bench yesterday was actually a struggle", "bench yesterday was actually 225", "squats yesterday were deep", "deadlift yesterday was conventional"])
+    assert.equal(parse(q)?.replaceWith, undefined, q);
+  assert.deepEqual(parse("bench yesterday was actually 2 sets"), {daysAgo:1, exercise:"bench", keepSets:2});
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
