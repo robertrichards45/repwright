@@ -12945,10 +12945,26 @@ function coachRecentPlanTalk(){
   const recent=(CHAT||[]).slice(-4).map(m=>String(m?.content||"")).join(" ");
   return /\b(?:swap|replace|switch|add|remove|drop|instead of|sets? of|reps?|plan|program|routine|leg day|upper|lower|push|pull)\b/i.test(recent);
 }
+// What has actually changed, from the app's own records: plan edits (with dates) and change cards with their outcome,
+// plus adjustments to the workout in progress. Coach uses this to remember what was decided, and must not claim a
+// change that isn't listed as saved.
+function coachChangeHistory(){
+  const p=prog(), lines=[];
+  for(const r of (p?.revisions||[]).slice(0,10))if(r?.label)lines.push(`${ymd(new Date(r.at))}: plan edit "${String(r.label).slice(0,80)}" (saved)`);
+  for(const m of (CHAT||[]).slice(-60))if(m?.change?.title&&["saved","cancelled","unverified","undone"].includes(m.change.status))
+    lines.push(`Change card "${String(m.change.title).slice(0,80)}" (${m.change.scope||""}): ${m.change.status}`);
+  for(const a of (ACTIVE?.adjustLog||[]).slice(-6))lines.push(`Today's workout: "${String(a.title||"").slice(0,80)}" (applied)`);
+  return lines.length?"Changes on record (only these were saved; anything not listed here as saved or applied did not happen):\n"+[...new Set(lines)].slice(-20).join("\n"):"No plan changes on record yet.";
+}
 let coachForceChangeProtocol=false;
+// "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
+const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
-  const wants = followUp || window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|exercises?|swap|replace|switch|instead|heavier|lighter|more weight|less weight|harder|easier|more reps|fewer reps|more sets|fewer sets|new plan|new program|new routine|start over|goals?)\b/i.test(question)
+  // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
+  // or a workout open (owner decision 2026-12-15), not only when the wording looks like a change request.
+  const wants = followUp || !!prog() || !!ACTIVE || window.RWCoachActions?.intent(question) || /\b(?:plan|program|routine|split|schedule|redesign|goal|strength|endurance|cardio|pft|days|minutes|exercises?|swap|replace|switch|instead|heavier|lighter|more weight|less weight|harder|easier|more reps|fewer reps|more sets|fewer sets|new plan|new program|new routine|start over|goals?)\b/i.test(question)
     || /\b(?:change|edit|modify|update|fix|adjust|tweak)\b.*\b(?:workout|session|today|leg day|upper|lower)\b/i.test(question);
   // Exact names the app can match: the plan's own exercises plus library exercises their equipment allows.
   const p = prog(), planNames = p ? [...new Set(p.blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.kind !== "warmup").map(i => exOf(i.exId)?.n || i.ex))))].filter(Boolean) : [];
@@ -12992,7 +13008,7 @@ Program: ${p ? p.name : "none"} week ${wk} (${b ? b.name : ""}): ${b ? b.days.ma
 This calendar week (null means no linked session, not proof the person skipped training): ${JSON.stringify(weekly)}.
 Recent sessions including imports. Set order is [weight, unit, reps, RPE, minutes, average BPM, [work seconds, recovery seconds], distance, recorded effort summary]. Written workout and exercise notes are not included in this context. Treat any recorded warning or pain flag as a reason not to recommend an increase, without assuming details that are not supplied. Cumulative distance is a running machine reading. Never add it across rounds or interpret it as distance covered in one interval. Use machineDistance.distanceCovered only when supplied:\n${sessionData.join("\n") || "none"}
 ${RWMemory.promptBlock(S.coachMemory, [question, ACTIVE?.name, ...(ACTIVE?.exercises || []).map(e => e.name)].filter(Boolean).join(" "))}
-${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}`; }
+${coachChangeHistory()}\n${coachHistoricalEvidence(question)}\n${coachChangeProtocol(question)}`; }
 // RW-31.03: say up front what the usage limits are and that the workout keeps working when one is reached.
 function aiLimitsText() {
   const l = SERVER.limits || {};
@@ -15981,7 +15997,21 @@ async function askCloudCoach(q) {
     const outgoing = window.RWMemory?.outboundChat?.(pending) ?? [{role:"user",content:q}];
     const r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing},"the AI coach");
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
-    const offered = coachCloudChange(r.text);
+    window.__rwProposal = null;
+    let offered = coachCloudChange(r.text);
+    // A reply that says it changed something but carries no reviewable change is never left standing: Coach is asked
+    // once more for the change itself; if it still can't give one, the reply says plainly that nothing changed.
+    if (!offered.change && !window.__rwProposal && COACH_CLAIMED_CHANGE.test(offered.content)) {
+      try {
+        coachForceChangeProtocol = true;
+        const again = await aiCall({task:"coach", system:coachSystem(q),
+          messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"You described a change, but the app can't save a description. Reply with one short sentence and the beyondrep-change block for exactly that change, using names from the lists."}]}, "the AI coach");
+        if (CHAT !== pending) return;
+        const retry = coachCloudChange(again.text);
+        if (retry.change || window.__rwProposal) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\nHere it is to review. Nothing is saved until you confirm.", change:retry.change};
+      } catch {} finally { coachForceChangeProtocol = false; }
+      if (!offered.change && !window.__rwProposal) offered = {content:offered.content + "\n\n(Nothing was changed. Ask me to make the change and I’ll show it for you to confirm.)"};
+    }
     const next = [...pending,{role:"assistant",content:offered.content,...(offered.change?{change:offered.change}:{})}];
     const result = await RWDB.compareAndPutCoachChat(expected,next);
     if (!result.saved && offered.change) coachChangeHandlers.delete(offered.change.id);
