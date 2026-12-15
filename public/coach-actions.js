@@ -2262,6 +2262,19 @@
       || /^(?:no more|stop giving me|stop programming|never program) outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)$/.test(t)
       || /^(?:keep me|i want to train|i only (?:want to )?(?:train|work ?out)) indoors?(?: only)?$/.test(t) ? {} : null;
   }
+  // "Build me a chest workout for today", "make me a 30 minute leg workout", "give me a workout for today":
+  // one workout for today through Workout for today. focus is auto, upper, lower, full or conditioning.
+  function parseBuildToday(text) {
+    const t = listWords(text).replace(/[.!]+$/, "");
+    if (!t || String(text).includes("?")) return null;
+    const m = /^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?(?:(full[- ]body|upper[- ]body|upper|lower[- ]body|lower|leg|legs|chest|back|shoulders?|arms?|push|pull|glutes?|cardio|conditioning|core|abs) )?(?:workout|session|training session)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$/.exec(t);
+    if (!m) return null;
+    if (!m[1] && !m[2] && !/\b(?:today|right now|now|tonight|this (?:morning|afternoon|evening))\b/.test(t)) return null;
+    const area = m[2] || "";
+    const focus = /full/.test(area) ? "full" : /upper|chest|back|shoulder|arm|push|pull/.test(area) ? "upper" : /lower|leg|glute/.test(area) ? "lower" : /cardio|conditioning/.test(area) ? "conditioning" : "auto";
+    const minutes = m[1] ? Math.max(10, Math.min(60, Number(m[1]))) : null;
+    return {focus, minutes, area:area || null};
+  }
   // "Redesign my entire workout program", "build me a new plan": a new plan through the Builder.
   function parseRebuild(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
@@ -4274,7 +4287,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
