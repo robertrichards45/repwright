@@ -91,3 +91,27 @@ test("the server store dedupes retries, keeps automated traffic apart, and only 
   assert.equal(createDiagnosticsStore("", {}).enabled, false);
   assert.equal(createDiagnosticsStore(dir, {}).ownerReady, false, "no owner key, no reads");
 });
+
+test("central automatic errors retain only a known exception class, including legacy report samples", async () => {
+  const privateWords = "Synthetic private workout note about a fictional athlete";
+  for (const code of ["app.error", "app.rejection", "save.failed"]) {
+    const entry = ev({code, detail:"TypeError: " + privateWords});
+    assert.equal(D.sanitize(entry, NOW).detail, "TypeError");
+    assert.equal(D.sanitize({...entry, detail:privateWords}, NOW).detail, undefined);
+    assert.equal(D.sanitize({...entry, detail:"TypeError"}, NOW).detail, "TypeError");
+  }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "br-diag-error-"));
+  try {
+    const file = path.join(temp, "diagnostics.jsonl");
+    fs.writeFileSync(file, JSON.stringify(ev({id:"legacy",code:"app.error",detail:"ReferenceError: "+privateWords}))+"\n",{mode:0o600});
+    const store = createDiagnosticsStore(temp, {ownerKey:"fixture",now:()=>NOW});
+    assert.ok(store.enabled);
+    const pushed = await store.submit({events:[ev({id:"new",code:"save.failed",detail:"QuotaExceededError: "+privateWords})]});
+    assert.deepEqual(pushed.acked, ["new"]);
+    const saved = fs.readFileSync(file,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    assert.equal(saved.find(x=>x.id==="new").detail,"QuotaExceededError");
+    const report = store.report({env:"testflight"});
+    assert.doesNotMatch(JSON.stringify(report), /Synthetic private workout note/);
+    assert.equal(report.issues.find(x=>x.code==="app.error").samples[0].detail,"ReferenceError");
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
+});

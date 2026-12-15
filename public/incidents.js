@@ -174,6 +174,6 @@
     }
     return out.filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n").trim() + "\n";
   }
-  const api = Object.freeze({VERSION, CODES, CAUSES, STATUSES, MAX_GROUPS, MAX_SAMPLES, RETENTION_DAYS, redact, classifyCutoff, fingerprintOf, normalize, add, setStatus, list, exportJSON, exportMarkdown, empty});
+  const api = Object.freeze({VERSION, CODES, CAUSES, STATUSES, MAX_GROUPS, MAX_SAMPLES, RETENTION_DAYS, redact, automaticDetail, classifyCutoff, fingerprintOf, normalize, add, setStatus, list, exportJSON, exportMarkdown, empty});
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWIncidents = api;
 })(typeof window === "undefined" ? globalThis : window);

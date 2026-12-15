@@ -24,7 +24,13 @@ function createDiagnosticsStore(dir, {publicDir, ownerKey = "", warn = () => {},
       const cutoff = now() - D.RETENTION_DAYS * 864e5;
       for (const line of text.split("\n")) {
         if (!line) continue;
-        try { const ev = JSON.parse(line); if (ev && ev.id && ev.at >= cutoff && !seen.has(ev.id)) { seen.add(ev.id); events.push(ev); } } catch {}
+        try {
+          const ev = JSON.parse(line);
+          if (ev && ev.id && ev.at >= cutoff && !seen.has(ev.id)) {
+            seen.add(ev.id);
+            events.push(D.scrubStoredError(ev));
+          }
+        } catch {}
       }
     } catch {}
     if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
