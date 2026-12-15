@@ -2621,6 +2621,18 @@ test("two set changes said with change … to read the same as two with was", ()
     /I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
 });
 
+test("a skipped lift said day first, and \"make set 2 … 6 reps\", are read; a whole workout or \"much\" isn't a lift", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["yesterday i didn't do bench", "yesterday, i didn't do bench", "i didn't do bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", removeExercise:true}, q);
+  assert.deepEqual(parse("on monday i didn't do squats"), {weekday:1, exercise:"squats", removeExercise:true});
+  for (const q of ["i didn't finish my workout yesterday", "i didn't finish the workout yesterday", "i didn't do much yesterday", "yesterday i didn't do anything"])
+    assert.equal(parse(q), null, q);
+  assert.deepEqual(parse("make set 2 of bench yesterday 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.match(plan("make set 2 of bench yesterday 6 reps").proposal.confirm, /I’ll correct that to 6 reps at 205 pounds/);
+  assert.equal(parse("make set 2 of bench yesterday heavier"), null);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
@@ -2996,6 +3008,13 @@ test("a list of reps alone keeps each set's weight, and fits the sets someone pi
     assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 7\./, q);
   }
   assert.equal(P("bench yesterday i did 8 8 6 at 15"), null);
+  // A reps list and a weights list together pair up set by set, either way round; lists of different lengths aren't read.
+  for (const q of ["bench yesterday reps were 8 8 6 and weights 205 215 225", "bench yesterday the weights were 205, 215 and 225 and the reps were 8, 8 and 6",
+    "bench yesterday i did 8, 8 and 6 at 205, 215 and 225"]) {
+    assert.deepEqual(P(q).setList, [{weight:205, reps:8}, {weight:215, reps:8}, {weight:225, reps:6}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 6\./, q);
+  }
+  assert.equal(P("bench yesterday i did 8 8 6 at 205 215"), null);
   // A different count of sets changes nothing, and a list with no lift named isn't read as one.
   assert.match(plan("bench yesterday i did 8 and 6").invalid, /shows 3 logged sets .* and you gave 2/);
   for (const q of ["yesterday was 8 9", "the workout yesterday was 8 8 6"]) assert.equal(P(q), null, q);

@@ -194,6 +194,11 @@
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
     return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
   }
+  // "Make set 2 of bench yesterday 6 reps": "make" with no "to" reads as "set 2 of bench yesterday was 6 reps".
+  function makeSetValue(t) {
+    const m = /^(?:please )?make ((?:the |my )?(?:(?:last|final|first|second|third|fourth|fifth|sixth|\d{1,2}(?:st|nd|rd|th)) set|set \d{1,2}) (?:of|on|for) .+?) (\d+(?:\.\d+)?(?: ?(?:reps?|lb|lbs|kg|pounds?|kilos?))?(?: (?:for|x) \d+(?: reps?)?)?)$/.exec(t);
+    return m ? `${m[1]} was ${m[2]}` : t;
+  }
   // "Bench yesterday, remove the last set", "remove set 2 from bench yesterday": a set to delete, said with the lift and
   // day first or joined by "from", is put the way "remove the last set of bench yesterday" is read.
   function removeAfterLift(t) {
@@ -438,6 +443,20 @@
     if (weights.some(n => !(n > 30 && n <= 2000))) return null;
     return {lead:m[1].trim(), weights, unit:m[3] || null};
   }
+  // "Bench yesterday reps were 8 8 6 and weights 205 215 225", "… I did 8, 8 and 6 at 205, 215 and 225": each set's reps
+  // and weight in order. Returns null unless both lists have the same number of sets.
+  function pairedLists(t) {
+    const R = String.raw`(\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})`, W = String.raw`(\d+(?:\.\d+)?(?: (?:and |then )?\d+(?:\.\d+)?){1,7})`, U = String.raw`(?: ?(lb|kg))?`;
+    const LIST = String.raw`(?:the |my )?`, VERB = String.raw`(?: (?:were|was))?`;
+    let lead, reps, weights, unit, m;
+    if ((m = new RegExp(String.raw`^(.*?) ${LIST}reps${VERB} ${R},? and ${LIST}weights?${VERB} ${W}${U}$`).exec(t))) [, lead, reps, weights, unit] = m;
+    else if ((m = new RegExp(String.raw`^(.*?) ${LIST}weights?${VERB} ${W}${U},? and ${LIST}reps${VERB} ${R}$`).exec(t))) [, lead, weights, unit, reps] = m;
+    else if ((m = new RegExp(String.raw`^(.*?) (?:i )?(?:only |just |actually )?(?:did|got|had|hit) ${R}(?: reps?)? (?:at|with|@) ${W}${U}$`).exec(t))) [, lead, reps, weights, unit] = m;
+    else return null;
+    const r = reps.match(/\d+/g).map(Number), w = weights.match(/\d+(?:\.\d+)?/g).map(Number);
+    if (r.length !== w.length || r.some(n => n < 1 || n > 30) || w.some(n => !(n > 30 && n <= 2000))) return null;
+    return {lead:lead.trim(), sets:r.map((reps, i) => ({weight:w[i], reps})), unit:unit || null};
+  }
   // The day and lift in front of a reps list, read the way "bench yesterday all sets were 5 reps" is read.
   function repsListLift(lead) {
     if (!lead || /\d/.test(lead.replace(/\b\d+ days? ago\b/, "")) || /\b(?:set|sets|rpe|note|notes|minutes?|mins?|miles?|km|run|ran|warm[ -]?ups?|and|not)\b/.test(lead)) return null;
@@ -554,6 +573,8 @@
   function parseHistoryCorrection(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
+      const paired = text != null ? pairedLists(normalize(text)) : null, liftP = paired && repsListLift(paired.lead);
+      if (liftP && liftP.exercise) return {...liftP, setList:paired.sets, ...(paired.unit ? {unit:paired.unit} : {})};
       const listed = text != null ? repsList(normalize(text)) : null, lift = listed && repsListLift(listed.lead);
       if (lift && lift.exercise) return {...lift, setList:listed.reps.map(reps => ({weight:listed.weight ?? null, reps})), ...(listed.unit ? {unit:listed.unit} : {})};
       const heavy = text != null && !listed ? weightsList(normalize(text)) : null, liftW = heavy && repsListLift(heavy.lead);
@@ -562,6 +583,7 @@
     if (text != null && addAfterLift(normalize(text)) !== normalize(text)) text = addAfterLift(normalize(text));
     if (text != null && removeAfterLift(normalize(text)) !== normalize(text)) text = removeAfterLift(normalize(text));
     if (text != null && actualLift(normalize(text)) !== normalize(text)) text = actualLift(normalize(text));
+    if (text != null && makeSetValue(normalize(text)) !== normalize(text)) text = makeSetValue(normalize(text));
     if (text != null && setCountAfterLift(normalize(text)) !== normalize(text)) text = setCountAfterLift(normalize(text));
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
@@ -984,7 +1006,7 @@
     // "Remove curls from yesterday's workout", "delete yesterday's curls", "I didn't do face pulls yesterday": a whole logged exercise.
     if (!measurements && !out.feedback && !out.set && !setWord) {
       const verb = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off) (?:my |the |${WHEN}'s )?(?!(?:it|that|this|workout|session|set|sets)\b)([a-z][a-z' -]*?)(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous|past) (?:workout|session))| ${WHEN})?$`).exec(t)
-        || new RegExp(String.raw`^i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
+        || new RegExp(String.raw`^(?:(?:on )?${WHEN},? )?i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets|workout|workouts|session|much|anything|everything|all|well|enough|great|good|my|the|any)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
       if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
     }
     return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise||out.rpe!=null&&out.exercise?out:null;
