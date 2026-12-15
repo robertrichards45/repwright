@@ -156,6 +156,7 @@ jobs:
             test/workout_intent_accept.py \
             test/builder_splits_answers_accept.py \
             test/programming_quality_accept.py \
+            test/generated_phase_names_accept.py \
             test/advanced_programming_accept.py \
             test/populated_migration_accept.py \
             test/coach_replace_day_accept.py \

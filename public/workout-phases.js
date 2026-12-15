@@ -21,6 +21,20 @@
     const warmup=phaseActivity(workout,'warmup'), cooldown=phaseActivity(workout,'cooldown');
     return warmup||cooldown?{version:1,warmup,cooldown}:null;
   }
+  // Only new generated days use this. Callers pass phase-eligible catalog IDs
+  // after checking the saved equipment, exclusions and limitations.
+  function nameGeneratedPhases(day,eligibleIds){
+    const targets=scheduledTargets(day);
+    if(!targets||!Array.isArray(day?.items)||!day.items.length||
+       day.phaseActivities!=null||day.phaseRoutines!=null||!Array.isArray(eligibleIds))return day;
+    const eligible=new Set(eligibleIds.filter(id=>typeof id==="string"&&activityLabel(id)));
+    const machine=day.items.map(item=>item?.exId).find(id=>eligible.has(id))||
+      Object.keys(activityOptions).find(id=>eligible.has(id));
+    if(!machine)return day;
+    const warmup=targets.warmup&&!scheduledWarmup(day)?machine:null;
+    const cooldown=targets.cooldown?machine:null;
+    return warmup||cooldown?{...day,phaseActivities:{version:1,warmup,cooldown}}:day;
+  }
   function readActivities({warmup,cooldown}){
     const read=value=>{
       const v=String(value??'').trim().toLowerCase();
@@ -685,6 +699,6 @@
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}${shownSteps}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
     }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
+  const api={plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);
