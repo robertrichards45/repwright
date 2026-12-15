@@ -508,6 +508,17 @@
     // "Bench yesterday: the last set was 7 reps" reads like "bench yesterday, the last set …"; notes keep their colon.
     const t = setWithoutVerb(weightTalk(normalize(text)).replace(/^((?:(?:on|for) )?(?:(?:my|the) )?(?!.*\b(?:note|notes|feedback)\b)[a-z][a-z' -]*? (?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)) : /, "$1 "));
     if (scopeOf(t) !== "history") return null;
+    // "Change the 205x7 on bench yesterday to 205x6", "the 205 for 7 set on bench yesterday should be 205 for 6":
+    // the set is named by what was logged, so the planner finds the one set with those numbers.
+    const PAIR = String.raw`(\d+(?:\.\d+)?)(?: ?(lb|lbs|pounds|kg|kgs|kilos))? ?(?:x|×|for) ?(\d+)(?: reps?)?`;
+    const DAYW = String.raw`(?:on |from )?(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const named = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:the |my |that )?${PAIR}(?: set)? (?:on|of|for|in|at) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?${PAIR}$`).exec(t);
+    if (named && !/\b(?:i|it|that|this|the|my|set|sets|workout|session)\b/.test(named[4])) {
+      const unitOf = u => !u ? null : /^(?:lb|lbs|pounds)$/.test(u) ? "lb" : "kg";
+      const r = parseHistoryCorrection(`${named[4]} ${named[5]} was ${named[6]}${named[7] ? " " + named[7] : ""} for ${named[8]}`);
+      if (r && r.exercise && Number.isFinite(r.weight) && Number.isInteger(r.reps) && r.set == null)
+        return {...r, fromSet:{weight:Number(named[1]), reps:Number(named[3]), unit:unitOf(named[2])}};
+    }
     const allSets = withoutAllSets(t);
     if (allSets) {
       let r = parseHistoryCorrection(allSets.text);
@@ -1442,6 +1453,17 @@
         rows:sets.map(({set}, i) => ({label:`Set ${i + 1}`, before:`${set.w} ${set.u} × ${set.r}`, after:`${weight} ${unit} × ${set.r}`})),
         reason:"Only the weight changes; your reps stay as logged. Volume and personal records are recalculated. Future plan targets don’t change.", major:false,
         confirm:`I found ${when} ${exercise.name}. All ${sets.length} sets were logged at ${first.w} ${word}. I’ll change them to ${weight} ${word} and keep the reps. Is that right?`, label}};
+    }
+    // "Change the 205x7 on bench yesterday to 205x6": the set is the one logged with those numbers.
+    if (request.fromSet && request.set == null) {
+      const {weight:fw, reps:fr, unit:fu} = request.fromSet, shownSet = ({set}) => `${set.w} ${set.u} × ${set.r}`;
+      const hits = sets.map((row, i) => ({...row, n:i + 1})).filter(({set}) => Number(set?.w) === fw && Number(set?.r) === fr && (!fu || set.u === fu));
+      if (!hits.length) return {invalid:`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.map(shownSet).join(", ")}, so no set was ${fw}${fu ? " " + fu : ""} × ${fr}. Nothing changed.`, historyCorrectionNoWrite:true};
+      if (hits.length > 1) {
+        const ns = hits.map(h => h.n), list = ns.length === 2 ? ns.join(" and ") : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`;
+        return {question:`Sets ${list} of ${when} ${exercise.name} were ${ns.length === 2 ? "both" : "all"} ${fw} × ${fr}. Which set should I correct?`};
+      }
+      request = {...request, set:hits[0].n};
     }
     const index = request.set === -1 ? sets.length - 1 : request.set ? request.set - 1 : sets.length === 1 ? 0 : null;
     if (index == null && !exactSparseTarget) return {question:`${exercise.name} has ${sets.length} logged sets. Which set should I correct?`};
