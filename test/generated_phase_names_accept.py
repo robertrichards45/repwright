@@ -41,15 +41,15 @@ async def scenario(browser, bike):
       const p=entry && await RWDB.get('programs',entry[0]);
       if(!p)return null;
       return {same:JSON.stringify(p.original)===JSON.stringify(p.blocks),
-        days:p.blocks.flatMap(b=>b.days.map(d=>({targets:d.phaseTargets, phases:d.phaseActivities})))};
+        days:p.blocks.flatMap(b=>b.days.map(d=>({targets:d.phaseTargets, hasPhase:Object.hasOwn(d,"phaseActivities"), phases:d.phaseActivities})))};
     }""")
     assert data and data["same"] and data["days"]
     for day in data["days"]:
         assert day["targets"]["warmup"]>0 and day["targets"]["cooldown"]>0
         if bike:
-            assert day["phases"]=={"version":1,"warmup":"spin-bike-steady","cooldown":"spin-bike-steady"}
+            assert day["hasPhase"] and day["phases"]=={"version":1,"warmup":"spin-bike-steady","cooldown":"spin-bike-steady"}
         else:
-            assert "phases" not in day
+            assert not day["hasPhase"],day
     assert not charged
     await ctx.close()
 

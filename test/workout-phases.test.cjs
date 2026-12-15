@@ -717,3 +717,17 @@ test('generated phase names do not change authored choices or invent an unbudget
    const authored={...day,...fields};assert.equal(P.nameGeneratedPhases(authored,eligible),authored);
  }
 });
+
+test('workout cards show the verified named phase rather than a different concrete fallback',()=>{
+ const selected={...workout(),phaseTargets:{version:1,warmup:5,cooldown:3},
+   phaseActivities:{version:1,warmup:'elliptical-steady',cooldown:'elliptical-steady'}};
+ const fallback=[{text:'Stationary bike — alternative'}];
+ for(const phase of ['warmup','cooldown']){
+   const html=P.renderCard(selected,phase,'general',[],false,()=>true,fallback);
+   assert.match(html,/elliptical/i);
+   assert.doesNotMatch(html,/Stationary bike — alternative/);
+ }
+ assert.doesNotMatch(P.renderCard(selected,'warmup','general',[],false,()=>false,fallback),/Stationary bike — alternative|elliptical/i);
+ assert.match(P.renderCard(workout(),'warmup','general',[],false,()=>true,fallback),/Stationary bike — alternative/);
+ assert.doesNotMatch(P.renderCard(workout(),'warmup','general',['knee'],false,()=>true,fallback),/Stationary bike — alternative/);
+});

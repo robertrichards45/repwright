@@ -91,6 +91,20 @@ Still open:
 - (done 2026-12-15) Premium UI pass, step 1: the Plan screen's exercise rows show the same exercise thumbnails as the
   builder preview and workout screens. Reviewed at 390 px in light and dark: builder preview and Plan screen.
 
+- (done 2026-12-15) Warm-up and cool-down as cards in the workout flow (owner request). The warm-up card comes
+  right before the first exercise and the cool-down card after the last. Each lists concrete exercises (an easy
+  machine from the person's equipment, two drills for the day, warm-up sets for the first lift at about 40/60/80% of
+  the working or last weight) with Log, Skip and Start timer. Edit, walkthrough and general guidance sit under
+  "Timer and options". Warm-up sets rest at most 60 s. `RWWorkoutPhases.renderCard`, `concretePhase` and
+  `generalRamp` in app.js. Phase tests now locate controls in `#view`.
+
+Owner queue (in order):
+1. Music inside the app with the controls of Apple Music or any music app: play/pause, next/previous, scrubbing,
+   shuffle, repeat, now playing with artwork and progress, playlists and library browsing, and a queue. The native
+   module (`mobile/modules/beyondrep-music`, `mobile/music-native.ts`) has search/play/pause/next/previous/status
+   only. Music is Dot's lane; coordinate before editing. Native changes need an iPhone build to verify.
+2. GitHub issue #792: "How it felt" notes carry over to the next time that exercise comes up, and Coach uses them.
+
 Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
 ## Release gate: no data loss on migration (owner requirement 2026-12-15)
