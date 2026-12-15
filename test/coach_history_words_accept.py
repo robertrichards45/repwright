@@ -42,6 +42,12 @@ async def main():
                 return await r.fulfill(json={"ok":True, "ai":False, "passcode":False})
             return await r.continue_()
         await ctx.route("**/*", loopback)
+        await ctx.add_init_script("""window.historyVoiceBridge=[];
+          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.ReactNativeWebView={postMessage:raw=>historyVoiceBridge.push(JSON.parse(raw))};
+          window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
+          Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
+            speak(u){queueMicrotask(()=>u.onend?.());}}});""")
         page = await ctx.new_page(); page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -59,6 +65,46 @@ async def main():
             await expect(answers.nth(i)).to_be_visible()
             return answers.nth(i)
         original = [["205", "8"]] * 3
+
+        # The same on-device voice request during Train stages the past set
+        # for written confirmation; neither an active set nor its timer changes.
+        await page.evaluate("""async()=>{
+          const now=Date.now(), s=window.__rw.state.S;
+          Object.assign(s.settings,{guideSpoken:true,guideEffort:false,guideConfirmationMic:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
+          await RWDB.put('kv','state',s);
+          await RWDB.put('kv','active',{id:'voice-history-active',name:'Active',start:now-10000,
+            restEnd:now+60000,restFor:'Barbell bench press',restSource:{exercise:'active-bench',set:'done',at:now-2000},
+            exercises:[{uid:'active-bench',exId:'barbell-bench-press',name:'Barbell bench press',
+              kind:'strength',target:{sets:2,reps:'8',rest:60},sets:[{id:'done',t:'n',done:true,at:now-2000,w:'135',u:'lb',r:'8'},{id:'open',t:'n',done:false}]}]});
+        }""")
+        await page.goto(BASE+"/#train"); await page.reload()
+        await page.wait_for_function("()=>window.__rw?.state.ACTIVE?.id==='voice-history-active'")
+        active=lambda: page.evaluate("()=>RWDB.get('kv','active').then(JSON.stringify)")
+        before=await active()
+        await page.get_by_role("button",name="Guided Coach",exact=True).click()
+        await page.get_by_label("Speak workout cues",exact=True).check()
+        await page.get_by_role("button",name="Start guided workout",exact=True).click()
+        async def voice(n,text):
+            await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+            await page.wait_for_function("n=>historyVoiceBridge.filter(m=>m.type==='guidedListen').length===n",arg=n)
+            await page.evaluate("""text=>{const {id}=historyVoiceBridge.filter(m=>m.type==='guidedListen').at(-1);
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));}""",text)
+        status=page.locator("#guidedStatus")
+        await voice(1,"change set 3 bench yesterday to 6 reps")
+        await expect(status).to_contain_text("6 reps at 205 pounds")
+        await expect(status).to_contain_text("Open Coach for the on-screen review.")
+        # Contrast the untrusted generic confirmation path with the actual persisted review.
+        receipt=await page.evaluate("()=>window.__rw.coachVoiceChange('yes')")
+        check(not receipt["saved"] and await page.evaluate(SETS)==original and await active()==before,"a spoken yes does not change either workout")
+        await page.goto(BASE+"/#coach")
+        await page.locator('#chat [data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Corrected and saved")
+        check(await page.evaluate(SETS)==[["205","8"],["205","8"],["205","6"]] and await active()==before and await page.evaluate(OLD)==older,
+              "exact confirmation fixes only set 3 in yesterday's log")
+        await say("undo that")
+        check(await page.evaluate(SETS)==original,"undo restores the history row")
+        await page.evaluate("()=>RWDB.del('kv','active')")
+        await page.reload(); await expect(field).to_be_visible()
 
         # Same weight on every set: the new weight is for all of them, and the reps stay
         r = await say("yesterday's bench was 215 not 205")
