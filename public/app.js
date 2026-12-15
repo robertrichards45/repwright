@@ -1484,7 +1484,8 @@ VIEWS.plan = () => {
         <div class="list plan-exercises">${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
-          return `<div class="li"><span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
+          const art = exerciseArt(exOf(it.exId));
+          return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}</div>
       </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
       <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>

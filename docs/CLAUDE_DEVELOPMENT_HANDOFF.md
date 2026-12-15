@@ -88,7 +88,10 @@ Still open:
   and alternating full-body days opened with glute bridges or leg curls in about half of the matrix profiles.
   `programIssues` now flags an isolation-first broad day as hard; the matrix fails on it.
 
-Next up in this lane: the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
+- (done 2026-12-15) Premium UI pass, step 1: the Plan screen's exercise rows show the same exercise thumbnails as the
+  builder preview and workout screens. Reviewed at 390 px in light and dark: builder preview and Plan screen.
+
+Next up in this lane: continue the premium UI pass below (start with the plan builder preview and Plan screens on iPhone width).
 
 ## Other outstanding Claude work
 
