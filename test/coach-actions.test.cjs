@@ -2924,6 +2924,19 @@ test("what someone did, said after the lift and day, is read for the set they na
   assert.match(plan("bench yesterday was 215 for 8 not 205 for 8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
 });
 
+test("a set someone left out, said after the lift and day, is added", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday add a set of 6 at 205", "bench yesterday, i forgot a set of 6 at 205", "i forgot a set of 6 at 205 on bench yesterday",
+    "bench yesterday i did another set of 6 at 205", "bench yesterday there was a 4th set of 6 at 205"]) {
+    assert.deepEqual((({count, reps, weight}) => ({count, reps, weight}))(P(q).add), {count:1, reps:6, weight:205}, q);
+    assert.equal(P(q).exercise, "bench", q);
+    assert.match(plan(q).proposal.confirm, /I’ll add a set of 205 lb × 6 after them/, q);
+  }
+  assert.equal(P("bench yesterday i also did 2 more sets of 6 at 205").add.count, 2);
+  // A note keeps its own words.
+  assert.equal(P("bench yesterday add a note: felt heavy")?.add, undefined);
+});
+
 test("a list of reps alone keeps each set's weight, and fits the sets someone picked", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6",
@@ -2932,6 +2945,14 @@ test("a list of reps alone keeps each set's weight, and fits the sets someone pi
     assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 205 lb × 8, 205 lb × 6\./, q);
   }
   assert.deepEqual(plan("bench yesterday I did 8 8 6").proposal.values, [{w:205, r:8}, {w:205, r:8}, {w:205, r:6}]);
+  // One weight after the reps is every set's weight; a list of weights alone keeps each set's reps.
+  for (const q of ["bench yesterday i did 8 8 6 at 215", "bench yesterday was 8, 8 and 6 at 215"])
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 215 lb × 8, 215 lb × 8, 215 lb × 6\./, q);
+  for (const q of ["bench yesterday the weights were 205, 215 and 225", "bench yesterday i did 205 215 and 225", "bench yesterday was 205, 215 and 225 lb"]) {
+    assert.deepEqual(P(q).setList, [{weight:205, reps:null}, {weight:215, reps:null}, {weight:225, reps:null}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 7\./, q);
+  }
+  assert.equal(P("bench yesterday i did 8 8 6 at 15"), null);
   // A different count of sets changes nothing, and a list with no lift named isn't read as one.
   assert.match(plan("bench yesterday i did 8 and 6").invalid, /shows 3 logged sets .* and you gave 2/);
   for (const q of ["yesterday was 8 9", "the workout yesterday was 8 8 6"]) assert.equal(P(q), null, q);
@@ -2941,7 +2962,11 @@ test("a list of reps alone keeps each set's weight, and fits the sets someone pi
     assert.match(p.confirm, /I’ll change set 2 to 6 reps and set 3 to 5 reps, and keep the weights/, q);
     assert.deepEqual(p.values, [{w:205, r:6}, {w:205, r:5}], q);
   }
-  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts/);
+  // Weights for the picked sets keep their reps, and one weight after the reps goes on each picked set.
+  for (const q of ["the last two sets of bench yesterday were 215 and 225", "sets 2 and 3 of bench yesterday were 215 and 225"])
+    assert.match(plan(q).proposal.confirm, /I’ll change set 2 to 215 lb and set 3 to 225 lb, and keep the reps/, q);
+  assert.match(plan("the last two sets of bench yesterday were 6 and 5 at 215").proposal.confirm, /I’ll change set 2 to 215 lb × 6 and set 3 to 215 lb × 5\./);
+  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts\./);
   // One set with two rep counts is a question, not the first number alone.
   assert.match(plan("set 3 of bench yesterday was 6 and 9").question, /Set 3 of Barbell bench press can show one rep count\. Was it 6 reps or 9\?/);
 });
