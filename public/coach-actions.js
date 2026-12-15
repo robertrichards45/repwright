@@ -367,7 +367,7 @@
   // "Bench yesterday I did 8, 8 and 6", "the reps were 8 8 6": the reps of each set in order, with no weight.
   // Returns the words before the list and the reps, or null when the numbers aren't a short list of rep counts.
   function repsList(t) {
-    const m = /^(.*?) (?:(?:the |my )?reps (?:were|was) |(?:i )?(?:only |just |actually )?(?:did|got|had|managed|hit) |(?:were|was) |should(?:'ve| have)? (?:been |had )?)(\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})(?: reps?)?$/.exec(t);
+    const m = /^(.*?) (?:(?:the |my )?reps (?:were|was) |(?:i )?(?:only |just |actually )?(?:did|got|had|managed|hit) |(?:were|was) |should(?:'ve| have)? (?:been |had )?)(\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})(?: reps?)?(?: (?:at|with|@) (\d+(?:\.\d+)?)(?: ?(lb|kg))?)?$/.exec(t);
     // "I did 8, 8 and 6 on bench yesterday": the list comes first and the lift and day after it.
     const first = !m && /^(?:i )?(?:only |just |actually )?(?:did|got|had|managed|hit) (\d{1,2}(?: (?:and |then )?\d{1,2}){1,7})(?: reps?)? (?:on|for|in) (?:my |the )?([a-z].*)$/.exec(t);
     if (first) {
@@ -377,7 +377,18 @@
     if (!m) return null;
     const reps = m[2].match(/\d+/g).map(Number);
     if (reps.some(n => n < 1 || n > 30)) return null;
-    return {lead:m[1].trim(), reps};
+    // "… 8, 8 and 6 at 215": one weight for every set.
+    const weight = m[3] != null ? Number(m[3]) : null;
+    if (weight != null && !(weight > 30 && weight <= 2000)) return null;
+    return {lead:m[1].trim(), reps, ...(weight != null ? {weight, unit:m[4] || null} : {})};
+  }
+  // "Bench yesterday the weights were 205, 215 and 225": each set's weight in order, and the reps stay as logged.
+  function weightsList(t) {
+    const m = /^(.*?) (?:(?:the |my )?weights? (?:were|was) |(?:i )?(?:only |just |actually )?(?:did|used|lifted|had|went) |(?:were|was) )(\d+(?:\.\d+)?(?: (?:and |then )?\d+(?:\.\d+)?){1,7})(?: ?(lb|kg))?$/.exec(t);
+    if (!m) return null;
+    const weights = m[2].match(/\d+(?:\.\d+)?/g).map(Number);
+    if (weights.some(n => !(n > 30 && n <= 2000))) return null;
+    return {lead:m[1].trim(), weights, unit:m[3] || null};
   }
   // The day and lift in front of a reps list, read the way "bench yesterday all sets were 5 reps" is read.
   function repsListLift(lead) {
@@ -496,7 +507,9 @@
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
       const listed = text != null ? repsList(normalize(text)) : null, lift = listed && repsListLift(listed.lead);
-      if (lift && lift.exercise) return {...lift, setList:listed.reps.map(reps => ({weight:null, reps}))};
+      if (lift && lift.exercise) return {...lift, setList:listed.reps.map(reps => ({weight:listed.weight ?? null, reps})), ...(listed.unit ? {unit:listed.unit} : {})};
+      const heavy = text != null && !listed ? weightsList(normalize(text)) : null, liftW = heavy && repsListLift(heavy.lead);
+      if (liftW && liftW.exercise) return {...liftW, setList:heavy.weights.map(weight => ({weight, reps:null})), ...(heavy.unit ? {unit:heavy.unit} : {})};
     }
     if (text != null && weightAndReps(normalize(text)) !== normalize(text)) text = weightAndReps(normalize(text));
     if (text != null && didAfterLift(normalize(text)) !== normalize(text)) text = didAfterLift(normalize(text));
@@ -1524,15 +1537,16 @@
       const unit0 = sets[0].set.u;
       if (!sets.every(({set}) => set.u === unit0)) return stop(`${exercise.name} has sets in more than one unit. Open the workout in History and correct the sets there.`);
       if (request.unit && request.unit !== unit0) return {question:`Those sets were logged in ${unit0}. Give the corrected weights in ${unit0}.`};
-      // A list of reps alone ("I did 8, 8 and 6") keeps each set's logged weight.
-      const repsOnly = request.setList.every(({weight}) => weight == null);
-      if (request.setList.some(({weight, reps}) => !(weight == null || weight > 0 && weight <= 2000) || !(Number.isInteger(reps) && reps >= 1 && reps <= 200)))
+      const noWeights = request.setList.every(({weight}) => weight == null), noReps = request.setList.every(({reps}) => reps == null);
+      if (request.setList.some(({weight, reps}) => !(weight == null || weight > 0 && weight <= 2000) || !(reps == null || Number.isInteger(reps) && reps >= 1 && reps <= 200)))
         return {invalid:"Corrections need a weight above 0 (up to 2000) and 1–200 whole reps."};
       const shown = ({set}) => `${set.w} ${set.u} × ${set.r}`, logged = sets.map(shown).join(", ");
       if (request.setList.length !== sets.length)
         return stop(`${when[0].toUpperCase() + when.slice(1)} ${exercise.name} shows ${sets.length} logged ${sets.length === 1 ? "set" : "sets"} (${logged}), and you gave ${request.setList.length}. Add or remove a set first, then give me the numbers again.`);
-      if (request.setList.some(({weight}) => weight == null) && !repsOnly) return {question:"Give a weight for every set, or only the reps for every set."};
-      const list = request.setList.map(({weight, reps}, i) => ({weight:weight ?? Number(sets[i].set.w), reps}));
+      if (noWeights && noReps || request.setList.some(({weight}) => weight == null) && !noWeights || request.setList.some(({reps}) => reps == null) && !noReps)
+        return {question:"Give the weight and reps for every set, or only the reps, or only the weights."};
+      // A list of reps alone ("I did 8, 8 and 6") keeps each set's weight, and a list of weights keeps each set's reps.
+      const list = request.setList.map(({weight, reps}, i) => ({weight:weight ?? Number(sets[i].set.w), reps:reps ?? Number(sets[i].set.r)}));
       const after = list.map(({weight, reps}) => `${weight} ${unit0} × ${reps}`);
       if (sets.every((row, i) => Number(row.set.w) === list[i].weight && Number(row.set.r) === list[i].reps))
         return stop(`${exercise.name} already shows ${after.join(", ")}.`);
