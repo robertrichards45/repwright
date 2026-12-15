@@ -18579,6 +18579,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   // A running workout gets the handler's own refusal for today, and a bare weekday still gets its question.
   if(scopedRx){await coachScopedPrescription(q,scopedRx);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
+  // A named set on another day ("change set 3 bench yesterday to 6 reps") isn't today's set: the record correction reads it.
+  const pastNamed=namedCorrection?.scope==="unsupported"&&C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  if(pastNamed){await coachHistory(q,pastNamed);return true;}
   if(namedCorrection){await coachNamedSetCorrection(q,namedCorrection);return true;}
   const skipRequest=coachWorkingSetSkipRequest(q);
   if(skipRequest){await coachWorkingSetSkip(q,skipRequest);return true;}
