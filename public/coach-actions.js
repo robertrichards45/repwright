@@ -341,6 +341,9 @@
     };
     let m = new RegExp(String.raw`\b(?:the |my )?(?:last|final) (${N}) sets? (?:of|for|on) (?:my |the )?`).exec(t);
     if (m) return rest(m, {last:n(m[1])});
+    // "The first two sets of bench yesterday were 6 reps" is sets 1 to 2.
+    m = new RegExp(String.raw`\b(?:the |my )?first (${N}) sets (?:of|for|on) (?:my |the )?`).exec(t);
+    if (m && n(m[1]) >= 2) return rest(m, {from:1, to:n(m[1])});
     m = new RegExp(String.raw`\b(?:the |my )?(?:last|final) (${N}) ([a-z][a-z' -]*?) sets\b`).exec(t);
     if (m) return {text:t.replace(m[0], m[2]).replace(/ {2,}/g, " ").trim(), name:m[2], pick:{last:n(m[1])}};
     m = new RegExp(String.raw`\b(?:the )?sets? (${N}) (?:and|&|to|through|-) (${N}) (?:of|for|on) (?:my |the )?`).exec(t)
@@ -390,7 +393,7 @@
   function runAfterLift(t) {
     const N = "one|two|three|four|five|six|[1-6]";
     const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
-    const m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) ?[,:]? (?:the |my )?((?:last|final) (?:${N}) sets|sets (?:${N}) (?:and|&|to|through|-) (?:${N}))(?: (was|were|are|is|should(?:'ve| have)? be(?:en)?))? (.+)$`).exec(t);
+    const m = new RegExp(String.raw`^((?:my |the )?[a-z][a-z' -]*?) ?[,:]? (?:the |my )?((?:last|final|first) (?:${N}) sets|sets (?:${N}) (?:and|&|to|through|-) (?:${N}))(?: (was|were|are|is|should(?:'ve| have)? be(?:en)?))? (.+)$`).exec(t);
     if (!m || /^(?:of|for|on|in|from) /.test(m[4]) || !new RegExp(String.raw`\b${DAY}\b`).test(m[1])) return t;
     if (/\b(?:i|workout|session|sets?|was|were|is|are|should|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|drop|swap|move|note|notes|felt)\b/.test(m[1])) return t;
     // "Yesterday bench …" names the day first.

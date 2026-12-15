@@ -2840,6 +2840,11 @@ test("a run of sets named after the lift and day is read like one named before i
   // The usual order and talk that isn't about a past lift read as before.
   assert.deepEqual(P("on monday the last two sets of squat were 5 reps").exercise, "squat");
   assert.equal(P("today the last two sets were hard"), null);
+  // "The first two sets" is sets 1 to 2, in either order.
+  assert.deepEqual(P("the first two sets of bench yesterday were 6 reps"), {...want, pick:{from:1, to:2}});
+  assert.deepEqual(P("bench yesterday the first two sets were 6 reps"), {...want, pick:{from:1, to:2}});
+  assert.deepEqual(plan("my first 2 sets of bench yesterday were 200").proposal.setIndexes, [0, 1]);
+  assert.equal(P("the first set of bench yesterday was 6 reps").set, 1);
 });
 
 test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
