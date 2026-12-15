@@ -6611,6 +6611,32 @@ async function dispatchReviewedCompletedDistance(workout,action){
   }finally{guidedWrite=false;}
 }
 async function dispatchGuidedAction(action) {
+  if(action?.type==="apply_exact_active_removal"){
+    const workout=ACTIVE, expected=guidedWorkoutKey(workout);
+    const visible=()=>ACTIVE===workout&&route()==="train"&&!document.hidden&&action.guidedReviewVisible?.()===true;
+    const refused={ok:false,message:"That exercise or workout changed. Nothing was removed."};
+    const uncertain={ok:false,message:"I couldn’t verify the removal. Refresh Train before trying again."};
+    if(!visible()||expected!==action.target||RWDB.guardsActiveWriteLease!==true||guidedWrite||localActiveWrites||restEnd||pausedLiftingRestMs(workout)||
+       finishingWorkout||workoutPhaseWrite||equipmentTodayWrite||phaseGuideController?.dialog?.isConnected||
+       pendingIntervalSave||timerMedia||pendingSetFeedbackDrafts().length||guide.pendingExerciseFeedbackDrafts?.().length)return refused;
+    const match=RWGuided.exactActiveRemoval(workout,action.name);
+    if(!match||match.exercise.uid!==action.exercise)return refused;
+    const dirtyInput=()=>Array.from(document.querySelectorAll(`[data-in][data-ei="${match.index}"]`)).some(input=>input.value!==input.defaultValue);
+    if(dirtyInput())return {ok:false,message:"Review the unlogged entries for that exercise first. Nothing was removed."};
+    const draft=JSON.parse(expected);
+    draft.exercises.splice(match.index,1);
+    guidedWrite=true;
+    try{
+      const written=await RWDB.compareAndPutActive(expected,draft,{lease:()=>visible()&&!dirtyInput()&&guidedWorkoutKey(workout)===expected});
+      if(!written)return refused;
+      const stored=await RWDB.get("kv","active").catch(()=>null);
+      if(!sameJson(stored,draft)||!visible()||guidedWorkoutKey(workout)!==expected){queueOtherWindowRefresh();return uncertain;}
+      workout.exercises.splice(match.index,1);
+      render();
+      return {ok:true,message:`Removed ${match.exercise.name} from this workout only. Your program stayed unchanged.`};
+    }catch{queueOtherWindowRefresh();return uncertain;}
+    finally{guidedWrite=false;}
+  }
   const workout=ACTIVE, ordinaryNext=nextOpenSet();
   const scopedGuidance=action?.fromGuided===true||["get_current_workout","get_exercise_history"].includes(action?.type);
   const next=scopedGuidance?guidedNextOpenSet():ordinaryNext, set=next?.e.sets[next.si];
