@@ -427,6 +427,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     before=await page.evaluate("()=>RWDB.get('kv','active')")
     if cooldown:
         await page.clock.install()
+        # The timer length sits under "Timer and options" on the cool-down card.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await page.locator("#phaseTarget_cooldown").fill("1")
         await page.get_by_role("button",name="Start cool-down timer").click()
         await expect(page.locator("#phaseClock")).to_be_visible()
