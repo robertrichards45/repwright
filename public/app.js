@@ -18825,7 +18825,8 @@ async function coachHistory(q, request) {
     const r = await coachHistoryReplaceWrite(P.sessionId, P.exerciseIndex, P.expected, draft);
     if (!r.ok) return r;
     if (["history","session","progress"].includes(route())) render();
-    return {ok:true, message:`Saved: ${P.setIndexes.length > 1 ? `every set` : P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
+    return {ok:true, message:P.picked ? `Saved: ${P.picked} of ${P.exerciseName} now show RPE ${P.rpe}. Weights, reps and records didn’t change.`
+      : `Saved: ${P.setIndexes.length > 1 ? `every set` : P.rows[0].label.replace(/ RPE$/, "").toLowerCase()} of ${P.exerciseName} now shows RPE ${P.rpe}. Weights, reps and records didn’t change.`,
       undo:{type:"history_set_rpe", sessionId:P.sessionId, ei:P.exerciseIndex, before:P.expected, after:JSON.stringify(r.stored)}};
   });
   if (P.op === "history_set_drop") return offerCoachChange(q, P, async () => {

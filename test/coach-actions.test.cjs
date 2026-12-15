@@ -2835,6 +2835,19 @@ test("the last few sets of a past lift can be removed by count", () => {
   assert.equal(P("remove the first set of bench yesterday").remove, true);
 });
 
+test("how hard a run of sets felt is recorded for just those sets", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("the last two sets of bench yesterday were rpe 9"), {daysAgo:1, exercise:"bench", rpe:9, pick:{last:2}});
+  assert.deepEqual(P("bench yesterday sets 2 and 3 were rpe 8").pick, {from:2, to:3});
+  const p = plan("the last two sets of bench yesterday were rpe 9").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.rpe, p.picked], ["history_set_rpe", [1, 2], "9", "sets 2 and 3"]);
+  assert.match(p.confirm, /record RPE 9 for sets 2 and 3 \(205 lb × 8, 205 lb × 7\)/);
+  assert.deepEqual(plan("the first two sets of bench yesterday were rpe 7").proposal.setIndexes, [0, 1]);
+  // Effort with a new weight or reps is told one set at a time, and the plain fixes are unchanged.
+  assert.equal(P("the last two sets of bench yesterday were rpe 9 and 6 reps"), null);
+  assert.equal(P("the last two sets of bench yesterday were 6 reps").reps, 6);
+});
+
 test("a run of sets named after the lift and day is read like one named before it", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const want = {daysAgo:1, exercise:"bench", reps:6, pick:{last:2}};

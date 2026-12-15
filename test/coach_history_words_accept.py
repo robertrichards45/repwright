@@ -319,6 +319,17 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(RPES) == before_rpes, "undo put the effort back")
+        # How hard a run of sets felt: only those sets change, and undo puts them back
+        r = await say("the last two sets of bench yesterday were rpe 9")
+        await expect(r).to_contain_text("I’ll record RPE 9 for sets 2 and 3")
+        check(await page.evaluate(RPES) == before_rpes, "nothing saved before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("sets 2 and 3 of Barbell bench press now show RPE 9")
+        check(await page.evaluate(RPES) == before_rpes[:1] + ["9", "9"], "only the last two sets have the new effort")
+        check(await page.evaluate(SETS) == original, "the weights and reps stay as logged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        check(await page.evaluate(RPES) == before_rpes, "undo put both efforts back")
         # A set that was really a drop set is marked as one, with undo
         r = await say("the last set of bench yesterday was a drop set")
         await expect(r).to_contain_text("I’ll mark set 3 (205 lb × 8) as a drop set")
