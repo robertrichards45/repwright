@@ -45,6 +45,64 @@
     return {sets, muscles, byDay};
   }
 
+  /* Programming checks shared by the builder, AI drafts and Coach changes: what makes a plan well designed rather
+     than merely valid. programIssues(blocks, cfg, ctx) → [{key, level:"hard"|"advisory", text}]. "hard" items are
+     defects the device builder always corrects before showing a plan; in other plans (AI drafts, manual plans,
+     Coach edits) they are shown as review notes instead of blocking, because the person chose or approved them.
+     Movement families: flat and incline presses are both chest pressing; split squats and lunges are both lunges. */
+  const FAMILY = p => ({hpush: "chestpress", ipush: "chestpress"}[p] || p);
+  const FAMILY_NAME = {chestpress: "chest presses", lunge: "lunges or split squats", hamcurl: "leg curls", squat: "squats", hinge: "hip hinges",
+    legpress: "leg presses", legext: "leg extensions", vpull: "pulldowns or pull-ups", hpull: "rows", vpush: "overhead presses", fly: "chest flies",
+    glute: "glute bridges or hip thrusts", calf: "calf raises", biceps: "curls", triceps: "triceps extensions", latraise: "lateral raises", reardelt: "rear-delt raises", shrug: "shrugs"};
+  const REPEAT_OK = ["cardio", "mobility", "core", "flexion", "carry", "plyo", "olympic"];
+  // Broad sessions (upper, lower, full body, legs) should cover different movements; a day that is about chosen
+  // muscles (Push, Arms, Chest) is meant to repeat them.
+  const BROAD = /^(?:upper body|lower body|full body|legs|full-body)\b/i;
+  const GENERIC_NAME = /^(?:day|workout|session|training)\s*\d+$|^(?:cycling|other cardio|weights and strength machines|intervals|cardio|bodyweight|bands|swimming|sports)\s*\d*$/i;
+  const LOWER_HEAVY = ["squat", "hinge", "legpress", "lunge"];
+  function programIssues(blocks, cfg, ctx = {}) {
+    const lookup = ctx.lookup || (() => null), out = [], seen = new Set();
+    const add = (key, level, text) => { if (!seen.has(key)) { seen.add(key); out.push({key, level, text}); } };
+    const liftFirst = ["strength", "powerlifting", "muscle", "bodybuilding"].includes(cfg.goal);
+    const eligible = ctx.eligible ? [...ctx.eligible].map(id => lookup(id)).filter(Boolean) : [];
+    for (const block of blocks || []) {
+      const days = block.days || [];
+      for (const day of days) {
+        const name = day.name || "A session", items = day.items || [];
+        const strength = items.filter(i => i.kind === "strength");
+        if (GENERIC_NAME.test(String(day.name || "").trim()))
+          add(`name-${day.dow}`, "hard", `${name} is a generic name. A session name should say what it trains, like "Upper body — strength".`);
+        if (BROAD.test(String(day.name || ""))) {
+          const byFamily = new Map();
+          for (const it of strength) { const p = lookup(it.exId)?.p; if (!p || REPEAT_OK.includes(p)) continue; const f = FAMILY(p); byFamily.set(f, [...(byFamily.get(f) || []), it.ex || it.exId]); }
+          for (const [f, names] of byFamily) if (names.length > 1)
+            add(`redundant-${day.dow}-${f}`, "hard", `${name} has ${names.length} ${FAMILY_NAME[f] || `${f} exercises`} (${list(names)}). One is enough; the time is better spent on a different movement.`);
+        }
+        const firstCardio = items.findIndex(i => i.kind === "cardio"), lastLift = items.map(i => i.kind).lastIndexOf("strength");
+        if (liftFirst && strength.length >= 2 && firstCardio >= 0 && firstCardio < lastLift && !/conditioning/i.test(name))
+          add(`cardio-first-${day.dow}`, "hard", `${name} puts cardio before lifting. For your goal, lift first while you're fresh and do cardio after.`);
+      }
+      // Weekly: vertical pulling isn't a substitute for rows when rows are available.
+      const all = days.flatMap(d => (d.items || []).filter(i => i.kind === "strength").map(i => lookup(i.exId)?.p));
+      const hpush = all.filter(p => p === "hpush" || p === "ipush").length;
+      if (all.includes("vpull") && !all.includes("hpull") && hpush >= 2)
+        add("rows", eligible.some(x => x.p === "hpull") ? "hard" : "advisory", "This week has pulldowns or pull-ups but no rows. Rows balance chest pressing and support posture.");
+      // Recovery: the same heavy lower-body pattern, or the same exercise, on back-to-back days.
+      const sorted = [...days].sort((a, b) => a.dow - b.dow);
+      for (let i = 0; i < sorted.length && sorted.length > 1; i++) {
+        const a = sorted[i], b = sorted[(i + 1) % sorted.length];
+        if ((b.dow - a.dow + 7) % 7 !== 1) continue;
+        const pats = d => new Set((d.items || []).filter(x => x.kind === "strength").map(x => lookup(x.exId)?.p).filter(p => LOWER_HEAVY.includes(p)));
+        const pa = pats(a), shared = [...pats(b)].filter(p => pa.has(p));
+        if (shared.length) add(`lower-recovery-${a.dow}`, "advisory", `${a.name || "One session"} and ${b.name || "the next"} both load the legs with ${list(shared.map(p => FAMILY_NAME[p] || p))} on back-to-back days. Legs recover better with a day between hard sessions.`);
+        const idsA = new Set((a.items || []).filter(x => x.kind === "strength").map(x => x.exId));
+        const again = (b.items || []).filter(x => x.kind === "strength" && idsA.has(x.exId)).map(x => x.ex || x.exId);
+        if (again.length) add(`repeat-${a.dow}`, "advisory", `${list(again)} ${again.length === 1 ? "is" : "are"} trained on back-to-back days.`);
+      }
+    }
+    return out;
+  }
+
   /* review(blocks, cfg, {lookup, estMinutes, eligible}) → {critical:[...], warnings:[...], checks:[...]} */
   function review(blocks, cfg, ctx) {
     const lookup = ctx.lookup || (() => null), est = ctx.estMinutes || (() => 0);
@@ -99,7 +157,13 @@
       if (CARDIO_GOALS.includes(goal) && !sets.cardioMin && !sets.intervalSessions)
         warn("cardio", "Your goal benefits from some cardio, but this plan has none. Consider adding a short ride, walk or intervals.");
     }
-    checks.push("Restrictions and equipment", "Time per session", "Duplicates", "Cardio structure", "Warm-ups", "Exercise order", "Push / pull balance", "Weekly volume", "Recovery between sessions");
+    // Programming quality: hard defects block only when the caller asks for strict review (the device builder,
+    // which corrects them itself); otherwise everything is a plain-language note.
+    for (const issue of programIssues(blocks, cfg, ctx)) {
+      if (issue.level === "hard" && ctx.strictProgramming) critical.push({key: issue.key, text: issue.text});
+      else warn(issue.key, issue.text);
+    }
+    checks.push("Restrictions and equipment", "Time per session", "Duplicates", "Cardio structure", "Warm-ups", "Exercise order", "Push / pull balance", "Weekly volume", "Recovery between sessions", "No redundant movements", "Lifting before cardio", "Rows with pulldowns", "Session names say what they train");
     return {critical, warnings, checks};
   }
 
@@ -114,8 +178,8 @@
     const preferred = ctx.preferred ? days.flatMap(d => d.items || []).filter(i => ctx.preferred(i)).length : 0;
     const parts = {
       safety: 30,
-      balance: 15 - 5 * r.warnings.filter(w => /^(balance|lower|order)/.test(w.key)).length,
-      recovery: 15 - 5 * r.warnings.filter(w => /^(recovery|volume)/.test(w.key)).length,
+      balance: 15 - 5 * r.warnings.filter(w => /^(balance|lower|order|rows|redundant|cardio-first|name-)/.test(w.key)).length,
+      recovery: 15 - 5 * r.warnings.filter(w => /^(recovery|volume|lower-recovery|repeat)/.test(w.key)).length,
       time: Math.round(15 * Math.max(0, 1 - Math.abs(0.85 - use) / 0.85)),
       variety: Math.min(10, variety),
       preference: Math.min(10, preferred * 2),
@@ -218,6 +282,19 @@
     const rules = (cfg.limits || []).length + String(cfg.avoid || "").split(",").filter(x => x.trim()).length;
     if (rules) lines.push(`Your ${rules} movement rule${rules === 1 ? "" : "s"} removed exercises that load those areas; nothing on this plan conflicts with them.`);
     if (ctx.keptOut) lines.push(`${ctx.keptOut} exercise${ctx.keptOut === 1 ? " you kept" : "s you kept"} out of your plans ${ctx.keptOut === 1 ? "was" : "were"} never considered.`);
+    // Strategy: how sessions are built, not just what's in them.
+    if (ctx.lookup && strength.length) {
+      const broad = days.filter(d => BROAD.test(String(d.name || "")));
+      const clean = broad.length && !programIssues([{days: broad}], cfg, ctx).some(i => i.key.startsWith("redundant"));
+      if (clean) lines.push("Each session trains different movements (for example a squat or leg press, a hip hinge, a press and a row) instead of several versions of the same one, so every exercise adds something.");
+      const combined = days.filter(d => (d.items || []).some(i => i.kind === "cardio") && (d.items || []).some(i => i.kind === "strength"));
+      if (combined.length) lines.push(["strength", "powerlifting", "muscle", "bodybuilding", "general", "consistency"].includes(cfg.goal)
+        ? "On days with lifting and cardio, the lifting comes first so your hardest sets get your best effort; cardio follows."
+        : cfg.goal === "fatloss" ? "Cardio follows the first main lifts, so the lifting that protects muscle isn't what gets cut when time runs short." : "Cardio leads on conditioning days because it's the main work.");
+      const legDays = [...days].filter(d => (d.items || []).some(i => i.kind === "strength" && LOWER_HEAVY.includes(ctx.lookup(i.exId)?.p))).map(d => d.dow).sort((a, b) => a - b);
+      const backToBack = legDays.some((d, i) => legDays.includes((d + 1) % 7));
+      if (legDays.length > 1 && !backToBack) lines.push("Hard leg sessions have at least a day between them so your legs recover before the next one.");
+    }
     lines.push("Weights progress only after your logged sets show you're ready, never past your equipment's limits.");
     return lines;
   }
@@ -233,7 +310,7 @@
     return Array.from({length: count}, (_, i) => ({machine: machines[i], minutes: base + (i < extra ? 1 : 0)}));
   }
 
-  const api = {review, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
+  const api = {review, programIssues, score, explainItem, explainPlan, doseNote, splitCardio, minutesOf, isSteady, isInterval};
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.RWBuilderQuality = api;
 }(typeof window !== "undefined" ? window : globalThis));
