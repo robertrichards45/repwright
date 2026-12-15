@@ -265,6 +265,14 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing changed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the logged reps")
+        # A fix word before the lift, and a small number someone did, read the set they name as reps
+        r = await say("change bench yesterday set 2 to 6 reps")
+        await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        r = await say("I did 6 on set 2 of bench yesterday")
+        await expect(r).to_contain_text("I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 2 as logged")
         # Two sets named after the lift and day: both are in the review, and no answers nothing
         r = await say("yesterday's bench was 215 for the first set and 225 for the second")
         await expect(r).to_contain_text("change set 1 from 205 lb × 8 to 215 lb × 8 and set 2 from 205 lb × 8 to 225 lb × 8")
