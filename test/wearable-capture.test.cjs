@@ -1,10 +1,12 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {createCaptureManager}=require("../public/wearable-capture");
-const c={device:{provider:"apple",model:"synthetic",firmware:"test",phoneOS:"test",adapterVersion:"test"},active:true,connected:true,motionCapability:"validated",motionAuthorized:true,exerciseSupported:true,sessionId:"session",setId:"set",exerciseId:"lift",captureId:"capture",workoutRevision:"rev",connectionEpoch:"epoch"};
+const {createCalibrationRegistry}=require("../public/wearable-calibration");
+const c={wrist:"left",orientation:"crown-right",projectionVersion:"synthetic-v1",device:{provider:"apple",model:"synthetic",firmware:"test",phoneOS:"test",adapterVersion:"test"},active:true,connected:true,motionCapability:"validated",motionAuthorized:true,exerciseSupported:true,sessionId:"session",setId:"set",exerciseId:"lift",captureId:"capture",workoutRevision:"rev",connectionEpoch:"epoch"};
 const p={enabled:true};
 const calibration={low:.2,high:.8,minCycleMs:400,maxCycleMs:4000,maxGapMs:300};
-function setup(){const m=createCaptureManager();assert.equal(m.start(c,p,calibration).ok,true);return m;}
+const calibrations=createCalibrationRegistry([{...c,calibration,evidence:"synthetic fixture",verifiedOn:"2026-12-15"}]);
+function setup(){const m=createCaptureManager({calibrations});assert.equal(m.start(c,p,calibration).ok,true);return m;}
 function fill(m){[0,.5,1,.5,0,.5,1,.5,0].forEach((value,i)=>assert.equal(m.sample({captureId:c.captureId,connectionEpoch:c.connectionEpoch,at:i*200,value},c,p).ok,true));}
 test("capture review is explicit and correction is returned exactly once",()=>{
  const m=setup();fill(m);
@@ -30,8 +32,26 @@ test("late packets cannot alter current capture; malformed stream cancels",()=>{
  assert.equal(m.status(),"idle");
 });
 test("capture expiry, unsupported device and unknown calibration fail closed",()=>{
- let t=0;const m=createCaptureManager({clock:()=>t,maxCaptureMs:1000});
+ let t=0;const m=createCaptureManager({clock:()=>t,maxCaptureMs:1000,calibrations});
  assert.equal(m.start(c,p,calibration).ok,true);t=1001;assert.equal(m.finish(c,p).reason,"expired");
  assert.equal(m.start({...c,captureId:"new",motionCapability:"unverified"},p,calibration).ok,false);
- assert.equal(m.start({...c,captureId:"new"},p,{}).reason,"calibration-unavailable");
+ assert.equal(m.start({...c,captureId:"new",wrist:"right"},p,{}).reason,"calibration-unavailable");
+});
+
+test("production capture cannot be enabled with arbitrary caller thresholds",()=>{
+ const m=createCaptureManager();
+ assert.equal(m.start(c,p,calibration).reason,"calibration-unavailable");
+});
+test("capture is cancelled if wrist, orientation or projection changes",()=>{
+ for(const patch of [{wrist:"right"},{orientation:"crown-left"},{projectionVersion:"new"}]){
+  const m=setup();fill(m);assert.equal(m.update({...c,...patch},p).ok,false);
+ }
+});
+test("calibration lookup is exact and conflicting evidence fails closed",()=>{
+ assert.deepEqual(calibrations.lookup(c),calibration);
+ for(const patch of [{exerciseId:"other"},{wrist:"right"},{orientation:"crown-left"},{projectionVersion:"new"},{device:{...c.device,firmware:"new"}}])
+  assert.equal(calibrations.lookup({...c,...patch}),null);
+ const row={...c,calibration,evidence:"synthetic fixture",verifiedOn:"2026-12-15"};
+ assert.equal(createCalibrationRegistry([row,row]).lookup(c),null);
+ assert.equal(createCalibrationRegistry([{...row,evidence:""}]).lookup(c),null);
 });
