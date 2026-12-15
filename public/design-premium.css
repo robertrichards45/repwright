@@ -423,6 +423,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .lib-mark.lib-art{padding:0;overflow:hidden;background:radial-gradient(circle at 50% 35%,#2a2d34,#0f1013 80%)}
 .lib-mark.lib-art img{width:100%;height:100%;object-fit:contain;padding:3px;display:block}
 .ex-art{margin:0;display:grid;gap:10px}
+.ex-art-note{margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--surface-2,rgba(255,255,255,.05));border-left:3px solid var(--acc);color:var(--txt,inherit)}
 .ex-art-stage{position:relative;aspect-ratio:1/1;width:min(100%,260px,34vh);margin:0 auto;border-radius:18px;overflow:hidden;
   background:radial-gradient(ellipse at 50% 20%,rgba(255,255,255,.09),transparent 55%),radial-gradient(ellipse at 50% 100%,rgba(194,13,38,.22),transparent 60%),linear-gradient(180deg,#1b1d22,#0a0b0d);
   border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 12px 30px rgba(0,0,0,.35)}

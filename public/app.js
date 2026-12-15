@@ -9316,10 +9316,13 @@ function libTile(x, size = "") {
   const mark = PATTERN_MARK[x.p || x.pf] || (x.reference ? "RF" : "EX");
   return `<span class="lib-mark${size}" aria-hidden="true">${mark}</span>`;
 }
+const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
   const art = exerciseArt(x); if (!art) return "";
-  return `<figure class="ex-art" data-art="${esc(art)}">
-    <div class="ex-art-stage" role="img" aria-label="Illustration of ${esc(x.n)}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
+  const similar = exerciseArtSimilar(x);
+  return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
+    ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
+    <div class="ex-art-stage" role="img" aria-label="${similar ? `Illustration of a similar movement, ${esc(similar)}` : `Illustration of ${esc(x.n)}`}, three positions shown in turn">${[1, 2, 3].map(i => `<img class="ex-art-frame f${i}" src="exercise-art/${art}/${i}.webp" alt="" decoding="async" width="384" height="384">`).join("")}</div>
     <div class="ex-art-controls"><button type="button" class="btn sm ex-art-play" data-act="artPlay" aria-pressed="false">Pause</button>
       <div class="seg ex-art-steps" role="group" aria-label="Show one position">${[1, 2, 3].map(i => `<button type="button" data-act="artStep" data-frame="${i}" aria-pressed="false">${i}</button>`).join("")}</div></div>
     <figcaption class="small mute">Illustration: <a href="https://github.com/bryllim/workout-guide" rel="noreferrer">Workout Guide</a> by Bryl Lim, based on <a href="https://github.com/everkinetic/data" rel="noreferrer">Everkinetic</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="noreferrer">CC BY-SA 4.0</a>. Resized for the app.</figcaption></figure>`;

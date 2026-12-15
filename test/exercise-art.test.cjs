@@ -34,3 +34,14 @@ test("attribution and license notice ship with the artwork and the app credits i
   assert.match(app, /Workout Guide<\/a> by Bryl Lim, based on <a href="https:\/\/github.com\/everkinetic\/data"/);
   assert.match(app, /creativecommons\.org\/licenses\/by-sa\/4\.0/);
 });
+
+test("close matches name what the picture shows, and only mapped exercises are close matches", () => {
+  const similar = art.similar || {};
+  assert.ok(Object.keys(similar).length >= 40);
+  for (const [name, shown] of Object.entries(similar)) {
+    assert.ok(art.map[name], `${name} has a close-match note but no illustration`);
+    assert.ok(typeof shown === "string" && shown.length >= 4 && shown.length <= 60, `${name}: ${shown}`);
+  }
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /Similar movement shown:/);
+});

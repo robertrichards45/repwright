@@ -56,9 +56,17 @@ async def main():
         await expect(credit.get_by_role("link", name="CC BY-SA 4.0")).to_have_attribute("href", "https://creativecommons.org/licenses/by-sa/4.0/")
         await guide.get_by_role("button", name="Close", exact=True).click()
 
-        # No matching illustration → no figure (never a near miss).
-        await page.evaluate("() => exDetail('pendulum-squat')")
+        # No matching illustration → no figure.
+        await page.evaluate("() => exDetail('power-clean')")
         await expect(page.locator("#sheet .ex-art")).to_have_count(0)
+        await page.evaluate("() => closeSheet()")
+        # A close match says what the picture shows, and the exact match doesn't.
+        await page.evaluate("() => exDetail('pendulum-squat')")
+        await expect(page.locator("#sheet .ex-art-note")).to_contain_text("Similar movement shown: hack squat machine")
+        await expect(page.locator("#sheet .ex-art-stage")).to_have_attribute("aria-label", "Illustration of a similar movement, hack squat machine, three positions shown in turn")
+        await page.evaluate("() => closeSheet()")
+        await page.evaluate("() => exDetail('barbell-bench-press')")
+        await expect(page.locator("#sheet .ex-art-note")).to_have_count(0)
         await page.evaluate("() => closeSheet()")
 
         # Offline: an illustration already seen still shows.
