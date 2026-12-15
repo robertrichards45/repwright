@@ -62,7 +62,7 @@ async def scenario(pw,width):
           blocks:[{...base.blocks[0],weeks:[1],days:[monday]}]};
         await RWDB.put('programs',plan.id,plan);
         Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
-        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideHeartRate:true});
+        Object.assign(s.settings,{readinessCheckIn:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideEachSetFeedback:true,guideHeartRate:true});
       }else{
         await RWDB.put('kv','active',{id:'mixed',name:'Mixed training fixture',start:now,swaps:[],
           exercises:[
@@ -108,6 +108,7 @@ async def scenario(pw,width):
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideStart").click()
     async def one_command(words):
         await page.get_by_role("button",name="Voice check-in",exact=True).click()
@@ -698,7 +699,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     status=page.locator("#guidedStatus")

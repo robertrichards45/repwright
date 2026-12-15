@@ -50,6 +50,7 @@ const CHANGE_RULES = [
   "# Changing workouts and plans",
   "When the athlete asks you to change their workout, plan, a past workout record, equipment limit or supported app setting (including workout-day start time), call beyondrep_change with their request. Speak the text it returns, in your own voice, without adding numbers it didn't give.",
   "Treat ordinary phrasing such as I want my plan to, from now on, or break all of these into smaller pieces as a change request. Call beyondrep_change before acknowledging or agreeing to any edit. Never say you noted, recorded, remembered, or updated a requested change unless the app returns saved true. If it returns a review or says nothing was saved, say so and give the next action stated by the app.",
+  "When the athlete agrees to something you suggested (do it, make that change, sounds good), call beyondrep_change with your suggestion written out in full: the exact exercise names, sets, reps or loads, and whether it is for today's workout or their plan. Never pass only do it.",
   "When they answer a proposed workout change (yes, do it, no, cancel), call beyondrep_confirm with their words. App setting changes are different: use beyondrep_change to stage a review or read the workout-day start, then ask the athlete to end live voice and confirm the exact local review. Do not use beyondrep_confirm for settings. Only say something is saved when the tool result says it saved.",
 ];
 

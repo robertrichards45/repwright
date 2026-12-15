@@ -698,3 +698,38 @@ test("named plan phases bookend the actual working exercises without changing th
   assert.match(denied,/data-planned-phase="cooldown"/);
   assert.equal(JSON.stringify(day),prior);
 });
+
+test('generated phases name an eligible day machine without extending time or changing work',()=>{
+ const day={items:[{exId:'elliptical-steady'},{exId:'rowing-machine-steady'}],phaseTargets:{version:1,warmup:5,cooldown:3}};
+ const named=P.nameGeneratedPhases(day,['spin-bike-steady','elliptical-steady']);
+ assert.deepEqual(P.scheduledActivities(named),{version:1,warmup:'elliptical-steady',cooldown:'elliptical-steady'});
+ assert.equal(named.items,day.items);
+ assert.equal(P.phaseBudgetSeconds(named),P.phaseBudgetSeconds(day));
+ assert.equal(day.phaseActivities,undefined);
+ assert.equal(P.nameGeneratedPhases(day,['private name','<svg>']),day);
+ assert.equal(P.nameGeneratedPhases(day,null),day);
+});
+test('generated phase names do not change authored choices or invent an unbudgeted phase',()=>{
+ const day={items:[{exId:'dumbbell-bench-press'}],phaseTargets:{version:1,warmup:3,cooldown:null}};
+ const eligible=['rowing-machine-steady','spin-bike-steady'];
+ assert.deepEqual(P.scheduledActivities(P.nameGeneratedPhases(day,eligible)),{version:1,warmup:'spin-bike-steady',cooldown:null});
+ for(const fields of [{phaseActivities:{version:1,warmup:'rowing-machine-steady'}},{phaseRoutines:{version:1,warmup:[{id:'rowing-machine-steady',minutes:3}]}},{phaseTargets:null}]){
+   const authored={...day,...fields};assert.equal(P.nameGeneratedPhases(authored,eligible),authored);
+ }
+});
+
+test('workout cards show the verified named phase rather than a different concrete fallback',()=>{
+ const selected={...workout(),phaseTargets:{version:1,warmup:5,cooldown:3},
+   phaseActivities:{version:1,warmup:'elliptical-steady',cooldown:'elliptical-steady'}};
+ const fallback={html:'<p>Stationary bike — alternative</p>',items:[{exId:'spin-bike-steady'}]};
+ for(const phase of ['warmup','cooldown']){
+   const html=P.renderCard(selected,phase,'general',[],false,()=>true,fallback);
+   assert.match(html,/elliptical/i);
+   assert.doesNotMatch(html,/Stationary bike — alternative/);
+ }
+ assert.doesNotMatch(P.renderCard(selected,'warmup','general',[],false,()=>false,fallback),/Stationary bike — alternative|elliptical/i);
+ assert.match(P.renderCard(workout(),'warmup','general',[],false,()=>true,fallback),/Stationary bike — alternative/);
+ assert.doesNotMatch(P.renderCard(workout(),'warmup','general',['knee'],false,()=>true,fallback),/Stationary bike — alternative/);
+ const matched={html:'<p>Tracked elliptical row</p>',items:[{exId:'elliptical-steady'}]};
+ assert.match(P.renderCard(selected,'warmup','general',[],false,()=>true,matched),/Tracked elliptical row/);
+});

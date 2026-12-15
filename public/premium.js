@@ -536,6 +536,16 @@ window.RWPremium = (() => {
       if(!fields||!Object.hasOwn(metricLabels,fields.goal)||!Number.isInteger(fields.days)||fields.days<1||fields.days>7||
         !Number.isInteger(fields.minutes)||fields.minutes<10||fields.minutes>120||fields.minutes%5!==0)return;
       pendingFitnessSetup=null;
+      // Coach agreed on a new plan with the athlete: fill the builder and build it straight away, landing on the
+      // preview to review and save. Nothing is saved until they choose to.
+      if(fields.auto){
+        builder={...(builder||builderDefaults()),goal:fields.goal,days:String(fields.days),minutes:String(fields.minutes),weekdays:[...plansByDay[fields.days]],
+          ...(Object.hasOwn(splitLabels,fields.split)?{split:fields.split}:{}),...(typeof fields.outcome==="string"&&fields.outcome.trim()?{outcome:fields.outcome.trim().slice(0,300)}:{})};
+        pendingCoachSetup=null;planDraft=manualDays=null;draftPhaseValues={};
+        go("build");
+        setTimeout(async()=>{try{await generatePlan(false);}catch(error){toast(error.message);}},60);
+        return;
+      }
       pendingCoachSetup={goal:fields.goal,days:fields.days,minutes:fields.minutes};
       go("build");
     }
@@ -3134,7 +3144,16 @@ window.RWPremium = (() => {
             const {minutes,day}=builderTimeBudget(draft,targets), limit=Number(draft.preferences.minutes);
             if (minutes>limit) throw new Error(`${weekdays[day.dow]} · ${day.name} now takes about ${minutes} minutes and exceeds your ${limit}-minute session limit. Shorten the timers or rebuild with more time.`);
           }
-          const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
+          // Give newly built plans a concrete opening and recovery activity only
+          // when the same equipment and restriction checks used by Coach allow it.
+          const generated=generatedDraftGuard?.id===draft.id;
+          const profile=generated?trainingProfile(draft,S.profile):null;
+          const eligiblePhaseIds=profile&&!profile.limits?.length?
+            buildCandidates(draft.preferences).map(exercise=>exercise.id):[];
+          const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>{
+            const timed={...day,phaseTargets:{...targets}};
+            return generated?window.RWWorkoutPhases?.nameGeneratedPhases?.(timed,eligiblePhaseIds)??timed:timed;
+          })})):draft.blocks;
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
           planDraft = null;
           try { await saveProgram(next, true); }
