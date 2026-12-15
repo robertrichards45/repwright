@@ -41,3 +41,21 @@ test("the check-in counts an explicit ask for an easier day, so with poor sleep 
   assert.ok(p.changes.some(c => c.type === "load" && c.factor < 1));
   assert.equal(A.proposeReadiness(w, {sleep:"poor"}, {}).level, "steady");
 });
+
+test("travel is read with its dates, and past or unrelated travel talk is left alone", () => {
+  const T = new Date(2026, 11, 14), days = r => C.travelWindow(r, T).map(d => d.toDateString());
+  assert.deepEqual(C.parseTravel("I'm traveling next week."), {when:"next-week"});
+  assert.deepEqual(days({when:"next-week"}), ["Mon Dec 21 2026", "Sun Dec 27 2026"]);
+  assert.deepEqual(C.parseTravel("I'll be at a hotel for 4 days"), {when:"days", days:4});
+  assert.deepEqual(days({when:"days", days:4}), ["Mon Dec 14 2026", "Thu Dec 17 2026"]);
+  assert.equal(C.parseTravel("on a work trip this weekend").when, "this-weekend");
+  assert.deepEqual(days({when:"this-weekend"}), ["Sat Dec 19 2026", "Sun Dec 20 2026"]);
+  assert.deepEqual(C.parseTravel("I'm traveling"), {when:null});
+  for (const q of ["I got back from traveling", "do you have travel workouts?", "I love to travel", "we are traveling for 40 days"]) assert.equal(C.parseTravel(q), null, q);
+});
+
+test("a gym named like travel is a gym switch, not a trip", () => {
+  assert.equal(C.parseTravel("I’m at Travel Gym today"), null);
+  assert.equal(C.parseTravel("I'm at the hotel gym this week"), null);
+  assert.equal(C.parseTravel("I travel for work next week"), null);
+});

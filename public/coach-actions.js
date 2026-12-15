@@ -2136,6 +2136,42 @@
     if (when === "next week") return {direction, scope:"week", week:"next"};
     return {direction, scope:"program"};
   }
+  // "I'm traveling next week", "I'll be at a hotel for 4 days", "on a work trip this weekend". Returns when:
+  // today, tomorrow, this-week, next-week, this-weekend, next-weekend or days (with days), or null when unsaid.
+  function parseTravel(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?")) return null;
+    if (/\b(?:back from|got back|came back|was traveling|was travelling|were traveling|traveled|travelled|home now|i'?m back)\b/.test(t)) return null;
+    if (/\bgym\b/.test(t)) return null; // "I'm at Travel Gym today" is a gym switch, not a trip
+    if (!/\b(?:traveling|travelling|on a trip|on a work trip|on the road|on vacation|on holiday|away from home|out of town|at a hotel|in a hotel|staying at a hotel)\b/.test(t)) return null;
+    if (!/\b(?:i'?m|i am|i'?ll|i will|we'?re|we are|we'?ll|i'?ve got|going to|gonna|have to|be)\b|^(?:traveling|travelling|on (?:a |my )?(?:work )?trip|on the road|at a hotel|out of town)\b/.test(t)) return null;
+    const NUM = {a:1, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, couple:2, few:3};
+    const n = /\bfor (?:the next |a )?(\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|couple of|few) (days?|weeks?|nights?)\b/.exec(t);
+    if (n) {
+      const k = NUM[n[1].replace(/ of$/, "")] || Number(n[1]);
+      const days = /^week/.test(n[2]) ? k * 7 : k;
+      return days >= 1 && days <= 28 ? {when:"days", days} : null;
+    }
+    const when = /\bnext weekend\b/.test(t) ? "next-weekend" : /\b(?:this weekend|the weekend)\b/.test(t) ? "this-weekend" :
+      /\bnext week\b/.test(t) ? "next-week" : /\b(?:this week|rest of the week)\b/.test(t) ? "this-week" :
+      /\btomorrow\b/.test(t) ? "tomorrow" : /\b(?:today|tonight|right now)\b/.test(t) ? "today" : null;
+    return {when};
+  }
+  // The first and last calendar day (inclusive, local midnight) of a travel request, counted from today.
+  function travelWindow(request, today) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate()), add = (x, k) => new Date(x.getFullYear(), x.getMonth(), x.getDate() + k);
+    const mon = add(d, -((d.getDay() + 6) % 7));
+    switch (request?.when) {
+      case "today": return [d, d];
+      case "tomorrow": return [add(d, 1), add(d, 1)];
+      case "this-week": return [d, add(mon, 6)];
+      case "next-week": return [add(mon, 7), add(mon, 13)];
+      case "this-weekend": return d.getDay() === 0 ? [d, d] : [add(mon, 5), add(mon, 6)];
+      case "next-weekend": return [add(mon, 12), add(mon, 13)];
+      case "days": return [d, add(d, request.days - 1)];
+      default: return null;
+    }
+  }
   // "Give me something easier because I barely slept", "go easy on me today, I'm wiped": today only, never the
   // program. Returns how the person feels so the workout check-in can start from it, or null. Program-wide wording
   // ("make my workouts easier", "from now on") belongs to parseIntensity.
@@ -4091,7 +4127,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

@@ -1232,6 +1232,7 @@ VIEWS.today = () => {
   </div>
   <div class="today-secondary">
     ${!ACTIVE ? recoveryCheckCard() : ""}
+    ${!ACTIVE ? travelCard() : ""}
     <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
     ${S.settings.bodyOn&&!ACTIVE ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
     ${todayNutritionShortcut()}
@@ -2319,6 +2320,8 @@ function publishNewWorkout(draft,view,requestedGuide=false) {
   native({type:"keepAwake",on:true});
   if(!requestedGuide)guide.autoStart?.();
   go("train");
+  // Traveling: offer the hotel version of a planned workout once, to accept or skip.
+  if(draft.programId&&travelOn()&&!draft.travelOffered){draft.travelOffered=true;setTimeout(()=>{if(ACTIVE===draft&&!document.querySelector(".sheet"))showProposal(proposeEquip([],"travel"));},0);}
   if(!requestedGuide)return true;
   const guided=guide.startRequested?.(ACTIVE)===true;
   if(route()==="train")render();
@@ -18138,6 +18141,9 @@ async function coachChangeTurn(q, stage = "all") {
   const history = C.scopeOf(q) === "history" && C.parseHistoryCorrection(q);
   if (history) { await coachHistory(q, history); return true; }
   if (equipmentCap) { await coachEquipmentCap(q, equipmentCap); return true; }
+  // Dated travel ("at a hotel for 2 days", "traveling next week") before the same-day gym switch.
+  const travelDated = C.parseTravel(q);
+  if (travelDated?.when) { await coachTravel(q, travelDated); return true; }
   if (/\b(?:i'?m|i am|we'?re|training|working out|lifting|switch\w*|moving|back|use|using|change) (?:at|to|in)\b|\b(?:equipment|gear|setup)\b/.test(text)) {
     const workout=ACTIVE, expectedWorkout=guidedWorkoutKey(workout);
     let gyms = [], expectedGymProfiles;
@@ -18186,6 +18192,8 @@ async function coachChangeTurn(q, stage = "all") {
     const exercise = coachActiveExercise(null, text);
     if (exercise) { await coachOfferSubstitutes(q, exercise, "busy"); return true; }
   }
+  const travel = C.parseTravel(q);
+  if (travel) { await coachTravel(q, travel); return true; }
   const easier = !ACTIVE && C.parseEasierToday(q);
   if (easier) { await coachEasierToday(q, easier); return true; }
   const want = C.intent(q);
@@ -18199,6 +18207,31 @@ async function coachChangeTurn(q, stage = "all") {
   }
   if (want.general || (want.scope && !want.goal)) { await coachResume(q, {kind:"general"}, want.scope || "program"); return true; }
   return false; // goal changes and redesigns go to the cloud Coach, which can return a structured proposal.
+}
+// "I'm traveling next week": dated, and nothing in the program changes. During those days each planned workout
+// opens with the hotel version (the existing Adjust today proposal) to accept or skip; Today shows the dates with End.
+const travelRange = t => t && /^\d{4}-\d{2}-\d{2}$/.test(t.from) && /^\d{4}-\d{2}-\d{2}$/.test(t.to) ? t : null;
+function travelOn(day = ymd(trainingDate())) { const t = travelRange(S.travel); return !!t && day >= t.from && day <= t.to; }
+function travelSpan(t) { const f = d => fmtDate(new Date(d + "T12:00:00")); return t.from === t.to ? f(t.from) : `${f(t.from)} to ${f(t.to)}`; }
+async function coachTravel(q, request) {
+  if (!request.when) return coachPost(q, "When are you traveling? For example, “I’m traveling next week” or “I’m at a hotel for 4 days.” Nothing changed.");
+  const [from, to] = RWCoachActions.travelWindow(request, trainingDate()).map(ymd), gear = equipFor("travel").map(k => RW.EQUIP[k]).filter(Boolean);
+  const span = travelSpan({from, to});
+  return coachAsk(q, `Got it, traveling ${span}. I can open each planned workout those days with a hotel version for you to review (uses ${gear.length ? gear.join(", ") : "bodyweight only"}; change this in Settings → Travel / hotel equipment). Your program stays as planned. Or pause your plan for the trip.`,
+    {kind:"travel", from, to}, [["hotel", "Hotel version those days"], ["pause", "Pause my plan"], ["keep", "Keep my plan"]]);
+}
+async function coachTravelPick(q, asked, pick) {
+  if (pick === "keep") return coachPost(q, "OK, your plan stays as it is. Nothing changed.");
+  if (pick === "pause") { await coachPost(q, "Opening Pause. Pick the dates there; nothing is paused until you confirm."); location.hash = "#pause"; return true; }
+  S.travel = {from:asked.from, to:asked.to, at:Date.now()};
+  if (!(await saveState(true).then(() => true, () => false))) { S.travel = null; return coachPost(q, "I couldn’t save that on this device. Nothing changed."); }
+  return coachPost(q, `Saved: ${travelSpan(S.travel)}, each planned workout will open with the hotel version for you to accept or skip. End it any time from Today.`);
+}
+function travelCard() {
+  const t = travelRange(S.travel), today = ymd(trainingDate());
+  if (!t || t.to < today || t.from > ymd(addDays(trainingDate(), 7))) return "";
+  return `<section class="fp-card today-travel" aria-label="Travel"><div class="fp-card-hd"><h3>${ic("train",18)} ${t.from <= today ? "Traveling" : "Travel coming up"}</h3><button class="fp-link" data-act="travelEnd">End travel</button></div>
+    <p class="fp-sub">${esc(travelSpan(t))}: each planned workout opens with the hotel version (${esc(equipFor("travel").map(k => RW.EQUIP[k]).filter(Boolean).join(", ") || "bodyweight")}) for you to accept or skip. Your program stays as planned.</p></section>`;
 }
 // "Give me something easier because I barely slept": today only. Nothing changes here; the person picks today's
 // planned workout through the check-in (answers filled in, changes reviewed there) or a short adaptive workout.
@@ -18231,6 +18264,7 @@ async function coachEasierTodayPick(q, asked, pick) {
 }
 async function coachResume(q, asked, scope) {
   if (asked.kind === "easierToday") return coachEasierTodayPick(q, asked, scope);
+  if (asked.kind === "travel") return coachTravelPick(q, asked, scope);
   if (asked.kind === "cardioSectionPick") return coachCardioSection(q,asked.request,{key:asked.key,i:Number(scope.slice(7))});
   if (asked.kind === "cardioSectionScope") return coachCardioSection(q,{...asked.request,splitScope:scope},{key:asked.key,i:asked.i});
   if (asked.kind === "replace") return coachReplace(q, asked.request, scope);
@@ -21976,6 +22010,7 @@ document.addEventListener("click", async e => {
       break;
     case "cardioVariety": openCardioVariety(); break;
     case "adjTravel": showProposal(proposeEquip([], "travel")); break;
+    case "travelEnd": { const prior=S.travel; S.travel=null; saveState(true).then(()=>{toast("Travel ended. Workouts open as planned.");render();},()=>{S.travel=prior;toast("I couldn’t save that on this device. Nothing changed.");}); break; }
     case "adjAI": { const q = $("#adjAsk").value.trim(); if (!q) break; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; const mm = (q.match(/(\d+)\s*min/) || [])[1]; try { await aiAdjust(q, mm ? +mm : null); } catch (er) { toast(er.message); b.disabled = false; b.textContent = "Suggest changes"; } break; }
     case "propAccept": acceptProposal(false); break;
     case "propEdit": acceptProposal(true); break;
