@@ -2924,6 +2924,27 @@ test("what someone did, said after the lift and day, is read for the set they na
   assert.match(plan("bench yesterday was 215 for 8 not 205 for 8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
 });
 
+test("a list of reps alone keeps each set's weight, and fits the sets someone picked", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6"]) {
+    assert.deepEqual(P(q).setList, [{weight:null, reps:8}, {weight:null, reps:8}, {weight:null, reps:6}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 205 lb × 8, 205 lb × 6\./, q);
+  }
+  assert.deepEqual(plan("bench yesterday I did 8 8 6").proposal.values, [{w:205, r:8}, {w:205, r:8}, {w:205, r:6}]);
+  // A different count of sets changes nothing, and a list with no lift named isn't read as one.
+  assert.match(plan("bench yesterday i did 8 and 6").invalid, /shows 3 logged sets .* and you gave 2/);
+  for (const q of ["yesterday was 8 9", "the workout yesterday was 8 8 6"]) assert.equal(P(q), null, q);
+  // Picked sets take one rep count each, in order.
+  for (const q of ["my last two sets of bench yesterday were 6 and 5", "sets 2 and 3 of bench yesterday were 6 and 5"]) {
+    const p = plan(q).proposal;
+    assert.match(p.confirm, /I’ll change set 2 to 6 reps and set 3 to 5 reps, and keep the weights/, q);
+    assert.deepEqual(p.values, [{w:205, r:6}, {w:205, r:5}], q);
+  }
+  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts/);
+  // One set with two rep counts is a question, not the first number alone.
+  assert.match(plan("set 3 of bench yesterday was 6 and 9").question, /Set 3 of Barbell bench press can show one rep count\. Was it 6 reps or 9\?/);
+});
+
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};
