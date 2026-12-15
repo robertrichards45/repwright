@@ -2036,3 +2036,64 @@ test("a disconnected Guided mic bridge allows immediate retry without a phantom 
   assert.equal(writes,0);
   guide.stop();
 });
+
+test("remove from this workout resolves one untouched exact exercise without mutating any workout data",()=>{
+  const named={uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]};
+  const recorded={uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8",w:"125"}]};
+  const workout={id:"sample",programId:"keep",exercises:[recorded,named]};
+  const before=JSON.stringify(workout);
+  assert.equal(RWGuided.activeRemovalName("Remove stationary bike from this workout."),"stationary bike");
+  for(const phrase of ["Remove stationary bike from my program","Remove stationary bike from yesterday's workout","Remove stationary bike from this workout?","Remove stationary bike from this workout and bench"])assert.equal(RWGuided.activeRemovalName(phrase),null);
+  assert.deepEqual(RWGuided.exactActiveRemoval(workout,"Stationary Bike"),{index:1,exercise:named});
+  assert.equal(RWGuided.exactActiveRemoval(workout,"bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval(workout,"Bench press"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,restEnd:123},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,phaseTimer:{}},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[...workout.exercises,{...named,uid:"extra"}]},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[recorded,{...named,sets:[{done:false,dist:"2"}]}]},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[named]},"stationary bike"),null);
+  assert.equal(JSON.stringify(workout),before);
+});
+
+test("Guided remove writer requires the exact visible review and verifies durable readback before updating Train",async()=>{
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=source.indexOf("async function dispatchGuidedAction(action)");
+  const end=source.indexOf("  const workout=ACTIVE, ordinaryNext=nextOpenSet();",start);
+  assert.ok(start>=0&&end>start);
+  const dispatch=runInNewContext(source.slice(start,end)+"}\n dispatchGuidedAction", {
+    ACTIVE:{id:"sample",programId:"keep",exercises:[
+      {uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8"}]},
+      {uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]}
+    ]},
+    RWGuided, route:()=>"train", document:{hidden:false,querySelectorAll:()=>[]}, localActiveWrites:false, guidedWrite:false, restEnd:0,
+    pausedLiftingRestMs:()=>0, finishingWorkout:false, workoutPhaseWrite:false,equipmentTodayWrite:false,phaseGuideController:null,pendingIntervalSave:false,timerMedia:null,
+    pendingSetFeedbackDrafts:()=>[], guide:{pendingExerciseFeedbackDrafts:()=>[]},
+    guidedWorkoutKey:w=>JSON.stringify(w),sameJson:(a,b)=>JSON.stringify(a)===JSON.stringify(b),
+    render:()=>{},queueOtherWindowRefresh:()=>{refreshes++;},
+    RWDB:{guardsActiveWriteLease:true, async compareAndPutActive(expected,next,{lease}){
+      if(!lease()||JSON.stringify(durable)!==expected)return false;
+      writes++;durable=JSON.parse(JSON.stringify(next));return true;
+    },async get(){return staleRead?null:durable;}}
+  });
+  let durable={id:"sample",programId:"keep",exercises:[
+    {uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8"}]},
+    {uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]}
+  ]}, writes=0,refreshes=0,staleRead=true;
+  const before=JSON.stringify(durable);
+  const action={type:"apply_exact_active_removal",name:"stationary bike",exercise:"bike",target:before};
+  assert.equal((await dispatch(action)).ok,false);
+  assert.equal(writes,0);
+  durable.note="newer peer edit";
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,false);
+  assert.equal(writes,0);
+  durable=JSON.parse(before);
+  assert.match((await dispatch({...action,guidedReviewVisible:()=>true})).message,/couldn’t verify/);
+  assert.equal(refreshes,1);
+  assert.equal(writes,1);
+  assert.deepEqual(durable.exercises,[JSON.parse(before).exercises[0]]);
+  assert.equal(durable.programId,"keep");
+  durable=JSON.parse(before);staleRead=false;
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,true);
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,false);
+  assert.equal(writes,2);
+});
