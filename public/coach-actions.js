@@ -528,7 +528,10 @@
     }
     // "The 7 on bench yesterday should be a 6", "the set of 7 on bench yesterday was really 6": the set is named by its reps alone.
     const REPS1 = String.raw`(?:set of (\d{1,2})(?: reps?)?|(\d{1,2})(?: ?-? ?reps?)?(?: set)?)`;
-    const byReps = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:the |my |that )${REPS1} (?:on|of|for|in|at) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?(\d{1,2})(?: reps?)?$`).exec(t);
+    const byRepsAfter = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:the |my |that )${REPS1} (?:on|of|for|in|at) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?(\d{1,2})(?: reps?)?$`).exec(t);
+    // "Bench yesterday, the 7 should be a 6": the lift and day come first.
+    const liftFirst = new RegExp(String.raw`^(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?(?:my |the |on |for )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${DAYW}) (?:the |my |that )${REPS1} (?:to|should be|should have been|was(?: really| actually)?|was supposed to be|is really) (?:a |an )?(\d{1,2})(?: reps?)?$`).exec(t);
+    const byReps = byRepsAfter || (liftFirst && [liftFirst[0], liftFirst[3], liftFirst[4], liftFirst[1], liftFirst[2], liftFirst[5]]);
     if (byReps && !/\b(?:i|it|that|this|the|my|set|sets|workout|session)\b/.test(byReps[3])) {
       const from = Number(byReps[1] || byReps[2]), to = Number(byReps[5]);
       const r = from >= 1 && from <= 30 && to >= 1 && to <= 30 ? parseHistoryCorrection(`${byReps[3]} ${byReps[4]} was ${to} reps`) : null;
