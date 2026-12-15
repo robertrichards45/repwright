@@ -2864,6 +2864,16 @@ test("a set named with only the day keeps its number, and \"add a fourth set\" a
   assert.match(plan("add a third set to bench yesterday, 205 for 6").invalid, /a new set would be set 4/);
 });
 
+test("a set named by what was logged, like \"the 205x7\", is that set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("change the 205x7 on bench yesterday to 205x6"), {daysAgo:1, exercise:"bench", weight:205, unit:null, reps:6, fromSet:{weight:205, reps:7, unit:null}});
+  for (const q of ["change the 205x7 on bench yesterday to 205x6", "the 205 for 7 set on bench yesterday should be 205 for 6", "the 205x7 on bench yesterday was actually 205x6"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  // Two sets with those numbers: Coach asks which. None: nothing changes.
+  assert.match(plan("fix the 205x8 on bench yesterday to 215x8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
+  assert.match(plan("change the 225x7 on bench yesterday to 225x6").invalid, /so no set was 225 × 7\. Nothing changed\./);
+});
+
 test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
   const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
   const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};
