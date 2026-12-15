@@ -35,6 +35,28 @@ if (AUDIO_CACHE_DIR && path.isAbsolute(AUDIO_CACHE_DIR) && !path.resolve(AUDIO_C
 const previewCache = createGenericSpeechCache(audioCacheReady ? AUDIO_CACHE_DIR : "",{publicDir:PUB});
 const { createFeedbackStore } = require("./feedback");
 const FEEDBACK = createFeedbackStore(process.env.RW_FEEDBACK_FILE, {publicDir:PUB, warn:console.warn});
+// Live sandbox diagnostics live next to the problem-report file (same private volume). RW_OWNER_KEY unlocks the
+// Owner Center; without it the dashboard endpoints answer 503 and nothing can be read back.
+const { createDiagnosticsStore } = require("./diagnostics-store");
+const DIAG_DIR = process.env.RW_DIAGNOSTICS_DIR?.trim() || (process.env.RW_FEEDBACK_FILE ? path.dirname(process.env.RW_FEEDBACK_FILE) : "");
+const DIAG = createDiagnosticsStore(DIAG_DIR, {publicDir:PUB, ownerKey:process.env.RW_OWNER_KEY || "", warn:console.warn});
+function usageSummary() {
+  // Counts by feature from the private AI usage ledger (no content, no cost estimate).
+  const file = process.env.RW_USAGE_LEDGER_FILE;
+  if (!file) return null;
+  try {
+    const now = Date.now(), byFeature = {}, day = {}, week = {};
+    for (const line of require("fs").readFileSync(file, "utf8").split("\n")) {
+      if (!line) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      const t = Date.parse(e.date || ""), f = String(e.feature || "other").slice(0, 40);
+      byFeature[f] = (byFeature[f] || 0) + 1;
+      if (now - t < 864e5) day[f] = (day[f] || 0) + 1;
+      if (now - t < 7 * 864e5) week[f] = (week[f] || 0) + 1;
+    }
+    return {byFeature, day, week};
+  } catch { return null; }
+}
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
 function completeAi(feature, options, imageCount = 0) {
   return completeForFeature(PROVIDER, feature, {...options,
@@ -77,6 +99,8 @@ ensurePoseModel();
 // Independent route limits bound storage and preserve each endpoint's capacity.
 const PER_MINUTE = 20;
 const allowFeedback = createRouteWindow({requests:PER_MINUTE});
+const allowDiagnostics = createRouteWindow({requests:60});
+const allowOwner = createRouteWindow({requests:30});
 const allowBarcode = createRouteWindow({requests:PER_MINUTE});
 const allowAI = createRouteWindow({requests:PER_MINUTE});
 
@@ -193,12 +217,40 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === "/api/health") return send(res, 200, {
       ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
       limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
       disabled:SWITCHES.disabled,
       // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
       commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null
     }, undefined, {"Cache-Control":"no-store"});
+    if (p === "/api/diagnostics" && req.method === "POST") {
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (!allowDiagnostics(ip)) return send(res, 429, {error:"Too many diagnostic batches."});
+      if (!DIAG.enabled) return send(res, 503, {error:"Diagnostics aren't collected on this server.", collected:false});
+      let body;
+      try { body = await readBody(req, 64000); } catch { return send(res, 400, {error:"Invalid batch."}); }
+      const result = await DIAG.submit(body);
+      return result.ok ? send(res, 200, {ok:true, acked:result.acked}, undefined, {"Cache-Control":"no-store"}) : send(res, result.status, {error:"The batch couldn't be stored."});
+    }
+    if (p.startsWith("/api/owner/")) {
+      const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
+      if (!allowOwner(ip)) return send(res, 429, {error:"Too many requests."});
+      if (!DIAG.enabled || !DIAG.ownerReady) return send(res, 503, {error:"The Owner Center isn't set up on this server.", configured:false});
+      if (!DIAG.ownerOk(String(req.headers["x-owner-key"] || ""))) return send(res, 401, {error:"Owner key required."});
+      const q = Object.fromEntries(new URL(req.url, "http://x").searchParams);
+      const noStore = {"Cache-Control":"no-store"};
+      if (p === "/api/owner/diagnostics" && req.method === "GET") return send(res, 200, {...DIAG.report(q), usage:usageSummary()}, undefined, noStore);
+      if (p === "/api/owner/diagnostics/directive" && req.method === "GET") {
+        const text = DIAG.directive(q.id || "");
+        return text ? send(res, 200, {text}, undefined, noStore) : send(res, 404, {error:"No such issue."});
+      }
+      if (p === "/api/owner/diagnostics/status" && req.method === "POST") {
+        let body; try { body = await readBody(req, 4000); } catch { return send(res, 400, {error:"Invalid request."}); }
+        const r = await DIAG.setStatus(body?.id, body?.status, body?.note || "");
+        return r.ok ? send(res, 200, {ok:true}, undefined, noStore) : send(res, r.status, {error:"Couldn't update the issue."});
+      }
+      return send(res, 404, {error:"Not found."});
+    }
     if (p === "/api/feedback" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (!allowFeedback(ip)) return send(res, 429, {error:"Too many reports. Try again in a minute."});
