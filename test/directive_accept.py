@@ -47,6 +47,8 @@ async def main():
             await page.locator("#liveCoachText").fill(words)
             await page.locator("#liveCoachSend").click()
 
+        # Phase cards have their own table rows; count only working exercise sets.
+        work_rows = '.exc[id^="ex-"] tbody tr'
         panel_requests = []
         page.on("request", lambda request: panel_requests.append(request.url)
                 if request.url.startswith(BASE + "/api/") and request.method == "POST" else None)
@@ -61,20 +63,20 @@ async def main():
         await expect(page.locator("#liveCoachStatus")).to_contain_text("General questions need an internet connection")
         await coach_turn("I did ten minutes")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
-        await expect(page.locator("tr.done")).to_have_count(0)
+        await expect(page.locator(work_rows + ".done")).to_have_count(0)
         await page.locator("#liveCoachCancel").click()
         await expect(page.locator("#liveCoachPending")).to_be_hidden()
-        await expect(page.locator("tr.done")).to_have_count(0)
+        await expect(page.locator(work_rows + ".done")).to_have_count(0)
         await coach_turn("I did ten minutes")
         await page.locator("#liveCoachConfirm").click()
         await expect(page.locator("#liveCoachPending")).to_be_hidden()
-        await expect(page.locator("tr.done")).to_have_count(1)
+        await expect(page.locator(work_rows + ".done")).to_have_count(1)
         assert not panel_requests, panel_requests
         await page.locator("#liveCoachClose").click()
         await expect(page.locator("#guidedStatus")).to_be_visible()
         await expect(page.locator('input[data-in="min"]').first).to_have_value("10")
         await page.reload()
-        await expect(page.locator("tr.done")).to_have_count(1)
+        await expect(page.locator(work_rows + ".done")).to_have_count(1)
 
         await submit(page, "add another set")
         second = await context.new_page()
@@ -86,21 +88,21 @@ async def main():
         }""")
         await page.locator('[data-act="guideConfirm"]').click()
         await expect(page.locator("#guidedStatus")).to_contain_text("changed")
-        await expect(page.locator(".exc[id^=ex-] tbody tr")).to_have_count(3)
+        await expect(page.locator(work_rows)).to_have_count(3)
         await page.reload()
         await expect(page.locator('input[data-in="dist"]').first).to_have_value("1.25")
         await second.close()
 
         await submit(page, "undo my last set")
         await page.locator('[data-act="guideConfirm"]').click()
-        await expect(page.locator("tr.done")).to_have_count(0)
+        await expect(page.locator(work_rows + ".done")).to_have_count(0)
         await page.reload()
-        await expect(page.locator("tr.done")).to_have_count(0)
+        await expect(page.locator(work_rows + ".done")).to_have_count(0)
 
         await submit(page,"I did ten minutes")
         await page.locator('[data-act="guideConfirm"]').click()
-        await expect(page.locator("tr.done")).to_have_count(1)
-        remaining = await page.locator(".exc[id^=ex-] tbody tr:not(.done)").count()
+        await expect(page.locator(work_rows + ".done")).to_have_count(1)
+        remaining = await page.locator(work_rows + ":not(.done)").count()
         assert remaining > 0
         for index in range(remaining):
             if await page.locator('#timer [data-d="skip"]').is_visible():
@@ -109,7 +111,7 @@ async def main():
             await coach_turn("I did ten minutes")
             await expect(page.locator("#liveCoachStatus")).to_contain_text("10 minutes")
             await page.locator("#liveCoachConfirm").click()
-            await expect(page.locator("tr.done")).to_have_count(index + 2)
+            await expect(page.locator(work_rows + ".done")).to_have_count(index + 2)
             if index == remaining - 1:
                 await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("How did that exercise feel overall?")
                 await expect(page.locator("#liveCoachFeedbackQuestion")).to_contain_text("Overall exercise feedback")

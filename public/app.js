@@ -7128,14 +7128,18 @@ const STRETCH_FOR={quads:"Standing quad stretch — 30 s each side",hamstrings:"
 // exercise (load × reps, reps, minutes or seconds) so it can be checked off. Never counted in records or volume.
 function concretePhase(workout,phase){
   const profile=trainingProfile(),gear=profile.equipment||[],limits=(profile.limits||[]).join(" "),u=S.settings.units;
-  const machine=WARMUP_MACHINES.find(([k])=>gear.includes(k)),planned=window.RWWorkoutPhases?.scheduledTargets?.(workout)?.[phase];
-  const machineId={bk:"spin-bike-steady",tm:"incline-treadmill-walk",rw:"rowing-machine-steady",el:"elliptical-steady"}[machine?.[0]];
+  const phases=window.RWWorkoutPhases,planned=phases?.scheduledTargets?.(workout)?.[phase];
+  const selected=phases?.phaseActivity?.(workout,phase);
+  const validSelected=selected&&phaseActivityFits(workout,selected)?selected:null;
+  const machine=WARMUP_MACHINES.find(([k])=>gear.includes(k));
+  const machineId=validSelected||{bk:"spin-bike-steady",tm:"incline-treadmill-walk",rw:"rowing-machine-steady",el:"elliptical-steady"}[machine?.[0]];
+  const machineLabel=validSelected?phases.activityLabel(validSelected):machine?.[1];
   const cat=sessionCategory(workout)||"general",items=[];
   const item=(id,name,kind,sets,note="",exId="")=>items.push({id:`${phase}-${id}`,name,kind,note,...(exId&&EXI.get(exId)?{exId}:{}),sets:sets.map((z,i)=>({id:`${phase}-${id}-${i+1}`,...z,done:false})),
     text:`${name} — ${sets.map(z=>kind==="cardio"?`${z.min} min`:kind==="time"?`${z.sec} s`:kind==="load"?`${z.w} ${z.u} × ${z.r}`:`× ${z.r}`).join(" · ")}${note?` (${note})`:""}`});
   if(phase==="warmup"){
     const min=String(planned||5);
-    if(machine)item("machine",machine[1],"cardio",[{min}],"easy to moderate",machineId);
+    if(machineLabel)item("machine",machineLabel,"cardio",[{min}],"easy to moderate",machineId);
     else item("machine","Brisk march or easy jog in place","cardio",[{min:String(Math.min(Number(min),3))}]);
     const knee=/knee/.test(limits),shoulder=/shoulder/.test(limits);
     const lower=[[knee?"Glute bridges":"Bodyweight squats","10",""],["Leg swings","10","each leg"]];
@@ -7147,7 +7151,7 @@ function concretePhase(workout,phase){
     if(ramp)item("ramp",`${lift.name} warm-up`,"load",ramp.sets.map(z=>({w:String(z.w),u:z.u,r:String(z.r)})),"1 min rest after each",lift.exId);
     else if(lift&&!lift.sets.some(z=>z.t==="w"))item("ramp",`${lift.name} warm-up`,"load",[{w:"",u,r:"10"},{w:"",u,r:"6"}],"light, then moderate",lift.exId);
   }else{
-    if(machine)item("machine",machine[1],"cardio",[{min:String(planned?Math.min(planned,5):3)}],"very easy",machineId);
+    if(machineLabel)item("machine",machineLabel,"cardio",[{min:String(planned?(validSelected?planned:Math.min(planned,5)):3)}],"very easy",machineId);
     else item("machine","Easy walk","cardio",[{min:"3"}]);
     const muscles=[...new Set(workout.exercises.filter(e=>!e.skipped&&e.kind==="strength").map(e=>String(exOf(e.exId)?.m||"").toLowerCase()))].filter(m=>STRETCH_FOR[m]);
     (muscles.length?muscles:["hamstrings","chest"]).slice(0,3).forEach((m,i)=>{const [name,rest]=STRETCH_FOR[m].split(" — ");item(`stretch${i+1}`,name,"time",[{sec:"30"}],/each side/.test(rest)?"each side":"");});
@@ -7454,8 +7458,9 @@ async function saveGuidedPromptAnswer(target,value,options = {}) {
   try {
     const exactTalkLease=options.exactTalkFeedbackLease;
     const interruptedBpm=type==="heartRate"&&typeof target.interruptedRecoveryBpmLease==="function";
-    const scopedAnswer=interruptedBpm||typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
-    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&(!exactTalkLease||exactTalkLease()===true)&&
+    const scopedAnswer=interruptedBpm||target.completedOnly===true||typeof exactTalkLease==="function"||typeof target.steadyHandoff==="function"||typeof target.exerciseRecoveryLease==="function"||typeof target.priorIntervalBpmLease==="function";
+    const lease=automaticRir?options.lease:scopedAnswer?()=>target.valid()&&
+      (!target.completedOnly||ACTIVE===workout&&!document.hidden&&route()==="train")&&(!exactTalkLease||exactTalkLease()===true)&&
       (!interruptedBpm||target.interruptedRecoveryBpmLease()===true):undefined;
     // Older cached Guided code sends this exact Shortcut lease without a
     // policy marker. The lease itself identifies the private voice write.
@@ -11376,7 +11381,7 @@ async function restoreBackup(d, preferences) {
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
-    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
+    autoHeartRateSince:localSettings.autoHeartRateSince, guideEffort:localSettings.guideEffort, guideEachSetFeedback:localSettings.guideEachSetFeedback, guideAutoStart:localSettings.guideAutoStart, guideHeartRate:localSettings.guideHeartRate} : localSettings;
   const importedState = preferences ? Object.fromEntries(Object.entries(d.state || {}).filter(([key]) => key !== "__proto__")) : {};
   const next = {...local, ...importedState, settings,
     customEx:[...new Map([...(d.state?.customEx || []), ...(local.customEx || [])].map(exercise => [exercise.id, exercise])).values()],
@@ -13221,7 +13226,7 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
             !pausedLiftingRestMs(workout)&&restEnd===deadline&&(!deadline||deadline-Date.now()>=8000)&&
             S.voiceEngine!=="device"&&S.settings.deviceRoutineReadback!==true&&hasAiConsent("openai"),
           selectedReceiptVerify:async()=>guidedWorkoutKey(await RWDB.get("kv","active").catch(()=>null))===savedKey,
-          offerFeedback:shortcut?()=>releaseWakeFeedback?.(workout,e,z,foreground):undefined,
+          offerFeedback:shortcut||repeat?()=>releaseWakeFeedback?.(workout,e,z,foreground,!shortcut):undefined,
           receiptAllowed:()=>foreground()&&ACTIVE===workout&&guidedWorkoutKey(workout)===savedKey&&
             !timerMedia&&!nativeGuidedCaptureId&&restEnd===deadline&&
             S.settings.deviceRoutineReadback===true&&S.settings.deviceVoiceFallback!==false&&

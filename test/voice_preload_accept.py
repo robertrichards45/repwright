@@ -29,7 +29,7 @@ async def main():
         errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE)
         await page.evaluate("""async () => { const S = window.__rw.state.S;
-          Object.assign(S.settings, {aiPass:'fixture', aiConsent:true, aiConsentProvider:'openai', guideSpoken:true, guideEffort:true, readinessCheckIn:false});
+          Object.assign(S.settings, {aiPass:'fixture', aiConsent:true, aiConsentProvider:'openai', guideSpoken:true, guideEffort:true,guideEachSetFeedback:true, readinessCheckIn:false});
           await window.RWDB.put('kv','state',S); }""")
         await page.reload(); await page.wait_for_timeout(500)
         await page.get_by_role("button", name="Start blank workout", exact=True).click()
@@ -143,7 +143,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
           const s=window.__rw.state.S, now=Date.now(), more=mode==='nonfinal'||mode==='switched';
           s.voiceEngine='coral';s.voiceStyle='calm';
           Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',guideSpoken:true,
-              guideEffort:true,guideAutoStart:false,guidedWarmupOffer:false,deviceRoutineReadback:false,deviceVoiceFallback:mode===null});
+              guideEffort:true,guideEachSetFeedback:true,guideAutoStart:false,guidedWarmupOffer:false,deviceRoutineReadback:false,deviceVoiceFallback:mode===null});
           await RWDB.put('kv','state',s);
           await RWDB.put('kv','active',{id:'final-effort-audio',start:now-5000,name:'Workout cue fixture',swaps:[],
             exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -164,6 +164,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
             }""",private_review)
         else:
             await page.locator("#guideEffort").check()
+            await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideStart").click()
         await page.clock.run_for(7000)
         try: await asyncio.wait_for(preloaded.wait(),timeout=6)
@@ -596,7 +597,7 @@ async def failed_checkin_voice(browser):
       const s=window.__rw.state.S,now=Date.now();
       s.voiceStyle='calm';s.voiceEngine='coral';
       Object.assign(s.settings,{aiPass:'fixture',aiConsent:true,aiConsentProvider:'openai',
-        liveVoiceConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:true,coachMicMuted:false,
+        liveVoiceConsent:false,guideAutoStart:false,guideSpoken:true,guideEffort:true,guideEachSetFeedback:true,coachMicMuted:false,
         guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:false,restDefault:120});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'failed-selected-checkin',name:'Failed selected Coach cue',start:now-60000,swaps:[],
@@ -608,6 +609,7 @@ async def failed_checkin_voice(browser):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.locator("#guideStart").click()
     await page.evaluate("()=>{phoneWords.length=0;effortBridge.length=0;}")
     await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
@@ -646,6 +648,7 @@ async def failed_checkin_voice(browser):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.locator("#guideStart").click()
     await page.evaluate("()=>{phoneWords.length=0;effortBridge.length=0;}")
     await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()

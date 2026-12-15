@@ -471,7 +471,8 @@ window.RWLiveCoach = (() => {
             }catch{}
             finally{clearTimeout(expiry);}
             if(permitted===true&&!playback&&receiptOwnsAudio()&&result.receiptAllowed())
-              await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
+              await speak(passive?.completedOnly?"Set saved. Tell Coach how the exercise felt overall.":
+                passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
                 selection(),true,true,true);
           }else if(!deviceRoutineReadback&&replyAudioAvailable&&result.selectedReceiptAllowed?.())
             await speakSelectedWakeReceipt(()=>receiptOwnsAudio()&&result.selectedReceiptAllowed(),result.selectedReceiptVerify);

@@ -389,7 +389,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic])=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=chosenWithoutDevice?'coral':'device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic,guideEachSetFeedback:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:true,vibrate:workingRest});
       await RWDB.put('kv','state',s);
       const roundCount=typeof intervalIdentity==='string'&&intervalIdentity.startsWith('rounds'), one=intervalIdentity==='rounds-final';

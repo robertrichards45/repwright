@@ -3144,7 +3144,16 @@ window.RWPremium = (() => {
             const {minutes,day}=builderTimeBudget(draft,targets), limit=Number(draft.preferences.minutes);
             if (minutes>limit) throw new Error(`${weekdays[day.dow]} · ${day.name} now takes about ${minutes} minutes and exceeds your ${limit}-minute session limit. Shorten the timers or rebuild with more time.`);
           }
-          const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>({...day,phaseTargets:{...targets}}))})):draft.blocks;
+          // Give newly built plans a concrete opening and recovery activity only
+          // when the same equipment and restriction checks used by Coach allow it.
+          const generated=generatedDraftGuard?.id===draft.id;
+          const profile=generated?trainingProfile(draft,S.profile):null;
+          const eligiblePhaseIds=profile&&!profile.limits?.length?
+            buildCandidates(draft.preferences).map(exercise=>exercise.id):[];
+          const blocks=targets?draft.blocks.map(block=>({...block,days:block.days.map(day=>{
+            const timed={...day,phaseTargets:{...targets}};
+            return generated?window.RWWorkoutPhases?.nameGeneratedPhases?.(timed,eligiblePhaseIds)??timed:timed;
+          })})):draft.blocks;
           const next = {...draft, blocks, original:targets?copy(blocks):draft.original, name:$("#rwPlanName")?.value.trim() || draft.name};
           planDraft = null;
           try { await saveProgram(next, true); }
