@@ -445,14 +445,39 @@ async def short_workout_clock(browser,mode="rest"):
       "conflict":"couldn’t verify one current workout countdown","stale":"couldn’t verify one current workout countdown",
       "idle":"No workout countdown is running"}
     review=page.locator('#chat [data-act="coachChangeConfirm"]')
+    send=page.locator("#coachForm").get_by_role("button",name="Send",exact=True)
+    replies=page.locator("#chat .msg.a")
+    chat=lambda: page.evaluate("()=>RWDB.get('kv','chat').then(x=>x||[])")
+    initial_chat=await chat()
+
+    async def submit_turn(question,previous,answer=None):
+        # DOM visibility and an enabled composer can precede completion of a
+        # prior on-device turn. Use the durable user/reply pair as the boundary.
+        await expect(send).to_be_enabled()
+        await field.fill(question)
+        await send.click()
+        await page.wait_for_function("""async ([before,question])=>{
+          const rows=(await RWDB.get('kv','chat'))||[];
+          return rows.length>=before+2&&rows[before]?.role==='user'&&
+            rows[before]?.content===question&&rows[before+1]?.role==='assistant';
+        }""",arg=[len(previous),question],timeout=5000)
+        actual=await chat()
+        assert len(actual)==len(previous)+2,(mode,question,[(m["role"],m["content"]) for m in actual])
+        # A read can cancel an earlier confirmation card, not replace the
+        # earlier user/Coach messages or duplicate the current answer.
+        fields=lambda rows:[(m.get("mid"),m["role"],m["content"]) for m in rows]
+        assert fields(actual[:-2])==fields(previous),(mode,question,fields(actual))
+        await expect(replies).to_have_count(sum(m["role"]=="assistant" for m in actual))
+        if answer is not None:
+            assert answer in actual[-1]["content"],(mode,question,actual[-1]["content"])
+            await expect(replies.last).to_contain_text(answer,timeout=3500)
+        return actual
+
     if mode in ("rest","interval"):
-        await field.fill("Pause my rest timer" if mode=="rest" else "Pause my cardio interval")
-        await field.press("Enter")
+        initial_chat=await submit_turn("Pause my rest timer" if mode=="rest" else "Pause my cardio interval",initial_chat)
         await expect(review).to_have_count(1)
         assert await read()==before
-    await field.fill("How much time is left?")
-    await field.press("Enter")
-    await expect(page.locator("#chat .msg.a").last).to_contain_text(texts[mode],timeout=3500)
+    generic_chat=await submit_turn("How much time is left?",initial_chat,texts[mode])
     named={
       "phase":("How much time is left on my warm-up timer?",texts[mode]),
       "phase-ended":("Did my cool-down timer finish?","Cool-down timer reached zero. That doesn’t log the cool-down."),
@@ -463,22 +488,13 @@ async def short_workout_clock(browser,mode="rest"):
       "conflict":("How much time is left on the cardio timer?",texts[mode]),
       "rest":("How much time is left on the cool-down timer?","There isn’t a current cool-down timer")
     }.get(mode)
+    named_chat=generic_chat
     if named:
-        # Seeing the previous reply is not the same as its save releasing the composer.
-        send=page.locator("#coachForm").get_by_role("button",name="Send",exact=True)
-        await expect(send).to_be_enabled()
-        replies=page.locator("#chat .msg.a")
-        previous_replies=await replies.count()
-        await field.fill(named[0])
-        await send.click()
-        await expect(replies).to_have_count(previous_replies+1)
-        await expect(replies.last).to_contain_text(named[1],timeout=3500)
+        named_chat=await submit_turn(named[0],generic_chat,named[1])
         assert await read()==before
     if mode in ("rest","interval"):
         await expect(review).to_have_count(0)
-        await field.fill("yes")
-        await field.press("Enter")
-        await expect(page.locator("#chat .msg.a").last).to_contain_text("No rest timer change is waiting for confirmation")
+        await submit_turn("yes",named_chat,"No rest timer change is waiting for confirmation")
     assert await read()==before
     if mode=="rest":
         await page.goto(BASE+"/#train")
