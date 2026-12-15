@@ -30,3 +30,11 @@ test("compatibility warnings are conditional and unknown is not unsupported",()=
     assert.equal(W.proposal(sample,{...ctx,...patch},{enabled:true}).ok,false);
   }
 });
+
+test("settings preview does not require an active exercise, but cannot authorize capture",()=>{
+  const c={...ctx,exerciseSupported:undefined};
+  assert.equal(W.compatibility(c,{preview:true}).available,true);
+  assert.equal(W.compatibility(c).available,false);
+  assert.equal(W.proposal(sample,c,{enabled:true}).ok,false);
+  assert.equal(W.compatibility({...ctx,connected:undefined}).code,"disconnected");
+});
