@@ -82,6 +82,17 @@
   }
   const token = (v, max = 40) => String(v ?? "").replace(/[^A-Za-z0-9._:+-]/g, "").slice(0, max);
   const pick = (v, list, fallback) => list.includes(v) ? v : fallback;
+  // Runtime/storage errors can embed plain private values. Reuse the
+  // device journal's strict exception-class allowlist, not text redaction.
+  const incidentDetails = typeof module === "object" && module.exports ? require("./incidents.js") : root.RWIncidents;
+  const safeErrorDetails = new Set(["app.error", "app.rejection", "save.failed"]);
+  const automaticErrorDetail = (code, raw) => incidentDetails?.automaticDetail?.(code, raw) || null;
+  function scrubStoredError(ev) {
+    if (!safeErrorDetails.has(ev.code) || !Object.hasOwn(ev, "detail")) return ev;
+    const {detail, ...safe} = ev;
+    const classification = automaticErrorDetail(ev.code, detail);
+    return classification ? {...safe, detail:classification} : safe;
+  }
   const num = (v, lo, hi) => Number.isFinite(+v) && +v >= lo && +v <= hi ? Math.round(+v) : null;
   function randomId(n = 16) {
     const c = root.crypto;
@@ -108,7 +119,7 @@
       ms:num(raw.ms, 0, 864e5), online:typeof raw.online === "boolean" ? raw.online : null,
       kind:FEEDBACK_KINDS[raw.kind] ? raw.kind : null, strategy:token(raw.strategy, 40) || null,
       attempt:num(raw.attempt, 0, 20), recovered:typeof raw.recovered === "boolean" ? raw.recovered : null,
-      detail:raw.detail ? redact(raw.detail) : null,
+      detail:safeErrorDetails.has(code) ? automaticErrorDetail(code, raw.detail) : raw.detail ? redact(raw.detail) : null,
     };
     if (!known && raw.code) ev.detail = redact(`unknown code ${token(raw.code, 40)}${ev.detail ? ": " + ev.detail : ""}`);
     for (const k of Object.keys(ev)) if (ev[k] === null) delete ev[k];
@@ -247,6 +258,6 @@
   }
 
   return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
-    STRATEGIES, OWNERS, redact, sanitize, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, aggregate, compareBuilds, overview,
+    STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, aggregate, compareBuilds, overview,
     mayRecover, repairDirective, randomId};
 });

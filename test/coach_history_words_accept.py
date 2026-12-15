@@ -265,6 +265,25 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing changed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps the logged reps")
+        # The saved chat keeps the latest 200 messages, so start a new chat here too to keep every answer countable.
+        await page.locator("[data-act=clearChat]").click()
+        await expect(answers).to_have_count(0)
+        # A set named with only the day keeps its number, and "add a fourth set" adds the next set
+        r = await say("the second set yesterday was 6 reps")
+        await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        r = await say("add a fourth set to bench yesterday, 205 for 6")
+        await expect(r).to_contain_text("I’ll add a set of 205 lb × 6 after them")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps the three logged sets")
+        # A set number beside the lift, before or after it, keeps both
+        r = await say("bench set 3 yesterday was 6 reps")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        r = await say("set 3 bench yesterday 6 reps")
+        await expect(r).to_contain_text("for set 3. I’ll correct that to 6 reps at 205 pounds")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps set 3 as logged")
         # A fix word before the lift, and a small number someone did, read the set they name as reps
         r = await say("change bench yesterday set 2 to 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
@@ -279,10 +298,7 @@ async def main():
         check(await page.evaluate(SETS) == original, "nothing changed before yes")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps both sets as logged")
-        # Two sets logged in the wrong order trade places, and undo puts them back. The saved chat keeps
-        # the latest 200 messages, so start a new chat here too to keep every answer countable.
-        await page.locator("[data-act=clearChat]").click()
-        await expect(answers).to_have_count(0)
+        # Two sets logged in the wrong order trade places, and undo puts them back
         r = await say("swap sets 1 and 2 of bench yesterday")
         await expect(r).to_contain_text("show the same thing (205 lb × 8). Nothing changed.")
         check(await page.evaluate(SETS) == original, "identical sets are left alone")

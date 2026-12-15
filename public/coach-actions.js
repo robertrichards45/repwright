@@ -182,13 +182,17 @@
       || /\bi did (?:a |an |one |another |\d+ |two |three |four |five )?(?:more|extra|additional|another|other)\b/.test(t)
       || /\b(?:one|an?|another|\d+|two|three|four|five) (?:more|extra|additional) sets?\b|\banother set\b/.test(t);
     if (!verb || !/\bsets?\b/.test(t) || /\b(?:warm ?ups?|drop sets?|tomorrow|next)\b/.test(t)) return null;
+    // "Add a fourth set to bench yesterday, 205 for 6": the ordinal says where the new set goes, so it isn't a logged set.
+    let nth = null;
+    const ordinal = /^(?:please |can you |could you )?(?:add|log|record|put in) an? (second|third|fourth|fifth|sixth|seventh|eighth|2nd|3rd|4th|5th|6th|7th|8th) set\b/.exec(t);
+    if (ordinal) { nth = ORD[ordinal[1]] ?? {seventh:7, eighth:8, "7th":7, "8th":8}[ordinal[1]]; t = t.replace(ordinal[0], ordinal[0].replace(/ an? \S+ set$/, " a set")); }
     // "I also did 8 reps at 135 on my last set of bench" names a logged set: that's a correction, not an addition.
     if (!unlogged && /\b(?:first|second|third|fourth|fifth|sixth|1st|2nd|3rd|4th|5th|6th|last|final) set\b|\bset (?:\d+|one|two|three|four|five|six)\b/.test(t)) return null;
     const COUNT = String.raw`(a|an|one|another|two|three|four|five|six|\d+)`;
     const many = new RegExp(String.raw`\b${COUNT} (?:more |extra |additional )?sets?\b`).exec(t) || /\b(?:my )?(?:last|final) set\b/.exec(t);
     const count = !many ? 1 : /^(?:a|an|another)$/.test(many[1] || "") || !many[1] ? 1 : num(many[1]);
     if (!(Number.isInteger(count) && count >= 1)) return null;
-    const out = {count};
+    const out = {count, ...(Number.isInteger(nth) ? {nth} : {})};
     const R = String.raw`(\d+|[a-z]+)`, W = String.raw`(\d+(?:\.\d+)?) ?(lb|kg)?`;
     const lift = new RegExp(String.raw`\bsets? of ${R}(?: reps?)? (?:at|with|@) ${W}`).exec(t)
       || new RegExp(String.raw`\b${R} reps? (?:at|with|@) ${W}`).exec(t)
@@ -216,7 +220,7 @@
       const name = new RegExp(pattern).exec(t)?.[1]?.replace(/\b(?:reps?|sets?)\b/g, "").replace(/\s+/g, " ").trim();
       if (name && !NOT_NAME.test(name)) { out.exercise = name; break; }
     }
-    return {exercise:out.exercise, add:{count:out.count, reps:out.reps ?? null, weight:out.weight ?? null, unit:out.unit ?? null}};
+    return {exercise:out.exercise, add:{count:out.count, reps:out.reps ?? null, weight:out.weight ?? null, unit:out.unit ?? null, ...(out.nth ? {nth:out.nth} : {})}};
   }
   // "Yesterday's squats were kg, not lb", "I logged Monday's bench in lb but it was kg", "yesterday's workout should be in kg":
   // the numbers are right and only the unit is wrong. Returns {unitTo, exercise?} or null.
@@ -477,11 +481,22 @@
     const SETREF = String.raw`(?:(?:the )?set (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|(?:the |my )?(?:first|second|third|fourth|fifth|last|final|1st|2nd|3rd|4th|5th) set)`;
     const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const lead = new RegExp(String.raw`^(${DAY}) (?:my |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?) (${SETREF}) `).exec(t);
-    if (lead && !/\b(?:i|workout|session|set|sets|of|for|on|in|was|were)\b/.test(lead[2])) t = `${lead[2]} ${lead[1]} ${lead[3]} ` + t.slice(lead[0].length);
+    if (lead && !/\b(?:i|the|my|workout|session|set|sets|of|for|on|in|was|were)\b/.test(lead[2])) t = `${lead[2]} ${lead[1]} ${lead[3]} ` + t.slice(lead[0].length);
+    // "Bench set 3 yesterday …" and "set 3 bench yesterday …": put the set after the lift and day, the way the rest reads it.
+    const FIX = String.raw`(?:(?:please |can you |could you )?(?:change|fix|correct|update|edit) )?`;
+    const LIFTW = String.raw`[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?`;
+    const liftOk = name => !/\b(?:i|it|that|this|the|my|workout|session|set|sets|of|for|on|in|from|was|were|is|did|got|had|have|be|been|should|felt|feel|took|lasted|reps?)\b/.test(name);
+    const after = new RegExp(String.raw`^(${FIX})(?:my |the )?(${LIFTW}) (${SETREF}) ((?:on |from )?${DAY})(?= |$)`).exec(t);
+    if (after && liftOk(after[2])) t = `${after[1]}${after[2]} ${after[4]} ${after[3]}` + t.slice(after[0].length);
+    const before = new RegExp(String.raw`^(${FIX})(${SETREF}) (?:my |the )?(${LIFTW}) ((?:on |from )?${DAY})(?= |$)`).exec(t);
+    if (before && liftOk(before[3])) t = `${before[1]}${before[2]} of ${before[3]} ${before[4]}` + t.slice(before[0].length);
     const VAL = String.raw`\d+(?:\.\d+)? ?(?:reps?|lbs?|pounds?|kgs?|kilos?)`;
     const bare = new RegExp(String.raw`^(.*\b${SETREF}\b(?: of [a-z][a-z' -]*?)?(?: ${DAY})?) (?:: )?(${VAL}(?:,? (?:at|@|with|x|for) ${VAL})?(?:,? not \d+(?:\.\d+)?(?: ?(?:reps?|lbs?|pounds?|kgs?|kilos?))?)?)$`).exec(t);
-    if (bare && !/\b(?:was|were|is|are|should|to|did|do|had|got|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|swap|move|felt|took|note|notes)\b/.test(bare[1]))
+    const VERBW = String.raw`\b(?:was|were|is|are|should|to|did|do|had|got|change|changed|fix|correct|update|edit|make|log|logged|add|remove|delete|swap|move|felt|took|note|notes)\b`;
+    if (bare && !new RegExp(VERBW).test(bare[1]))
       t = `${bare[1]} was ${bare[2]}`;
+    // "Fix bench yesterday third set 6 reps": a fix word in front, so the value is what it becomes.
+    else if (bare) { const fix = new RegExp(String.raw`^${FIX}`).exec(bare[1]); if (fix[0] && !new RegExp(VERBW).test(bare[1].slice(fix[0].length))) t = `${bare[1]} to ${bare[2]}`; }
     return t;
   }
   function parseHistoryCorrectionWords(text) {
@@ -648,7 +663,7 @@
     // "Yesterday I benched 215 for 7 on the last set": the set is named after the numbers.
     if (!setWord) { const trailing = new RegExp(String.raw`\b(?:on|for|in) (?:the|my) (${ORDS}) set$`).exec(t); if (trailing) out.set = ORD[trailing[1]]; }
     // "On bench yesterday the second set was 210": the set is named before what it was.
-    if (!setWord && !out.set) { const named = new RegExp(String.raw`\b(?:the|my) (${ORDS}) set (?=was |were |is |should )`).exec(t); if (named) out.set = ORD[named[1]]; }
+    if (!setWord && !out.set) { const named = new RegExp(String.raw`\b(?:the|my) (${ORDS}) set (?:${WHEN} )?(?=was |were |is |should )`).exec(t); if (named) out.set = ORD[named[1]]; }
     // "I benched 215", "I squatted 225 for 5 yesterday": the verb names the lift.
     const VERBS = {benched:"bench", squatted:"squat", deadlifted:"deadlift", curled:"curl", rowed:"row", "overhead pressed":"overhead press"};
     const verb = /\bi (benched|squatted|deadlifted|curled|rowed|overhead pressed)\b/.exec(t);
@@ -1040,6 +1055,7 @@
         const session = pool[0];
         if (!["repwright", "past-workout"].includes(session.source)) return stop("That workout came from another app, so it stays as that app recorded it.");
         if (matches.some(m => m.exercise.exId === want.id)) return stop(`Open that workout in History to add to ${want.n}.`);
+        if (Number.isInteger(request.add.nth) && request.add.nth > 1) return stop(`${want.n} isn’t logged in that workout yet, so a new set would be set 1. Say how many sets to add, like “add ${want.n} to that workout, 3 sets of 8 at 135”.`);
         if (!(count >= 1 && count <= 10)) return stop("I can add from 1 to 10 sets at a time.");
         if (!(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return stop(`Tell me the sets and reps too, like “add ${want.n} to that workout, 3 sets of 8 at 135”.`);
         if (weight != null && !(weight > 0 && weight <= 2000)) return stop("That weight doesn’t look right.");
@@ -1060,6 +1076,9 @@
       if (!(count >= 1 && count <= 10)) return stop("I can add from 1 to 10 sets at a time.");
       if (!(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return stop(`Tell me the reps too, like “add a set of 8 at 135 to ${exercise.name}”.`);
       const logged = workingSets(exercise), last = logged.at(-1)?.set;
+      // "Add a fourth set": new sets go after the logged ones, so the number has to be the next one.
+      if (Number.isInteger(request.add.nth) && request.add.nth !== logged.length + 1)
+        return stop(`${exercise.name} has ${logged.length} logged ${logged.length === 1 ? "set" : "sets"} that day, so a new set would be set ${logged.length + 1}. To change set ${request.add.nth}, say what it should be, like “set ${Math.min(request.add.nth, logged.length) || 1} was ${reps ?? 8} reps”.`);
       const weighted = logged.some(({set}) => Number(set.w) > 0);
       const loggedUnit = last?.u || null;
       if (request.add.plates && unit === "lb" && loggedUnit === "kg") { weight = 20 + 40 * request.add.plates; unit = "kg"; }
