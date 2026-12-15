@@ -100,3 +100,8 @@ Open issues snapshot: #541 spending; #429 music; #418 longitudinal intelligence;
 - Read all relevant Phase 2 evidence and existing handoffs; do not mistake old evidence for current state. Reconcile closed/merged PRs and new requirements at each run.
 - Completion requires every applicable requirement accounted for, explicit exclusions/deferrals authorized, all required verification passed, safe integration, and remaining physical/owner blockers disclosed.
 - Before finishing a session, commit a checkpoint and note next independent task. Update the index when scope changes. Never store raw tester logs or confidential directives here.
+
+## Cross-branch verification follow-up (2026-12-15)
+- PR #784 and #783: hosted acceptance passed; regression jobs failed in the shared Guided workout phase browser journey waiting for releaseHeldRecapFacts (30-second timeout). Evidence: [#784 regression](https://github.com/robertrichards45/repwright/actions/runs/49461835342/job/152260535886), [#783 regression](https://github.com/robertrichards45/repwright/actions/runs/49460711725/job/152256776889). This is an observed common failure, not proof of root cause or a confirmed product failure. Dot/Codex should coordinate investigation against current main and exact candidate; do not weaken or skip the test. Re-run candidate gates before merging.
+- PR #786 and #788: no check runs reported on inspected heads. Do not interpret absent checks as passing.
+- For future independent testing reports: classify intentional test runner restarts separately from crashes; use exact IPA build and test environment; keep raw logs private and reproduce user-visible failures before assigning repairs.
