@@ -343,7 +343,8 @@
     if (m) return rest(m, {last:n(m[1])});
     // "The first two sets of bench yesterday were 6 reps" is sets 1 to 2.
     m = new RegExp(String.raw`\b(?:the |my )?first (${N}) sets (?:of|for|on) (?:my |the )?`).exec(t);
-    if (m && n(m[1]) >= 2) return rest(m, {from:1, to:n(m[1])});
+    // "The first 2 sets … were warm-ups" marks warm-ups, which is read whole below.
+    if (m && n(m[1]) >= 2 && !/\bwarm ?-?ups?\b/.test(t)) return rest(m, {from:1, to:n(m[1])});
     m = new RegExp(String.raw`\b(?:the |my )?(?:last|final) (${N}) ([a-z][a-z' -]*?) sets\b`).exec(t);
     if (m) return {text:t.replace(m[0], m[2]).replace(/ {2,}/g, " ").trim(), name:m[2], pick:{last:n(m[1])}};
     m = new RegExp(String.raw`\b(?:the )?sets? (${N}) (?:and|&|to|through|-) (${N}) (?:of|for|on) (?:my |the )?`).exec(t)
