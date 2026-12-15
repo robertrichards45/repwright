@@ -49,6 +49,7 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await page.clock.fast_forward(max(0,workout.get("restEnd",0)-await page.evaluate("()=>Date.now()"))+1000)
     gates=await page.evaluate("()=>['warmup','cooldown'].map(p=>RWWorkoutPhases.canChange(window.__rw.state.ACTIVE,p))")
     assert gates==[False,True],gates
+    await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
     section=page.locator("#view:has([data-phase-card])")
     await section.locator("#phaseMinutes_cooldown").fill("3")
     await section.get_by_role("button",name="Log cool-down",exact=True).click()

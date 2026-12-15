@@ -159,6 +159,7 @@ jobs:
             test/advanced_programming_accept.py \
             test/populated_migration_accept.py \
             test/coach_plain_change_accept.py \
+            test/phase_items_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \
