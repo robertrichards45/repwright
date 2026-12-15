@@ -22803,6 +22803,10 @@ const armAudioOnInteraction=event=>{
   if(panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]'))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
+  // The elapsed rest alarm owns the sound. Don't take audio focus before
+  // logging the set when BeyondRep has seen music on the installed iPhone.
+  if(target?.closest?.('[data-act="doneSet"]')&&
+     (protectWorkoutMusicFromTimerMedia()||staleWorkoutAppleMusic()))return;
   void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);
