@@ -348,6 +348,16 @@ test("corrects cardio readings and saves feedback against the right exercise", (
     assert.deepEqual(both.changes, {distance:{value:distance, unit}, minutes:25}, said);
   }
   assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("the run yesterday was 5k"), LIB, NOW).proposal.changes, {distance:{value:5, unit:"km"}});
+  // A stopwatch time: mm:ss, or h:mm:ss.
+  for (const [said, minutes, after] of [["the run yesterday was 25:30", 25.5, "25.5 min"], ["my run yesterday took 25:30", 25.5, "25.5 min"],
+    ["the run yesterday was 25.5 minutes", 25.5, "25.5 min"], ["the treadmill run yesterday was 1:05:00", 65, "1 hr 5 min"]]) {
+    const time = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.deepEqual(time.changes, {minutes}, said);
+    assert.deepEqual(time.rows, [{label:"Time", before:"20 min", after}], said);
+  }
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("I ran 3 miles in 24:00 yesterday"), LIB, NOW).proposal.changes, {distance:{value:3, unit:"mi"}, minutes:24});
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("the run yesterday was 25:15"), LIB, NOW).invalid, /whole or half minutes/);
+  assert.equal(C.parseHistoryCorrection("move my run yesterday to 6:30"), null, "a clock time to move to isn't a run's time");
   assert.equal(C.parseHistoryCorrection("i walked 10k steps yesterday"), null, "steps aren't a distance");
   for (const said of ["bench yesterday: the last set was 6 reps", "for bench yesterday, set 3 was 6 reps"]) {
     const fix = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
