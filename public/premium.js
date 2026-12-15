@@ -1097,7 +1097,11 @@ window.RWPremium = (() => {
       const baseRoles = focusRoles ? focusRoles : light ? [5,4,4] : split === "upperLower" ? (index % 2 ? lower : upper) : split === "ppl" ? [[1,1,4,5],[2,2,4,5],lower][index%3] : full;
       // Fat loss: cardio follows the first main lifts so it isn't the first thing the time limit squeezes out.
       const roles = cfg.goal === "fatloss" && baseRoles.includes(5) ? (()=>{const r=baseRoles.filter(x=>x!==5);r.splice(Math.min(3,r.length),0,5);return r;})() : baseRoles;
-      const day = {dow,name:cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
+      // What this day is for, independent of how it's built: checked after building (RWIntent), never inferred from the result.
+      const dayIntent = !window.RWIntent ? null : cfg.focus ? window.RWIntent.intentFor(cfg.focus, cfg.focusGroups || [])
+        : light ? window.RWIntent.fromFocus("conditioning") : split === "upperLower" ? window.RWIntent.fromFocus(index % 2 ? "lower" : "upper")
+        : split === "ppl" ? [window.RWIntent.fromGroups(["chest","shoulders","triceps"],"Push"), window.RWIntent.fromGroups(["back","biceps"],"Pull"), window.RWIntent.fromFocus("lower")][index % 3] : null;
+      const day = {dow,name:cfg.focus === "muscles" ? (dayIntent?.label || "Muscle focus") : cfg.focus ? {full:"Full body", upper:"Upper body", lower:"Lower body", conditioning:"Conditioning & core"}[cfg.focus] : light ? `Conditioning & core ${Math.floor(index/2)+1}` : split === "upperLower" ? (index % 2 ? "Lower body" : "Upper body") : split === "ppl" ? ["Push","Pull","Legs"][index%3] : cfg.goal === "conditioning" ? `Conditioning ${index+1}` : `Full body ${index+1}`,items:[]};
       const favorites = candidates.filter(x=>preferredActivity(x,cfg));
       const supplemental = !cfg.onlyActivities && resistanceGoal(cfg) && favorites.length && !favorites.some(isResistance)
         ? candidates.filter(isResistance) : [];
@@ -1122,8 +1126,8 @@ window.RWPremium = (() => {
         const paired = pairedWith(exercise);
         if (paired) day.items.splice(0, day.items.length, ...paired);
       };
-      if (emphasis) {
-        const choices = pool.filter(x=>exerciseModes(x,cfg.gear).includes(emphasis));
+      if (emphasis && pool.some(x=>exerciseModes(x,cfg.gear).includes(emphasis) && !(dayIntent && window.RWIntent.check(x, dayIntent)))) {
+        const choices = pool.filter(x=>exerciseModes(x,cfg.gear).includes(emphasis) && !(dayIntent && window.RWIntent.check(x, dayIntent)));
         const modePriority = emphasis === "cycling" ? choices.filter(x=>!timedIntervals(x)) : emphasis === "intervals" ? choices.filter(x=>!exerciseModes(x,cfg.gear).includes("cycling")) : choices;
         const preferred = modePriority.length ? modePriority : choices;
         add(preferred.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || preferred[(index+variation)%preferred.length]);
@@ -1134,7 +1138,30 @@ window.RWPremium = (() => {
           estMinutes({items:[...day.items,movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (optional) add(optional);
       }
-      for (const role of roles) {
+      if (cfg.focus === "muscles" && dayIntent) {
+        // Named muscles ("biceps and triceps"): take turns between them, each time the next fitting exercise whose
+        // primary muscle is that group, until the time is used or six exercises are in.
+        const byGroup = dayIntent.groups.map(g => pool.filter(x => window.RWIntent.GROUPS[g].includes(String(x.m || "").toLowerCase()) && x.p !== "cardio"));
+        for (let round = 0, added = true; added && day.items.length < 6; round++) {
+          added = false;
+          for (const list of byGroup) {
+            if (day.items.length >= 6) break;
+            const choice = list.filter(x => !day.items.some(i => i.exId === x.id) && fits(x));
+            const pick = choice.find(x=>priority.some(p=>x.n.toLowerCase().includes(p))) || choice[(round + variation) % Math.max(1, choice.length)];
+            if (pick) { const n = day.items.length; add(pick); if (day.items.length > n) added = true; }
+          }
+        }
+        // Few matching exercises with this equipment: use the time with more sets (up to 5) instead of other muscles.
+        for (let guard = 0; guard < 12 && day.items.length && estMinutes(day) < +cfg.minutes * 0.75; guard++) {
+          const item = day.items.filter(i => i.kind === "strength" && i.sets < 5).sort((a, b) => a.sets - b.sets)[0];
+          if (!item) break;
+          item.sets += 1;
+          if (estMinutes(day) > +cfg.minutes) { item.sets -= 1; break; }
+        }
+        // Named muscles with nothing that fits are reported, never silently swapped for other muscles.
+        day.missing = dayIntent.groups.filter(g => !day.items.some(i => window.RWIntent.GROUPS[g].includes(String(exOf(i.exId)?.m || "").toLowerCase())));
+      }
+      else for (const role of roles) {
         if (role === 5 && day.items.some(item=>item.kind === "cardio")) continue;
         const choices = pool.filter(x => patternsByRole[role].includes(x.p) && !day.items.some(item=>item.exId === x.id) && fits(x));
         if (!choices.length) continue;
@@ -1146,6 +1173,17 @@ window.RWPremium = (() => {
       if (!day.items.length && favorites.length && !cfg.onlyActivities) {
         const next = candidates.find(x=>roles.some(role=>patternsByRole[role].includes(x.p)) && estMinutes({items:[movementFor(x,cfg,phase)]}) <= +cfg.minutes);
         if (next) add(next);
+      }
+      if (dayIntent && day.items.length) {
+        const check = window.RWIntent.validateDay(day, dayIntent, exOf);
+        if (!check.ok) {
+          const fixed = window.RWIntent.repairDay(day, dayIntent, {lookup:exOf, candidates:pool.filter(x=>fits(x)), makeItem:x=>movementFor(x,cfg,phase)});
+          const again = window.RWIntent.validateDay(fixed.day, dayIntent, exOf);
+          try { window.RWDiagRecord?.("builder.intent_violation", {op:cfg.focus ? "today" : "program", outcome:check.violations[0].reason.slice(0, 40).replace(/[^\w-]/g, "-"),
+            class:again.ok && fixed.day.items.length ? "recovered" : "confirmed", recovered:again.ok && fixed.day.items.length > 0, detail:`${dayIntent.label}: ${check.violations.length} exercise(s) didn't fit`}); } catch {}
+          if (!again.ok || !fixed.day.items.length) throw new Error(`I couldn't build ${dayIntent.label.toLowerCase()} with your equipment and time without including other muscles. Try more time or different equipment.`);
+          day.items.splice(0, day.items.length, ...fixed.day.items);
+        }
       }
       if (!day.items.length) throw new Error(`${day.name} has no eligible exercises within your time limit. Adjust your split, activity choices, equipment or time.`);
       return day;
@@ -1222,11 +1260,12 @@ window.RWPremium = (() => {
       if (r.upper < 48 && r.lower > r.upper) return {focus:"lower", reason:"Your upper body was trained more recently, so today is lower body."};
       return {focus:"full", reason:r.upper === Infinity && r.lower === Infinity ? "No recent sessions are logged, so today is full body." : "Both upper and lower body have had at least two days to recover, so today is full body."};
     }
-    function todayWorkout({minutes = 30, focus = "auto", feeling = "normal", gear = null, now = Date.now()} = {}) {
+    function todayWorkout({minutes = 30, focus = "auto", groups = [], feeling = "normal", gear = null, now = Date.now()} = {}) {
       const m = Math.max(10, Math.min(120, Math.round(Number(minutes) / 5) * 5 || 30));
-      const chosen = focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
+      const muscleGroups = (Array.isArray(groups) ? groups : []).filter(g => window.RWIntent?.GROUPS[g]);
+      const chosen = muscleGroups.length ? {focus:"muscles", reason:""} : focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
-        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
+        recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, focusGroups:muscleGroups, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
       const candidates = buildCandidates(cfg);
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
@@ -1234,7 +1273,12 @@ window.RWPremium = (() => {
         for (let v = offlineVariation; v < offlineVariation + 3; v++) {
           const day = splitCardioDay(offlineDay(candidates,budget,cfg.weekdays[0],0,0,v),candidates,budget);
           const withTargets = reserve.warmup || reserve.cooldown ? {...day, phaseTargets:phaseTargetsOf(reserve)} : day;
-          if (day.items.length && estMinutes(withTargets) <= m) { offlineVariation += 1; return {...withTargets, focus:chosen.focus, reason:chosen.reason, minutes:m, feeling}; }
+          if (day.items.length && estMinutes(withTargets) <= m) {
+            offlineVariation += 1;
+            const missing = (day.missing || []).map(g => window.RWIntent.GROUP_LABEL[g].toLowerCase());
+            const note = missing.length ? `No ${missing.join(" or ")} exercises fit your equipment and rules, so ${missing.length === 1 ? "it isn't" : "they aren't"} included. Add equipment in your fitness profile or pick “Where are you training?”.` : "";
+            return {...withTargets, focus:chosen.focus, groups:muscleGroups, reason:[chosen.reason, note].filter(Boolean).join(" "), minutes:m, feeling};
+          }
         }
       }
       throw new Error(`Nothing fits in ${m} minutes with your equipment. Try a little more time.`);

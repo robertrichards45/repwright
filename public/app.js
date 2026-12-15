@@ -1195,10 +1195,10 @@ VIEWS.today = () => {
       <div class="fp-work-acts"><a class="fp-act" href="#plan">View plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button></div>`
     : ns ? `<h2 class="fp-work-title">${esc(ns.name)}</h2><p class="fp-work-meta">${estMinutes(ns)} min <span aria-hidden="true">·</span> ${(n => `${n} exercise${n === 1 ? "" : "s"}`)(ns.items.filter(i => i.kind !== "warmup").length)}</p><p class="fp-work-phase">${esc(blockFor(p,nx.wk).name)}</p></div>
       <button class="fp-btn pri today-start" data-act="startDay" data-wk="${nx.wk}" data-dow="${ns.dow}" aria-label="Start workout: ${esc(ns.name)}">${ic("play",20)} Start workout</button>
-      <div class="fp-work-acts">${nx.inDays === 0 && p ? `<a class="fp-act" href="#edit/${nx.wk}:${ns.dow}:today:${esc(p.id)}" aria-label="Edit today’s workout before starting">Edit today</a>` : ""}<a class="fp-act" href="#plan">Preview plan</a><button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
+      <div class="fp-work-acts">${nx.inDays === 0 && p ? `<a class="fp-act" href="#edit/${nx.wk}:${ns.dow}:today:${esc(p.id)}" aria-label="Edit today’s workout before starting">Edit today</a>` : ""}<a class="fp-act" href="#plan">Preview plan</a>${nx.inDays > 0 ? '<a class="fp-act" href="#build">New plan</a>' : ""}<button class="fp-act" data-premium="music" aria-label="Workout music">Music</button>${nx.inDays === 0 ? '<button class="fp-act" data-act="notToday">Not today?</button>' : ""}${nx.moved ? `<span class="fp-note">Moved from ${esc(fmtDate(new Date(nx.moved + "T12:00").getTime()))}</span>` : ""}${S.dayOverrides?.[trainingDay()]?.type === "rest" && nx.inDays > 0 ? `<span class="fp-note">${S.dayOverrides[trainingDay()].reason === "moved" ? "Today’s session was moved." : "Rest day by choice."}</span><button class="fp-act" data-act="undoToday">Undo</button>` : ""}</div>`
     : `<h2 class="fp-work-title">${p ? "Rest day" : "Ready when you are"}</h2><p class="fp-work-meta">${p ? "There’s no workout scheduled." : "Log a workout or choose a plan."}</p></div>
       <button class="fp-btn pri today-start" data-act="startEmpty">${ic("plus",20)} Start blank workout</button>
-      <div class="fp-work-acts"><button class="fp-act" data-act="todayWorkout">Workout for today</button><a class="fp-act" href="#plan">View plans</a></div>`}
+      <div class="fp-work-acts"><button class="fp-act" data-act="todayWorkout">Workout for today</button><a class="fp-act" href="#build">${p ? "New plan" : "Build a plan"}</a>${p ? '<a class="fp-act" href="#plan">View plans</a>' : ""}</div>`}
   </section>`;
   const micTxt = S.settings.coachMicMuted ? "Microphone muted" : S.settings.guideQuiet ? "Quiet workout" : guide.enabled() ? "Listens briefly after a question or check-in" : "Mic only on when you talk";
   if (imp && !SESS.length && !ACTIVE && !S.pause) return `<div class="today-dashboard">
@@ -1464,7 +1464,7 @@ VIEWS.plan = () => {
       <span class="tag ok">Active plan</span>
       <h1>${esc(p.name)}</h1>
       ${p.desc ? `<p class="mute">${esc(p.desc)}</p>` : ""}
-      <div class="row plan-overview-actions"><button class="btn sm" id="showSavedPlans">Saved plans · ${plans.length}</button>
+      <div class="row plan-overview-actions"><a class="btn sm pri" href="#build">${ic("plus",16)} New plan</a><button class="btn sm" id="showSavedPlans">Saved plans · ${plans.length}</button>
       <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(p.id)}" aria-label="Share ${esc(p.name)}">Share plan</button></div>
     </section>
     <section class="card studio-entry" aria-label="Plan studio">
@@ -2581,7 +2581,9 @@ function todayWorkoutSheet(generate = false) {
   sheet(`<div class="today-builder stack"><header><span class="lib-kicker">Adaptive workout</span><h3>Workout for today</h3>
       <p class="small mute">Built from your fitness profile's equipment and exclusions. Nothing changes in your plan.</p></header>
     <fieldset class="fs"><legend>Time</legend>${seg("minutes", [10, 15, 20, 30, 45, 60].map(n => [n, `${n} min`]), "Time available")}</fieldset>
-    <fieldset class="fs"><legend>Focus</legend>${seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}</fieldset>
+    <fieldset class="fs"><legend>Focus</legend>${(todayPick.groups || []).length ? seg("focusShown", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus").replace(/data-key="focusShown"/g, 'data-key="focus"') : seg("focus", [["auto","Auto"],["full","Full body"],["upper","Upper"],["lower","Lower"],["conditioning","Conditioning"]], "Focus")}
+      <p class="small mute" style="margin:8px 0 4px">Or pick muscles</p>
+      <div class="chips today-muscles" role="group" aria-label="Muscles">${["chest","back","shoulders","biceps","triceps","arms","legs","glutes","core"].map(g => { const on = (todayPick.groups || []).includes(g); return `<button type="button" class="chip${on ? " on" : ""}" data-act="todayMuscle" data-val="${g}" aria-pressed="${on}">${esc(window.RWIntent?.GROUP_LABEL[g] || g)}</button>`; }).join("")}</div></fieldset>
     <fieldset class="fs"><legend>How do you feel?</legend>${seg("feeling", [["fresh","Fresh"],["normal","Normal"],["tired","Tired"]], "How you feel")}</fieldset>
     <fieldset class="fs"><legend>Where are you training?</legend>${seg("where", [["usual","Usual equipment"], ...(Array.isArray(todayPick.gear) ? [["said", todayPick.gear.filter(k => k !== "bw").map(k => RW.EQUIP[k]).join(", ") || "Bodyweight"]] : []), ...todayGyms.map(g => [g.id, g.label]), ["bodyweight","Bodyweight only"]], "Where you're training")}
       <p class="small mute">For this workout only. Your fitness profile and saved gyms don't change.</p></fieldset>
@@ -3363,7 +3365,7 @@ VIEWS.train = () => {
     return `<div class="stack train-ready"><h1>Train</h1>
     ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
-    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
+    <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
   const busy = A.exercises.filter(e => !e.skipped);
   const next = guide.enabled()?guidedNextOpenSet():nextOpenSet();
@@ -18428,7 +18430,7 @@ async function coachChangeTurn(q, stage = "all") {
   if (C.parseNoOutdoor(q)) { await coachNoOutdoor(q); return true; }
   const gearToday = C.parseGearToday(q);
   if (gearToday) { await coachGearToday(q, gearToday); return true; }
-  if (C.parseRebuild(q)) { await coachOfferRebuild(q); return true; }
+  if (C.parseRebuild(q)) { await coachPost(q, prog() ? "Opening the Builder. Your current plan stays as it is until you review and save a new one." : "Opening the Builder. Nothing is saved until you review the plan."); location.hash = "#build"; return true; }
   const emphasis = C.parseEmphasis(q);
   if (emphasis) { await coachEmphasis(q, emphasis); return true; }
   const never = C.parseNeverExercise(q);
@@ -18451,12 +18453,12 @@ async function coachChangeTurn(q, stage = "all") {
 }
 // "Build me a chest workout for today": Workout for today with the focus and time set; the person reviews it there.
 // With an empty blank workout running, the exercises are added to it.
-async function coachBuildToday(q, {focus, minutes, area}) {
+async function coachBuildToday(q, {focus, groups = [], minutes}) {
   if (ACTIVE && !blankFillable()) return coachPost(q, "You already have a workout in progress. Finish or discard it first, or ask me to swap or add an exercise.");
   const sizes = [10, 15, 20, 30, 45, 60], fit = minutes ? sizes.reduce((a, b) => Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a) : null;
-  todayPick = {...todayPick, focus, ...(fit ? {minutes:fit} : {})}; todayDraft = null;
-  const said = area && !["upper","lower","full body","full-body","cardio","conditioning","upper body","lower body"].includes(area) ? ` (${focus} body, which covers ${area})` : "";
-  await coachPost(q, `Here’s a workout for today${said}. Review it and tap ${ACTIVE ? "Add to this workout" : "Start this workout"}; nothing starts until you do.`);
+  todayPick = {...todayPick, focus:focus === "muscles" ? "auto" : focus, groups:focus === "muscles" ? groups : [], ...(fit ? {minutes:fit} : {})}; todayDraft = null;
+  const what = focus === "muscles" ? (window.RWIntent?.fromGroups(groups)?.label || "those muscles").toLowerCase() : focus === "auto" ? "today" : ({upper:"upper body", lower:"lower body", full:"full body", conditioning:"conditioning"}[focus]);
+  await coachPost(q, `Here’s a ${what === "today" ? "" : what + " "}workout for today. Every exercise is checked against what you asked for. Review it and tap ${ACTIVE ? "Add to this workout" : "Start this workout"}; nothing starts until you do.`);
   await openTodayWorkout();
   return todayWorkoutSheet(true);
 }
@@ -22493,7 +22495,8 @@ document.addEventListener("click", async e => {
       if (field && form) { field.value = "Make next week a deload"; form.requestSubmit(); }
       break;
     }
-    case "todayPick": todayPick = {...todayPick, [b.dataset.key]: b.dataset.key === "minutes" ? +b.dataset.val : b.dataset.val}; todayDraft = null; todayWorkoutSheet(); break;
+    case "todayPick": todayPick = {...todayPick, [b.dataset.key]: b.dataset.key === "minutes" ? +b.dataset.val : b.dataset.val, ...(b.dataset.key === "focus" ? {groups:[]} : {})}; todayDraft = null; todayWorkoutSheet(); break;
+    case "todayMuscle": { const g = b.dataset.val, list = todayPick.groups || []; todayPick = {...todayPick, groups:list.includes(g) ? list.filter(x => x !== g) : [...list, g]}; todayDraft = null; todayWorkoutSheet(); break; }
     case "todayBuild": todayWorkoutSheet(true); $("#sheet .today-preview h4")?.focus?.(); break;
     case "todayStart": await startTodayWorkout(); break;
     case "blankBuild": await openTodayWorkout(); break;
@@ -23961,4 +23964,5 @@ const premiumBridge=RWPremium.install({
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
 window.__rw = {get state() { return {S, PROGS, SESS, ACTIVE}; }, aiCall, requestAi, dispatch:dispatchGuidedAction, guidedKeys:() => ({workout:guidedWorkoutKey(ACTIVE), set:ACTIVE ? guidedSetKey(ACTIVE, nextOpenSet()) : null}), restEnd:() => restEnd, stepFor, coachVoiceChange, noteIncident, noteVoiceEnd, incidentsIdle:() => incidentWrite, nextOpen:() => { const n = nextOpenSet(); return n ? {exId:n.e.exId, name:n.e.name} : null; }};
+window.__rw.todayWorkout = options => premiumBridge.todayWorkout(options);
 }

@@ -109,8 +109,15 @@ test("equipment for today, indoors only, a new plan and a fat-loss-with-muscle g
 });
 
 test("a workout for today is read with its focus and time; programs and questions are left alone", () => {
-  assert.deepEqual(C.parseBuildToday("build me a chest workout for today"), {focus:"upper", minutes:null, area:"chest"});
-  assert.deepEqual(C.parseBuildToday("make me a 30 minute leg workout"), {focus:"lower", minutes:30, area:"leg"});
-  assert.deepEqual(C.parseBuildToday("give me a workout for today"), {focus:"auto", minutes:null, area:null});
+  assert.deepEqual(C.parseBuildToday("build me a chest workout for today"), {focus:"muscles", groups:["chest"], minutes:null, area:"chest"});
+  assert.deepEqual(C.parseBuildToday("make me a 30 minute leg workout"), {focus:"muscles", groups:["legs"], minutes:30, area:"leg"});
+  assert.deepEqual(C.parseBuildToday("build me a biceps and triceps workout"), {focus:"muscles", groups:["biceps", "triceps"], minutes:null, area:"biceps and triceps"});
+  assert.deepEqual(C.parseBuildToday("make me an upper body workout for today"), {focus:"upper", groups:[], minutes:null, area:"upper body"});
+  assert.deepEqual(C.parseBuildToday("give me a workout for today"), {focus:"auto", groups:[], minutes:null, area:null});
   for (const q of ["plan a workout", "what workout should I do today?", "build me a new program"]) assert.equal(C.parseBuildToday(q), null, q);
+});
+
+test("asking for a new plan opens the Builder", () => {
+  for (const q of ["build me a new plan", "I want a new workout plan", "make me a new program", "Redesign my entire workout program."]) assert.deepEqual(C.parseRebuild(q), {}, q);
+  for (const q of ["what is a good program?", "is my plan good"]) assert.equal(C.parseRebuild(q), null, q);
 });

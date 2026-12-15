@@ -62,6 +62,11 @@ async def main():
             await until(pa, "async()=>((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
             await pa.evaluate("()=>RWDiagFlush()")
             check("coach.no_response" in await pa.evaluate(queue) and not any(e["code"] == "coach.no_response" for e in lines(store)), "offline: the event waits on the device")
+            # Typed words never travel, even in a Coach request.
+            await ca.set_offline(False)
+            await pa.evaluate("()=>window.dispatchEvent(new Event('online'))")
+            await until(pa, "async()=>!((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
+            check(any(e["code"] == "coach.no_response" for e in lines(store)), "back online: the buffered event is sent and leaves the queue")
             # A real same-origin peer would treat a generic kv write as a
             # workout change and could revoke an in-progress Coach action.
             peer = await ca.new_page()
@@ -80,11 +85,6 @@ async def main():
             await until(peer, "()=>diagPeerPulses.includes('kv')")
             check(await peer.evaluate("()=>diagPeerPulses") == ["kv"], "diagnostic queue and ack stay quiet; a normal state write still notifies a peer")
             await peer.close()
-            # Typed words never travel, even in a Coach request.
-            await ca.set_offline(False)
-            await pa.evaluate("()=>window.dispatchEvent(new Event('online'))")
-            await until(pa, "async()=>!((await RWDB.get('kv','diagQueue'))||[]).some(e=>e.code==='coach.no_response')")
-            check(any(e["code"] == "coach.no_response" for e in lines(store)), "back online: the buffered event is sent and leaves the queue")
             await pa.locator("#coachIn").fill("secretword squat plan please do something"); await pa.locator("#coachIn").press("Enter")
             await pa.wait_for_timeout(1500)
             # Quick feedback attaches the last request's trail.

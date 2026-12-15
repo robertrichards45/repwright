@@ -2285,18 +2285,24 @@
   function parseBuildToday(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
-    const m = /^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?(?:(full[- ]body|upper[- ]body|upper|lower[- ]body|lower|leg|legs|chest|back|shoulders?|arms?|push|pull|glutes?|cardio|conditioning|core|abs) )?(?:workout|session|training session)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$/.exec(t);
+    const AREA = "full[- ]body|upper[- ]body|upper|lower[- ]body|lower|legs?|chest|back|shoulders?|arms?|biceps?|triceps?|push|pull|glutes?|cardio|conditioning|core|abs|hamstrings?|quads?|calves";
+    const m = new RegExp(`^(?:(?:can you|could you|please|coach|hey coach|i (?:want|need)(?: you)? to|let'?s) )?(?:build|make|give|create|plan|put together|design)(?: me| us)? (?:a |an |my )?(?:quick |short |good |solid |hard |easy )?(?:(\\d{1,3}) ?(?:min(?:ute)?s?|-minute) )?((?:(?:${AREA})(?:,? (?:and|&|plus) |, | ))*?(?:${AREA}) )?(?:workout|session|training session|day)(?: for)?(?: (?:today|right now|now|this morning|this afternoon|this evening|tonight))?(?: please)?$`).exec(t);
     if (!m) return null;
     if (!m[1] && !m[2] && !/\b(?:today|right now|now|tonight|this (?:morning|afternoon|evening))\b/.test(t)) return null;
-    const area = m[2] || "";
-    const focus = /full/.test(area) ? "full" : /upper|chest|back|shoulder|arm|push|pull/.test(area) ? "upper" : /lower|leg|glute/.test(area) ? "lower" : /cardio|conditioning/.test(area) ? "conditioning" : "auto";
+    const area = (m[2] || "").trim();
     const minutes = m[1] ? Math.max(10, Math.min(60, Number(m[1]))) : null;
-    return {focus, minutes, area:area || null};
+    // Muscles named ("biceps and triceps", "chest", "push") become a muscle focus; regions stay a region focus.
+    const I = typeof module === "object" && module.exports ? require("./workout-intent.js") : (typeof window !== "undefined" ? window.RWIntent : null);
+    const intent = area && I ? I.parse(area) : null;
+    if (intent?.focus === "muscles") return {focus:"muscles", groups:intent.groups, minutes, area};
+    const focus = intent?.focus || "auto";
+    return {focus, groups:[], minutes, area:area || null};
   }
   // "Redesign my entire workout program", "build me a new plan": a new plan through the Builder.
   function parseRebuild(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
+    if (/^(?:i (?:want|need|'?d like)|give me|let'?s (?:do|start|make)|time for|i'?m ready for) (?:a |an )?(?:new|brand new|different|fresh) (?:workout |training )?(?:program|plan|routine)(?: please)?$/.test(t)) return {};
     return /^(?:(?:i (?:want|need|'?d like) (?:to|you to)|can you|could you|please|let'?s) )?(?:redesign|rebuild|redo|remake|start over (?:with|on)|make me|give me|build me|create|write me|design me|design) (?:my |a |an )?(?:new |brand new |whole new |completely new |different )?(?:entire |whole |full )?(?:new )?(?:workout |training )?(?:program|plan|routine)(?: from scratch| for me)?(?: please)?$/.test(t) ? {} : null;
   }
   // "I'm traveling next week", "I'll be at a hotel for 4 days", "on a work trip this weekend". Returns when:

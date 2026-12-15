@@ -478,3 +478,7 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .owner-center .owner-sev{font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08)}
 .owner-center .sev-critical .owner-sev{background:rgba(220,38,38,.25);color:#fca5a5}
 .owner-center .sev-error .owner-sev{background:rgba(234,88,12,.22);color:#fdba74}
+/* Workout for today: muscle picks */
+.today-muscles{display:flex;flex-wrap:wrap;gap:8px}
+.today-muscles .chip{min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.today-muscles .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
