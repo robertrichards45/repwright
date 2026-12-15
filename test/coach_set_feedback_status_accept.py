@@ -42,7 +42,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Complete set 1",exact=True).click()
     status=page.locator("#guidedStatus")
