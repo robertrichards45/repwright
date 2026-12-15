@@ -13,9 +13,9 @@ function app({aiCall,mode=''} = {}) {
     getElementById(id) { return elements.get(`#${id}`) || null; },
   };
   const context = vm.createContext({RW, VIEWS, window, document, FormData, navigator:{onLine:true},
-    RWGuidedSession:{install() {}}, RWPremium:{install() {}},
+    RWCoachActions:require('../public/coach-actions.js'), RWGuidedSession:{install() {}}, RWPremium:{install() {}},
   });
-  for (const name of ['data.js','program.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
+  for (const name of ['data.js','program.js','program-evidence.js']) vm.runInContext(readFileSync(require.resolve(`../public/${name}`),'utf8'), context);
   const logger = readFileSync(require.resolve('../public/app.js'),'utf8').split('/* ================= boot ================= */')[0];
   vm.runInContext(`${logger}\nwindow.test = {profileFromForm, profileEntryUnits, fitnessProfileContext, targets, EX, exOf, allowed, trainingProfile, estMinutes, state:() => S};\n}`, context);
   vm.runInContext(readFileSync(require.resolve('../public/premium.js'),'utf8'), context);
@@ -115,6 +115,30 @@ test('advanced AI builder includes intake answers and shows distinct validated p
   await assert.rejects(harness.action('buildAI'),/outside the program limits/);
 });
 
+test('AI drafts display verified programming facts without model citations or claims', async () => {
+  const madeUp='Fabricated Training Institute, PMID 999999999';
+  let request;
+  const harness=app({aiCall:async body=>{
+    request=body;
+    return {
+      json:{blocks:[{name:madeUp,note:madeUp,days:[{name:madeUp,items:[
+        {id:'barbell-bench-press',sets:2,repsMin:6,repsMax:8,restSeconds:120,rir:3},
+      ]}]}],rationale:madeUp,benchmark:madeUp,research:{sources:[{id:'999999999',title:madeUp}]}},
+      research:{status:'baseline',sources:[{id:'41843416',title:'ACSM position stand'}]}
+    };
+  }});
+  harness.VIEWS.build();
+  harness.form(enjoymentForm('',{rwBuildGoal:'strength',rwBuildDays:'1',rwBuildWeeks:'4',rwBuildMinutes:'45'}),
+    {'data-rw-weekday':['1'],'data-rw-gear':['bb','db','bn','rk']});
+  const preview=await harness.action('buildAI');
+  assert.doesNotMatch(preview,/Fabricated Training Institute|999999999/);
+  assert.match(preview,/Barbell bench press/);
+  assert.match(preview,/2 × 6–8/);
+  assert.match(preview,/Scientific foundation/);
+  assert.match(preview,/PMC12965823/);
+  assert.doesNotMatch(request.prompt,/rationale,benchmark/);
+});
+
 test('saved restrictions constrain manual and automatic builder candidates', async () => {
   const restricted = 'barbell-bent-over-row';
   let prompt;
@@ -145,19 +169,24 @@ test('the automatic builder stops disclosed specialist needs before issuing an A
   let calls=0;
   const harness=app({aiCall:async()=>{calls++;}});
   const original=harness.state().profile;
-  for(const [profile,scope,expected] of [
-    [{...original,age:16},'',/supports adults/],
-    [{...original,age:30,limitNotes:'I’m pregnant'},'',/pregnancy or postpartum/],
-    [{...original,age:30,limitNotes:'Rehabilitation after a recent injury'},'',/injury rehabilitation/],
-    [{...original,age:30},'medical',/medically supervised training/],
+  for(const [profile,fields,expected] of [
+    [{...original,age:16},{},/supports adults/],
+    [{...original,age:30,limitNotes:'I’m pregnant'},{},/pregnancy or postpartum/],
+    [{...original,age:30,limitNotes:'Rehabilitation after a recent injury'},{},/injury rehabilitation/],
+    [{...original,age:30},{rwBuildScope:'medical'},/medically supervised training/],
+    [{...original,age:30},{rwBuildSexNotes:'I’m currently pregnant and would like to stay active.'},/pregnancy or postpartum/],
+    [{...original,age:30},{rwBuildHistory:'I recently had surgery and want to get back into training.'},/injury rehabilitation/],
+    [{...original,age:''},{rwBuildOutcome:'I am 16 years old and want to get stronger.'},/supports adults/],
   ]){
     harness.state().profile=profile;
     harness.VIEWS.build();
-    harness.form(enjoymentForm('',{rwBuildScope:scope}),enjoymentGear);
+    harness.form(enjoymentForm('',{rwBuildScope:'',rwBuildHistory:'',rwBuildSexNotes:'',...fields}),enjoymentGear);
     await assert.rejects(harness.action('buildAI'),expected);
     await assert.rejects(harness.action('buildRules'),expected);
   }
   assert.equal(harness.RW.automaticProgramScope({age:36,limitNotes:'Not currently pregnant'},''),'');
+  assert.equal(harness.RW.automaticProgramScope({age:36},'',{history:'I’m 16 weeks out from my event, and I had surgery 9 years ago.'}),'');
+  assert.equal(harness.RW.automaticProgramScope({age:36},'',{sexNotes:'I am not currently pregnant.'}),'');
   assert.equal(calls,0);
 });
 

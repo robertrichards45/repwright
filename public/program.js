@@ -101,14 +101,18 @@ RW.DEFAULT_PROFILE = {
 (function () {
   const weightWords = /\b(?:lift(?:ing|s)?(?: free)? weights?|weight[ -]?lifting|weight training|free weights?|weights?|dumbbells?|barbells?|strength machines?)\b|\blifting(?=\s*(?:[,.!?;]|$))/;
   // Explicit specialized programming needs have separate evidence and eligibility.
-  RW.automaticProgramScope = function (profile,requested) {
+  RW.automaticProgramScope = function (profile,requested,intake) {
     const age=Number(profile?.age);
-    if(Number.isFinite(age)&&age>0&&age<18)return "Automatic program design currently supports adults. A qualified youth fitness professional can guide a plan for this age.";
+    const notes=[profile?.limitNotes,intake?.history,intake?.sexNotes,intake?.outcome,intake?.activityNotes]
+      .filter(value=>typeof value==="string").join("\n").toLowerCase().replaceAll("’","'")
+      .replace(/\b(?:not|no longer)\s+(?:currently\s+)?(?:pregnant|postpartum)\b/g,"");
+    if(Number.isFinite(age)&&age>0&&age<18||
+        /\b(?:i am|i'm) (?:[5-9]|1[0-7]) years? old\b|\bfor (?:my|an?) (?:[5-9]|1[0-7])-year-old\b/.test(notes))
+      return "Automatic program design currently supports adults. A qualified youth fitness professional can guide a plan for this age.";
     const labels={pregnancy:"pregnancy or postpartum training",rehab:"injury rehabilitation",medical:"medically supervised training"};
     let scope=Object.hasOwn(labels,requested)?requested:null;
-    const notes=String(profile?.limitNotes||"").toLowerCase().replaceAll("’","'").replace(/\b(?:not|no longer)\s+(?:currently\s+)?pregnant\b/g,"");
-    if(!scope&&/\b(?:currently pregnant|i(?: am|'m) pregnant|pregnancy training|prenatal training|postpartum training)\b/.test(notes))scope="pregnancy";
-    if(!scope&&/\b(?:injury rehab(?:ilitation)?|rehabilitation (?:after|for) (?:a |my )?(?:recent |new )?(?:injury|surgery)|post[- ]surgery rehab)\b/.test(notes))scope="rehab";
+    if(!scope&&/\b(?:currently (?:pregnant|postpartum)|i(?: am|'m) (?:pregnant|postpartum)|pregnancy training|prenatal training|postpartum training)\b/.test(notes))scope="pregnancy";
+    if(!scope&&/\b(?:injury rehab(?:ilitation)?|rehabilitation (?:after|for) (?:a |my )?(?:recent |new )?(?:injury|surgery)|post[- ]surgery rehab|recovering from (?:a |my )?(?:recent |new )?(?:injury|surgery)|i (?:just|recently) had (?:\w+ )?surgery)\b/.test(notes))scope="rehab";
     if(!scope&&/\b(?:clinician[- ]directed training|medically supervised training)\b/.test(notes))scope="medical";
     return scope?`Automatic design does not cover ${labels[scope]}. Review your program with the qualified professional guiding your care.`:"";
   };

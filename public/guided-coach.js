@@ -29,14 +29,14 @@
   }
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
   const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
-    workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)[.!]?$","i");
+    workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|per dumbbell))?[.!]?$","i");
   function parseExactUnnumberedWakeSet(raw) {
     if(typeof raw!=="string"||raw.length>120||/[?\r\n]/.test(raw))return null;
     const match=exactUnnumberedWakeSet.exec(raw.trim().toLowerCase());
     if(!match)return null;
     const reps=readWorkoutNumber(match[1]),load=readWorkoutNumber(match[2]);
     return Number.isInteger(reps)&&reps>=1&&reps<=100&&Number.isFinite(load)&&load>0&&load<=2000?
-      {type:"set",reps,load,unit:/^k/.test(match[3])?"kg":"lb",bodyweight:false}:null;
+      {type:"set",reps,load,unit:/^k/.test(match[3])?"kg":"lb",bodyweight:false,...(match[4]?{basis:"each"}:{})}:null;
   }
   const spokenLoadWithUnits = new RegExp("^(?:(?:correct|change|update) (?:my |the )?(?:last set|last weight|weight)(?: weight)? to|make (?:that|it)|that was|it was) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
 
@@ -453,6 +453,12 @@
       || /^how long (?:is )?(?:(?:my|this|the) )?rest (?:left|remaining)$/.test(restQuestion)
       || /^(?:how (?:much (?:time )?|long )(?:is |do i have )?(?:still )?|what(?:'s| is) )(?:left|remaining) (?:on|in) (?:(?:the|my|this) )?rest timer$/.test(restQuestion))
       return {type:"get_rest_timer"};
+    const phaseTimerFinished=source.length<=100&&!/[\r\n;]/.test(source)&&
+      /^(?:(?:did|has) (?:(?:the|my|this) )?(warm[ -]?up|cool[ -]?down) timer (?:finish(?:ed)?|end(?:ed)?|reach(?:ed)? zero)|is (?:(?:the|my|this) )?(warm[ -]?up|cool[ -]?down) timer (?:done|finished|over))$/.exec(restQuestion);
+    if(phaseTimerFinished)return {type:"get_workout_countdown",timerScope:(phaseTimerFinished[1]||phaseTimerFinished[2]).replace(/[ -]/g,""),completionCheck:true};
+    const namedCountdown=source.length<=100&&!/[\r\n;]/.test(source)&&
+      /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)|what(?:'s| is) (?:left|remaining)) (?:on|in) (?:(?:the|my|this) )?(warm[ -]?up|cool[ -]?down|cardio)(?: timer| countdown)$/.exec(restQuestion);
+    if(namedCountdown)return {type:"get_workout_countdown",timerScope:namedCountdown[1].replace(/[ -]/g,"")};
     if(source.length<=100&&!/[\r\n;]/.test(source)&&
       /^(?:please )?(?:(?:how much time (?:is |do i have )?|how long (?:is )?)(?:left|remaining)(?: (?:on|in) (?:this|the current|my) timer)?|what(?:'s| is) (?:left|remaining) (?:on|in) (?:this|the current|my) timer)$/.test(restQuestion))
       return {type:"get_workout_countdown"};

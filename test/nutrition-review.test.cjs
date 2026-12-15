@@ -365,3 +365,65 @@ test("barcode package serving normalization avoids double scaling for 94.2 g ram
   assert.equal(project("1 package (94.2 g)", {...nutriments,proteins_serving:0}).nutrition.protein,0);
   assert.equal(project("1 package (94.2 g)", {...nutriments,proteins_serving:null}).nutrition.protein,10);
 });
+
+
+// grok/nutrition-integrity-batch-1: synthetic Open Food Facts payloads only; no network.
+test("barcode nutrition withholds physically impossible per-100 g values instead of presenting them as label facts", () => {
+  const {productDetails} = require("../barcode");
+  const project = (nutriments, serving_size = "") => productDetails("9876543210128", {status:1, product:{product_name:"Synthetic label", serving_size, nutriments}});
+  // A single nutrient cannot weigh more than the 100 g it is measured in.
+  let r = project({"energy-kcal_100g":380, proteins_100g:250, carbohydrates_100g:40, fat_100g:5});
+  assert.deepEqual(r.nutrition, {cal:380, carbs:40, fat:5});
+  assert.deepEqual(r.withheld, ["protein"]);
+  // Energy cannot exceed pure fat (about 9 kcal per gram); kJ typed into the kcal field is the usual cause.
+  r = project({"energy-kcal_100g":1590, proteins_100g:8, carbohydrates_100g:70, fat_100g:6});
+  assert.equal(r, null, "no usable energy means the product is not offered as a scanned entry");
+  // Protein + carbs + fat cannot exceed the food's weight; which field is wrong is unknown, so none is presented.
+  r = project({"energy-kcal_100g":400, proteins_100g:60, carbohydrates_100g:70, fat_100g:10});
+  assert.deepEqual(r.nutrition, {cal:400});
+  assert.deepEqual(r.withheld, ["protein","carbs","fat"]);
+  // A per-package value normalized against a much smaller serving weight is caught the same way.
+  r = project({"energy-kcal_serving":430, proteins_serving:10, carbohydrates_serving:54, fat_serving:19}, "15 g");
+  assert.equal(r, null);
+  // Real extremes stay intact: oil, sugar and zero-calorie products.
+  assert.deepEqual(project({"energy-kcal_100g":884, proteins_100g:0, carbohydrates_100g:0, fat_100g:100}).nutrition, {cal:884, protein:0, carbs:0, fat:100});
+  assert.deepEqual(project({"energy-kcal_100g":387, proteins_100g:0, carbohydrates_100g:100, fat_100g:0}).nutrition, {cal:387, protein:0, carbs:100, fat:0});
+  assert.equal(project({"energy-kcal_100g":0, proteins_100g:0, carbohydrates_100g:0, fat_100g:0}).withheld, undefined);
+  // Dense liquids are listed per 100 ml, so honey or syrup can exceed 100 g of carbohydrate per 100 ml.
+  assert.deepEqual(project({"energy-kcal_100g":430, proteins_100g:0.4, carbohydrates_100g:115, fat_100g:0}, "1 tbsp (21 ml)").nutrition, {cal:430, protein:0.4, carbs:115, fat:0});
+  assert.deepEqual(project({"energy-kcal_100g":430, proteins_100g:0.4, carbohydrates_100g:115, fat_100g:0}, "1 tbsp (21 g)").withheld, ["carbs"]);
+});
+
+test("concurrent barcode lookups for one product share a single Open Food Facts request", async () => {
+  const {lookup} = require("../barcode");
+  let calls = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const request = async () => { calls++; await gate; return {ok:true, status:200, json:async () => ({status:1, product:{product_name:"Synthetic bar", serving_size:"40 g", nutriments:{"energy-kcal_100g":400, proteins_100g:20, carbohydrates_100g:50, fat_100g:12}}})}; };
+  const code = "00000000000017";
+  const pending = [lookup(code, request), lookup(code, request), lookup(code, request)];
+  release();
+  const results = await Promise.all(pending);
+  assert.equal(calls, 1);
+  for (const r of results) assert.deepEqual(r.nutrition, {cal:400, protein:20, carbs:50, fat:12});
+  assert.deepEqual(await lookup(code, request), results[0]);
+  assert.equal(calls, 1, "a cached product is not requested again");
+  // A failed request is not cached and does not block a later retry.
+  let failing = 0;
+  const flaky = async () => { failing++; if (failing === 1) return {ok:false, status:503}; return request(); };
+  const other = "00000000000024";
+  await assert.rejects(Promise.all([lookup(other, flaky), lookup(other, flaky)]), /unavailable/);
+  assert.equal(failing, 1);
+  assert.equal((await lookup(other, flaky)).name, "Synthetic bar");
+  assert.equal(failing, 2);
+});
+
+test("quick-add foods state whether listed values are cooked or raw when the difference matters", () => {
+  const {readFileSync} = require("node:fs"), {runInNewContext} = require("node:vm");
+  const window = {};
+  runInNewContext(readFileSync(require.resolve("../public/data.js"), "utf8").replace("window.RW = window.RW || {};", "var RW = window.RW = {};"), {window});
+  const foods = new Map(window.RW.FOODS.map(row => [row[0], row.slice(1)]));
+  // USDA FoodData Central: 1 cup boiled broccoli (156 g) is about 55 kcal; 1 cup raw chopped (91 g) is about 31 kcal.
+  assert.equal(foods.has("Broccoli (1 cup)"), false, "an unlabeled cup of broccoli would credit raw broccoli with cooked values");
+  assert.deepEqual([...foods.get("Broccoli, cooked (1 cup)")], [55,4,11,1]);
+  for (const [name, values] of foods) assert.ok(values.length === 4 && values.every(v => Number.isFinite(v) && v >= 0), name);
+});

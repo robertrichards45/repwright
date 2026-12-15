@@ -284,6 +284,8 @@ async def main():
         recap_text=await brief.inner_text()
         assert all(private not in recap_text for private in ("Slow tempo","Band pull-aparts","Easy spin bike")),recap_text
         assert await page.evaluate("()=>!__authoredPhoneVoice.length&&!__authoredBridge.some(m=>m.type==='guidedCue')")
+        # Timer and editing controls sit under "Timer and options" on the warm-up card.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await page.get_by_role("button",name="Go through warm-up steps",exact=True).click()
         dialog=page.get_by_role("dialog")
         await expect(dialog.get_by_role("heading",name="Warm-up steps",exact=True)).to_be_visible()

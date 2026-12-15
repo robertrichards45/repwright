@@ -31,6 +31,9 @@ jobs:
       - name: Install Chromium test environment
         run: |
           python -m pip install playwright
+          # Chromium's system libraries come from Ubuntu; the runner's Microsoft package list
+          # isn't needed and fails apt-get update when that server refuses (403).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
       - name: Real application browser acceptance
         run: |
@@ -68,6 +71,7 @@ jobs:
             test/coach_spoken_rest_accept.py \
             test/coach_local_math_accept.py \
             test/coach_local_reference_accept.py \
+            test/coach_program_evidence_accept.py \
             test/coach_local_schedule_accept.py \
             test/coach_chat_dedupe_accept.py \
             test/workout_review_cost_accept.py \

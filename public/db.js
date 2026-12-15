@@ -22,12 +22,16 @@ window.RWDB = (() => {
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
-  async function tx(store, mode, fn, alongside) {
+  // Local diagnostic bookkeeping holds no workout or settings state. Broadcasting it
+  // as a workout write can revoke a microphone, readback, or timer in another tab.
+  const localDiagnosticKeys = new Set(["diagQueue","diagTester","crashTimes","ownerKey"]);
+  const shouldAnnounceWrite = (store,key) => store !== "kv" || !localDiagnosticKeys.has(key);
+  async function tx(store, mode, fn, alongside, notify = true) {
     const d = await open();
     return new Promise((res, rej) => {
       const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
-      t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      t.oncomplete = () => { res(out); if (mode === "readwrite" && notify) announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
   const allowsRestFeedbackShortcut=state=>{
@@ -38,6 +42,44 @@ window.RWDB = (() => {
   const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const isArchivedPlan = plan => Number.isFinite(plan?.archivedAt) && plan.archivedAt > 0;
   const planSelectionFields = ["activeProgramId","programDates","programPauses","programSchedules","dayOverrides","missedDismissed","startDate","pause"];
+
+  const savedPlanLocks=program=>Array.isArray(program?.planLocks)?program.planLocks:[];
+  const movementKey=item=>String(item?.exId||item?.ex||"").trim().toLowerCase();
+  function plannedWorkout(program,week,dow){
+    const blocks=(Array.isArray(program?.blocks)?program.blocks:[]).filter(block=>Array.isArray(block?.weeks)&&block.weeks.includes(week));
+    return blocks?.length===1&&Array.isArray(blocks[0].days)?blocks[0].days.find(day=>day?.dow===dow):null;
+  }
+  function workoutLockTarget(day,lock){
+    if(!lock.exercise)return day;
+    return (Array.isArray(day?.items)?day.items:[]).filter(item=>movementKey(item)===lock.exercise)[lock.occurrence];
+  }
+  function lockForWorkout(program,week,dow,index=null){
+    if(!Number.isInteger(week)||week<1||week>program?.weeksTotal||!Number.isInteger(dow)||dow<0||dow>6)return null;
+    const day=plannedWorkout(program,week,dow);
+    if(!day)return null;
+    if(index===null)return {week,dow};
+    const item=Array.isArray(day.items)&&day.items[index];
+    const exercise=movementKey(item);
+    if(!Number.isInteger(index)||index<0||!exercise||item.kind==="warmup")return null;
+    const occurrence=day.items.slice(0,index).filter(other=>movementKey(other)===exercise).length;
+    return {week,dow,exercise,occurrence};
+  }
+  const sameLock=(a,b)=>a?.week===b.week&&a?.dow===b.dow&&a?.exercise===b.exercise&&a?.occurrence===b.occurrence;
+  function programLockConflict(current,next){
+    if(!current)return "";
+    const locks=savedPlanLocks(current);
+    if(JSON.stringify(locks)!==JSON.stringify(savedPlanLocks(next)))return "Change plan locks in the Plan screen.";
+    for(const lock of locks){
+      if(!lock||!Number.isInteger(lock.week)||!Number.isInteger(lock.dow))return "This plan has an unreadable lock.";
+      const before=plannedWorkout(current,lock.week,lock.dow);
+      const after=plannedWorkout(next,lock.week,lock.dow);
+      const target=workoutLockTarget(before,lock);
+      if(target&&JSON.stringify(target)===JSON.stringify(workoutLockTarget(after,lock)))continue;
+      const label=lock.exercise?target?.ex||lock.exercise:before?.name||"Workout";
+      return `${label} is locked in Week ${lock.week}. Unlock it in Plan before changing it.`;
+    }
+    return "";
+  }
 
   function planSelection(state,id,startDate,defaultStartDate){
     const same = state.activeProgramId === id;
@@ -152,12 +194,13 @@ window.RWDB = (() => {
     scheduleStamp,workoutDayStart,workoutDate,workoutBoundary,
     compareAndStartScheduledWorkout: async (guard,draft,stillCurrent) => {
       const no=reason=>({saved:false,reason});
-      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,dayStart="00:00"}=guard||{};
+      const {programId,programExpected,scheduleExpected,localDay,validUntil,wk,dow,dayStart="00:00",expectedGymProfiles}=guard||{};
       if(typeof programId!=="string"||!programId||typeof programExpected!=="string"||!programExpected||
         typeof scheduleExpected!=="string"||!scheduleExpected||typeof localDay!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(localDay)||
         !Number.isFinite(validUntil)||!Number.isSafeInteger(wk)||wk<1||!Number.isInteger(dow)||dow<0||dow>6||
         !draft||typeof draft.id!=="string"||!draft.id||draft.programId!==programId||draft.wk!==wk||draft.dow!==dow||
-        !Array.isArray(draft.exercises)||typeof stillCurrent!=="function")return no("invalid");
+        !Array.isArray(draft.exercises)||typeof stillCurrent!=="function"||
+        (expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string"))return no("invalid");
       let workout;
       try{workout=structuredClone(draft);}catch{return no("invalid");}
       const currentTime=()=>{
@@ -172,6 +215,7 @@ window.RWDB = (() => {
         const transaction=db.transaction(["kv","programs","sessions"],"readwrite");
         const kv=transaction.objectStore("kv");
         const active=kv.get("active"), settings=kv.get("state"), program=transaction.objectStore("programs").get(programId);
+        const gyms=expectedGymProfiles===undefined?null:kv.get("gymProfiles");
         const history=transaction.objectStore("sessions").getAll();
         let result=no("changed");
         transaction.oncomplete=()=>{if(result.saved)announce("kv");resolve(result);};
@@ -179,6 +223,7 @@ window.RWDB = (() => {
         history.onsuccess=()=>{
           try{
             if(active.result!=null){result=no("active");return;}
+            if(gyms&&JSON.stringify(gyms.result??null)!==expectedGymProfiles){result=no("equipment");return;}
             const state=settings.result, plan=program.result;
             if(!state||state.activeProgramId!==programId||state.pause||scheduleStamp(state)!==scheduleExpected||workoutDayStart(state)!==dayStart||
                plan?.id!==programId||JSON.stringify(plan)!==programExpected)return;
@@ -246,8 +291,34 @@ window.RWDB = (() => {
       });
     },
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
-    put: (store, key, val) => tx(store, "readwrite", s => { s.put(val, key); }),
+    put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
+      if(store==="programs"){
+        const [current,saved]=await Promise.all([req(records.get(key)),reviewProgram?req(kv.get("state")):null]);
+        const conflict=programLockConflict(current,value);
+        if(conflict)throw Error(conflict);
+        if(reviewProgram)reviewProgram(saved);
+      }
+      await req(records.put(value,key));
+    },store==="programs"&&reviewProgram?"kv":undefined,shouldAnnounceWrite(store,key)),
     isArchivedPlan,
+    createSavedPlan: plan => tx("programs","readwrite",store=>req(store.add(plan,plan.id))),
+    programLockConflict,
+    isProgramOccurrenceLocked: (program,week,dow,index=null) => {
+      const target=lockForWorkout(program,week,dow,index);
+      return !!target&&savedPlanLocks(program).some(lock=>sameLock(lock,target));
+    },
+    setProgramOccurrenceLock: (id,expected,week,dow,index,locked) => tx("programs","readwrite",async programs=>{
+      const program=await req(programs.get(id));
+      if(!program||JSON.stringify(program)!==expected||isArchivedPlan(program))return null;
+      const target=lockForWorkout(program,week,dow,index);
+      if(!target)return null;
+      const locks=savedPlanLocks(program).filter(lock=>!sameLock(lock,target));
+      if(locked)locks.push(target);
+      if(locks.length)program.planLocks=locks;
+      else delete program.planLocks;
+      await req(programs.put(program,id));
+      return program;
+    }),
     activateSavedPlan: (id,startDate,defaultStartDate,fallback) => tx("kv","readwrite",async(store,programs)=>{
       const [program,stored]=await Promise.all([req(programs.get(id)),req(store.get("state"))]);
       if(!program)return {status:"missing"};
@@ -279,7 +350,7 @@ window.RWDB = (() => {
     duplicateSavedPlan: (id,newId) => tx("programs","readwrite",async programs=>{
       const program=await req(programs.get(id));
       if(!program)return null;
-      const {archivedAt,...next}=program;
+      const {archivedAt,planLocks,...next}=program;
       next.id=newId;
       next.name=program.name+" (copy)";
       next.revisions=[];
@@ -478,11 +549,27 @@ window.RWDB = (() => {
       const read=store.get(id);
       read.onerror=()=>reject(read.error);
       read.onsuccess=()=>{
-        if(!read.result||JSON.stringify(read.result)!==expected||next?.id!==id)return resolve(false);
+        if(!read.result||JSON.stringify(read.result)!==expected||next?.id!==id||
+           programLockConflict(read.result,next))return resolve(false);
         const write=store.put(next,id);
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    readActiveProgramReview: async ()=>{
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const transaction=db.transaction(["kv","programs"],"readonly");
+        const state=transaction.objectStore("kv").get("state");
+        let program=null;
+        state.onsuccess=()=>{
+          if(typeof state.result?.activeProgramId!=="string")return;
+          const saved=transaction.objectStore("programs").get(state.result.activeProgramId);
+          saved.onsuccess=()=>{program=saved.result||null;};
+        };
+        transaction.oncomplete=()=>resolve({state:state.result,program});
+        transaction.onerror=transaction.onabort=()=>reject(transaction.error||Error("The active program could not be read."));
+      });
+    },
     readCoachProgressionEvidence: async ()=>{
       const db=await open();
       const transaction=db.transaction(["kv","sessions"],"readonly"), kv=transaction.objectStore("kv");
@@ -504,7 +591,7 @@ window.RWDB = (() => {
           try{
             if(typeof key!=="string"||!Number.isFinite(validUntil)||Date.now()>=validUntil||!state.result||
                state.result.activeProgramId!==id||state.result.pause||next?.id!==id||
-               JSON.stringify(plan.result)!==expected||
+               JSON.stringify(plan.result)!==expected||programLockConflict(plan.result,next)||
                JSON.stringify([state.result,active.result,gyms.result,history.result])!==key)return;
             programs.put(next,id).onsuccess=()=>{saved=true;};
           }catch(error){reject(error);transaction.abort();}
@@ -529,7 +616,7 @@ window.RWDB = (() => {
              (dayOverridesKey!==undefined&&JSON.stringify(s.dayOverrides??null)!==dayOverridesKey))return;
           const program=programs.get(id);
           program.onsuccess=()=>{
-            if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow())return;
+            if(JSON.stringify(program.result)!==expected||next?.id!==id||!inWindow()||programLockConflict(program.result,next))return;
             const write=()=>{if(inWindow()&&(lease===undefined||typeof lease==="function"&&lease()===true))programs.put(next,id).onsuccess=()=>{saved=true;};};
             if(!exact){write();return;}
             const active=state.get("active"),history=transaction.objectStore("sessions").getAll();
@@ -920,13 +1007,15 @@ window.RWDB = (() => {
         const transaction = db.transaction(["kv","programs","sessions"],"readwrite");
         const kv = transaction.objectStore("kv");
         const state = kv.get("state");
+        const active = kv.get("active");
+        const gyms = kv.get("gymProfiles");
         const program = transaction.objectStore("programs").get(programId);
         const history = transaction.objectStore("sessions").getAll();
         let result;
         history.onsuccess = () => {
           try {
             const sessions = history.result.sort((a,b) => b.start - a.start);
-            const changes = decide(state.result,program.result,sessions);
+            const changes = decide(state.result,program.result,sessions,active.result,gyms.result);
             if (changes) kv.put({...state.result,...changes},"state");
             result = {changes,sessions,state:state.result,program:program.result};
           } catch (error) { reject(error); transaction.abort(); }
@@ -1142,7 +1231,7 @@ window.RWDB = (() => {
         }catch(error){tx.abort();reject(error);}
       });
     },
-    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); },undefined,shouldAnnounceWrite(store,key)),
     readActiveAndSessions: () => tx("kv","readonly",(kv,sessions)=>
       Promise.all([req(kv.get("active")),req(sessions.getAll())]),"sessions"),
     keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),

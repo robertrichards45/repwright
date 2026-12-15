@@ -2,6 +2,90 @@
 import asyncio,os
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
+async def saved_set_survives_partial_exercise_skip(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    page=await ctx.new_page(); await page.clock.install(); await page.goto(BASE)
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck(); await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    await page.evaluate("""()=>{
+      const put=RWDB.put;
+      RWDB.put=async(store,key,data)=>{
+        if(store==="kv"&&key==="active"&&data?.exercises[0]?.sets.length===2&&!window.releaseFixtureAddSet){
+          await new Promise(resolve=>{window.releaseFixtureAddSet=resolve});
+        }
+        return put(store,key,data);
+      };
+    }""")
+    await page.get_by_role("button",name="Add set",exact=True).click()
+    await page.wait_for_function("()=>typeof window.releaseFixtureAddSet==='function'")
+    first_load=page.locator('[data-in=w][data-ei="0"][data-si="0"]')
+    await expect(first_load).to_be_disabled()
+    await expect(page.get_by_role("button",name="Adding set…",exact=True)).to_be_disabled()
+    assert await page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets.length")==1
+    await page.evaluate("()=>{location.hash='today';}")
+    await expect(first_load).to_have_count(0)
+    await page.evaluate("()=>{location.hash='train';}")
+    await expect(first_load).to_be_disabled()
+    await page.evaluate("()=>window.releaseFixtureAddSet()")
+    # Add set writes asynchronously and then replaces the logger rows.
+    # Wait for the second row before entering data in the already-visible first row.
+    await expect(page.locator('[data-in=w][data-ei="0"][data-si="1"]')).to_be_visible()
+    await expect(first_load).to_be_enabled()
+    await first_load.fill("135")
+    await page.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
+    await page.wait_for_function("""async()=>{
+      const set=(await RWDB.get('kv','active'))?.exercises[0]?.sets[0];
+      return set?.w==='135'&&set?.r==='8'&&set?.u==='lb'&&!set?.done;
+    }""")
+    await page.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
+    await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    await page.get_by_role("button",name="Equipment busy",exact=True).click()
+    await page.get_by_role("button",name="Skip it today",exact=True).click()
+    workout=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert workout["exercises"][0]["sets"][0]["done"] and workout["exercises"][0]["skipped"]=="busy"
+    await page.clock.fast_forward(max(0,workout.get("restEnd",0)-await page.evaluate("()=>Date.now()"))+1000)
+    gates=await page.evaluate("()=>['warmup','cooldown'].map(p=>RWWorkoutPhases.canChange(window.__rw.state.ACTIVE,p))")
+    assert gates==[False,True],gates
+    await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
+    section=page.locator("#view:has([data-phase-card])")
+    await section.locator("#phaseMinutes_cooldown").fill("3")
+    await section.get_by_role("button",name="Log cool-down",exact=True).click()
+    await expect(section).to_contain_text("Cool-down: 3 min")
+    await page.locator("[data-act=finishW]").first.click()
+    await expect(page.locator("#sheet")).to_contain_text("Workout complete")
+    sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
+    assert len(sessions)==1 and sessions[0]["setCount"]==1 and sessions[0]["prePost"]["cooldown"]["minutes"]==3,sessions
+    previous=sessions[0]["exercises"][0]
+    assert previous["skipped"]=="busy" and len(previous["sets"])==1
+    await page.locator("#sheet").get_by_role("button",name="Done",exact=True).click()
+    await page.goto(BASE)
+    await page.get_by_role("button",name="Start blank workout",exact=True).click()
+    await page.get_by_role("button",name="Add exercise",exact=True).click()
+    await page.locator("#pickSafe").uncheck()
+    await page.locator("#pickQ").fill("Barbell bench press")
+    await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+    # A more recent wholly skipped or unverified entry must not hide it.
+    await page.evaluate("""async()=>{
+      const w=await RWDB.get('kv','active'), start=w.start-100;
+      await RWDB.put('sessions','unverified-skip',{id:'unverified-skip',start,end:start+50,exercises:[
+        {uid:'history-skip',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',skipped:'busy',
+         sets:[{id:'skip-no-time',t:'n',done:true,r:'10',w:'900',u:'lb'},
+               {id:'skip-draft',t:'n',done:false,r:'10',w:'800',u:'lb',at:start+20}]}]});
+    }""")
+    saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
+    before=await saved()
+    previous=await page.evaluate("(a) => window.__rw.dispatch(a)",{"type":"get_exercise_history","exercise":"Barbell bench press"})
+    assert previous["ok"] and (previous["w"],previous["r"],previous["u"])==("135","8","lb"),previous
+    await page.reload()
+    summary=page.locator("[data-last-before-skip]")
+    await expect(summary).to_have_text("Last recorded before skipping: 8 reps at 135 lb.")
+    assert not (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["sets"][0]["w"]
+    assert await saved()==before
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -30,7 +114,9 @@ async def main():
         await page.locator("#pickSafe").uncheck();await page.locator("#pickQ").fill("Barbell bench press")
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
-        g=page.get_by_role("region",name="Workout preparation and recovery")
+        # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
+        g=page.locator("#view:has([data-phase-card])")
         await expect(g).to_contain_text("confirmed working weight")
         await page.evaluate("""async()=>{
           const before=await RWDB.get('kv','active');
@@ -204,6 +290,7 @@ async def main():
         await g.get_by_role("button",name="Log cool-down",exact=True).click()
         await expect(g).to_contain_text("Cool-down: 5 min")
         assert not errors,errors
+        await saved_set_survives_partial_exercise_skip(browser)
         await browser.close()
     print("PASS real app: warm-up/cool-down offline, rejected save, undo, reload, workout history, working-set volume unchanged")
 asyncio.run(main())

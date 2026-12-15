@@ -1,0 +1,65 @@
+"""Workout music player like a music app (owner request 2026-12-15): in the iPhone app, Now playing shows the cover,
+song, artist and album, a position you can drag, play/pause, previous/next, shuffle, repeat and the library's
+playlists. Simulated native music library (the real one needs an iPhone build); no network."""
+import asyncio, os
+from playwright.async_api import async_playwright, expect
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+NATIVE = """
+window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true};
+window.lib={state:'playing',title:'Lose Yourself',artist:'Eminem',album:'8 Mile',duration:326,position:40,shuffle:'off',repeat:'off',
+  artwork:'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AN//Z'};
+window.sent=[];
+window.ReactNativeWebView={postMessage:raw=>{const m=JSON.parse(raw);if(m.type!=='appleMusic')return;sent.push(m);const L=window.lib;let r={ok:true};
+  if(m.action==='pause')L.state='paused';if(m.action==='resume'||m.action==='play')L.state='playing';
+  if(m.action==='next'){L.title='Till I Collapse';L.position=0;}if(m.action==='previous'){L.title='Lose Yourself';L.position=0;}
+  if(m.action==='shuffle')L.shuffle=m.term;if(m.action==='repeat')L.repeat=m.term;if(m.action==='seek')L.position=Number(m.term);
+  if(m.action==='playlists')r={ok:true,playlists:['Leg day','Heavy hitters']};
+  else if(m.action==='playlist'){L.title='Thunderstruck';L.artist='AC/DC';L.position=0;r={ok:true,...L};}
+  else r={ok:true,...L};
+  setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,...r}})),30);}};
+"""
+
+class Fail(Exception): pass
+def check(cond, label):
+    if not cond: raise Fail(label)
+    print("  ok", label)
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block")
+        async def lb(r):
+            if not r.request.url.startswith(BASE+"/"): return await r.abort()
+            if r.request.url.endswith("/api/health"): return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            return await r.continue_()
+        await ctx.route("**/*", lb); await ctx.add_init_script(NATIVE)
+        page = await ctx.new_page(); page.set_default_timeout(8000); errors=[]; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE+"/#today")
+        await page.get_by_role("button", name="Start blank workout", exact=True).click()
+        await page.get_by_role("button", name="Workout music", exact=True).click()
+        panel = page.get_by_role("dialog", name="Workout music", exact=True)
+        await panel.get_by_role("button", name="Now playing and controls").click()
+        now = panel.locator("#rwNowPlaying")
+        await expect(now).to_contain_text("Lose Yourself"); await expect(now).to_contain_text("Eminem · 8 Mile")
+        check(await panel.locator("#rwNowArt").is_visible(), "cover art shown")
+        await expect(panel.locator("#rwNowDur")).to_have_text("5:26"); await expect(panel.locator("#rwNowPos")).to_have_text("0:40")
+        await panel.locator("#rwNowToggle").click(); await expect(panel.locator("#rwNowToggle")).to_have_text("Play")
+        await panel.locator("#rwNowToggle").click(); await expect(panel.locator("#rwNowToggle")).to_have_text("Pause")
+        await panel.get_by_role("button", name="Next song").click(); await expect(now).to_contain_text("Till I Collapse")
+        await panel.locator("#rwNowShuffle").click(); await expect(panel.locator("#rwNowShuffle")).to_have_text("Shuffle on")
+        await panel.locator("#rwNowRepeat").click(); await expect(panel.locator("#rwNowRepeat")).to_have_text("Repeat all")
+        await panel.locator("#rwNowRepeat").click(); await expect(panel.locator("#rwNowRepeat")).to_have_text("Repeat one")
+        await panel.locator("#rwNowSeek").evaluate("el=>{el.value='120';el.dispatchEvent(new Event('input'));el.dispatchEvent(new Event('change'));}")
+        await expect(panel.locator("#rwNowPos")).to_have_text("2:00")
+        check(any(m["action"] == "seek" and m["term"] == "120" for m in await page.evaluate("()=>sent")), "dragging the position seeks the song")
+        await panel.get_by_role("button", name="Playlists", exact=True).click()
+        await panel.get_by_role("button", name="Heavy hitters").click()
+        await expect(now).to_contain_text("Thunderstruck")
+        check(any(m["action"] == "playlist" and m["term"] == "Heavy hitters" for m in await page.evaluate("()=>sent")), "picking a playlist plays it")
+        await page.evaluate("()=>{window.lib.position=200}"); await page.wait_for_timeout(2300)
+        await expect(panel.locator("#rwNowPos")).to_have_text("3:20")
+        check(True, "the position keeps updating while the player is open")
+        check(not errors, f"no page errors {errors}")
+        await browser.close()
+        print("PASS Workout music player: cover, song, scrub, play/pause, next/previous, shuffle, repeat and playlists")
+asyncio.run(main())

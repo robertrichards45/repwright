@@ -35,11 +35,15 @@ jobs:
       - name: Install Chromium and axe-core
         run: |
           python -m pip install playwright pillow
+          # Chromium's system libraries come from Ubuntu; the runner's Microsoft package list
+          # isn't needed and fails apt-get update when that server refuses (403).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           python -m playwright install --with-deps chromium
           npm install --no-save axe-core@4
       - name: Browser acceptance (remaining suites)
         env:
           REPWRIGHT_AXE: node_modules/axe-core/axe.min.js
+          REPWRIGHT_QA_QUALITY: "1"
         run: |
           set -euo pipefail
           PORT=3187 node server.js > /tmp/s3187.log 2>&1 &
@@ -61,6 +65,15 @@ jobs:
             test/cardio_countdown_accept.py \
             test/checkin_outcomes_accept.py \
             test/program_builder_profile_matrix.py \
+            test/workout_builder_quick_accept.py \
+            test/library_upgrade_accept.py \
+            test/exercise_art_accept.py \
+            test/exercise_preferences_accept.py \
+            test/today_workout_accept.py \
+            test/future_swap_accept.py \
+            test/recovery_check_accept.py \
+            test/program_length_accept.py \
+            test/builder_scenarios_accept.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \
@@ -81,6 +94,7 @@ jobs:
             test/history_set_feedback_accept.py \
             test/instructions_accept.py \
             test/program_science_accept.py \
+            test/program_provenance_accept.py \
             test/journey_accept.py \
             test/library_accept.py \
             test/memory_injection_accept.py \
@@ -95,8 +109,11 @@ jobs:
             test/problem_report_accept.py \
             test/private_feedback_csv_accept.py \
             test/progression_validation_accept.py \
+            test/workout_load_recheck_accept.py \
+            test/weekly_progression_equipment_accept.py \
             test/records_accept.py \
             test/program_lifecycle_accept.py \
+            test/program_studio_accept.py \
             test/schedule_accept.py \
             test/session_adjust_accept.py \
             test/set_types_accept.py \
@@ -110,6 +127,8 @@ jobs:
             test/text_size_accept.py \
             test/guided_warmup_start_accept.py \
             test/plan_editor_actions_accept.py \
+            test/program_locks_accept.py \
+            test/program_save_constraints_accept.py \
             test/plan_set_targets_accept.py \
             test/pre_workout_edit_accept.py \
             test/coach_undo_words_accept.py \
@@ -122,6 +141,28 @@ jobs:
             test/coach_copy_day_accept.py \
             test/coach_deload_accept.py \
             test/coach_intensity_accept.py \
+            test/coach_new_request_accept.py \
+            test/coach_day_requests_accept.py \
+            test/coach_travel_accept.py \
+            test/coach_never_exercise_accept.py \
+            test/coach_emphasis_accept.py \
+            test/coach_limit_plan_accept.py \
+            test/coach_goal_rebuild_accept.py \
+            test/coach_gear_outdoor_accept.py \
+            test/health_heart_rate_accept.py \
+            test/blank_build_accept.py \
+            test/diagnostics_pipeline_accept.py \
+            test/plan_entry_accept.py \
+            test/workout_intent_accept.py \
+            test/builder_splits_answers_accept.py \
+            test/programming_quality_accept.py \
+            test/generated_phase_names_accept.py \
+            test/advanced_programming_accept.py \
+            test/populated_migration_accept.py \
+            test/coach_plain_change_accept.py \
+            test/phase_items_accept.py \
+            test/music_player_accept.py \
+            test/feedback_carryover_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \

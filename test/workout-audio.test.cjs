@@ -44,8 +44,8 @@ test('cancelling or losing completion ends exactly once rather than leaving the 
   }
 });
 const mediaSource=app.slice(app.indexOf('function protectWorkoutMusicFromTimerMedia('),app.indexOf('let timerAudioVisit='));
-function mediaFixture({ios=false,playing=false}={}){
-  const players=[];
+function mediaFixture({ios=false,playing=false,stale=false}={}){
+  const players=[], refreshes=[];
   const document=Object.assign(new EventTarget(),{hidden:false});
   const Audio=class extends EventTarget {
     constructor(url){super();this.src=url;players.push(this);}
@@ -54,10 +54,12 @@ function mediaFixture({ios=false,playing=false}={}){
   };
   const play=runInNewContext(mediaSource+'\nplayTimerMedia', {
     document,window:{Audio,...(ios?{RW_NATIVE:{platform:"ios"}}:{})},
-    premiumBridge:{workoutMusicObservedPlaying:()=>playing},S:{settings:{sound:true}},localTimerWave:()=>null,
+    premiumBridge:{workoutMusicObservedPlaying:()=>playing,staleAppleTimerObservation:()=>stale,
+      protectAppleMusicAtTimerFallback:()=>new Promise(resolve=>refreshes.push(resolve))},
+    S:{settings:{sound:true}},localTimerWave:()=>null,
     URL:{createObjectURL:()=>'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){},
   });
-  return {play,players};
+  return {play,players,refreshes};
 }
 test('a timer-check chime never replaces an actual workout alarm, but an alarm can replace the check', async()=>{
   const f=mediaFixture();
@@ -89,6 +91,27 @@ test('verified foreground iPhone music prevents an exclusive fallback without cr
   assert.equal(notPlaying.players.length,1);
   notPlaying.players[0].started();
   assert.equal(await alarm,true);
+});
+
+test("aged Apple Music never restarts a superseded timer or delays a short tick",async()=>{
+  const f=mediaFixture({ios:true,stale:true});
+  assert.equal(await f.play(660,undefined,false,undefined,true),"musicProtected");
+  assert.equal(f.refreshes.length,0);
+  let current=true;
+  const previous=f.play(880,undefined,false,()=>current);
+  assert.equal(f.refreshes.length,1);
+  assert.equal(f.players.length,0);
+  current=false;
+  f.refreshes[0](false);
+  assert.equal(await previous,false);
+  assert.equal(f.players.length,0);
+  const valid=f.play(880);
+  f.refreshes[1](false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.refreshes.length,2,"one playback refresh per alarm");
+  assert.equal(f.players.length,1);
+  f.players[0].started();
+  assert.equal(await valid,true);
 });
 
 const alarmSource=app.slice(app.indexOf("function protectWorkoutMusicFromTimerMedia("),app.indexOf("function restBelongsToSet("));
@@ -251,6 +274,7 @@ test('Apple Music bridge correlates results, cleans up, and declines unavailable
   const document={hidden:false,addEventListener:(k,fn)=>documentListeners.set(k,fn)};
   const h=runInNewContext('let musicEpoch=0;'+code+';({request:requestAppleMusic,message:appleMusicMessage,confirmed:appleWorkoutPlaybackConfirmed,fileChanged:()=>{musicEpoch++;}})',{
     window,document,route:()=> "train",defaultMusicSource:()=>source,musicSourceKey:"music-source-fixture",
+    state:()=>({ACTIVE:{id:"fixture",start:1000,guidanceOff:true}}),
     setTimeout:(fn)=>{timers.set(++sequence,fn);return sequence;},clearTimeout:id=>timers.delete(id)
   });
   const pending=h.request('search',{kind:'playlist',term:'Workout'});
@@ -354,3 +378,55 @@ test('Coach routes explicit named music requests without misreading workout comm
   for(const words of ['Play a workout video','Start my workout','Play song X and then log 8 reps','Play song X?','Change bench press to 95 pounds'])assert.equal(parse(words),null,words);
 });
 
+
+test('Help listening stops a pending diagnostic timer and tone without touching workout audio', async () => {
+  const code=app.slice(app.indexOf('let deviceWakeCheck=null'),app.indexOf('VIEWS.help ='));
+  const elements=new Map(), messages=[], signalRequests=[];
+  const find=key=>{
+    if(!elements.has(key))elements.set(key,{textContent:'',isConnected:true,disabled:false,hidden:false});
+    return elements.get(key);
+  };
+  let time=1000, closeCount=0, unlockTone, nowTone=null;
+  class DiagnosticTone {
+    resume(){return new Promise(resolve=>{unlockTone=resolve;});}
+    close(){closeCount++;return Promise.resolve();}
+    createOscillator(){nowTone='started';throw Error('cancelled tone should never start');}
+  }
+  let resolveAlarm;
+  const state={settings:{coachMicMuted:false}};
+  const h=runInNewContext(code+`;({
+      startTimer:startDeviceTimerCheck, tick:tickDeviceTimerCheck, tone:playDeviceToneCheck,
+      voice:startDeviceMicCheck, stopVoice:stopDeviceMicCheck,
+      snapshot:()=>({timer:deviceTimerEnd, voice:!!deviceMicCheck})
+    })`,{
+    window:{RW_NATIVE:{platform:'ios',guidedCoach:true},AudioContext:DiagnosticTone,addEventListener(){}},
+    document:{hidden:false,addEventListener(){}},route:()=>'help',S:state,ACTIVE:null,AbortController,
+    Date:{now:()=>time},setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
+    $:find,$$:()=>[],runClock:String,esc:String,
+    native:x=>{messages.push({...x});return true;},
+    timerSignal:(frequency,signal)=>{
+      signalRequests.push(signal);
+      return new Promise(resolve=>{resolveAlarm=resolve;});
+    }
+  });
+  const tone = h.tone();
+  h.startTimer(); time+=10000;h.tick();
+  assert.equal(signalRequests.length,1);
+  h.voice(true);
+  assert.equal(signalRequests[0].aborted,true);
+  assert.equal(closeCount,1);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].type,'guidedListen');
+  assert.equal(messages[0].source,'wake');
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  unlockTone();resolveAlarm('started');await tone;
+  assert.equal(nowTone,null);
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  await h.tone();h.startTimer();
+  assert.equal(h.snapshot().timer,0);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,true);
+  h.stopVoice('',false);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,false);
+  h.startTimer();
+  assert.equal(h.snapshot().timer,time+10000);
+});

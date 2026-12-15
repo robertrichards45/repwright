@@ -53,7 +53,7 @@ test("outbound Coach chat omits local turns, including older markers only on the
 test("outbound chat stays bounded without retrieving older cloud context to fill local gaps", () => {
   const hiddenOld={role:"user",content:"Don't fetch older turns to fill gaps"};
   const last={role:"user",content:"Current question"};
-  const filler=Array.from({length:11},(_,i)=>({role:"user",local:true,content:String(i)}));
+  const filler=Array.from({length:23},(_,i)=>({role:"user",local:true,content:String(i)}));
   assert.deepStrictEqual(M.outboundChat([hiddenOld,...filler,last]),[last]);
   assert.deepStrictEqual(M.outboundChat([{role:"bad",content:"not a Coach turn"},last]),[last]);
   assert.deepStrictEqual(M.outboundChat([{role:"assistant",content:"Orphan response"},last]),[last]);

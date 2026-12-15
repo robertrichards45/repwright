@@ -32,7 +32,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(s.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
-        guideSpoken:false,guideEffort:true,guidedWarmupOffer:false,guideConfirmationMic:false,restDefault:90});
+        guideSpoken:false,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,guideConfirmationMic:false,restDefault:90});
       await RWDB.put('kv','state',s);
       const set=id=>({id,t:'n',r:'8',w:'135',u:'lb',done:false});
       await RWDB.put('kv','active',{id:'scoped-unmark-fixture',name:'Manual unmark fixture',start:Date.now()-120000,swaps:[],
@@ -42,7 +42,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Complete set 1",exact=True).click()
     status=page.locator("#guidedStatus")
@@ -143,6 +143,9 @@ async def main():
         await expect(reply).to_contain_text("On-device answer")
         await ask("What did I log for my last set?", "Logged Barbell bench press, set 2: 8 reps, 135 lb, RPE 7. No feedback")
         await ask("Did you save my weight and reps for my last set?", "8 reps, 135 lb")
+        await ask("Did you log my weight for that set?", "8 reps, 135 lb")
+        await ask("What weight did I just log?", "8 reps, 135 lb")
+        await ask("How many reps did I just log?", "8 reps, 135 lb")
         await ask("Did you save my last exercise feedback?", "No exercise feedback is saved for Barbell bench press")
         await ask("Did you save how that set felt?", "No feedback is saved for Barbell bench press, set 2")
         await ask("Did you save how that exercise felt?", "No exercise feedback is saved for Barbell bench press")
@@ -173,6 +176,11 @@ async def main():
         await page.evaluate("""() => { const {id} = __feedbackNative.findLast(m=>m.type==='guidedListen');
           dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did Coach save my last set feedback?'}})); }""")
         await expect(page.locator("#guidedStatus")).to_contain_text("No feedback is saved for Barbell bench press, set 2")
+        await page.get_by_role("button",name="Voice check-in",exact=True).click()
+        await page.evaluate("""() => { const {id} = __feedbackNative.findLast(m=>m.type==='guidedListen');
+          dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Did you log my weight for that set?'}})); }""")
+        await expect(page.locator("#guidedStatus")).to_contain_text("Barbell bench press, set 2: 8 reps, 135 lb")
+        assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==baseline
         await page.get_by_role("button",name="Talk to Coach",exact=True).first.click()
         await page.locator("#liveCoachText").fill("Last set feedback from my last workout")
         await page.locator("#liveCoachSend").click()

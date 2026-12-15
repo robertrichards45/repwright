@@ -17,7 +17,16 @@ For each defect, record date, expected and actual behavior, severity and impact,
 | BR-QA-001 · Windows import assets | Confirmed deterministic checkout integrity failure. Windows Git converted tracked import assets and manifests to CRLF. Pre-fix two integrity tests failed. Repository attributes now keep the original bytes. Fresh Windows checkout with autocrlf enabled passed seven OCR/PDF checks. Linux CI and browser import evidence remain separate. |
 | BR-QA-002 · Windows baseline | Main at b80a1fb ran 695 Node tests, 674 passed and 21 failed. Two pinned-asset failures are addressed by BR-QA-001. Remaining failures need platform and product triage. Do not change assertions merely to pass Windows. |
 
+## Workout Builder regression · 2026-12-14
+
+- **High**. Upcoming rebuilds could discard previously approved progression, and a saved equipment limit could prevent useful rep progression. Codex added deterministic regression coverage for matching occurrences and current caps, plus Chromium and WebKit execution tests. [#737](https://github.com/robertrichards45/repwright/pull/737)
+- **High**. Coach could report that an overlong workout fit and offer to trim its primary lift. The shared estimate and safe shortening rules passed 827 Node cases, with one platform-specific skip, and the 1,004-profile sample. The fixtures use synthetic records. [Program Builder release register](PROGRAM_BUILDER_REGISTER.md)
+
+- **Hosted test reliability**. One full acceptance run opened Train before the keyboard-selected music source reached local storage. The fixture now waits for that saved setting before switching screens, and three focused Chromium runs passed. This test change belongs to the Builder integration batch, with the audio implementation owned by Dot. [Hosted failure](https://github.com/robertrichards45/repwright/actions/runs/49217838927/job/151412418949)
+
 ## Audit scope
+
+The [Program Builder release register](PROGRAM_BUILDER_REGISTER.md) records this feature's verified defects, merged commits, production checks, and blockers.
 
 | System | Evidence required and current boundary |
 | --- | --- |

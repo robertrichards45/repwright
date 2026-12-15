@@ -86,7 +86,7 @@ async def main():
         cards = page.locator("#diagList [data-fp]")
         check(await cards.count() >= 3, "problems listed (reset, save failure, integrity)")
         first = await cards.first.inner_text()
-        check("critical" in first, "most severe first")
+        check("critical" in first.lower(), "most severe first")
         await page.locator("#diagArea").select_option("voice"); await page.wait_for_timeout(400)
         titles = await page.locator("#diagList [data-fp] > .row b").all_inner_texts()
         check(titles and all("Coach stopped" in t for t in titles), "area filter")

@@ -734,6 +734,16 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
         await expect(end).to_have_count(0)
     saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
     before=await saved()
+    if keep_open and spoken:
+        # An explicit tap still opens general Coach while the same lift is open.
+        await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        await expect(panel).to_be_visible()
+        await expect(panel.get_by_role("textbox",name="Command or question",exact=True)).to_be_visible()
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        await expect(end).to_be_visible()
+        assert before==await saved()
     if not keep_open:
         await page.get_by_role("button",name="Workout music",exact=True).click()
         panel=page.get_by_role("dialog",name="Workout music",exact=True)

@@ -18,20 +18,32 @@ async def main():
         page.on("pageerror",lambda e:errors.append(str(e)))
         await page.clock.set_fixed_time(datetime(2026,12,7,12,tzinfo=timezone.utc))
         await page.goto(BASE+"/#build")
+        await page.wait_for_selector("#rwBuildCustomize"); await page.evaluate("()=>{const d=document.querySelector(\'#rwBuildCustomize\');if(!d.open)d.querySelector(\'summary\').click()}")  # Quick Build folds the full form
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await page.reload()
         await ctx.set_offline(True)
         await page.reload()
+        await page.locator("#rwBuildMinutes").select_option("30")
         await page.get_by_role("button",name="Build offline",exact=True).click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
         warm=page.get_by_label("Warm-up target minutes",exact=True)
         cool=page.get_by_label("Cool-down target minutes",exact=True)
-        await page.locator("#rwPlanName").fill("Fixture phase targets")
         await warm.fill("16")
         await page.get_by_role("button",name="Save for later").click()
         await expect(page.locator(".toast")).to_contain_text("whole number from 1 to 15")
         assert await page.evaluate("()=>RWDB.all('programs')")==[]
+        await warm.fill("15"); await cool.fill("15")
+        await page.get_by_role("button",name="Save for later").click()
+        await expect(page.locator(".toast")).to_contain_text("exceeds your 30-minute session limit")
+        await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('programs')")==[]
+        await expect(page.locator("#rwBuilderTimeBudget")).to_contain_text("30 min for phase targets")
+        await page.locator("#rwBuildMinutes").select_option("120")
+        await page.get_by_role("button",name="Build another version offline",exact=True).click()
+        await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
+        await page.locator("#rwPlanName").fill("Fixture phase targets")
         await warm.fill("7"); await cool.fill("4")
+        await expect(page.locator("#rwBuilderTimeBudget")).to_contain_text("11 min for phase targets")
         await page.get_by_role("button",name="Save & start plan").click()
         await expect(page.get_by_role("button",name="Start workout:",exact=False)).to_be_visible()
         saved=(await page.evaluate("()=>RWDB.all('programs')"))[0][1]
@@ -59,6 +71,9 @@ async def main():
           await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
+        order=page.get_by_role("region",name="Workout order")
+        await expect(order.locator("ol > li").first).to_contain_text("Warm-up: rowing machine, 7 min")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
         # Stage one exact lift for one named week before saving the day.
         plans_before=await page.evaluate("()=>RWDB.all('programs')")
         seeded=plans_before[0][1]
@@ -94,7 +109,7 @@ async def main():
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start workout:",exact=False).click()
         skip=page.locator("#rcSkip")
-        phases=page.get_by_role("region",name="Workout preparation and recovery")
+        phases=page.locator("#view:has([data-phase-card])")
         # Starting now checks the persisted plan asynchronously before opening readiness.
         await expect(skip.or_(phases).first).to_be_visible(timeout=10000)
         if await skip.is_visible(): await skip.click()
@@ -108,6 +123,8 @@ async def main():
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
         before_edit=await page.evaluate("()=>RWDB.get('kv','active')")
+        # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await phases.get_by_role("button",name="Edit warm-up opening",exact=True).click()
         opener=page.get_by_label("Warm-up opening activity",exact=True)
         await opener.select_option("spin-bike-steady")

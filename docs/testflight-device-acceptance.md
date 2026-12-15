@@ -52,9 +52,30 @@ Before the upgrade create a baseline using a dedicated test account: workout his
 | C07 | New voice set after upgrade | Correctly recorded once and visible in summary |
 | C08 | Automated update | Apple processing and TestFlight automatic update verified separately from CI upload |
 
+## Gate M — moving from the Sideloadly build to TestFlight (release-blocking)
+
+Run once per phone, before relying on any TestFlight build, on a phone that has the Sideloadly build with a populated
+account (months of workouts, plans, meals, body measurements, Coach memory and conversation, private notes, an
+unfinished workout). Empty test accounts don't count. Any confirmed data loss is a FAIL and blocks release. The full
+procedure, the record inventory and the automated evidence are in [DATA_MIGRATION_RELEASE_GATE.md](DATA_MIGRATION_RELEASE_GATE.md).
+
+| ID | Scenario | Pass criterion |
+| --- | --- | --- |
+| M01 | Backup on the Sideloadly build | Settings → Your data → Save backup to Files saves a file outside the app; workout, plan and meal counts noted |
+| M02 | Photo backup | Progress photos → Photo backup → Export encrypted photos saved, password kept |
+| M03 | Install TestFlight build | Record whether iOS updated in place (same data) or installed a separate/empty copy or refused until the old copy was removed |
+| M04 | In-place data (if M03 kept data) | Counts match M01; open workout still open; nothing duplicated |
+| M05 | Restore on the TestFlight build (if empty) | Restore from Files: "Restore your profile, Coach memory…" is selected by default; counts match M01 |
+| M06 | Restore the same file again | Preview shows 0 to add; counts unchanged (no duplicates) |
+| M07 | Profile, Coach memory, settings, active plan | Same name, goals, equipment, limits, memory notes, units, active plan and schedule |
+| M08 | Private notes, Coach conversation, reminders | Present after restore |
+| M09 | Owner access | Owner Center works after re-entering the owner key (the key is never in a backup file) |
+| M10 | Delete and reinstall the TestFlight build | Restore from the M05-era backup returns everything; then keep the Sideloadly copy only until M04–M08 pass |
+
 ## Gate D — release decision
 
 - All identity, signing, security, data isolation and upgrade tests must pass before enabling unattended internal updates.
+- Gate M (migration from the Sideloadly build with a populated account) must pass before TestFlight is used for real training data. Confirmed data loss blocks release.
 - Hands-free Coach, timers and data integrity must pass the applicable scenarios before calling the app ready for serious workout beta testing.
 - Record device and iOS versions and any limitation explicitly. Current Expo configuration disables background audio playback and recording; a successful foreground voice test does not prove locked-screen hands-free functionality.
 - Keep external testing and App Store release disabled until independently approved. An internal-only build cannot be promoted to external testers.

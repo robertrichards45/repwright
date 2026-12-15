@@ -106,6 +106,20 @@ async def main():
         check(await page.locator(".br-launch").count() == 0, "backgrounded: intro stops")
         await ctx.close()
 
+        print("iPhone relaunch: a reload in the same session still shows the intro, a quick reload does not")
+        ctx = await fresh(audio_ok); page = await ctx.new_page()
+        await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(4300)
+        await page.evaluate("sessionStorage.setItem('br-forged-launch-seen-v1','1')")      # value left by older versions
+        await page.reload(); await expect(page.locator(".br-launch")).to_be_visible(timeout=3000)
+        check(True, "relaunch with a legacy session flag shows the intro")
+        await page.wait_for_timeout(4300)
+        await page.evaluate("sessionStorage.setItem('br-forged-launch-seen-v1', String(Date.now() - 120000))")
+        await page.reload(); await expect(page.locator(".br-launch")).to_be_visible(timeout=3000)
+        check(True, "reload two minutes after the last intro shows it again (suspended app restored by iOS)")
+        await page.reload(); await wait_ready(page)
+        check(await page.locator(".br-launch").count() == 0, "reload seconds after the intro does not replay it")
+        await ctx.close()
+
         print("Slow start: the branded frame holds instead of revealing an unready screen")
         ctx = await fresh(audio_ok); page = await ctx.new_page(); release = asyncio.Event()
         async def hold(r): await release.wait(); await r.continue_()

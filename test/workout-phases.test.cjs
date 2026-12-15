@@ -83,7 +83,7 @@ test('planned-day preview is optional, sanitized and shares mixed-workout cues w
  assert.match(preview,/Do not start with a hard interval/);
  assert.match(preview,/ease the pace/);
  assert.match(preview,/reported limitations/);
- assert.match(preview,/not logged activity or part of the workout estimate/);
+ assert.match(preview,/Saved phase times contribute to the workout estimate/);
  assert.doesNotMatch(preview,/<script>|reported limitation<\/li>/);
  assert.equal(JSON.stringify(day),before);
  assert.equal(P.renderPlannedDay({items:[{kind:'warmup'}]}),'');
@@ -329,7 +329,7 @@ test('a completion view cannot outlive a discarded, paused or replaced phase tim
  const expired=P.timerView(w,now);
  assert.ok(P.timerReached(w,expired));
  const missing={...w,phaseTimer:P.timerChange(w,{phase:'warmup',action:'discard'},now)};
- const paused={...w,phaseTimer:P.timerChange(w,{phase:'warmup',action:'pause'},now)};
+ const paused={...w,phaseTimer:P.timerChange(w,{phase:'warmup',action:'pause'},now-1000)};
  const restarted={...missing,phaseTimer:P.timerChange(missing,{phase:'warmup',action:'start',minutes:1},now+1)};
  for(const updated of [missing,paused,restarted])assert.equal(P.timerReached(updated,expired),null);
  assert.ok(P.timerReached(restarted,P.timerView(restarted,now+60001)));
@@ -638,4 +638,100 @@ test('excluded, warm-up and malformed readings cannot advance the guided workout
    assert.equal(P.nextGuidedCue(w,null,1000).phase,'cooldown');
  }
  assert.equal(P.hasWork({exercises:[{kind:'strength',sets:[{t:'n',done:true,excludeFromWorkout:true}]}]}),false);
+});
+
+
+test('skipped exercises and malformed history cannot unlock cool-down',()=>{
+ const w={exercises:[null,{kind:'cardio',skipped:'busy',sets:[{min:'10',done:false}]},{kind:'strength',sets:[null]}]};
+ assert.equal(P.hasWork(w),false);
+ assert.equal(P.canChange(w,'cooldown'),false);
+ assert.equal(P.canChange(w,'warmup'),true);
+ assert.equal(P.plan('warmup','general',w).warning,null);
+});
+test('confirmed work remains after the unperformed remainder of an exercise is skipped',()=>{
+ const w={exercises:[{kind:'strength',skipped:'busy',sets:[{t:'n',done:true,w:'135',r:'8',u:'lb'},
+  {t:'n',done:false}]}]};
+ assert.equal(P.hasWork(w),true);
+ assert.equal(P.canChange(w,'warmup'),false);
+ assert.equal(P.canChange(w,'cooldown'),true);
+ assert.deepEqual(P.summary({...w,prePost:P.change(w,{phase:'cooldown',action:'performed',minutes:3,category:'general'},1500)}),
+  ['Cool-down: 3 min (reported performed)']);
+});
+test('expired phase timers must be reviewed rather than paused',()=>{
+ const w=workout();
+ w.phaseTimer=P.timerChange(w,{phase:'warmup',action:'start',minutes:1},1000);
+ assert.equal(P.timerView(w,NaN),null);
+ assert.equal(P.timerView(w,-1),null);
+ assert.throws(()=>P.timerChange(w,{phase:'warmup',action:'pause'},61000),/Invalid timer action/);
+ assert.equal(P.timerChange(w,{phase:'warmup',action:'review'},61000).elapsed,60);
+ assert.deepEqual(P.summary(w),[]);
+});
+
+test("named planned phases pair the eligible activity with its duration and preserve optional controls",()=>{
+  const saved={...workout(),warmupNote:"private coach note",phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const original=JSON.stringify(saved), canUseActivity=id=>id==="spin-bike-steady"||id==="rowing-machine-steady";
+  const opening=P.nextGuidedCue(saved,{},1000,{canUseActivity});
+  const closing=P.nextGuidedCue({...saved,exercises:workout(true).exercises},null,1000,{canUseActivity});
+  assert.match(opening.message,/^Start with your planned warm-up: stationary bike, 5 minutes\./i);
+  assert.match(opening.message,/“start warm-up”.*“skip warm-up”/i);
+  assert.match(closing.message,/^Your planned cool-down: rowing machine, 3 minutes\./i);
+  assert.match(closing.message,/“start cool-down”.*“skip cool-down”/i);
+  assert.doesNotMatch(opening.message,/private coach note/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{canUseActivity:()=>false}).message,/stationary bike/);
+  assert.doesNotMatch(P.nextGuidedCue(saved,{},1000,{limits:["avoid cycling"],canUseActivity}).message,/stationary bike/);
+  assert.equal(JSON.stringify(saved),original);
+});
+
+test("named plan phases bookend the actual working exercises without changing the plan",()=>{
+  const day={name:"Session",items:[{ex:"Bench press",kind:"strength"},{ex:"<b>Row</b>",kind:"strength"}],
+    phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const prior=JSON.stringify(day), shown=P.renderPlannedDay(day,[],"general",()=>true);
+  const opening=shown.indexOf('data-planned-phase="warmup"'), first=shown.indexOf("<li>Bench press</li>");
+  const second=shown.indexOf("<li>&lt;b&gt;Row&lt;/b&gt;</li>"), ending=shown.indexOf('data-planned-phase="cooldown"');
+  assert.ok(opening>=0&&opening<first&&first<second&&second<ending);
+  assert.match(shown,/stationary bike, 5 min.*skippable/);
+  assert.match(shown,/rowing machine, 3 min.*skippable/);
+  const denied=P.renderPlannedDay(day,[],"general",id=>id!=="spin-bike-steady");
+  assert.doesNotMatch(denied,/data-planned-phase="warmup"/);
+  assert.match(denied,/data-planned-phase="cooldown"/);
+  assert.equal(JSON.stringify(day),prior);
+});
+
+test('generated phases name an eligible day machine without extending time or changing work',()=>{
+ const day={items:[{exId:'elliptical-steady'},{exId:'rowing-machine-steady'}],phaseTargets:{version:1,warmup:5,cooldown:3}};
+ const named=P.nameGeneratedPhases(day,['spin-bike-steady','elliptical-steady']);
+ assert.deepEqual(P.scheduledActivities(named),{version:1,warmup:'elliptical-steady',cooldown:'elliptical-steady'});
+ assert.equal(named.items,day.items);
+ assert.equal(P.phaseBudgetSeconds(named),P.phaseBudgetSeconds(day));
+ assert.equal(day.phaseActivities,undefined);
+ assert.equal(P.nameGeneratedPhases(day,['private name','<svg>']),day);
+ assert.equal(P.nameGeneratedPhases(day,null),day);
+});
+test('generated phase names do not change authored choices or invent an unbudgeted phase',()=>{
+ const day={items:[{exId:'dumbbell-bench-press'}],phaseTargets:{version:1,warmup:3,cooldown:null}};
+ const eligible=['rowing-machine-steady','spin-bike-steady'];
+ assert.deepEqual(P.scheduledActivities(P.nameGeneratedPhases(day,eligible)),{version:1,warmup:'spin-bike-steady',cooldown:null});
+ for(const fields of [{phaseActivities:{version:1,warmup:'rowing-machine-steady'}},{phaseRoutines:{version:1,warmup:[{id:'rowing-machine-steady',minutes:3}]}},{phaseTargets:null}]){
+   const authored={...day,...fields};assert.equal(P.nameGeneratedPhases(authored,eligible),authored);
+ }
+});
+
+test('workout cards show the verified named phase rather than a different concrete fallback',()=>{
+ const selected={...workout(),phaseTargets:{version:1,warmup:5,cooldown:3},
+   phaseActivities:{version:1,warmup:'elliptical-steady',cooldown:'elliptical-steady'}};
+ const fallback={html:'<p>Stationary bike — alternative</p>',items:[{exId:'spin-bike-steady'}]};
+ for(const phase of ['warmup','cooldown']){
+   const html=P.renderCard(selected,phase,'general',[],false,()=>true,fallback);
+   assert.match(html,/elliptical/i);
+   assert.doesNotMatch(html,/Stationary bike — alternative/);
+ }
+ assert.doesNotMatch(P.renderCard(selected,'warmup','general',[],false,()=>false,fallback),/Stationary bike — alternative|elliptical/i);
+ assert.match(P.renderCard(workout(),'warmup','general',[],false,()=>true,fallback),/Stationary bike — alternative/);
+ // Saved limits keep the tracked rows (owner decision 2026-12-15), with the caution line above them.
+ const limited=P.renderCard(workout(),'warmup','general',['knee'],false,()=>true,fallback);
+ assert.match(limited,/Stationary bike — alternative/); assert.match(limited,/Respect your reported limitations/);
+ const matched={html:'<p>Tracked elliptical row</p>',items:[{exId:'elliptical-steady'}]};
+ assert.match(P.renderCard(selected,'warmup','general',[],false,()=>true,matched),/Tracked elliptical row/);
 });

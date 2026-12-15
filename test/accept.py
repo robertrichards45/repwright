@@ -1,6 +1,6 @@
 import os
 import asyncio, json, sys
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 URL=os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"
 res=[]
 def ok(c,m): res.append(("PASS" if c else "FAIL")+" "+m); print(res[-1])
@@ -31,9 +31,12 @@ async def main():
         await page.goto(URL+"#train"); await page.wait_for_timeout(300)
         await page.locator("[data-act=startDay][data-dow='1']").first.click(); await page.wait_for_timeout(500)
         if await page.locator("#rcSkip").count(): await page.click("#rcSkip"); await page.wait_for_timeout(300)  # optional readiness check-in (RW-P47)
-        inp=page.locator("input[data-in=w]").first; await inp.fill("450")
-        r=page.locator("input[data-in=r]").first; await r.fill("8")
-        await page.locator("button.ck").first.click(); await page.wait_for_timeout(400)
+        # Phase cards also have check buttons. Log the first actual exercise,
+        # not the first check shown anywhere in Train.
+        first_ex = page.locator('.exc[id^="ex-"]').first
+        inp=first_ex.locator("input[data-in=w]").first; await inp.fill("450")
+        r=first_ex.locator("input[data-in=r]").first; await r.fill("8")
+        await first_ex.locator("button.ck").first.click(); await page.wait_for_timeout(400)
         await page.screenshot(path="/tmp/s4_logger.png")
         a=await page.evaluate("() => window.__rw.state.ACTIVE.exercises[0].sets[0]")
         ok(a["done"] and str(a["w"])=="450" and str(a["r"])=="8", f"set logged {a['w']}x{a['r']} done={a['done']}")
@@ -57,7 +60,13 @@ async def main():
             await page.evaluate("()=>document.getElementById('sheet')?.remove()")
         ok(idx is not None, f"an equivalent swap is offered (exercise #{idx})")
         name0=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
-        await page.locator("#pickList [data-pick]").first.click(); await page.wait_for_timeout(300)
+        await page.locator("#pickList [data-pick]").first.click()
+        # This imported workout has later planned uses of the original exercise.
+        # Decline the future-only offer before logging a set in today's swap.
+        future_offer=page.locator("#sheet .future-swap")
+        await expect(future_offer.get_by_role("heading")).to_contain_text("from now on?")
+        await future_offer.get_by_role("button", name="Just today", exact=True).click()
+        await expect(page.locator("#sheet")).to_have_count(0)
         name1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].name")
         w1=await page.evaluate(f"() => window.__rw.state.ACTIVE.exercises[{idx}].sets[0].w")
         ok(name0!=name1 and w1=="", f"swapped '{name0}' -> '{name1}', weight not copied")
