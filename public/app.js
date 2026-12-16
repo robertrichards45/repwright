@@ -17879,7 +17879,7 @@ async function coachBulkRemovalAnswer(q, bulk) {
   const text = bulk.scope === "food" && empty ? `Nothing was removed. ${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary has nothing logged yet.`
     : bulk.scope === "food" ? `Nothing was removed. I remove food diary entries one at a time, so tell me which one, like ${food}.`
     : bulk.scope === "workout"
-      ? "Nothing was removed. I change a logged workout one entry at a time, so tell me which one, like “undo my last set” or “remove bench from yesterday’s workout”."
+      ? "Nothing was removed. Tell me which lift and which sets, like “delete the last two sets of bench yesterday” or “undo my last set”."
       : `Nothing was removed. I remove one entry at a time, so tell me which one, like a food (${food}) or a set (“undo my last set”).`;
   await coachPost(q, text, {movementNoWriteAt:Date.now()});
 }

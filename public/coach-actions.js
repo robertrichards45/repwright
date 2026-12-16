@@ -4340,6 +4340,8 @@
     if (!whole && !MANY_ENTRIES.test(head)) return null;
     // "Undo everything" and "clear everything" with nothing else are about a review, not saved entries.
     if (!whole && /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$/.test(head)) return null;
+    // "Delete the first two sets of bench yesterday" names one lift; its own reader removes those sets.
+    if (parseHistoryCorrection(text) || parseFoodLogEdit(text) || /\bsets? (?:of|on|from) (?!(?:it|them|that|those|these|today|yesterday|my (?:workout|log)|the (?:workout|log))\b)\w/.test(rest)) return null;
     const scope = /\b(?:food|foods|nutrition|meals?|snacks?|diary|journal|ate|eaten|calories)\b/.test(rest) ? "food"
       : /\b(?:sets?|reps?|workouts?|exercises?|lifts?|sessions?|cardio)\b/.test(rest) ? "workout" : "any";
     return {scope, day};
