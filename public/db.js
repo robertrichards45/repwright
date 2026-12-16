@@ -290,6 +290,27 @@ window.RWDB = (() => {
         read.onsuccess=()=>{if(JSON.stringify(read.result)===programGuard.value)checkState();};
       });
     },
+    // Deliberately excluded from backup, sync, incidents and peer workout events.
+    coachTroubleshooting: (action,entry) => tx("kv","readwrite",async store=>{
+      const key="coachTroubleshooting",raw=await req(store.get(key)),epoch=raw?.epoch??0,enabled=raw?.enabled===true;
+      const rows=(Array.isArray(raw?.rows)?raw.rows:[]).filter(row=>row?.at>=Date.now()-7*86400000).slice(-40);
+      if(action==="read"){
+        if(raw&&rows.length!==raw.rows?.length)await req(store.put({enabled,epoch,rows},key));
+        return {enabled,epoch,rows};
+      }
+      if(["enable","disable","clear"].includes(action)){
+        const next={enabled:action==="enable"||action==="clear"&&enabled,epoch:epoch+1,rows:[]};
+        await req(store.put(next,key));return next;
+      }
+      if(action!=="append"||!enabled||entry?.epoch!==epoch||
+         !["local voice edit","Coach review"].includes(entry.path)||
+         !["heard","review offered","saved and verified","not saved"].includes(entry.status))return false;
+      const safe=text=>typeof text==="string"&&text.length<=640&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)&&
+        !/(?:api[ -]?key|bearer|pass(?:word|code)|access[ -]?token|secret|system prompt|sk-[a-z0-9_-]{8,}|https?:\/\/)/i.test(text);
+      if(!safe(entry.heard)||!safe(entry.reply)||!entry.heard&&!entry.reply)return false;
+      await req(store.put({enabled,epoch,rows:[...rows,{at:Date.now(),path:entry.path,status:entry.status,heard:entry.heard,reply:entry.reply}].slice(-40)},key));
+      return true;
+    },undefined,false),
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
       if(store==="programs"){
