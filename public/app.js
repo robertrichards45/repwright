@@ -5954,7 +5954,7 @@ function finishExerciseWithoutRest(workout,exercise,set,onDone){
   },done);
   return true;
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false,suppressZeroRestCue=false} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false,suppressZeroRestCue=false, receiptLease} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -6054,7 +6054,18 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
     guide.reconcileAfterSetUndo?.(workout,e,z,unmarkedAt);
   render();
   if(z.done&&notifyGuide){
-    const after=()=>guide.afterSet(z,e,{suppressFallbackCue});
+    const receiptProof=strict&&expected!==undefined&&typeof receiptLease==="function"?async()=>{
+      if(!receiptLease()||!visibleTrainWorkout(workout))return false;
+      const at=z.at,w=z.w,r=z.r,u=z.u,id=z.id,name=e.name,basis=e.loadBasis;
+      const saved=await RWDB.get("kv","active").catch(()=>null);
+      const lift=saved?.exercises?.[ei],row=lift?.sets?.[si];
+      const owns=()=>receiptLease()&&visibleTrainWorkout(workout)&&workout.exercises[ei]===e&&e.sets[si]===z&&
+        e.name===name&&e.loadBasis===basis&&z.id===id&&z.done===true&&z.at===at&&z.w===w&&z.r===r&&z.u===u;
+      return owns()&&Number.isFinite(at)&&saved?.id===workout.id&&saved.start===workout.start&&lift?.uid===e.uid&&
+        lift.exId===e.exId&&lift.name===name&&lift.loadBasis===basis&&
+        row?.id===id&&row.done===true&&row.at===at&&row.w===w&&row.r===r&&row.u===u?owns:null;
+    }:null;
+    const after=()=>guide.afterSet(z,e,{suppressFallbackCue,receiptProof});
     if(suppressZeroRestCue||!finishExerciseWithoutRest(workout,e,z,after))after();
   }
   const committedSet=JSON.stringify(z);
@@ -6964,7 +6975,10 @@ async function dispatchGuidedAction(action) {
       const savedValues=feedback?{...values,feedback,...(withRir?{rir:action.setRir}:{})}:values;
       await completeSet(next.ei,next.si,{usePlaceholders:false,strict:true,values:savedValues,expected,
         notifyGuide:!assistanceLease&&!(sameLoadLease&&action.wakeSameLoadReview===true)&&!(wakeLease&&action.wakeShortcutApproval===true)&&!(action.typedAssistance===true&&next.e.assisted===true),
-        suppressFallbackCue:!!(sameLoadLease||wakeLease),writeLease});
+        suppressFallbackCue:!!(sameLoadLease||wakeLease),writeLease,
+        receiptLease:action.fromGuided===true&&action.workoutTarget===expected&&!feedback&&!lease&&!action.repeatSameLoad&&
+          next.e.kind==="strength"&&!next.e.assisted&&!next.e.timed&&!next.e.sides&&!next.e.group&&
+          set.t==="n"&&!set.side&&next.e.sets.some(row=>row!==set&&!row.done)?action.ordinarySpokenReceiptLease:undefined});
       if(!feedback)return {ok:ACTIVE === workout, reason:"changed"};
       const committed=await RWDB.get("kv","active").catch(()=>null), row=committed?.exercises?.[next.ei]?.sets?.[next.si];
       if(committed?.id!==workout.id||committed?.start!==workout.start||committed?.exercises?.[next.ei]?.uid!==next.e.uid||
@@ -24833,6 +24847,13 @@ const guide = RWGuidedSession.install({
   },groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
   remainingWorkRequested:coachWorkoutRemainingRequested,currentLiftCountRequested:coachCurrentLiftCountRequested,readRemainingWork:({audible,words})=>coachCurrentLiftCountRequested(words)?coachCurrentLiftCount({audible}):coachWorkoutRemaining({audible}),remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
+  captureCachedSetReceiptAudio:()=>{
+    // No new audio focus or player acquisition for an optional receipt.
+    const context=actx, sameTrack=premiumBridge?.captureLocalWorkoutMusicCue?.();
+    const valid=()=>context?.state==="running"&&actx===context&&sameTrack?.()===true&&
+      nativeGuidedCaptureId==null&&!privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
+    return valid()?valid:null;
+  },
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",
   workoutAppleMusicConfirmed:()=>premiumBridge?.appleWorkoutPlaybackConfirmed?.()===true,
   workoutMusicObservedPlaying:()=>premiumBridge?.workoutMusicObservedPlaying?.()===true,
