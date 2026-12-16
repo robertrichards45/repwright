@@ -3313,7 +3313,7 @@ async def spoken_future_cardio_split(browser,mode):
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
       const bike=mode.startsWith('future-bike-');
-      const row={exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
+      const row=mode==='lift-review'?{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',reps:'5',sets:3,rest:90}:{exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
       S.activeProgramId='plan';S.startDate='2026-12-07';S.dayOverrides={};delete S.pause;
       await RWDB.put('kv','state',S);
       await RWDB.put('programs','plan',{id:'plan',name:'Fixture plan',weeksTotal:3,revisions:[],blocks:[
@@ -3357,6 +3357,24 @@ async def spoken_future_cardio_split(browser,mode):
     plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
     history=lambda:page.evaluate("()=>RWDB.all('sessions')")
     active,prior,logs=await read(),await plan(),await history()
+    if mode=="lift-review":
+        await reply(await wake(),"Change all my Barbell bench press to 8 reps going forward")
+        await expect(status).to_contain_text("future workouts")
+        assert await read()==active and await plan()==prior
+        review=page.get_by_role("button",name="Review plan change",exact=True)
+        await expect(review).to_be_visible()
+        await reply(await wake(),"yes")
+        await expect(status).to_contain_text("Nothing has been saved")
+        assert await read()==active and await plan()==prior and await history()==logs and posts==[]
+        await review.click()
+        await expect(page).to_have_url(BASE+"/#coach")
+        await page.locator('[data-act="coachChangeConfirm"]').last.click()
+        await page.wait_for_function("async()=> (await RWDB.get('programs','plan')).revisions.length===1")
+        revised=await plan()
+        assert any(item["reps"]=="8" for block in revised["blocks"] for day in block["days"] for item in day["items"])
+        assert await read()==active and await history()==logs and posts==[] and errors==[]
+        await ctx.close()
+        return
     if mode.startswith("cool-"):
         future=mode not in ("cool-current","cool-generic","cool-active-stale","cool-timer-stale","cool-no-audio")
         body="cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
@@ -5738,6 +5756,7 @@ async def main():
             await spoken_amrap(browser,mode)
         for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch","bike-15","wrong-total","unavailable","changed-equipment"):
             await spoken_exact_cardio_split(browser,mode)
+        await spoken_future_cardio_split(browser,"lift-review")
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged","future-bike-15","future-bike-wrong-total","future-bike-gear-change"):
             await spoken_future_cardio_split(browser,mode)
         for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):
