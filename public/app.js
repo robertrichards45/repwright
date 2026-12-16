@@ -16804,6 +16804,12 @@ const COACH_UNDO = {
     FOOD[u.day] = meals; if (route() === "fuel") render();
     return removed ? {ok:true, message:"The copy Coach added was removed."} : {ok:false, message:"That entry was already removed or changed. Check Nutrition."};
   },
+  async foodDayCopied(u) {
+    const {meals, removed} = await RWDB.removeFoodEntries(u.day, u.entries);
+    FOOD[u.day] = meals; if (route() === "fuel") render();
+    return removed ? {ok:true, message:"The copies of yesterday’s food were removed from today’s diary."}
+      : {ok:false, message:"Some of those copies were already removed or changed, so I left today’s diary as it is. Check Nutrition."};
+  },
   async foodRemoved(u) {
     const meals = await RWDB.restoreFoodEntry(u.day, u.entry, u.neighbors || {at:0});
     FOOD[u.day] = meals; if (route() === "fuel") render();
@@ -17905,7 +17911,42 @@ async function coachFoodSwapSource(food, exceptId) {
   return {row:{name, cal, protein, carbs, fat}};
 }
 
+// "Copy yesterday's food to today": every entry of yesterday's diary, added to today's after a yes, with undo.
+async function coachFoodDayCopy(q) {
+  if (!S.settings.nutritionOn) { await coachPost(q, "Nutrition is hidden. Turn it on in Settings first. Nothing changed."); return true; }
+  const from = ymd(addDays(new Date(), -1)), to = ymd(new Date());
+  let source, current;
+  try { source = await RWDB.get("meals", from); current = await RWDB.get("meals", to); }
+  catch { await coachPost(q, "I couldn’t read the Nutrition diary on this device. Nothing changed."); return true; }
+  const entries = Array.isArray(source) ? source.filter(e => e && typeof e === "object") : [], today = Array.isArray(current) ? current : [];
+  if (!entries.length) { await coachPost(q, "Yesterday’s food diary has nothing logged, so there’s nothing to copy. Nothing changed."); return true; }
+  const total = list => list.reduce((sum, e) => sum + (foodValueRecorded(e, "cal") ? Number(e.cal) : 0), 0);
+  const kcal = list => `${Math.round(total(list))} calories`, count = n => `${n} ${n === 1 ? "entry" : "entries"}`;
+  const label = e => `${e.name || "Food"}${foodValueRecorded(e, "cal") ? ` (${Math.round(Number(e.cal))} kcal)` : ""}`;
+  const expected = JSON.stringify(source), copies = entries.map(e => ({...e, id:uid()}));
+  const rows = entries.slice(0, 6).map(e => ({label:"Today’s diary", before:"", after:label(e)}));
+  if (entries.length > 6) rows.push({label:"Today’s diary", before:"", after:`${entries.length - 6} more from yesterday`});
+  // Copying twice would log the same foods a second time, so a day that already has them all says so first.
+  const key = e => `${String(e.name || "").toLowerCase()}|${Math.round(Number(e.cal) || 0)}`, have = today.map(key);
+  const already = entries.every(e => { const at = have.indexOf(key(e)); if (at < 0) return false; have.splice(at, 1); return true; });
+  const stays = today.length ? ` Today’s ${count(today.length)} (${kcal(today)}) stay as they are.` : "";
+  const repeat = already ? " Today’s diary already has all of these foods, so they’d be logged a second time." : "";
+  await offerCoachChange(q, {title:"Copy yesterday’s food to today", rows, scopeLabel:"Today’s food diary",
+    reason:"Yesterday’s diary stays as it is. Each entry is added to today as a copy.", major:false}, async () => {
+    if (ymd(new Date()) !== to) return {ok:false, stale:true, message:"The day changed. Ask me again."};
+    let result;
+    try { result = await RWDB.copyFoodDay(from, expected, to, copies); } catch { return {ok:false, message:"I couldn’t save that on this device. Nothing changed."}; }
+    if (!result?.saved) return {ok:false, stale:true, message:"Yesterday’s diary changed after I showed it. Ask me again. Nothing changed."};
+    const meals = await RWDB.get("meals", to).catch(() => null);
+    if (!Array.isArray(meals) || !copies.every(c => meals.filter(e => e?.id === c.id && JSON.stringify(e) === JSON.stringify(c)).length === 1))
+      return {ok:false, message:"I couldn’t verify the copies. Check Nutrition before trying again."};
+    FOOD[to] = meals; if (route() === "fuel") render();
+    return {ok:true, message:`Saved: today’s diary now has yesterday’s ${count(copies.length)}, ${kcal(copies)}.`, undo:{type:"foodDayCopied", day:to, entries:copies}};
+  }, `Yesterday’s diary has ${count(entries.length)}, ${kcal(entries)}. I’ll copy ${entries.length === 1 ? "it" : "them"} into today’s diary.${stays}${repeat} Save it?`);
+  return true;
+}
 async function coachFoodLogEdit(q, request) {
+  if (request.action === "copyDay") return coachFoodDayCopy(q);
   const C = RWCoachActions, target = request.target;
   const dayOf = which => ymd(which === "yesterday" ? addDays(new Date(), -1) : new Date());
   let day = dayOf(target.day || "today"), dayWord = target.day === "yesterday" ? "yesterday’s" : "today’s";

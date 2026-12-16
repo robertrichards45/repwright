@@ -830,6 +830,27 @@ window.RWDB = (() => {
       await req(store.put(meals,day));
       return {saved:true,meals};
     }),
+    // "Copy yesterday's food to today": the copies are added only while the day they come from is exactly what was reviewed.
+    copyFoodDay: (fromDay, fromExpected, toDay, items) => tx("meals","readwrite",async store=>{
+      if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay||!Array.isArray(items)||!items.length)return {saved:false};
+      const from=await req(store.get(fromDay)), to=await req(store.get(toDay));
+      if(!Array.isArray(from)||JSON.stringify(from)!==fromExpected||to!==undefined&&!Array.isArray(to))return {saved:false,stale:true};
+      const ids=new Set([...from,...(to||[])].map(entry=>entry?.id));
+      if(items.some(item=>!item||typeof item.id!=="string"||ids.has(item.id))||new Set(items.map(item=>item.id)).size!==items.length)return {saved:false};
+      const meals=[...(to||[]),...items];
+      await req(store.put(meals,toDay));
+      return {saved:true,meals};
+    }),
+    // Undo of a day copy: every copy is removed only while all of them are still exactly as added.
+    removeFoodEntries: (day, entries) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      const signatures=new Set(entries.map(entry=>JSON.stringify(entry)));
+      const keep=list.filter(entry=>!signatures.has(JSON.stringify(entry)));
+      if(list.length-keep.length!==entries.length||signatures.size!==entries.length)return {meals:list,removed:false};
+      await req(store.put(keep,day));
+      return {meals:keep,removed:true};
+    }),
     moveFoodEntry: (fromDay, toDay, id, expected) => tx("meals","readwrite",async store=>{
       if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay)return {saved:false};
       const from=await req(store.get(fromDay)), to=await req(store.get(toDay));

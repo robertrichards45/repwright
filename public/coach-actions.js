@@ -4368,6 +4368,15 @@
       return {name:m[1], day:m[2] || "today"};
     };
     let m;
+    // "Copy yesterday's food to today", "I ate the same as yesterday": every entry of yesterday's diary, copied into today's.
+    // A meal ("yesterday's breakfast") isn't read, since most entries don't record one.
+    const DIARY = "(?:food|foods|meals|food diary|diary|food log|food journal|entries|food entries|eating|nutrition)";
+    if (new RegExp(`^(?:please )?(?:copy|repeat|duplicate|log|add|re-?log) (?:all (?:of )?)?(?:yesterday'?s|yesterdays) ${DIARY}(?: (?:to|into|for|on) today(?:'?s (?:diary|log))?)?(?: too| again)?$`).test(t)
+      || new RegExp(`^(?:please )?(?:copy|repeat|duplicate|log|add) (?:all (?:of )?)?(?:my |the )?${DIARY} (?:from yesterday|i (?:ate|had|logged) yesterday)(?: (?:to|into|for|on) today)?(?: too| again)?$`).test(t)
+      || /^(?:i )?(?:ate|had|eating|eat) (?:the )?(?:exact |exactly the )?same(?: (?:food|foods|thing|things|meals|stuff))? (?:today )?(?:as|that i (?:ate|had)) yesterday(?: today)?$/.test(t)
+      || /^(?:please )?(?:log|copy|add) (?:the )?same (?:food|foods|meals|stuff|things|entries) as yesterday(?: (?:for )?today)?$/.test(t)
+      || /^same (?:food|foods|meals) as yesterday(?: today)?$/.test(t))
+      return {action:"copyDay", from:"yesterday", to:"today"};
     // "I ate 2 eggs, not 3", "I only had one slice of pizza instead of two": the logged entry scaled by the count said.
     // "Two thirds of the oatmeal instead of one" is a fraction, so it goes on to the fraction reader below.
     const COUNT = "(\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)";

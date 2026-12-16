@@ -211,6 +211,21 @@ async def main():
         await expect(r).to_contain_text("I don’t have nutrition values for granola yet.")
         check(await page.evaluate(DIARY) == original, "no keeps the protein bar, and a food with no values changes nothing")
 
+        r = await say("copy yesterday's food to today")
+        await expect(r).to_contain_text("Yesterday’s diary has 1 entry, 270 calories. I’ll copy it into today’s diary. Today’s 2 entries (510 calories) stay as they are.")
+        check(await page.evaluate(DIARY) == original, "nothing is copied before yes")
+        r = await say("yes")
+        await expect(r).to_contain_text("today’s diary now has yesterday’s 1 entry, 270 calories")
+        after = await page.evaluate(DIARY)
+        check(after["yesterday"] == Y and after["today"][:2] == original["today"] and len(after["today"]) == 3
+              and after["today"][2][1] == 270 and after["today"][2][0] != "k1", "yesterday's chicken is copied into today with its own id")
+        r = await say("I ate the same as yesterday")
+        await expect(r).to_contain_text("Today’s diary already has all of these foods, so they’d be logged a second time.")
+        r = await say("no")
+        r = await say("undo that")
+        await expect(r).to_contain_text("copies of yesterday’s food were removed")
+        check(await page.evaluate(DIARY) == original, "undo removes only the copies")
+
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
         check(await page.evaluate(DIARY) == original, "a food that isn't logged changes nothing")
