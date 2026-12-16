@@ -16816,6 +16816,12 @@ const COACH_UNDO = {
     return removed ? {ok:true, message:"The copies of yesterday’s food were removed from today’s diary."}
       : {ok:false, message:"Some of those copies were already removed or changed, so I left today’s diary as it is. Check Nutrition."};
   },
+  async foodDayCleared(u) {
+    const {meals, restored} = await RWDB.restoreFoodDay(u.day, u.entries);
+    FOOD[u.day] = meals; if (route() === "fuel") render();
+    return restored ? {ok:true, message:`${u.dayWord[0].toUpperCase() + u.dayWord.slice(1)} food diary entries are back.`}
+      : {ok:false, message:"Some of those entries are already back in the diary, so I left it as it is. Check Nutrition."};
+  },
   async foodRemoved(u) {
     const meals = await RWDB.restoreFoodEntry(u.day, u.entry, u.neighbors || {at:0});
     FOOD[u.day] = meals; if (route() === "fuel") render();
@@ -17877,8 +17883,37 @@ async function saveReviewedFoodPortion(review,{claim=()=>true,focusDiary=false,w
 }
 // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": a diary entry already
 // logged today or yesterday changes after a yes. Returns false when loose words match no diary food, so other edits run.
+// "Clear today's food diary", "remove all my food from yesterday": the whole day's entries, removed after a yes, with undo.
+async function coachFoodDayClear(q, bulk, list) {
+  const day = ymd(bulk.day === "yesterday" ? addDays(new Date(), -1) : new Date()), dayWord = bulk.day === "yesterday" ? "yesterday’s" : "today’s";
+  const Day = dayWord[0].toUpperCase() + dayWord.slice(1);
+  const total = items => items.reduce((sum, e) => sum + (foodValueRecorded(e, "cal") ? Number(e.cal) : 0), 0);
+  const kcal = items => `${Math.round(total(items))} calories`, count = n => `${n} ${n === 1 ? "entry" : "entries"}`;
+  const label = e => `${e?.name || "Food"}${foodValueRecorded(e, "cal") ? ` (${Math.round(Number(e.cal))} kcal)` : ""}`;
+  const expected = JSON.stringify(list);
+  const rows = list.slice(0, 6).map(e => ({label:`${Day} diary`, before:label(e), after:"Removed"}));
+  if (list.length > 6) rows.push({label:`${Day} diary`, before:`${list.length - 6} more`, after:"Removed"});
+  await offerCoachChange(q, {title:`Clear ${dayWord} food diary`, rows, scopeLabel:`${Day} food diary`,
+    reason:"Only this day’s diary changes. You can undo it.", major:false}, async () => {
+    if (ymd(bulk.day === "yesterday" ? addDays(new Date(), -1) : new Date()) !== day) return {ok:false, stale:true, message:"The day changed. Ask me again."};
+    let result;
+    try { result = await RWDB.clearFoodDay(day, expected); } catch { return {ok:false, message:"I couldn’t save that on this device. Nothing changed."}; }
+    if (!result?.saved) return {ok:false, stale:true, message:`${Day} diary changed after I showed it. Ask me again. Nothing changed.`};
+    const meals = await RWDB.get("meals", day).catch(() => null);
+    if (!Array.isArray(meals) || meals.length) return {ok:false, message:"I couldn’t verify the diary was cleared. Check Nutrition before trying again."};
+    FOOD[day] = meals; if (route() === "fuel") render();
+    return {ok:true, message:`Cleared: ${dayWord} food diary is empty. ${count(list.length)} (${kcal(list)}) removed.`, undo:{type:"foodDayCleared", day, dayWord, entries:list}};
+  }, `${Day} food diary has ${count(list.length)}, ${kcal(list)}. I’ll remove all of ${list.length === 1 ? "it" : "them"}. Save it?`);
+}
+
 async function coachBulkRemovalAnswer(q, bulk) {
   const day = ymd(bulk.day === "yesterday" ? addDays(new Date(), -1) : new Date()), dayWord = bulk.day === "yesterday" ? "yesterday’s" : "today’s";
+  if (bulk.whole && bulk.scope === "food" && S.settings.nutritionOn) {
+    let list;
+    try { list = await RWDB.get("meals", day); } catch { await coachPost(q, "I couldn’t read the Nutrition diary on this device. Nothing changed."); return; }
+    const entries = Array.isArray(list) ? list.filter(e => e && typeof e === "object") : [];
+    if (entries.length && entries.length === list.length) { await coachFoodDayClear(q, bulk, list); return; }
+  }
   let first = null, empty = false;
   if (bulk.scope !== "workout" && S.settings.nutritionOn) {
     try {

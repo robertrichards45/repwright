@@ -2483,9 +2483,14 @@ test("food diary edits: a food said not eaten is removed; more than one entry is
   // Removing many entries at once gets one plain answer; one named entry, "undo that" and a bare "remove everything" don't.
   const b = t => C.parseBulkRemoval(t);
   assert.deepEqual(b("delete everything I logged today"), {scope:"any", day:"today"});
-  assert.deepEqual(b("clear my food log"), {scope:"food", day:"today"});
-  assert.deepEqual(b("wipe yesterday's diary"), {scope:"food", day:"yesterday"});
-  assert.deepEqual(b("delete all my meals from yesterday"), {scope:"food", day:"yesterday"});
+  assert.deepEqual(b("clear my food log"), {scope:"food", day:"today", whole:true});
+  assert.deepEqual(b("wipe yesterday's diary"), {scope:"food", day:"yesterday", whole:true});
+  assert.deepEqual(b("delete all my meals from yesterday"), {scope:"food", day:"yesterday", whole:true});
+  // The whole day's diary, said with "all", is cleared after a review; it is never read as a food or a lift named "all my food".
+  for (const [t, day] of [["remove all my food from yesterday", "yesterday"], ["remove all the food I logged yesterday", "yesterday"], ["delete all of today's meals", "today"], ["clear today's food diary", "today"]])
+    assert.deepEqual(b(t), {scope:"food", day, whole:true}, t);
+  // Only some of the day (the snacks) still gets the plain answer.
+  assert.deepEqual(b("delete all my snacks from today"), {scope:"food", day:"today"});
   assert.deepEqual(b("delete all the sets I logged today"), {scope:"workout", day:"today"});
   assert.equal(C.parseHistoryCorrection("delete all the sets I logged today"), null);
   // A named lift's sets go to the reader that removes them.
