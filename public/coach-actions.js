@@ -595,7 +595,7 @@
       MANY_ENTRIES.test(r.exercise) ? null : r;
   }
   // Collective words only: "All Bran" is one food, "all of it" and "everything I logged" are not.
-  const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks)\b/;
+  const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises|sets|workouts|lifts)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks|sets|exercises)\b/;
   function parseHistoryCorrectionBody(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
@@ -4325,6 +4325,25 @@
     return `${stallWhy[stall.status] || stallWhy.insufficient} ${trend && ["higher", "lower", "mixed", "steady", "easier", "harder", "effort_unknown"].includes(trend.status) ? text : ""}`.trim();
   }
 
+  // "Delete everything I logged today", "clear my food log", "remove the last two things I logged": a request to remove
+  // more than one entry at once. Coach removes one entry at a time, so this only says so and names nothing to remove.
+  function parseBulkRemoval(text) {
+    const t = normalize(String(text || "")).replace(/[.!]+$/, "");
+    if (!t || /\?$/.test(String(text || "").trim())) return null;
+    const m = /^(?:please )?(?:(?:can|could|would) you (?:please )?)?(delete|remove|erase|clear|wipe|empty|reset|undo)(?: out)? (.+?)(?: please)?$/.exec(t);
+    if (!m) return null;
+    const rest = m[2];
+    const day = /\byesterday(?:'s)?\b/.test(rest) ? "yesterday" : "today";
+    const whole = /^(?:my |the |today's |yesterday's )?(?:whole |entire )?(?:food |nutrition |meal )?(?:log|diary|journal|food|meals|nutrition)(?: (?:for |from )?(?:today|yesterday))?$/.test(rest) &&
+      /\b(?:food|nutrition|meal|meals|diary|journal)\b/.test(rest);
+    const head = rest.replace(/^(?:out |off )/, "");
+    if (!whole && !MANY_ENTRIES.test(head)) return null;
+    // "Undo everything" and "clear everything" with nothing else are about a review, not saved entries.
+    if (!whole && /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$/.test(head)) return null;
+    const scope = /\b(?:food|foods|nutrition|meals?|snacks?|diary|journal|ate|eaten|calories)\b/.test(rest) ? "food"
+      : /\b(?:sets?|reps?|workouts?|exercises?|lifts?|sessions?|cardio)\b/.test(rest) ? "workout" : "any";
+    return {scope, day};
+  }
   // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": edits to a food
   // already in today's or yesterday's diary. Workout words ("set", "exercise") never land here.
   const FOOD_FRACTIONS = [[/^half(?: of)?$|^a half(?: of)?$/, 0.5], [/^(?:a|one) third(?: of)?$/, 1 / 3], [/^two thirds(?: of)?$/, 2 / 3],
@@ -4848,6 +4867,7 @@
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
   api.parseFoodLogEdit = parseFoodLogEdit;
+  api.parseBulkRemoval = parseBulkRemoval;
   api.findFoodEntry = findFoodEntry;
   api.scaleFoodEntry = scaleFoodEntry;
   api.setFoodValues = setFoodValues;
