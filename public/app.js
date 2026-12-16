@@ -10856,9 +10856,55 @@ VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
     <label class="f grow">Area<select id="diagArea"><option value="">All</option>${["app","data","coach","voice","ai"].map(a => `<option value="${a}" ${diagFilter.area === a ? "selected" : ""}>${a === "ai" ? "AI" : a[0].toUpperCase() + a.slice(1)}</option>`).join("")}</select></label>
     <label class="f grow">Status<select id="diagStatus"><option value="">Any</option>${(window.RWIncidents?.STATUSES || []).map(x => `<option ${diagFilter.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div>
     <label class="f">Search<input id="diagQ" value="${esc(diagFilter.q)}" maxlength="60" placeholder="For example: voice, save"></label>
-    <div class="row wrap"><button class="btn sm" data-act="diagCopy">Copy report</button><button class="btn sm" data-act="diagShare">Share report</button><button class="btn sm" data-act="diagJson">Download JSON</button><button class="btn sm ghost" data-act="diagClear">Delete all</button></div></div>
+    <div class="row wrap"><button class="btn sm" data-act="diagCopy">Copy report</button><button class="btn sm" data-act="diagShare">Share report</button><button class="btn sm" data-act="diagJson">Download JSON</button><button class="btn sm ghost" data-act="diagClear">Delete all</button><button class="btn sm" data-act="coachTroubleshoot">Private Coach troubleshooting</button></div></div>
   ${launchTimingsHtml()}
   <div id="diagList" class="stack"><p class="small mute">Loading…</p></div></div>`;
+// Intentionally separate from sanitized diagnostics; only local editing
+// turns that actually posted a reply are included in this private trace.
+let coachTroubleshootingVisit=0;
+function closeCoachTroubleshooting(){
+  coachTroubleshootingVisit++;
+  if($("#sheet")?.dataset.coachTroubleshooting==="true")closeSheet();
+}
+window.addEventListener("hashchange",closeCoachTroubleshooting);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closeCoachTroubleshooting();});
+async function openCoachTroubleshooting(){
+  const visit=++coachTroubleshootingVisit;
+  const snapshot=await RWDB.coachTroubleshooting("read").catch(()=>null);
+  if(!snapshot||visit!==coachTroubleshootingVisit||document.hidden||routeName()!=="diagnostics")return;
+  const text=snapshot.rows.map(row=>`${new Date(row.at).toLocaleString()} · ${row.path} · ${row.status}\n${row.heard?"You: "+row.heard+"\n":""}${row.reply?"Coach: "+row.reply:""}`).join("\n\n");
+  const view=sheet(`<div class="stack"><h2>Private Coach troubleshooting</h2>
+    <p>Optional local Coach edit trace. It keeps up to 40 entries from the last 7 days. It may contain private workout details. This trace is not included in problem reports or backups and is not sent automatically. The ordinary Coach conversation is separate and may still appear in a full backup. Turning this off clears the trace.</p>
+    <p role="status">${snapshot.enabled?"Recording is on.":"Recording is off."}</p>
+    <button type="button" data-trace="${snapshot.enabled?"disable":"enable"}">${snapshot.enabled?"Turn off and clear":"Turn on local trace"}</button>
+    <button type="button" data-trace="clear" ${text?"":"disabled"}>Clear trace</button>
+    <label>Review before copying<textarea readonly rows="8">${esc(text)}</textarea></label>
+    <button type="button" data-trace="copy" ${text?"":"disabled"}>Copy reviewed trace</button>
+    <button type="button" data-act="close">Done</button></div>`);
+  view.dataset.coachTroubleshooting="true";
+  view.addEventListener("click",async event=>{
+    const action=event.target.closest("[data-trace]")?.dataset.trace;
+    if(!event.isTrusted||!action||!view.isConnected||document.hidden||routeName()!=="diagnostics")return;
+    try{
+      if(action==="copy"){
+        const current=await RWDB.coachTroubleshooting("read");
+        if(!view.isConnected||document.hidden||routeName()!=="diagnostics"||current.epoch!==snapshot.epoch)return;
+        try{
+          await navigator.clipboard.writeText(text);
+          if(view.isConnected)view.querySelector('[role="status"]').textContent="Trace copied. Share it only if you choose.";
+        }catch{
+          if(!view.isConnected||document.hidden||routeName()!=="diagnostics")return;
+          const review=view.querySelector("textarea");
+          review.focus();review.select();
+          view.querySelector('[role="status"]').textContent="Clipboard unavailable. Use your device’s Copy command on the selected text. Nothing was sent.";
+        }
+      }else{
+        await RWDB.coachTroubleshooting(action);
+        if(view.isConnected&&!document.hidden)await openCoachTroubleshooting();
+      }
+    }catch{if(view.isConnected)view.querySelector('[role="status"]').textContent="The trace action couldn’t be completed.";}
+  });
+}
 async function readIncidents() {
   try { return RWIncidents.normalize(await RWDB.get("kv", "incidents")); } catch { return RWIncidents.empty(); }
 }
@@ -13563,22 +13609,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       return true;
     },
     useText:()=>{closeSheet();if(route()==="coach")$("#coachIn")?.focus();else location.hash="coach";},
-    planReview:!previewOnly?{
-      get(){
-        const card=pendingCoachChange();
-        return card?.scheduledPlan||card?.recurringCardioTiming?{id:card.id,title:card.title}:null;
-      },
-      open(id){
-        const card=pendingCoachChange();
-        if(card?.id!==id||!(card.scheduledPlan||card.recurringCardioTiming))return;
-        closeSheet();
-        if(route()!=="coach")location.hash="coach";
-        requestAnimationFrame(()=>{
-          const button=$$('button[data-act="coachChangeConfirm"]').find(b=>b.dataset.id===id);
-          if(route()==="coach"&&button){button.scrollIntoView({block:"center"});button.focus({preventScroll:true});}
-        });
-      }
-    }:null,
+    planReview:!previewOnly?{get:voicePlanReview,open:openVoicePlanReview}:null,
     commandTurn:!previewOnly ? async (words,signal,options) => {
       if(signal.aborted)return null;
       if(coachSetNoteRequested(words)){
@@ -16302,13 +16333,25 @@ function coachChangeCard(c) {
     ${c.status === "saved" && c.undo ? `<button type="button" class="btn sm ghost" data-act="coachChangeUndo" data-id="${esc(c.id)}">Undo</button>` : ""}</div>`;
 }
 let coachReplay = false;
+// Only reviewed active/future workout writers opt in. Even there, omit an
+// entire turn if it appears to include unrelated personal or health details.
+function coachWorkoutTraceText(text){
+  return typeof text==="string"&&!/\b(?:diagnos\w*|medicat\w*|prescription drug|doctors?|hospital|therap\w*|pregnan\w*|medical|surger\w*|symptoms?|pain|injur\w*|profile|birth\w*|address|e-?mail|phone number|social security|password|passcode|secret|token)\b/i.test(text);
+}
 async function coachPost(q, content, extra = null) {
   if (coachReplay) q = null;      // re-checking an earlier request: don't repeat the athlete's words
-  if (content && coachCapture) coachCapture.said.push(content);
+  if (content && coachCapture){
+    coachCapture.said.push(content);
+    if(coachChangeHandlers.get(extra?.change?.id)?.workoutTrace)coachCapture.offered=true;
+  }
+  const trace=!coachCapture&&coachChangeHandlers.get(extra?.change?.id)?.workoutTrace&&coachWorkoutTraceText(q)&&coachWorkoutTraceText(content)?
+    RWDB.coachTroubleshooting("read").catch(()=>null):null;
   const add = [];
   if (q != null) add.push({role:"user", content:q, local:true});
   if (content) add.push({role:"assistant", content, local:true, ...(extra || {})});
   await chatAppend(...add);
+  if(trace)void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
+    {epoch:snapshot.epoch,path:"Coach review",status:"review offered",heard:q,reply:content})).catch(()=>{});
   if (route() === "coach") render();
   window.dispatchEvent(new CustomEvent("rw-coach-change", {detail:{content, change:extra?.change || null}}));
 }
@@ -16318,7 +16361,7 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 function offerCoachChange(q, proposal, apply, say = null) {
   const id = coachChangeId();
-  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline,liftReview:proposal.liftReview});
+  coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline,liftReview:proposal.liftReview,workoutTrace:proposal.workoutTrace===true&&coachWorkoutTraceText(q)});
   coachChangeQuestion = null;
   const change = {id, status:"pending", title:proposal.title, rows:(proposal.rows || []).slice(0, proposal.showAllRows ? undefined : 8), reason:proposal.reason || "",
     scope:proposal.scopeLabel || "", major:!!proposal.major,...(proposal.cardioSection?{cardioSection:true}:{}),...(proposal.scheduledPlan?{scheduledPlan:true}:{}),
@@ -16331,6 +16374,13 @@ async function confirmCoachChange(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
+  const trace=handler.workoutTrace?RWDB.coachTroubleshooting("read").catch(()=>null):null;
+  const record=(status,reply)=>{
+    if(!trace||!coachWorkoutTraceText(reply))return;
+    if(coachCapture){coachCapture.traceDecision=status;return;}
+    void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
+      {epoch:snapshot.epoch,path:"Coach review",status,heard:"",reply})).catch(()=>{});
+  };
   coachChangeBusy = true;
   message.change.status = "saving";
   if (route() === "coach") render();
@@ -16358,6 +16408,7 @@ async function confirmCoachChange(id, trusted=false) {
     if (result.undo) message.change.undo = result.undo;
     coachChangeHandlers.delete(id);
     await coachPost(null, result.message);
+    record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
     result.after?.();
   } else {
     if(result?.reason==="unverified"){
@@ -16365,6 +16416,7 @@ async function confirmCoachChange(id, trusted=false) {
       message.change.status="unverified";
       coachChangeHandlers.delete(id);
       await coachPost(null,result.message||"I couldn’t verify the save. Check the records before trying again.");
+      record("heard",result.message||"I couldn’t verify the save. Check the records before trying again.");
       return result;
     }
     // A changed record (stale) is normal concurrency, not a defect; a failed or unverified write is.
@@ -16376,7 +16428,9 @@ async function confirmCoachChange(id, trusted=false) {
     // Something else saved first. Re-check the same request against the latest records (once) instead of making the
     // athlete repeat it; the new proposal still needs a fresh yes.
     if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming&&!message.change.singleWorkingSetSkip&&!message.change.spokenGymReview) {
-      await coachPost(null, "Nothing was saved because the records changed. I checked again with the latest version:");
+      const staleReply="Nothing was saved because the records changed. I checked again with the latest version:";
+      await coachPost(null,staleReply);
+      record("not saved",staleReply);
       coachReplay = true;
       try { if (!await coachChangeTurn(handler.q, "requests")) await coachPost(null, "That change no longer applies."); }
       finally { coachReplay = false; }
@@ -16386,7 +16440,7 @@ async function confirmCoachChange(id, trusted=false) {
     if(message.change.rankedSubstitute&&needsReview)await rankedSubstituteNoWrite(null,failure);
     else if(message.change.singleWorkingSetSkip&&needsReview)await workingSetSkipNoWrite(null,failure);
     else if(message.change.namedSetCorrection&&needsReview)await namedSetCorrectionNoWrite(null,failure);
-    else await coachPost(null,failure);
+    else {await coachPost(null,failure);record(needsReview?"not saved":"heard",failure);}
   }
   return result || {ok:false};
 }
@@ -16959,7 +17013,7 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
   // chest press on an upper day, cardio before lifting, pulldowns replacing every row) says so before it's saved.
   const notes = coachProgrammingNotes(p, blocks);
   if (notes.length) reason = `${reason || ""}${reason ? " " : ""}Review note: ${notes.join(" ")}`;
-  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,
+  return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,workoutTrace:true,
     confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
@@ -17031,7 +17085,15 @@ function groundedSwapRequest(words){
     /^what (?:else )?(?:can|could|should) i (?:do|use) instead of (.+)$/.exec(local)||
     (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(lead))||
     (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(lead));
-  if(!m)return null;
+  if(!m){
+    // In an explicit current-workout request, “swap out X” can ask for
+    // options without already knowing a replacement. It never approves one.
+    if(!current||!/(?: in this workout| for this workout| today)(?: only)?(?: please)?$/.test(lead))return null;
+    const name=current[1].replace(/^(?:the|my) /,"");
+    if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(name)||
+       /\b(?:and|or|then|also|instead|rather|with|for|to|all|every|except)\b/.test(name))return null;
+    return request({name});
+  }
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
   if(/^(?:next|upcoming) (?:exercise|movement)$/.test(name))
     return request({next:true},unavailable);
@@ -17569,7 +17631,7 @@ function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
   if(result.error)return deny(result.error);
   const {P,open,expected}=result;
   return offerCoachChange(q, {title:P.title, rows:[{label:"Remaining sets", before:`${exercise.name} × ${open}`, after:`${to.n} × ${open} · pick a starting weight`}],
-    reason:why || `${to.n} trains the same movement with the equipment you have.`, scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,
+    reason:why || `${to.n} trains the same movement with the equipment you have.`, scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,workoutTrace:true,
     confirm:`I’d use ${to.n} for your ${open} remaining ${open === 1 ? "set" : "sets"}. ${started(exercise) ? "Your completed sets stay logged as " + exercise.name + ". " : ""}Want me to swap it?`},
     async () => {
       if(checkedNamed){
@@ -17587,7 +17649,7 @@ function offerActiveP(q, P, say, label = "This workout only") {
   if (!P?.diff?.length) return coachPost(q, P?.explain || "Today’s workout already fits.");
   if(typeof P.expectedWorkout!=="string"||guidedWorkoutKey(ACTIVE)!==P.expectedWorkout)
     return coachPost(q,"The workout changed before this review. Nothing was changed.");
-  return offerCoachChange(q, {title:P.title, rows:P.diff.map(d => ({label:"Today", before:"", after:d})), reason:P.explain || "", scopeLabel:label, major:false, confirm:say},
+  return offerCoachChange(q, {title:P.title, rows:P.diff.map(d => ({label:"Today", before:"", after:d})), reason:P.explain || "", scopeLabel:label, major:false, workoutTrace:true, confirm:say},
     async () => { const r = await coachActiveWrite(P); return r.ok ? {...r, message:"Done. I updated today’s workout and will coach you from the new plan.", after:() => coachResumeGuided()} : r; });
 }
 
@@ -17596,7 +17658,20 @@ function offerActiveP(q, P, say, label = "This workout only") {
 // Voice turns run one at a time and collect their own replies, so two near-simultaneous answers can't both claim
 // a save or read each other's text (the merged chat list is rewritten underneath them).
 let coachVoiceQueue = Promise.resolve(), coachCapture = null;
-async function stageLivePlanReview(words,{confirm=false}={}){
+function voicePlanReview(){
+  const card=pendingCoachChange();
+  return card?.scheduledPlan||card?.recurringCardioTiming?{id:card.id,title:card.title}:null;
+}
+function openVoicePlanReview(id){
+  if(voicePlanReview()?.id!==id)return;
+  closeSheet();
+  if(route()!=="coach")location.hash="coach";
+  requestAnimationFrame(()=>{
+    const button=$$('button[data-act="coachChangeConfirm"]').find(b=>b.dataset.id===id);
+    if(route()==="coach"&&button){button.scrollIntoView({block:"center"});button.focus({preventScroll:true});}
+  });
+}
+async function stageLivePlanReview(words,{confirm=false,guided=false}={}){
   const pending=pendingCoachChange();
   const cardio=RWCoachActions.parseCardioSplit(words)||RWCoachActions.parseCardioSection(words);
   const revision=coachLiftReviewRevision(words);
@@ -17606,10 +17681,10 @@ async function stageLivePlanReview(words,{confirm=false}={}){
   if(approval&&(planPending||requested))
     return {text:"Nothing has been saved. Open Review plan change to see what will change.",saved:false,pending:!!planPending};
   if(!requested)return null;
-  const result=await coachVoiceChange(words);
+  const result=await coachVoiceChange(words,{localOnly:guided});
   const review=pendingCoachChange();
   if(review&&review.id!==pending?.id&&(review.scheduledPlan||review.recurringCardioTiming))
-    return {text:result.text+" Nothing has been saved. Tap Review plan change to see what will change.",saved:false,pending:true};
+    return {text:result.text+" Nothing has been saved. Tap Review plan change to see what will change.",saved:false,pending:true,reviewId:review.id};
   return result??{text:"I couldn’t prepare a review for that plan change. Nothing was saved.",saved:false};
 }
 function coachVoiceChange(words, options = {}) {
@@ -17918,7 +17993,7 @@ function trainPanelSavedPortionForm(text,workout,blocked){
   void guidedSavedPortionTurn(text,{request,workout,view,valid,take,release});
   return {opened:true};
 }
-async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
+async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly = false} = {}) {
   if (typeof words !== "string" || !words.trim() || words.length > 400) return null;
   const stationHint=parseCoachSettingRequest(words)||pendingCoachChange()?.coachSetting?null:guide.stationConfirmationHint?.(words);
   if(stationHint)return {text:stationHint,saved:false};
@@ -17931,6 +18006,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
   if(intakeReply||pending?.foodIntake&&(confirm||yes||no))return {text:intakeReply||coachIntakeTypedHint,saved:false};
   if (confirm && !pending && !coachChangeQuestion) return {text:"There’s no change waiting for an answer.", saved:false};
   if (confirm && pending && !yes && !no) return {text:"Say yes to make the change, or no to leave everything as it is.", pending:true};
+  const trace=RWDB.coachTroubleshooting("read").catch(()=>null);
   const capture = {said:[], saved:false};
   coachCapture = capture;
   let handled;
@@ -17940,12 +18016,17 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym} = {}) {
       handled=true;
     }else handled=await coachChangeTurn(words,"all");
   } finally { coachCapture = null; }
+  if(handled&&(capture.offered||capture.traceDecision)&&coachWorkoutTraceText(words)&&coachWorkoutTraceText(capture.said.at(-1))){
+    const status=capture.traceDecision||"review offered";
+    void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
+      {epoch:snapshot.epoch,path:"local voice edit",status,heard:words,reply:capture.said.at(-1)})).catch(()=>{});
+  }
   const refused = handled && !pastNamedSetCorrection(words) && !capture.saved && !pendingCoachChange() && !coachChangeQuestion && COACH_WORDING_REFUSAL.test(capture.said.join(" "))
     && /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|plan|program|routine|split|instead|new)\b/i.test(words);
   if (!handled || refused) {
     // Nothing on the device understood it (or it asked for exact wording): Coach with AI turns the request into a reviewed change (plan or today)
     // instead of the voice Coach saying it couldn't check it against the records.
-    if (!confirm && cloudCoachUsable() && (refused || /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|more|fewer|less|sets?|reps?|weight|instead|plan|program|routine|workout|exercise|day|do (?:it|that)|like you)\b/i.test(t))) {
+    if (!localOnly && !confirm && cloudCoachUsable() && (refused || /\b(?:change|swap|replace|switch|add|remove|drop|take out|put in|heavier|lighter|more|fewer|less|sets?|reps?|weight|instead|plan|program|routine|workout|exercise|day|do (?:it|that)|like you)\b/i.test(t))) {
       const before = CHAT.length;
       await coachCloudInstead(words);
       const reply = CHAT.slice(before).reverse().find(m => m.role === "assistant");
@@ -20413,7 +20494,7 @@ async function coachCardioSplit(q,request,ctx){
   if(active&&request.splitScope==="once"){
     const before=coachCardioTimingText(target), note=cardioSplitLabel(parts);
     const plan=activeCardioSplitPlan(active,i,parts,title);
-    return offerCoachChange(q,{title,cardioSection:true,scopeLabel:request.calendarToday?"This workout only · "+fmtDate(date):"This workout only",rows:[{label:name,before,after:note}],
+    return offerCoachChange(q,{title,cardioSection:true,workoutTrace:true,scopeLabel:request.calendarToday?"This workout only · "+fmtDate(date):"This workout only",rows:[{label:name,before,after:note}],
       confirm:`Replace only ${name} with ${note}? Your other exercises and saved plan stay unchanged.`},
       async()=>{
         if(request.calendarToday&&(trainingDay()!==request.calendarTodayDay||!coachCardioActiveIsToday(ACTIVE,new Date())))
@@ -20440,7 +20521,7 @@ async function coachCardioSplit(q,request,ctx){
   const before=coachCardioTimingText(old),after=cardioSplitLabel(partsForDay),scope=`${planned.day.name} · ${fmtDate(date)} only`;
   const next=blocks.map(({_target,...block})=>block),expected=JSON.stringify(program);
   const scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
-  return offerCoachChange(q,{title,cardioSection:true,scopeLabel:scope,rows:[{label:name,before,after}],reason:"Other exercises and logged records do not change.",
+  return offerCoachChange(q,{title,cardioSection:true,workoutTrace:true,scopeLabel:scope,rows:[{label:name,before,after}],reason:"Other exercises and logged records do not change.",
     confirm:`Replace only ${name} with ${after}? ${scope}.`},
     async()=>{
       if(prog()?.id!==program.id)return {ok:false,stale:true,message:"Your active program changed."};
@@ -20612,7 +20693,7 @@ function coachRecurringCardioTiming(q,request,reviewOnly=false){
     ?split.map(({_target,...part})=>part):[block]);
   const expected=JSON.stringify(program),weekday=DOWL[dow],title=`${split?"Split":"Change"} only ${name} on future ${weekday}s`;
   if(reviewOnly)return {program,expected,blocks,title,guard,occurrences,weekday,recipe:rows[0].after};
-  return offerCoachChange(q,{title,rows,major:true,cardioSection:true,recurringCardioTiming:true,scopeLabel:`Future ${weekday} workouts only`,
+  return offerCoachChange(q,{title,rows,major:true,cardioSection:true,workoutTrace:true,recurringCardioTiming:true,scopeLabel:`Future ${weekday} workouts only`,
     reason:split?"Only this cardio block is replaced. Other exercises, today’s workout and completed logs stay unchanged.":
       "Only this cardio block’s timing changes. The number of sets or rounds, other exercises, today’s workout and completed logs stay unchanged."},
     async()=>{
@@ -20694,7 +20775,7 @@ async function coachCardioSection(q,request,selection=null){
   if(active){
     const after=cloneEx(active.exercises);after[i].target=updated;
     const P={title,after,diff:[`${name}: ${priorText} → ${afterText}`],expectedWorkout:JSON.stringify(active)};
-    return offerCoachChange(q,{title,reason,cardioSection:true,scopeLabel:"This workout only",rows:[{label:name,before:priorText,after:afterText}],
+    return offerCoachChange(q,{title,reason,cardioSection:true,workoutTrace:true,scopeLabel:"This workout only",rows:[{label:name,before:priorText,after:afterText}],
       confirm:`Change only ${name} to ${afterText}? The rest of this workout and your saved plan stay as they are.`},
       async()=>{const r=await coachActiveWrite(P);return r.ok?{...r,message:`Saved ${name}: ${afterText}. Nothing else in the workout changed.`}:r;});
   }
@@ -20704,7 +20785,7 @@ async function coachCardioSection(q,request,selection=null){
   day.items[i]=updated;
   const next=blocks.map(({_target,...x})=>x), expected=JSON.stringify(p), dateLabel=fmtDate(date);
   const scheduleGuard=coachCardioScheduleGuard(new Date(),date,planned);
-  return offerCoachChange(q,{title,reason,cardioSection:true,scopeLabel:`${planned.day.name} · ${dateLabel} only`, rows:[{label:name,before:priorText,after:afterText}],
+  return offerCoachChange(q,{title,reason,cardioSection:true,workoutTrace:true,scopeLabel:`${planned.day.name} · ${dateLabel} only`, rows:[{label:name,before:priorText,after:afterText}],
     confirm:`Change only ${name} to ${afterText} in ${planned.day.name} on ${dateLabel}? Other days and exercises stay unchanged.`},
     async()=>{
       const r=await coachProgramWrite(p.id,expected,next,`Coach: ${title}`,scheduleGuard);
@@ -23619,6 +23700,7 @@ document.addEventListener("click", async e => {
     case "guideHard": await guide.submit("too hard"); break;
     case "guideRight": await guide.submit("about right"); break;
     case "guideEasy": await guide.submit("too easy"); break;
+    case "guideOpenPlanReview": if(e.isTrusted&&route()==="train")guide.openPlanReview(b.dataset.id); break;
     case "guideConfirm": await guide.confirmFromButton(e.isTrusted); break;
     case "guideCancel": await (guide.cancelFromButton ? guide.cancelFromButton(e.isTrusted) : guide.submit("cancel")); break;
     case "guideStationMove": await guide.stationDecision(true); break;
@@ -23651,6 +23733,7 @@ document.addEventListener("click", async e => {
     case "guideForget": if (A?.exercises[ei]) guide.forgetLoad(A.exercises[ei]); closeSheet(); break;
     case "ask": ask(b.dataset.q); break;
     case "coachChoice": ask(b.dataset.q); break;
+    case "coachTroubleshoot": if(e.isTrusted)await openCoachTroubleshooting();break;
     case "diagCopy": await diagnosticsExport("copy"); break;
     case "diagShare": await diagnosticsExport("share"); break;
     case "diagJson": await diagnosticsExport("json"); break;
@@ -24366,7 +24449,7 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
-  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
+  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,openVoicePlanReview,groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
   remainingWorkRequested:coachWorkoutRemainingRequested,currentLiftCountRequested:coachCurrentLiftCountRequested,readRemainingWork:({audible,words})=>coachCurrentLiftCountRequested(words)?coachCurrentLiftCount({audible}):coachWorkoutRemaining({audible}),remainingAudioWindow:coachRemainingAudioWindow,
   optionalWorkoutCueAudioReady,captureDeviceVoiceOverLocalMusic,
   workoutMusicOwnsPlayback:()=>typeof premiumBridge?.captureLocalWorkoutMusicCue?.()==="function",

@@ -3187,3 +3187,21 @@ test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10
   // A weight × reps correction on a named set is still a correction, not an addition.
   assert.equal(parse("squat yesterday 225x5 on the second set").add, undefined);
 });
+
+test("a scoped spoken named swap can ask for options without specifying a replacement",()=>{
+  const {runInNewContext}=require("node:vm");
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const from=source.indexOf("const groundedCurrentSwapWords=");
+  const end=source.indexOf("function groundedSwapMatch(",from);
+  assert.ok(from>=0&&end>from);
+  const request=runInNewContext(source.slice(from,end)+"\ngroundedSwapRequest",{
+    RWCoachActions:C,groundedSwapGearNames:()=>null,groundedSwapEquipmentFollowup:()=>null
+  });
+  const phrase="Can you swap out the bench press in this workout?";
+  assert.equal(C.parseReplace(phrase),null);
+  assert.equal(request(phrase)?.name,"bench press");
+  assert.equal(request("Swap out the bench press for this workout only")?.name,"bench press");
+  assert.equal(request("Swap out the bench press going forward"),null);
+  assert.equal(request("Swap out the bench press and the row in this workout"),null);
+  assert.equal(request("Swap out the bench press with dumbbell bench press in this workout"),null);
+});

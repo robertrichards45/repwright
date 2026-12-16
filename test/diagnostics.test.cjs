@@ -115,3 +115,29 @@ test("central automatic errors retain only a known exception class, including le
     assert.equal(report.issues.find(x=>x.code==="app.error").samples[0].detail,"ReferenceError");
   } finally {fs.rmSync(temp,{recursive:true,force:true});}
 });
+
+test("private Coach trace is off by default, bounded, and revocable across windows",async()=>{
+  const fs=require("node:fs"),vm=require("node:vm");
+  const db=fs.readFileSync(require.resolve("../public/db.js"),"utf8");
+  const segment=db.slice(db.indexOf("    coachTroubleshooting:"),db.indexOf("    get: (store, key)"));
+  let value,announced=false;
+  const result=vm.runInNewContext("({"+segment+"})",{
+    tx(_store,_mode,callback,_extra,notify){announced||=notify;return callback({get:()=>value,put:v=>{value=v;}});},
+    req:v=>Promise.resolve(v)
+  }).coachTroubleshooting;
+  const row={epoch:0,path:"local voice edit",status:"review offered",heard:"Change tomorrow’s workout",reply:"Tap Review"};
+  assert.equal(await result("append",row),false);
+  const on=await result("enable");
+  assert.equal(await result("append",{...row,epoch:on.epoch,heard:"API key: sk-test-long-key"}),false);
+  for(let i=0;i<45;i++)await result("append",{...row,epoch:on.epoch,heard:"Day "+i});
+  const read=await result("read");
+  assert.equal(read.rows.length,40);
+  assert.equal(read.rows[0].heard,"Day 5");
+  assert.equal(announced,false);
+  await result("clear");
+  assert.equal(await result("append",{...row,epoch:on.epoch}),false);
+  assert.equal((await result("read")).rows.length,0);
+  await result("disable");
+  assert.equal((await result("read")).enabled,false);
+  assert.ok(!/coachTroubleshooting/.test(db.slice(db.indexOf("readBackup:"),db.indexOf("markBackupCreated:"))));
+});
