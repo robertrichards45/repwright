@@ -2420,6 +2420,20 @@ test("food diary edits: servings said against servings logged, and the wrong day
     assert.equal(p(t), null, t);
 });
 
+test("food diary edits: a new name for one entry, or a copy of it logged again", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("Rename the protein bar to Quest Bar"), {action:"rename", name:"Quest Bar", target:{name:"protein bar", day:"today"}, loose:true});
+  assert.deepEqual(p("change the name of that to greek yogurt"), {action:"rename", name:"Greek yogurt", target:{last:true}});
+  assert.deepEqual(p("rename the oatmeal I ate yesterday to steel cut oats").target, {name:"oatmeal", day:"yesterday"});
+  assert.deepEqual(p("log the protein bar again"), {action:"repeat", target:{name:"protein bar", day:"today"}, fallbackDay:"yesterday"});
+  assert.deepEqual(p("I had another protein bar"), {action:"repeat", target:{name:"protein bar", day:"today"}, fallbackDay:"yesterday"});
+  assert.deepEqual(p("log the chicken from yesterday again"), {action:"repeat", target:{name:"chicken", day:"yesterday"}});
+  assert.deepEqual(p("i had it again"), {action:"repeat", target:{last:true}});
+  // The same name, a name with no letters, a day that doesn't say which entry, and workout words aren't read.
+  for (const t of ["rename the oatmeal to oatmeal", "rename the oatmeal to 123", "i had the oatmeal yesterday again", "add another set",
+    "rename yesterday's workout to push day"]) assert.equal(p(t), null, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});

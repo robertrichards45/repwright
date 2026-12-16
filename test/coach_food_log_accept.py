@@ -1,6 +1,6 @@
 """Nutrition diary editing by Coach: "change the chicken breast to 8 ounces" resizes an entry with a recorded amount, "I only ate half of that" halves the last food logged today, "remove the snack I just
 logged" removes it, "move that meal to yesterday" moves it to yesterday's diary, and "the protein bar was 250 calories"
-sets that entry's recorded values. Each shows the change first, saves only
+sets that entry's recorded values, "rename the protein bar to Quest Bar" renames it and "I had another chicken breast" logs a copy today. Each shows the change first, saves only
 on yes, "no" saves nothing and "undo that" puts the entry back. Synthetic records, no AI consent, all non-loopback traffic
 blocked."""
 import asyncio, os, sys
@@ -129,6 +129,26 @@ async def main():
         await expect(r).to_contain_text("move it to yesterday’s diary")
         r = await say("no")
         check(await page.evaluate(DIARY) == original, "no keeps the servings and the day as logged")
+
+        NAMES = """async () => { %s return (await RWDB.get('meals', key(now))).map(e => e.name); }""" % DAYS
+        r = await say("rename the protein bar to Quest Bar")
+        await expect(r).to_contain_text("I’ll rename it Quest Bar and keep its values")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Protein bar is now called Quest Bar")
+        check(await page.evaluate(NAMES) == ["Oatmeal", "Quest Bar"] and await page.evaluate(DIARY) == original, "only the name changed")
+        r = await say("undo that")
+        await expect(r).to_contain_text("back to what you logged")
+        check(await page.evaluate(NAMES) == ["Oatmeal", "Protein bar"], "undo puts the name back")
+        r = await say("I had another chicken breast")
+        await expect(r).to_contain_text("I’ll log it again in today’s diary, which adds 270 calories to today")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Chicken breast (6 oz) is logged again in today’s diary")
+        after = await page.evaluate(DIARY)
+        check(after["yesterday"] == Y and after["today"][:2] == original["today"] and len(after["today"]) == 3 and after["today"][2][1] == 270,
+              "a copy of yesterday's chicken is added today and yesterday's stays")
+        r = await say("undo that")
+        await expect(r).to_contain_text("The copy Coach added was removed")
+        check(await page.evaluate(DIARY) == original, "undo removes only the copy")
 
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
