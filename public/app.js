@@ -7216,9 +7216,12 @@ async function dispatchGuidedAction(action) {
           new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),750);})]);
       }catch{}finally{clearTimeout(timeout);}
       if(!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&guidedWorkoutKey(saved)===expected&&
-         guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now())
+         guidedSetKey(workout,nextOpenSet())===action.target&&!pausedLiftingRestMs(workout)&&restEnd<=Date.now()){
+        void noteIncident("save.failed",{where:"guided-log-set",reason:"guided-log-set",outcome:"not-saved",cause:"storage",confidence:"high"},true);
         return {ok:false,reason:"not_saved",message:"The set wasn’t saved. Start a fresh check-in to try again."};
+      }
       if(saved&&ACTIVE===workout)queueOtherWindowRefresh();
+      void noteIncident("save.unverified",{where:"guided-log-set",reason:"guided-log-set",outcome:"readback-unverified",cause:"unknown",confidence:"low"},true);
       return {ok:false,reason:"unverified",message:"I couldn’t verify the set save. Check Train before logging it again."};
     }
     if(action.type==="record_set_rir")return {ok:false,reason:"unverified",message:rirUnverified};
@@ -10614,8 +10617,8 @@ async function diagWatchCoach(q, run) {
     if (diagCoachTurn === turn) diagCoachTurn = null;
   }
 }
-function noteIncident(code, info = {}) {
-  try { diagRecord(code, {...info, class:info.class || "confirmed"}); } catch {}
+function noteIncident(code, info = {}, localOnly = false) {
+  if (!localOnly) try { diagRecord(code, {...info, class:info.class || "confirmed"}); } catch {}
   try {
     if (!window.RWIncidents || !window.RWDB) return;
     const key = code + "|" + (info.detail || "") + "|" + (info.reason || "");
