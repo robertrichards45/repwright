@@ -1143,6 +1143,19 @@ test("only an exact current or scheduled workout imperative can start Guided",()
   ]) assert.deepEqual(C.parseStartTodayWorkout(text),{guided:true},text);
 });
 
+test("an explicit optional check-in skip only accompanies an exact launch today",()=>{
+  for(const words of ["Start today’s workout and skip the check-in",
+    "Hey Coach, let’s start my guided workout and skip today’s readiness check in.",
+    "Begin my scheduled workout now and skip the optional readiness check-in"])
+    assert.deepEqual(C.parseStartTodayWorkout(words),{guided:true,skipCheckIn:true},words);
+  for(const words of ["Start tomorrow’s workout and skip the check-in",
+    "Start today’s workout and skip the warm-up", "Start today’s workout and skip the check-in and log a set",
+    "Start today’s workout; skip the check-in", "Will you start today’s workout and skip the check-in?",
+    "Start today’s workout and skip the check-in next time", "Start today’s workout and skip the check-in if it opens",
+    "Start today’s workout and don’t skip the check-in"])
+    assert.equal(C.parseStartTodayWorkout(words),null,words);
+});
+
 test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
   for(const text of [
     "", "  ", null, {}, "start", "start workout", "start my workout", "start guided coach",

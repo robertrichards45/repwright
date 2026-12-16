@@ -2466,12 +2466,13 @@ async function openSavedWorkoutFromCoach(acceptsInput){
 let coachStartLease=null;
 function coachStartTodayWorkout(words,acceptsInput) {
   const actions=window.RWCoachActions;
-  if(actions?.parseStartTodayWorkout?.(words))return startTodayFromCoach(acceptsInput);
+  const request=actions?.parseStartTodayWorkout?.(words);
+  if(request)return startTodayFromCoach(acceptsInput,{skipCheckIn:request.skipCheckIn===true});
   if(actions?.isUnsupportedWorkoutStart?.(words))
     return Promise.resolve({text:"I can only start today’s scheduled workout here. Nothing was started."});
   return null;
 }
-async function startTodayFromCoach(acceptsInput) {
+async function startTodayFromCoach(acceptsInput,{skipCheckIn=false}={}) {
   if(document.hidden||!acceptsInput())return {text:"Nothing was started."};
   if(ACTIVE)return {text:"You already have a workout in progress. Nothing new was started."};
   if(pendingCoachChange()?.scheduledPlan)return {text:"Confirm or cancel the proposed plan change before starting. Nothing was started."};
@@ -2520,7 +2521,9 @@ async function startTodayFromCoach(acceptsInput) {
     if(published&&start.cleared)toast(heldStartLoadNotice);
     return published;
   };
-  if(S.settings.readinessCheckIn!==false){
+  // The same optional Skip control, requested explicitly for this start
+  // only. Do not turn off future check-ins or bypass setup/storage guards.
+  if(!skipCheckIn&&S.settings.readinessCheckIn!==false){
     lease.view=readinessCheckIn(draft,{commit,persistAnswers:false,onView:view=>{lease.view=view;}});
     return {text:"Answer or skip the optional workout check-in before starting."};
   }

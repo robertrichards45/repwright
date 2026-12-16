@@ -651,6 +651,28 @@ test("warm-up and cool-down commands are specific and require actual durations f
   assert.equal(RWGuided.parse("I already told her to skip the cool-down").type,"question");
 });
 
+test("duration-first spoken phase timers stay local, exact, and bounded", () => {
+  for(const [words,phase,minutes] of [
+    ["Start a one-minute warm-up timer", "warmup", 1],
+    ["Hey Coach, please start a fifteen minute cool down timer.", "cooldown", 15],
+    ["Start a 5‑minute cooldown timer please", "cooldown", 5]
+  ])assert.deepEqual(RWGuided.parse(words),{type:"workout_phase",phase,mode:"start",minutes},words);
+  for(const words of ["Start a zero-minute warm-up timer","Start a sixteen-minute warm-up timer","Start a 1.5-minute warm-up timer"])
+    assert.deepEqual(RWGuided.parse(words),{type:"workout_phase_invalid",phase:"warmup",mode:"start"},words);
+  for(const words of ["Start a one-minute warm-up timer?", "Don’t start a one-minute warm-up timer",
+    "Start a one-minute warm-up timer and log 8 reps", "Start a one-minute warm-up timer; skip it",
+    "Start a one-minute warm-up timer tomorrow", "I started a one-minute warm-up timer"])
+    assert.notEqual(RWGuided.parse(words).type,"workout_phase",words);
+});
+
+test("reviewing phase time is distinct from logging it", () => {
+  assert.deepEqual(RWGuided.parse("Review warm-up time"),{type:"workout_phase",phase:"warmup",mode:"review"});
+  assert.deepEqual(RWGuided.parse("Please review the elapsed cooldown time"),{type:"workout_phase",phase:"cooldown",mode:"review"});
+  for(const words of ["Review warm-up time?", "Don't review warm-up time", "Review warm-up time and save it",
+    "Review warm-up time; skip it", "I reviewed warm-up time", "Review tomorrow's warm-up time"])
+    assert.notEqual(RWGuided.parse(words).type,"workout_phase",words);
+});
+
 test("guided gym changes require explicit inventory and do not guess unknown machines",()=>{
   assert.deepEqual(RWGuided.parse("Today I have dumbbells and a bench"),{type:"workout_equipment",available:["bn","db"]});
   assert.deepEqual(RWGuided.parse("For this workout I only have bodyweight only"),{type:"workout_equipment",available:[]});

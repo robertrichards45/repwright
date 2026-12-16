@@ -38,11 +38,14 @@
     return keepInvitation?command:command.replace(/^let's /,"");
   }
   function parseStartTodayWorkout(text) {
-    const words=workoutStartCommandWords(text,{keepInvitation:true})?.replace(/ now$/,"");
-    if(/^let's (?:start|begin) my (?:guided )?workout$/.test(words))return {guided:true};
+    let words=workoutStartCommandWords(text,{keepInvitation:true});
+    const skipCheckIn=/ and skip (?:(?:my|the|today's) )?(?:optional )?(?:readiness )?check[ -]?in$/.exec(words||"");
+    if(skipCheckIn)words=words.slice(0,skipCheckIn.index);
+    words=words?.replace(/ now$/,"");
     const command=words?.replace(/^let's /,"");
-    return /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command)
-      ? {guided:true} : null;
+    const today=/^let's (?:start|begin) my (?:guided )?workout$/.test(words) ||
+      /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command);
+    return today?(skipCheckIn?{guided:true,skipCheckIn:true}:{guided:true}):null;
   }
   // Reopen an already active workout; never interpret this as starting,
   // restarting, or taking an action on any workout timer.
