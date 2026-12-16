@@ -3361,16 +3361,25 @@ async def spoken_future_cardio_split(browser,mode):
         await reply(await wake(),"Change all my Barbell bench press to 8 reps going forward")
         await expect(status).to_contain_text("future workouts")
         assert await read()==active and await plan()==prior
-        review=page.get_by_role("button",name="Review plan change",exact=True)
+        review=page.get_by_role("region",name="Future plan review",exact=True)
+        save=review.locator('[data-act="guideSavePlanReview"]')
         await expect(review).to_be_visible()
+        await expect(review).to_contain_text("future workouts",ignore_case=True)
         await reply(await wake(),"yes")
         await expect(status).to_contain_text("Nothing has been saved")
+        await save.evaluate("(el)=>el.click()")
         assert await read()==active and await plan()==prior and await history()==logs and posts==[]
-        await review.click()
-        await expect(page).to_have_url(BASE+"/#coach")
-        await page.locator('[data-act="coachChangeConfirm"]').last.click()
-        await page.wait_for_function("async()=> (await RWDB.get('programs','plan')).revisions.length===1")
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(review).to_have_count(0)
+        await reply(await wake(),"yes")
+        assert await plan()==prior
+        await reply(await wake(),"Change all my Barbell bench press to 8 reps going forward")
+        await expect(review).to_be_visible()
+        await save.click()
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(status).to_contain_text("Plan change saved and verified")
         revised=await plan()
+        assert len(revised["revisions"])==1
         assert any(item["reps"]=="8" for block in revised["blocks"] for day in block["days"] for item in day["items"])
         assert await read()==active and await history()==logs and posts==[] and errors==[]
         await ctx.close()

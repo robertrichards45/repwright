@@ -66,26 +66,30 @@ test("Guided future voice handoff exposes only its own pending plan review and n
   runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),
     {window,document,RWGuided,Date,AbortController,setTimeout:()=>0,clearTimeout(){}});
   let id="voice-review", fallback=0,writes=0;
-  const opened=[];
   const g=window.RWGuidedSession.install({
     state:()=>({S,ACTIVE,restEnd:0,SERVER:{online:false}}),currentSet:()=>null,workoutTarget:()=>ACTIVE.id,
     render(){},saveState(){},toast(){},esc:x=>x,closeSheet(){},native(){},
     dispatchAction:async()=>{writes++;},changeTurn:async()=>{fallback++;},
     guidedPlanReview:async words=>words==="yes"?{text:"Nothing has been saved."}:
       {text:"Nothing has been saved. Tap Review plan change.",reviewId:id},
-    voicePlanReview:()=>({id}),openVoicePlanReview:key=>opened.push(key),
+    voicePlanReview:()=>({id}),renderInlinePlanReview:key=>`<section data-review="${key}">Future plan review</section>`,
     sheet:()=>({querySelector:key=>{if(!options.has(key))options.set(key,{checked:false});return options.get(key);}})
   });
   g.open();await options.get("#guideStart").onclick();
   await g.submit("Change all my Barbell bench press to 8 reps going forward",undefined,false,{shortcut:true},true);
-  assert.match(g.controls(),/data-id="voice-review">Review plan change/);
+  assert.match(g.controls(),/data-review="voice-review">Future plan review/);
   await g.submit("yes",undefined,false,{shortcut:true},true);
   assert.match(shown.at(-1),/Nothing has been saved/);
-  g.openPlanReview("other");
-  g.openPlanReview("voice-review");
+  assert.equal(g.ownsPlanReview("other"),false);
+  assert.equal(g.ownsPlanReview("voice-review"),true);
+  document.hidden=true;
+  assert.equal(g.ownsPlanReview("voice-review"),false);
+  document.hidden=false;
+  ACTIVE.start=2;
+  assert.equal(g.ownsPlanReview("voice-review"),false);
+  ACTIVE.start=1;
   id="other";
-  g.openPlanReview("voice-review");
-  assert.deepEqual(opened,["voice-review"]);
-  assert.doesNotMatch(g.controls(),/Review plan change<\/button>/);
+  assert.equal(g.ownsPlanReview("voice-review"),false);
+  assert.doesNotMatch(g.controls(),/Future plan review/);
   assert.equal(writes,0);assert.equal(fallback,0);
 });
