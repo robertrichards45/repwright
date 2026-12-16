@@ -282,9 +282,6 @@ async def main():
         r = await say("move bench from yesterday to today")
         await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
         check(await page.evaluate(SETS) == original, "a lift that shares its workout stays where it was")
-        r = await say("I did bench today, not yesterday")
-        await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
-        check(await page.evaluate(SETS) == original, "a lift said as done on another day reads the same way")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
@@ -395,6 +392,10 @@ async def main():
         # The saved chat keeps the latest 200 messages, so start a new chat here too to keep every answer countable.
         await page.locator("[data-act=clearChat]").click()
         await expect(answers).to_have_count(0)
+        # A lift said as done on another day gets the same answer as moving it
+        r = await say("I did bench today, not yesterday")
+        await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
+        check(await page.evaluate(SETS) == original, "a lift said as done on another day reads the same way")
         # A set named with only the day keeps its number, and "add a fourth set" adds the next set
         r = await say("the second set yesterday was 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
