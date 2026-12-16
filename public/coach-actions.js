@@ -4365,6 +4365,33 @@
       const tgt = /^(?:it|that|this|those|them)$/.test(m[2]) ? {last:true} : target(m[2]);
       return frac && tgt ? {action:"scale", factor:frac[1], target:tgt} : null;
     }
+    // "Rename the protein bar to quest bar", "change the name of that to Greek yogurt": only the entry's name changes.
+    const RENAME = [/^(?:please )?(?:rename|relabel) (.+?) (?:to|as) (.+)$/i, /^(?:please )?(?:change|fix|correct|update|edit) the name of (.+?) to (.+)$/i,
+      /^(?:please )?(?:change|fix|correct|update|edit) (.+?)['’]s name to (.+)$/i];
+    if (RENAME.some(re => re.test(t))) {
+      const raw = String(text || "").trim().replace(/[.!]+$/, "");
+      const said = RENAME.map(re => re.exec(t)).find(Boolean), rawName = (RENAME.map(re => re.exec(raw)).find(Boolean) || said)[2];
+      const name = rawName.trim().replace(/^["“'‘]|["”'’]$/g, "").replace(/^(?:an?|the) /i, "").trim();
+      if (!/\p{L}/u.test(name) || name.length > 60 || /^(?:it|that|this)$/i.test(name)) return null;
+      const tgt = /^(?:that|it|this|that entry|this entry|my last entry)$/.test(said[1]) ? {last:true} : target(said[1]);
+      if (!tgt || (!tgt.last && tgt.name.toLowerCase() === name.toLowerCase())) return null;
+      const loose = !tgt.last && !/\b(?:logged|ate|had|food|meal|snack|breakfast|lunch|dinner|diary|entry)\b/.test(t);
+      return {action:"rename", name:name[0].toUpperCase() + name.slice(1), target:tgt, ...(loose ? {loose:true} : {})};
+    }
+    // "Log the protein bar again", "I had another protein bar", "add one more oatmeal": a copy of that entry in today's diary.
+    if ((m = /^(?:please )?(?:log|add|record|enter) (.+?) again(?: (?:for )?today)?$/.exec(t))
+      || (m = /^(?:please )?(?:log|add|record) (?:another|one more) (.+?)(?: (?:for )?today)?$/.exec(t))
+      || (m = /^i (?:just )?(?:had|ate) (?:another|one more) (.+?)(?: today)?$/.exec(t))
+      || (m = /^i (?:just )?(?:had|ate) (.+?) again(?: today)?$/.exec(t))) {
+      const said = m[1].trim();
+      // "I had the oatmeal yesterday again" doesn't say which day's entry to copy.
+      if (/^i /.test(t) && /\b(?:today|yesterday)\b/.test(said)) return null;
+      if (/^(?:it|that|this)$/.test(said)) return {action:"repeat", target:{last:true}};
+      const tgt = target(said);
+      if (!tgt || /^(?:one|serving|portion|meal|snack|thing|helping)$/.test(tgt.name)) return null;
+      // A food said without a day is looked for today, then yesterday; the copy always goes in today's diary.
+      return {action:"repeat", target:tgt, ...(/\b(?:today|yesterday)\b/.test(said) ? {} : {fallbackDay:"yesterday"})};
+    }
     if ((m = /^(?:please )?(?:remove|delete|take off|take out|erase|get rid of) (.+?)(?: (?:from|off) (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(t))) {
       const said = m[1];
       // A named food needs a food word somewhere so "remove bench" stays a workout edit.
