@@ -3395,4 +3395,11 @@ test("history corrections: the workout said after the lift names the day", () =>
   assert.deepEqual(p("change the date of yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
   assert.deepEqual(p("remove the curls from yesterday's workout"), {daysAgo:1, exercise:"curls", removeExercise:true});
   assert.deepEqual(p("move the curls from yesterday's workout to today"), {daysAgo:1, exercise:"curls", moveTo:{daysAgo:0}, moveLift:true});
+  // A note keeps the words and capitals it was given, even when it mentions a workout.
+  assert.deepEqual(p("add a note to yesterday's workout: Felt Stronger Than In My Last Workout"), {daysAgo:1, workoutNote:"Felt Stronger Than In My Last Workout"});
+  // These wordings reach the history review in the app, which asks scopeOf first.
+  for (const q of ["the second set of squats in Monday's workout was 225", "the second set of bench in my most recent workout was 7 reps",
+    "the second set of bench in my latest workout was 7 reps", "the second set of bench in my last workout was 7 reps"]) assert.equal(C.scopeOf(q), "history", q);
+  assert.equal(C.scopeOf("swap bench for incline in Monday's workout"), null);
+  assert.equal(C.scopeOf("what did I do in my next workout"), null);
 });
