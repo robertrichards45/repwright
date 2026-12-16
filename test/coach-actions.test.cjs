@@ -2434,6 +2434,37 @@ test("food diary edits: a new name for one entry, or a copy of it logged again",
     "rename yesterday's workout to push day"]) assert.equal(p(t), null, t);
 });
 
+test("food diary edits: a food said not eaten is removed; more than one entry is never read as one", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I didn't eat the oatmeal"), {action:"remove", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("i never ate that"), {action:"remove", target:{last:true}});
+  assert.deepEqual(p("i didn't drink the protein shake yesterday"), {action:"remove", target:{name:"protein shake", day:"yesterday"}});
+  // "Have" alone needs a matching diary entry, so "I didn't have time" goes on to other readers.
+  assert.deepEqual(p("i didn't have the protein bar"), {action:"remove", target:{name:"protein bar", day:"today"}, loose:true});
+  // A portion said with the negative isn't a food never eaten, and a food named "All Bran" is still one entry.
+  for (const t of ["I didn't eat the oatmeal, only half", "i didn't eat all of the oatmeal", "i didn't eat the whole protein bar"]) assert.equal(p(t), null, t);
+  assert.deepEqual(p("remove All Bran from my food log"), {action:"remove", target:{name:"all bran", day:"today"}});
+  assert.deepEqual(p("the All Bran was 250 calories").target, {name:"all bran", day:"today"});
+  for (const t of ["delete everything i logged today", "remove the last two things i logged", "remove all of it"]) {
+    assert.equal(p(t), null, t);
+    assert.equal(C.parseHistoryCorrection(t), null, t);
+  }
+  // Removing many entries at once gets one plain answer; one named entry, "undo that" and a bare "remove everything" don't.
+  const b = t => C.parseBulkRemoval(t);
+  assert.deepEqual(b("delete everything I logged today"), {scope:"any", day:"today"});
+  assert.deepEqual(b("clear my food log"), {scope:"food", day:"today"});
+  assert.deepEqual(b("wipe yesterday's diary"), {scope:"food", day:"yesterday"});
+  assert.deepEqual(b("delete all my meals from yesterday"), {scope:"food", day:"yesterday"});
+  assert.deepEqual(b("delete all the sets I logged today"), {scope:"workout", day:"today"});
+  assert.equal(C.parseHistoryCorrection("delete all the sets I logged today"), null);
+  // A named lift's sets go to the reader that removes them.
+  assert.deepEqual(C.parseHistoryCorrection("delete the first two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropFirst:2});
+  for (const t of ["delete the first two sets of bench yesterday", "remove the last two sets of squats"]) assert.equal(b(t), null, t);
+  assert.deepEqual(b("delete the last two sets"), {scope:"workout", day:"today"});
+  for (const t of ["remove the oatmeal", "remove All Bran from my food log", "undo that", "remove everything", "undo everything", "delete my last set", "clear my log", "how do I clear my food log?"])
+    assert.equal(b(t), null, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});

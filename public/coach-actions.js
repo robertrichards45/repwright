@@ -588,7 +588,15 @@
     if (m && ok(m[2]) && !/\b(?:set|sets|on|for)\b/.test(m[4])) return `i did ${m[4]} on ${/^set /.test(m[1]) ? m[1] : `the ${m[1]}`} of ${m[2]} ${m[3]}`;
     return t;
   }
+  // "Delete everything I logged today", "remove the last two things I logged" name no one exercise, so they're no correction.
   function parseHistoryCorrection(text) {
+    const r = parseHistoryCorrectionBody(text);
+    return r && typeof r.exercise === "string" &&
+      MANY_ENTRIES.test(r.exercise) ? null : r;
+  }
+  // Collective words only: "All Bran" is one food, "all of it" and "everything I logged" are not.
+  const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises|sets|workouts|lifts)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks|sets|exercises)\b/;
+  function parseHistoryCorrectionBody(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
       const moved = text != null ? liftMove(normalize(text)) : null;
@@ -4317,6 +4325,27 @@
     return `${stallWhy[stall.status] || stallWhy.insufficient} ${trend && ["higher", "lower", "mixed", "steady", "easier", "harder", "effort_unknown"].includes(trend.status) ? text : ""}`.trim();
   }
 
+  // "Delete everything I logged today", "clear my food log", "remove the last two things I logged": a request to remove
+  // more than one entry at once. Coach removes one entry at a time, so this only says so and names nothing to remove.
+  function parseBulkRemoval(text) {
+    const t = normalize(String(text || "")).replace(/[.!]+$/, "");
+    if (!t || /\?$/.test(String(text || "").trim())) return null;
+    const m = /^(?:please )?(?:(?:can|could|would) you (?:please )?)?(delete|remove|erase|clear|wipe|empty|reset|undo)(?: out)? (.+?)(?: please)?$/.exec(t);
+    if (!m) return null;
+    const rest = m[2];
+    const day = /\byesterday(?:'s)?\b/.test(rest) ? "yesterday" : "today";
+    const whole = /^(?:my |the |today's |yesterday's )?(?:whole |entire )?(?:food |nutrition |meal )?(?:log|diary|journal|food|meals|nutrition)(?: (?:for |from )?(?:today|yesterday))?$/.test(rest) &&
+      /\b(?:food|nutrition|meal|meals|diary|journal)\b/.test(rest);
+    const head = rest.replace(/^(?:out |off )/, "");
+    if (!whole && !MANY_ENTRIES.test(head)) return null;
+    // "Undo everything" and "clear everything" with nothing else are about a review, not saved entries.
+    if (!whole && /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$/.test(head)) return null;
+    // "Delete the first two sets of bench yesterday" names one lift; its own reader removes those sets.
+    if (parseHistoryCorrection(text) || parseFoodLogEdit(text) || /\bsets? (?:of|on|from) (?!(?:it|them|that|those|these|today|yesterday|my (?:workout|log)|the (?:workout|log))\b)\w/.test(rest)) return null;
+    const scope = /\b(?:food|foods|nutrition|meals?|snacks?|diary|journal|ate|eaten|calories)\b/.test(rest) ? "food"
+      : /\b(?:sets?|reps?|workouts?|exercises?|lifts?|sessions?|cardio)\b/.test(rest) ? "workout" : "any";
+    return {scope, day};
+  }
   // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": edits to a food
   // already in today's or yesterday's diary. Workout words ("set", "exercise") never land here.
   const FOOD_FRACTIONS = [[/^half(?: of)?$|^a half(?: of)?$/, 0.5], [/^(?:a|one) third(?: of)?$/, 1 / 3], [/^two thirds(?: of)?$/, 2 / 3],
@@ -4332,6 +4361,8 @@
       if (LAST.test(p)) return {last:true};
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
+      // "Everything", "all of it" and "the last two things" name more than one entry; one entry is what these edits change.
+      if (MANY_ENTRIES.test(m[1])) return null;
       // "two saved portions of oatmeal for lunch" logs new portions; it never edits the entry it came from.
       if (/\b(?:saved|portions?|servings?)\b|\bfor (?:breakfast|lunch|dinner|a snack|snack)\b/.test(m[1])) return null;
       return {name:m[1], day:m[2] || "today"};
@@ -4391,6 +4422,19 @@
       if (!tgt || /^(?:one|serving|portion|meal|snack|thing|helping)$/.test(tgt.name)) return null;
       // A food said without a day is looked for today, then yesterday; the copy always goes in today's diary.
       return {action:"repeat", target:tgt, ...(/\b(?:today|yesterday)\b/.test(said) ? {} : {fallbackDay:"yesterday"})};
+    }
+    // "I didn't eat the oatmeal", "I never had the protein bar yesterday": an entry logged by mistake.
+    if ((m = /^i (?:(?:didn't|did not|didnt) (?:actually |really )?(eat|have|drink)|never (?:actually |really )?(?:ate|had|drank)) (.+?)(?: after all)?$/.exec(t))) {
+      if (!m[1]) m[1] = /\bhad\b/.test(t) ? "have" : "eat";
+      const said = m[2];
+      // "I didn't eat the oatmeal, only half" or "… all of the oatmeal" is a portion, not a food never eaten.
+      if (/\b(?:only|just|half|some|much|most|whole|entire|all|any|but|except|instead|more|less|than|quarter|third|bite|bites)\b/.test(said)) return null;
+      if (/^(?:it|that|this)$/.test(said)) return {action:"remove", target:{last:true}};
+      const tgt = target(said);
+      if (!tgt) return null;
+      // "Have" without a food word may mean something else, so the name must match a diary entry.
+      const loose = m[1] === "have" && !/\b(?:logged|food|meal|snack|breakfast|lunch|dinner|diary)\b/.test(t);
+      return {action:"remove", target:tgt, ...(loose ? {loose:true} : {})};
     }
     if ((m = /^(?:please )?(?:remove|delete|take off|take out|erase|get rid of) (.+?)(?: (?:from|off) (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(t))) {
       const said = m[1];
@@ -4825,6 +4869,7 @@
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
   api.parseFoodLogEdit = parseFoodLogEdit;
+  api.parseBulkRemoval = parseBulkRemoval;
   api.findFoodEntry = findFoodEntry;
   api.scaleFoodEntry = scaleFoodEntry;
   api.setFoodValues = setFoodValues;
