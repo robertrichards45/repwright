@@ -49,7 +49,44 @@ async def main():
         for bad in [{"w": "135", "u": "stone", "r": "8"}, {"w": "135", "u": units, "r": "500"}, {"w": "135", "u": units, "r": "7.5"},
                     {"w": "-5", "u": units, "r": "8"}, {"w": "135", "u": units, "r": "8", "rpe": "9"}]:
             await unchanged_after({**good, "values": bad}, "invalid")
-        assert (await d(good))["ok"] is True
+        # Fault-inject only after the exact reviewed set reaches its strict
+        # writer. The incident must not imply loss if read-back is unavailable.
+        for mode, reason in (("stale", "changed"), ("before-write", "not_saved"),
+                             ("no-readback", "unverified")):
+            before = await page.evaluate(STORED)
+            reply = await page.evaluate("""async ([action, mode]) => {
+              const put = RWDB.compareAndPutActive, get = RWDB.get;
+              RWDB.compareAndPutActive = async () => {
+                if (mode === "stale") return false;
+                if (mode === "no-readback") RWDB.get = async (store, key) => {
+                  if (store === "kv" && key === "active") throw Error("do-not-record-secret-readback");
+                  return get.call(RWDB, store, key);
+                };
+                throw Error("do-not-record-secret-writer");
+              };
+              try { return await window.__rw.dispatch({...action, fromGuided:true}); }
+              finally { RWDB.compareAndPutActive = put; RWDB.get = get; }
+            }""", [good, mode])
+            assert not reply["ok"] and reply["reason"] == reason, (mode, reply)
+            assert await page.evaluate(STORED) == before
+
+        assert (await d({**good, "fromGuided": True}))["ok"] is True
+        diagnostic = await page.evaluate("""async () => {
+          let local, groups;
+          for(let attempt=0;attempt<30;attempt++){
+            local=RWIncidents.normalize(await RWDB.get("kv","incidents"));
+            groups=RWIncidents.list(local).filter(g=>g.fp.endsWith("|guided-log-set"));
+            if(groups.length>=2)break;
+            await new Promise(resolve=>setTimeout(resolve,50));
+          }
+          return {groups, markdown:RWIncidents.exportMarkdown(local), json:RWIncidents.exportJSON(local),
+            remote:(await RWDB.get("kv","diagQueue") || []).filter(e=>["save.failed","save.unverified"].includes(e.code))};
+        }""")
+        assert {(g["code"], g["count"], g["samples"][0]["outcome"]) for g in diagnostic["groups"]} == {
+            ("save.failed", 1, "not-saved"), ("save.unverified", 1, "readback-unverified")}
+        assert not diagnostic["remote"] and all(not g["samples"][0]["detail"] for g in diagnostic["groups"])
+        for secret in ("do-not-record-secret", "Barbell bench press", "135 lb", '"w": "135"'):
+            assert secret not in diagnostic["json"] and secret not in diagnostic["markdown"]
         stored = json.loads(await page.evaluate(STORED))
         assert stored["exercises"][0]["sets"][0]["done"] is True and stored["exercises"][0]["sets"][0]["r"] == "8"
         await unchanged_after(good)                                   # replay of the same command
