@@ -3,6 +3,7 @@ BeyondRep offers the same swap for the rest of the program: "Just today" leaves 
 future workouts" saves the swap to every later planned use with a revision in Edit history. A blank workout
 never asks. "Not today?" also offers a different workout for today. Synthetic data, no network."""
 import asyncio, json, os
+from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
@@ -31,9 +32,11 @@ async def main():
     errors = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        ctx = await browser.new_context(viewport={"width": 390, "height": 844})
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, timezone_id="UTC")
         await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") else r.abort())
         page = await ctx.new_page(); page.set_default_timeout(10000)
+        # The starter plan has cardio-only days; anchor this strength swap to a Tuesday.
+        await page.clock.set_fixed_time(datetime(2026, 12, 15, 12, tzinfo=timezone.utc))
         page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#import"); await page.wait_for_timeout(500)
         await page.click("text=Import plan"); await page.wait_for_timeout(800)
