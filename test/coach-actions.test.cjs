@@ -3455,9 +3455,14 @@ test("history corrections: a logged lift renamed is swapped for the one named", 
   assert.deepEqual(p("rename yesterday's bench to incline bench"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
   assert.deepEqual(p("change the name of yesterday's curls to hammer curls"), {daysAgo:1, replaceFrom:"curls", replaceWith:"hammer curls"});
   assert.deepEqual(p("rename my curls on monday to hammer curls"), {weekday:1, replaceFrom:"curls", replaceWith:"hammer curls"});
-  assert.deepEqual(p("can you rename monday's squats to front squats"), {weekday:1, replaceFrom:"squats", replaceWith:"front squats"});
-  // A weekday said with "'s" before "was actually" is read too.
+  // "Monday's squats" alone may be the plan's Monday, so a rename said that way isn't read as the record.
+  assert.equal(p("can you rename monday's squats to front squats"), null);
+  // A weekday said with "'s" before "was actually" is a logged lift, and is routed to the record.
   assert.deepEqual(p("monday's squats were actually front squats"), {weekday:1, replaceFrom:"squats", replaceWith:"front squats"});
+  assert.equal(C.scopeOf("monday's squats were actually front squats"), "history");
+  assert.equal(C.scopeOf("rename my curls on monday to hammer curls"), "history");
+  assert.notEqual(C.scopeOf("change monday's squats to front squats"), "history");
+  assert.notEqual(C.scopeOf("next monday's squats were actually going to be front squats"), "history");
   // Renaming a whole workout, or with no day, is not a lift swap.
   assert.deepEqual(p("rename yesterday's workout to push day"), {daysAgo:1, renameTo:"Push day"});
   assert.equal(p("rename bench to incline bench"), null);

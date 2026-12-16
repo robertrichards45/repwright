@@ -72,6 +72,8 @@
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
     if (!/\bnext\b/.test(t) && (/\b(?:in|from|during|at) (?:my |the |that )?(?:most recent|latest) (?:workout|session|gym session|training session|lifting session)\b/.test(t)
       || (/\b(?:in|from|during|at) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day'?s (?:workout|session)\b/.test(t) && /\b(?:was|were|did|had)\b/.test(t)))) return "history";
+    // "Monday's squats were actually front squats": "was actually" says a logged lift, though "Monday's" alone may be the plan.
+    if (!/\bnext\b/.test(t) && /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day's [a-z][a-z' -]*? (?:was|were) (?:actually|really) [a-z]/.test(t)) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
     if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
@@ -198,7 +200,8 @@
       || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
       // "Rename yesterday's bench to incline bench", "change the name of my curls on Monday to hammer curls": a logged lift
       // renamed is the wrong lift logged, so it is swapped for the one named, with its sets kept.
-      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?(${DAY})'s ${LIFT} (?:to|as) ${TO}$`).exec(t))
+      // "Monday's squats" alone may be the plan's Monday, so only yesterday is read this way.
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?(yesterday)'s ${LIFT} (?:to|as) ${TO}$`).exec(t))
       || new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?${LIFT} (?:from |on )?(${DAY}) (?:to|as) ${TO}$`).exec(t);
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
     // A weekday is read with "on", as "change squats on monday to front squats".
