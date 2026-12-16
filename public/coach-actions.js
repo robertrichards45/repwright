@@ -4387,6 +4387,17 @@
       const tgt = /^(?:that|it|this|my last entry)$/.test(said) ? {last:true} : target(said);
       return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged, unit:"serving"}} : null;
     }
+    // "The oatmeal was 2 servings", "make that 1.5 servings": servings with no count logged. What was logged counts as one
+    // serving, unless Coach logged it as saved portions; the app works out the factor from the entry it finds.
+    if ((m = /^(?:(?:please )?(?:change|make|set|update|fix|correct) (.+?) (?:to |into )?|(.+?) (?:was|were|is) (?:actually |really |only )?)(\d{1,2}(?:\.\d{1,2})?|one|two|three|four|five|six|seven|eight|nine|ten|half a|a half|one and a half|two and a half) (?:servings?|portions?)(?:,? (yesterday|today))?$/.exec(t))) {
+      const said = (m[1] || m[2]).replace(/^i (?:ate|had) /, "");
+      // A meal or a daily target isn't one entry: "lunch was 2 servings", "make my protein 2 servings".
+      if (/^(?:my |the |today's |yesterday's )?(?:breakfast|lunch|dinner|supper|snacks?|meals?|protein|carbs|fat|calories|macros|intake|food|diary)$/.test(said)) return null;
+      const n = /^\d/.test(m[3]) ? Number(m[3]) : {"half a":0.5, "a half":0.5, "one and a half":1.5, "two and a half":2.5}[m[3]] ?? NUM[m[3]];
+      if (!(Number.isFinite(n) && n > 0 && n <= 20)) return null;
+      const tgt = /^(?:that|it|this|my last entry)$/.test(said) ? (m[4] ? null : {last:true}) : target(m[4] ? `${said} ${m[4]}` : said);
+      return tgt ? {action:"scale", servings:n, target:tgt} : null;
+    }
     if ((m = /^(?:i )?(?:actually |really )?(?:ate|had) (.+?) twice(?:,? not once)?$/.exec(t))) {
       const tgt = /^(?:it|that|this)$/.test(m[1]) ? {last:true} : target(m[1]);
       return tgt ? {action:"scale", factor:2, target:tgt} : null;

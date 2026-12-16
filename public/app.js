@@ -17910,6 +17910,15 @@ async function coachFoodLogEdit(q, request) {
   const entry = found.entry, expected = JSON.stringify(entry), name = entry.name || "that food";
   const cal = e => foodValueRecorded(e, "cal") ? `${Math.round(Number(e.cal))} calories` : "calories not recorded";
   const refresh = (d, meals) => { FOOD[d] = meals; if (route() === "fuel") render(); };
+  if (request.action === "scale" && request.servings) {
+    // "The oatmeal was 2 servings": what was logged is one serving, or the saved portions Coach logged, or the portion
+    // an earlier Coach change left (portionFactor), so a second "2 servings" changes nothing instead of doubling again.
+    const intake = Number(entry.coachIntake?.quantity), factor = Number(entry.portionFactor);
+    const known = Number.isFinite(intake) && intake > 0 ? intake : Number.isFinite(factor) && factor > 0 ? factor : null, logged = known ?? 1;
+    const one = n => `${n} serving${n === 1 ? "" : "s"}`;
+    if (request.servings === logged) { await coachPost(q, `${name} is already logged as ${one(logged)} in ${dayWord} diary. Nothing changed.`); return true; }
+    request = {...request, factor:request.servings / logged, counts:{ate:request.servings, logged, unit:"serving", assumed:known === null}};
+  }
   if (request.action === "scale") {
     const next = C.scaleFoodEntry(entry, request.factor);
     if (!next) { await coachPost(q, `${name} has no recorded nutrition values I can change by portion. Edit it in Nutrition. Nothing changed.`); return true; }
@@ -17926,7 +17935,8 @@ async function coachFoodLogEdit(q, request) {
       if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t verify the change. Check Nutrition before trying again."};
       refresh(day, stored);
       return {ok:true, message:`Saved: ${name} is now ${cal(next)} in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
-    }, counts?.unit ? `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${counts.ate} ${servings(counts.ate)} instead of the ${counts.logged} you logged, ${cal(next)}. Save it?`
+    }, counts?.assumed ? `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll count what you logged as 1 serving and change it to ${counts.ate} ${servings(counts.ate)}, ${cal(next)}. Save it?`
+      : counts?.unit ? `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${counts.ate} ${servings(counts.ate)} instead of the ${counts.logged} you logged, ${cal(next)}. Save it?`
       : counts ? `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${counts.ate} ${counts.ate < counts.logged ? "of the" : "instead of the"} ${counts.logged} you logged, ${cal(next)}. Save it?`
       : `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${words}${request.factor === 2 ? "" : " of"} what you logged, ${cal(next)}. Save it?`);
     return true;

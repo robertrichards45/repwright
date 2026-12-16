@@ -2465,6 +2465,19 @@ test("food diary edits: a food said not eaten is removed; more than one entry is
     assert.equal(b(t), null, t);
 });
 
+test("food diary edits: servings said with no count logged", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("the oatmeal was 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("change the oatmeal to 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("make the protein bar 2 servings"), {action:"scale", servings:2, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("make that 1.5 servings"), {action:"scale", servings:1.5, target:{last:true}});
+  assert.deepEqual(p("the chicken was half a serving yesterday"), {action:"scale", servings:0.5, target:{name:"chicken", day:"yesterday"}});
+  // Servings said against servings logged keep their counts; a meal, a daily target or a workout isn't one entry.
+  assert.deepEqual(p("the oatmeal was 2 servings, not 1").counts, {ate:2, logged:1, unit:"serving"});
+  for (const t of ["lunch was 2 servings", "make my protein 2 servings", "set my sets to 2 servings", "the oatmeal was 0 servings", "the oatmeal was 30 servings"])
+    assert.equal(p(t), null, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
