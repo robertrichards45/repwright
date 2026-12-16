@@ -1050,13 +1050,15 @@
     if(sided&&(measurements||out.set))out.sidedTarget=true;
     // "Delete the last set of bench from yesterday", "I didn't do the third set of squats on Monday": a logged set that shouldn't be there.
     if (!measurements && !out.feedback && out.set && out.exercise &&
-        (/^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off)\b/.test(t) || /\bi (?:didn't|did not|never) (?:do|finish|complete)\b/.test(t)))
+        (/^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off)\b/.test(t) || /\bi (?:didn't|did not|never) (?:do|finish|complete)\b|^(?:(?:on )?[a-z' ]+,? )?i (?:actually )?skipped\b/.test(t)))
       out.remove = true;
     // "Remove curls from yesterday's workout", "delete yesterday's curls", "I didn't do face pulls yesterday": a whole logged exercise.
     if (!measurements && !out.feedback && !out.set && !setWord) {
       const verb = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take out|take off) (?:my |the |${WHEN}'s )?(?!(?:it|that|this|workout|session|set|sets)\b)([a-z][a-z' -]*?)(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous|past) (?:workout|session))| ${WHEN})?$`).exec(t)
-        || new RegExp(String.raw`^(?:(?:on )?${WHEN},? )?i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets|workout|workouts|session|much|anything|everything|all|well|enough|great|good|my|the|any)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
-      if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1])) { out.exercise = clean(verb[1]); out.removeExercise = true; }
+        || new RegExp(String.raw`^(?:(?:on )?${WHEN},? )?i (?:didn't|did not|never) (?:do|did|finish|complete) (?:any |the |my )?(?!(?:it|that|this|set|sets|workout|workouts|session|much|anything|everything|all|well|enough|great|good|my|the|any)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t)
+        // "I skipped face pulls yesterday": logged, but never done.
+        || new RegExp(String.raw`^(?:(?:on )?${WHEN},? )?i (?:actually )?skipped (?:the |my )?(?!(?:it|that|this|set|sets|workout|workouts|session|sessions|gym|today|yesterday|breakfast|lunch|dinner|a|my|the)\b)([a-z][a-z' -]*?)(?: (?:in|on|during) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))| ${WHEN})?$`).exec(t);
+      if (verb && clean(verb[1]) && !/\bset\b/.test(verb[1]) && !(/\bskipped\b/.test(t) && /\b(?:day|days|rest|class|run)\b/.test(verb[1]))) { out.exercise = clean(verb[1]); out.removeExercise = true; }
     }
     return measurements||out.feedback||out.workoutNote||out.remove||out.removeExercise||out.rpe!=null&&out.exercise?out:null;
   }

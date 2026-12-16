@@ -3426,3 +3426,14 @@ test("food diary edits: the day said before 'was actually'", () => {
   assert.deepEqual(C.parseFoodLogEdit("yesterday the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"yesterday"}, loose:true});
   assert.deepEqual(C.parseFoodLogEdit("the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
 });
+
+test("history corrections: a lift said as skipped is taken out of that workout", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("I skipped bench yesterday"), {daysAgo:1, exercise:"bench", removeExercise:true});
+  assert.deepEqual(p("yesterday I skipped the curls"), {daysAgo:1, exercise:"curls", removeExercise:true});
+  assert.deepEqual(p("on monday I skipped squats"), {weekday:1, exercise:"squats", removeExercise:true});
+  assert.deepEqual(p("I skipped the last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", remove:true});
+  // A skipped workout, meal, run or whole day is never read as a lift.
+  for (const t of ["I skipped leg day yesterday", "I skipped breakfast yesterday", "I skipped my run yesterday", "yesterday I skipped my workout", "I skipped the gym yesterday"])
+    assert.equal(p(t), null, t);
+});
