@@ -1,5 +1,6 @@
 """Nutrition diary editing by Coach: "change the chicken breast to 8 ounces" resizes an entry with a recorded amount, "I only ate half of that" halves the last food logged today, "remove the snack I just
-logged" removes it, and "move that meal to yesterday" moves it to yesterday's diary. Each shows the change first, saves only
+logged" removes it, "move that meal to yesterday" moves it to yesterday's diary, and "the protein bar was 250 calories"
+sets that entry's recorded values. Each shows the change first, saves only
 on yes, "no" saves nothing and "undo that" puts the entry back. Synthetic records, no AI consent, all non-loopback traffic
 blocked."""
 import asyncio, os, sys
@@ -101,6 +102,18 @@ async def main():
         r = await say("change the oatmeal to 8 ounces")
         await expect(r).to_contain_text("doesn’t say how much you logged")
         check(await page.evaluate(DIARY) == original, "a food with no recorded amount changes nothing")
+
+        r = await say("the protein bar was 250 calories")
+        await expect(r).to_contain_text("I’ll change it to 250 calories")
+        r = await say("yes")
+        await expect(r).to_contain_text("Saved: Protein bar now shows 250 calories")
+        check((await page.evaluate(DIARY))["today"] == [["f1", 300], ["f2", 250]], "the protein bar now shows 250 calories")
+        r = await say("undo that")
+        await expect(r).to_contain_text("back to what you logged")
+        r = await say("the oatmeal had 12 g protein and 8 g fat")
+        await expect(r).to_contain_text("I’ll change it to 12 g protein and 8 g fat")
+        r = await say("no")
+        check(await page.evaluate(DIARY) == original, "no keeps the oatmeal's values")
 
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")

@@ -2388,6 +2388,34 @@ test("food diary edits: a portion of what was logged, removing it, or moving it 
   assert.equal(Math.round(C.resizeFoodEntry({id:"r", name:"Rice (200 g)", cal:260}, {value:7, unit:"oz"}).next.cal), 258);
 });
 
+test("food diary edits: one entry's calories and macros, said as numbers", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("the oatmeal had 30g protein"), {action:"values", values:{protein:30}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("that was 250 calories"), {action:"values", values:{cal:250}, target:{last:true}});
+  assert.deepEqual(p("the protein bar yesterday had 22 g protein, 30 g carbs and 8 g fat"),
+    {action:"values", values:{protein:22, carbs:30, fat:8}, target:{name:"protein bar", day:"yesterday"}});
+  for (const t of ["change the calories of my protein bar to 250", "change the protein bar's calories to 250"])
+    assert.deepEqual(p(t), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}}, t);
+  // A day's or meal's total, a daily target and a value named twice aren't one entry's values.
+  for (const t of ["i had 2000 calories yesterday", "lunch was 600 calories", "my protein was 150 g yesterday", "change my protein to 180",
+    "the oatmeal had 30 g protein and 40 g protein", "bench yesterday was 225"]) assert.equal(p(t), null, t);
+  // "The protein bar's protein" is the entry, not the daily target.
+  assert.equal(C.parseNutrition("change the protein bar's protein to 20"), null);
+  assert.deepEqual(C.parseNutrition("set today's protein to 150"), {protein:{value:150}});
+  assert.deepEqual(C.parseNutrition("change my protein to 180"), {protein:{value:180}});
+  const bar = {id:"b", name:"Protein bar", cal:210, protein:20, carbs:22, fat:7};
+  assert.deepEqual(C.setFoodValues(bar, {cal:250}), {next:{...bar, cal:250}, changed:["cal"]});
+  assert.ok(C.setFoodValues(bar, {cal:210, protein:20}).same);
+  assert.equal(C.setFoodValues(bar, {cal:25000}), null);
+  // Calories figured from macros are figured again; a stated calorie count replaces them.
+  const macro = {...bar, cal:227, calFromMacros:true};
+  assert.deepEqual(C.setFoodValues(macro, {protein:25}).next.cal, 25 * 4 + 22 * 4 + 7 * 9);
+  assert.equal(C.setFoodValues(macro, {protein:25}).next.calFromMacros, true);
+  assert.equal("calFromMacros" in C.setFoodValues(macro, {cal:240}).next, false);
+  assert.equal("calFromMacros" in C.setFoodValues({...macro, carbs:""}, {protein:25}).next, false);
+});
+
 test("goals, movement limits and exercises to avoid change in the profile, never for one workout", () => {
   const P = q => C.parseProfileChange(q, LIB);
   assert.deepEqual(P("my main goal is fat loss now"), {goal:"fatloss"});

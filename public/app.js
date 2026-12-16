@@ -17837,6 +17837,29 @@ async function coachFoodLogEdit(q, request) {
     }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${words} of what you logged, ${cal(next)}. Save it?`);
     return true;
   }
+  // "The protein bar was 250 calories", "the oatmeal had 30 g protein": the recorded values of this one entry.
+  if (request.action === "values") {
+    const set = C.setFoodValues(entry, request.values);
+    const shown = (k, v) => `${Math.round(Number(v) * 10) / 10}${k === "cal" ? " kcal" : " g"}`;
+    const said = Object.entries(request.values).map(([k, v]) => k === "cal" ? `${v} calories` : `${v} g ${k}`);
+    const list = a => a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0];
+    if (set?.same) { await coachPost(q, `${name} already shows ${list(said)} in ${dayWord} diary. Nothing changed.`); return true; }
+    if (!set?.next) { await coachPost(q, `I can’t save ${list(said)} for ${name}. Calories go up to 20000 and each macro up to 2500 g. Nothing changed.`); return true; }
+    const next = set.next;
+    const rows = foodLogFields.filter(([k]) => set.changed.includes(k)).map(([k, label]) =>
+      ({label, before:foodValueRecorded(entry, k) ? shown(k, entry[k]) : "not recorded", after:shown(k, next[k])}));
+    const refigured = !("cal" in request.values) && set.changed.includes("cal");
+    await offerCoachChange(q, {title:`Change ${name}’s values`, rows, scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`,
+      reason:refigured ? "Calories were figured from the macros, so they’re figured again. Only this entry changes." : "Only this entry changes. Other values stay as logged.", major:false}, async () => {
+      const result = await RWDB.replaceFoodEntry(day, entry.id, expected, next);
+      if (!result?.saved) { if (Array.isArray(result?.meals)) refresh(day, result.meals); return {ok:false, stale:true, message:"That diary entry changed. Ask me again."}; }
+      const stored = await RWDB.get("meals", day).catch(() => null), saved = Array.isArray(stored) ? stored.filter(e => e?.id === entry.id) : [];
+      if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t verify the change. Check Nutrition before trying again."};
+      refresh(day, stored);
+      return {ok:true, message:`Saved: ${name} now shows ${list(said)} in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
+    }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${list(said)}${refigured ? `, which makes it ${cal(next)}` : ""}. Save it?`);
+    return true;
+  }
   if (request.action === "amount") {
     const want = `${Math.round(request.amount.value * 100) / 100} ${request.amount.unit}`;
     const sized = C.resizeFoodEntry(entry, request.amount);
