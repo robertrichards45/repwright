@@ -3403,3 +3403,21 @@ test("history corrections: the workout said after the lift names the day", () =>
   assert.equal(C.scopeOf("swap bench for incline in Monday's workout"), null);
   assert.equal(C.scopeOf("what did I do in my next workout"), null);
 });
+
+test("history corrections: the lift actually done, said with actually, instead of or it was", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("I actually did squats yesterday not deadlifts"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"squats"});
+  assert.deepEqual(p("I did front squats instead of back squats yesterday"), {daysAgo:1, replaceFrom:"back squats", replaceWith:"front squats"});
+  assert.deepEqual(p("on monday I did hammer curls instead of barbell curls"), {weekday:1, replaceFrom:"barbell curls", replaceWith:"hammer curls"});
+  assert.deepEqual(p("it was squats not deadlifts yesterday"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"squats"});
+  assert.deepEqual(p("yesterday the deadlifts were actually rdls"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"rdls"});
+  assert.deepEqual(p("yesterday the bench was actually incline"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
+  // How it went is never read as a lift.
+  assert.equal(p("yesterday it was heavy not light"), null);
+  assert.equal(p("it was easy not hard yesterday"), null);
+});
+
+test("food diary edits: the day said before 'was actually'", () => {
+  assert.deepEqual(C.parseFoodLogEdit("yesterday the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"yesterday"}, loose:true});
+  assert.deepEqual(C.parseFoodLogEdit("the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+});

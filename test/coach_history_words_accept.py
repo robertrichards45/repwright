@@ -231,6 +231,11 @@ async def main():
         await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
         r = await say("no")
         check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, "no keeps the lift as logged")
+        for words in ["I actually did incline bench yesterday not bench", "I did incline bench instead of bench yesterday", "yesterday the bench was actually incline bench"]:
+            r = await say(words)
+            await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
+            r = await say("no")
+            check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, f"no keeps the lift as logged for “{words}”")
         r = await say("change set 2 of bench yesterday to 6 reps and set 3 to 5")
         await expect(r).to_contain_text("I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 8 to 205 lb × 5")
         r = await say("no")
