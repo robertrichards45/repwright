@@ -175,6 +175,12 @@
       return {weight,unit,setup,week:row.wk,dow:row.dow,targetLoad:exercise.target.load,
         lowestReps:Math.min(...work.map(set=>Number(set.r))),
         comfortable:work.every(set=>Number(set.rpe)>=1&&Number(set.rpe)<=7),
+        // Overall effort can support a same-load rep preview only. A more
+        // specific set report must not contradict the exercise-level rating.
+        comfortableOverall:["easy","right"].includes(exercise.feedback?.effort)&&work.every(set=>
+          (!set.feedback?.effort||["easy","right"].includes(set.feedback.effort))&&
+          (set.rpe==null||String(set.rpe).trim()===""||(Number(set.rpe)>=1&&Number(set.rpe)<=7))&&
+          (set.rir==null||String(set.rir).trim()===""||(Number.isInteger(Number(set.rir))&&Number(set.rir)>=3))),
         hard:exercise.feedback?.effort==="hard"||work.some(set=>set.feedback?.effort==="hard"||Number(set.rpe)>=9)||
           (row.readiness?.applied&&row.readiness.level!=="keep"),date:row.start};
     });
@@ -306,7 +312,8 @@
           const [,lower,upper]=range(item).map(Number);
           const floor=Math.min(last.lowestReps,previous.lowestReps);
           const currentRep=Number(item.setTargets?.rows?.[0]?.r)||lower;
-          if(last.comfortable&&previous.comfortable&&floor>=Math.max(lower,currentRep)&&floor<upper&&
+          if(((last.comfortable&&previous.comfortable)||(last.comfortableOverall&&previous.comfortableOverall))&&
+             floor>=Math.max(lower,currentRep)&&floor<upper&&
              withinLimit(item,last,basis)&&atEquipmentCeiling?.(item,last,basis)){
             next=strengthTarget(item,last.weight,last.unit,basis,String(floor+1));
             before=`${currentRep} reps per set`;after=`${floor+1} reps per set`;
