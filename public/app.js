@@ -3446,7 +3446,7 @@ VIEWS.train = () => {
   }
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
-  return `${narrowTrainNext(next)}<div class="stack logger">
+  return `${narrowTrainNext(A,next)}<div class="stack logger">
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
@@ -3496,11 +3496,32 @@ function enteredTrainLoad(e,set){
     Number.isFinite(Number(set.w))&&Number(set.w)>=0&&Number(set.w)<=2000
     ? `Entered load: ${String(set.w).trim()} ${set.u}${e.assisted?" assistance":previousLoadLabel(e)}`:"";
 }
-function narrowTrainNext(next){
+function narrowTrainNext(workout,next){
+  const phase=window.RWWorkoutPhases?.timer(workout);
+  const track=workout.interval||workout.outdoorRun;
+  let active="";
+  // A different lift's entered load is not the identity of a running clock.
+  // If saved ownership is inconsistent, don't borrow the name of another row.
+  if([workout.interval,workout.outdoorRun,workout.phaseTimer].filter(Boolean).length>1){
+    active="Check active timer in Train";
+  }else if(track){
+    const owners=typeof track.exercise==="string"&&track.exercise
+      ?workout.exercises.filter(e=>e.uid===track.exercise):[];
+    const owner=owners.length===1?owners[0]:null;
+    const target=workout.interval?track.sets?.[track.index]:track.set;
+    const proven=owner?.kind==="cardio"&&typeof target==="string"&&!!target&&
+      owner.sets.filter(z=>z.id===target).length===1&&(!workout.interval||track.exId===owner.exId);
+    const kind=workout.interval?"cardio":"outdoor run";
+    active=proven?`Active ${kind}: ${owner.name}`:`Check active ${kind} in Train`;
+  }else if(workout.phaseTimer){
+    const label=phase?.phase==="warmup"?"Warm-up":"Cool-down";
+    active=phase?`${label} timer${phase.status==="paused"?" paused":phase.status==="review"?" ready to review":""}`:"Check active timer in Train";
+  }
+  if(active)return `<div id="narrowTrainNext" class="train-narrow-next"><b>${esc(active)}</b></div>`;
   if(!next)return "";
   const {e,si}=next,weight=enteredTrainLoad(e,e.sets[si]);
   return `<div id="narrowTrainNext" class="train-narrow-next" aria-label="Next workout set">
-    <b>${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
+    <b>Next: ${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
 }
 let trainViewportAnchor=null, trainViewportWidth=window.innerWidth, trainViewportFrame=0, trainViewportInteraction=0;
 for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"]){

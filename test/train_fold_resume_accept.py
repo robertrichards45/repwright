@@ -3,9 +3,55 @@ import asyncio, json, os
 from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+async def later_cardio_identity(browser):
+ c=await browser.new_context(viewport={'width':760,'height':844},is_mobile=True,has_touch=True,service_workers='block')
+ await c.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE + "/") and r.request.method=='GET' else r.abort())
+ pg=await c.new_page(); await pg.goto(BASE+"/#train")
+ await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+ await pg.evaluate("""async()=>{
+   const state=__rw.state.S;
+   Object.assign(state.settings,{sound:false,notify:false,vibrate:false,coachWakeEnabled:false,guideAutoStart:false,aiConsent:false});
+   await RWDB.put('kv','state',state);
+   await RWDB.put('kv','active',{id:'compact-clock',name:'Workout',start:Date.now()-2000,guidanceOff:true,exercises:[
+     {uid:'lift',exId:'dumbbell-row',name:'Dumbbell row',kind:'strength',target:{sets:1,reps:'8',rest:90},sets:[{id:'lift-set',t:'n',done:false,w:'35',u:'lb',r:'8'}]},
+     {uid:'bike',exId:'spin-bike',name:'Spin bike',kind:'cardio',target:{sets:1,reps:'5 min'},sets:[{id:'bike-set',t:'n',done:false}]}],swaps:[]});
+ }""")
+ await pg.reload()
+ await pg.locator('#ex-bike [data-act="startIntervals"]').click()
+ await expect(pg.locator('#intervalTimer')).to_contain_text('Spin bike')
+ await pg.set_viewport_size({'width':320,'height':670})
+ sticky=pg.locator('#narrowTrainNext')
+ await expect(sticky).to_be_visible()
+ await expect(sticky).to_contain_text('Active cardio: Spin bike',timeout=2000)
+ await expect(sticky).not_to_contain_text('35 lb')
+ await expect(sticky).not_to_contain_text('Dumbbell row')
+ await pg.clock.install()
+ await pg.clock.fast_forward(62000)
+ await pg.get_by_role('button',name='Finish cardio',exact=True).click()
+ await expect(pg.locator('#intervalTimer')).to_have_count(0)
+ await expect(sticky).to_contain_text('Next: Dumbbell row · Set 1')
+ await expect(sticky).to_contain_text('Entered load: 35 lb')
+ saved=await pg.evaluate("()=>RWDB.get('kv','active')")
+ assert saved['exercises'][0]['sets']==[{'id':'lift-set','t':'n','done':False,'w':'35','u':'lb','r':'8'}],saved
+ # Restored timer states never inherit the unrelated lifting row's load.
+ for kind,label in (('phase','Warm-up timer'),('outdoor','Active outdoor run: Spin bike'),('unowned','Check active outdoor run in Train')):
+  await pg.evaluate("""async kind=>{
+    const workout=await RWDB.get('kv','active'), row=workout.exercises[1];
+    row.sets[0].done=false;
+    delete workout.phaseTimer; delete workout.outdoorRun;
+    if(kind==='phase') workout.phaseTimer={version:1,phase:'warmup',target:60,elapsed:10,status:'paused',startedAt:null};
+    else workout.outdoorRun={id:'fixture-run',exercise:kind==='outdoor'?row.uid:'old-bike-row',set:row.sets[0].id,unit:'km'};
+    await RWDB.put('kv','active',workout);
+  }""",kind)
+  await pg.reload()
+  await expect(sticky).to_contain_text(label)
+  await expect(sticky).not_to_contain_text('35 lb')
+ await c.close()
+
 async def main():
  async with async_playwright() as p:
   browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+  await later_cardio_identity(browser)
   for lock in (False,True,'skip'):
    for guide in (False,True):
     c=await browser.new_context(viewport={'width':760,'height':844},is_mobile=True,has_touch=True,service_workers='block')
@@ -53,7 +99,7 @@ async def main():
      assert 0<=folded['row']<=560,(lock,guide,pre_fold,folded)
      if lock is True:
       assert folded['sticky'] and 0<=folded['sticky'][0]<folded['sticky'][1]<=670,(guide,folded)
-      assert 'Dumbbell row · Set 1' in folded['sticky'][2] and 'Entered load: 35 lb' in folded['sticky'][2],folded
+      assert 'Next: Dumbbell row · Set 1' in folded['sticky'][2] and 'Entered load: 35 lb' in folded['sticky'][2],folded
      else:
       await expect(pg.locator('#timer')).to_contain_text('Rest after Barbell bench press')
     if lock=='skip': await pg.locator('#timer [data-d=skip]').click()

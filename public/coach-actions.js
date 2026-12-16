@@ -4438,13 +4438,15 @@
     if (!t || /\?$/.test(String(text || "").trim()) || ADVICE.test(t)) return null;
     if (/\b(?:sets?|reps?|exercises?|workouts?|sessions?|lifts?|cardio|program|plan|weight|pounds|lbs?|kg)\b/.test(t)) return null;
     // A bare "that" or "it" points at food only after "ate" or "had"; "remove it" alone may mean an exercise.
-    const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|my last (?:entry|meal|snack|food))$/;
+    const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|(?:my|the) (?:last|latest|most recent) (?:entry|meal|snack|food|food entry|diary entry|food log entry|thing i logged))$/;
     const target = phrase => {
       let p = phrase.trim();
       if (LAST.test(p)) return {last:true};
       // "Yesterday's oatmeal" names the day the way "the oatmeal from yesterday" does.
       const own = /^(?:the |my )?(today|yesterday)'s (.+)$/.exec(p);
       if (own) p = `${own[2]} ${own[1]}`;
+      // "The oatmeal this morning", "the eggs from earlier today": a time earlier today is today's diary.
+      p = p.replace(/ (?:from |at |in |during )?(?:this morning|earlier today|this afternoon|this evening|tonight|earlier)$/, " today");
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
       // "Everything", "all of it" and "the last two things" name more than one entry; one entry is what these edits change.
@@ -4600,8 +4602,10 @@
     const AMOUNT = "(\\d{1,4}(?:\\.\\d{1,2})?|[a-z]+) (oz|ounces?|g|grams?)";
     const amountOf = (n, u) => { const v = /^\d/.test(n) ? Number(n) : NUM[n]; return Number.isFinite(v) && v > 0 ? {value:v, unit:/^o/.test(u) ? "oz" : "g"} : null; };
     const SERVING = /^(?:that|it|this|that serving|this serving|the serving|my serving|that portion|the portion|that serving size|the serving size|my last entry)$/;
-    if ((m = new RegExp(`^(?:please )?(?:change|make|set|update|correct|fix) (.+?) (?:to |be )?${AMOUNT}(?: instead)?$`).exec(t)) ||
-        (m = new RegExp(`^(.+?) (?:was|is|were) (?:actually |really |only )?${AMOUNT}(?: not .+)?$`).exec(t))) {
+    // "The chicken was 200g", "change it to 6oz": the number and unit written together.
+    const tA = t.replace(/\b(\d{1,4}(?:\.\d{1,2})?)(oz|ounces?|g|grams?)\b(?=(?: instead| not .+)?$)/, "$1 $2");
+    if ((m = new RegExp(`^(?:please )?(?:change|make|set|update|correct|fix) (.+?) (?:to |be )?${AMOUNT}(?: instead)?$`).exec(tA)) ||
+        (m = new RegExp(`^(.+?) (?:was|is|were) (?:actually |really |only )?${AMOUNT}(?: not .+)?$`).exec(tA))) {
       const amount = amountOf(m[2], m[3]);
       const said = m[1].replace(/^(?:the size of |the portion of |the serving of )/, "");
       // Daily targets ("change my protein target to 180 grams") belong to the nutrition targets, not a diary entry.
