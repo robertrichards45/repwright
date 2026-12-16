@@ -16,12 +16,18 @@ async def main():
     const n=Date.now(),mk=(uid,exId,name,w,done)=>({uid,exId,name,kind:'strength',target:{sets:1,reps:'8',rest:90},sets:[{id:uid+'-set',t:'n',done,w,u:'lb',r:'8',...(done?{at:n-1000}:{})}]});
     await RWDB.put('kv','active',{id:'train-check',name:'Workout',start:n-2000,guidanceOff:true,exercises:[mk('first','barbell-bench-press','Barbell bench press','235',true),mk('second','dumbbell-row','Dumbbell row','35',false),mk('third','barbell-squat','Barbell squat','185',false)],restEnd:n+25000,restFor:'Barbell bench press',restSource:{exercise:'first',set:'first-set',at:n-1000},swaps:[]});}""")
     await pg.reload(); await expect(pg.locator('#ex-second')).to_be_visible()
+    guide_then_fold=guide and lock=="skip"
+    async def position_at_row():
+     await pg.evaluate("()=>window.scrollTo(0,document.querySelector('#ex-second').getBoundingClientRect().top+scrollY-140)")
+     await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    if guide_then_fold: await position_at_row()
     if guide:
-     await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+     if guide_then_fold: await pg.locator('#thumbbar [data-act="guideStart"]').click()
+     else: await pg.get_by_role("button",name="Guided Coach",exact=True).click()
      await pg.get_by_role("button",name="Start guided workout",exact=True).click()
+     await expect(pg.locator("#guidedStatus")).to_contain_text("Guided Coach is ready")
     await pg.clock.install()
-    await pg.evaluate("()=>window.scrollTo(0,document.querySelector('#ex-second').getBoundingClientRect().top+scrollY-140)")
-    await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    if not guide_then_fold: await position_at_row()
     probe="""()=>({y:scrollY,row:document.querySelector('#ex-second').getBoundingClientRect().top,third:document.querySelector('#ex-third').getBoundingClientRect().top,dock:document.querySelector('#thumbbar').getBoundingClientRect().top,label:document.querySelector('.tb-info')?.textContent,sticky:(()=>{const e=document.querySelector("#narrowTrainNext"),r=e?.getBoundingClientRect();return r&&[r.top,r.bottom,e.textContent.trim()]})(),stage:document.querySelector('#guidedStatus')?.textContent,timer:!!document.querySelector('#timer')})"""
     a=await pg.evaluate(probe); saved=await pg.evaluate("()=>RWDB.get('kv','active')")
     if lock is True: await pg.evaluate("()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));}")
@@ -43,7 +49,7 @@ async def main():
      await pg.wait_for_function("()=>window.trainFoldTestSettled")
     folded=await pg.evaluate(probe)
     if lock:
-     if not guide: assert abs(folded['row']-pre_fold['row'])<=4,(lock,guide,pre_fold,folded)
+     if not guide or guide_then_fold: assert abs(folded['row']-pre_fold['row'])<=4,(lock,guide,pre_fold,folded)
      assert 0<=folded['row']<=560,(lock,guide,pre_fold,folded)
      if lock is True:
       assert folded['sticky'] and 0<=folded['sticky'][0]<folded['sticky'][1]<=670,(guide,folded)
@@ -72,11 +78,43 @@ async def main():
      await field.fill("37")
      await pg.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[0].w==='37'")
      editing=await pg.evaluate("()=>RWDB.get('kv','active')")
+     await pg.evaluate("""()=>{window.trainAppScrollCalls=0;const original=window.scrollBy;
+       window.scrollBy=(...args)=>{window.trainAppScrollCalls++;return original.apply(window,args);};}""")
      await pg.set_viewport_size({'width':760,'height':844})
      await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
      await expect(field).to_be_focused()
      await expect(field).to_have_value("37")
+     assert await pg.evaluate("()=>trainAppScrollCalls")==0
+     # Returning to the top has no visible exercise anchor. A fold must not
+     # guess a row in the post-fold viewport, or steal focus from the draft.
+     await field.evaluate("el=>el.blur()")
+     await pg.evaluate("()=>window.scrollTo(0,0)")
+     await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+     await pg.set_viewport_size({'width':320,'height':670})
+     await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+     assert await pg.evaluate("()=>scrollY===0&&trainAppScrollCalls===0")
      assert (await pg.evaluate("()=>RWDB.get('kv','active')"))["exercises"]==editing["exercises"]
+    if guide_then_fold:
+     # Hold the resize's pending frame, then deliver a newer genuine key
+     # interaction. Releasing the old frame must not scroll the user.
+     await pg.evaluate("""()=>{
+       const real=window.requestAnimationFrame.bind(window), pending=[];
+       const originalScroll=window.scrollBy.bind(window);
+       window.trainStaleScrollCalls=0;
+       window.scrollBy=(...args)=>{window.trainStaleScrollCalls++;return originalScroll(...args);};
+       window.trainResizeHeld=false;
+       addEventListener('resize',()=>{window.trainResizeHeld=pending.length>0;},{once:true});
+       window.requestAnimationFrame=callback=>{pending.push(callback);return -pending.length;};
+       window.releaseTrainFrames=()=>{
+         window.requestAnimationFrame=real;
+         for(const cb of pending)real(cb);
+       };
+     }""")
+     await pg.set_viewport_size({'width':760,'height':844})
+     await pg.wait_for_function("()=>window.trainResizeHeld",polling=50)
+     await pg.keyboard.press("Shift")
+     await pg.evaluate("()=>{releaseTrainFrames();return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}")
+     assert await pg.evaluate("()=>trainStaleScrollCalls===0")
     print(json.dumps({'lock':lock,'guide':guide,'before':a,'folded':folded,'after':b}))
     await c.close()
 asyncio.run(main())

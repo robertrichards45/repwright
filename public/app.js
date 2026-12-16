@@ -951,6 +951,7 @@ function render() {
   }
   fpHeaderWatch();
   if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
+  if(r==="train")rememberTrainViewport();
 }
 window.addEventListener("hashchange", render);
 
@@ -3492,10 +3493,15 @@ function narrowTrainNext(next){
   return `<div id="narrowTrainNext" class="train-narrow-next" aria-label="Next workout set">
     <b>${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
 }
-let trainViewportAnchor=null, trainViewportWidth=window.innerWidth, trainViewportFrame=0;
+let trainViewportAnchor=null, trainViewportWidth=window.innerWidth, trainViewportFrame=0, trainViewportInteraction=0;
+for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"]){
+  document.addEventListener(name,event=>{
+    if(event.isTrusted&&route()==="train")trainViewportInteraction++;
+  },{capture:true,passive:true});
+}
 function rememberTrainViewport(){
   if(trainViewportWidth!==window.innerWidth)return;
-  if(route()!=="train"||!ACTIVE||$("#sheet")||document.activeElement?.matches("input,select,textarea,[contenteditable]")){trainViewportAnchor=null;return;}
+  if(route()!=="train"||!ACTIVE||window.scrollY<=1||$("#sheet")||document.activeElement?.matches("input,select,textarea,[contenteditable]")){trainViewportAnchor=null;return;}
   const top=$("#narrowTrainNext")?.getBoundingClientRect().bottom||$("header.top")?.getBoundingClientRect().bottom||0;
   const line=Math.max(top,Math.min(window.innerHeight-1,window.innerHeight*.45));
   const visibleCards=ACTIVE.exercises.map(e=>{
@@ -3503,7 +3509,7 @@ function rememberTrainViewport(){
     return {uid:e.uid,rect:card?.getBoundingClientRect()};
   }).filter(({rect})=>rect&&rect.bottom>line&&rect.top<window.innerHeight);
   const visible=visibleCards.find(({rect})=>rect.top>=top&&rect.top<window.innerHeight*.65)||visibleCards[0];
-  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top}:null;
+  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,interaction:trainViewportInteraction}:null;
 }
 window.addEventListener("scroll",rememberTrainViewport,{passive:true});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)rememberTrainViewport();});
@@ -3511,13 +3517,14 @@ window.addEventListener("hashchange",()=>requestAnimationFrame(rememberTrainView
 window.addEventListener("resize",()=>{
   const width=window.innerWidth;
   if(width===trainViewportWidth)return;
-  const anchor=trainViewportAnchor, oldWidth=trainViewportWidth;
+  const anchor=trainViewportAnchor, oldWidth=trainViewportWidth, interaction=trainViewportInteraction;
   trainViewportWidth=width;
   if(Math.abs(oldWidth-width)<120&&(oldWidth<=320)===(width<=320)){rememberTrainViewport();return;}
   if(trainViewportFrame)cancelAnimationFrame(trainViewportFrame);
   trainViewportFrame=requestAnimationFrame(()=>{
     trainViewportFrame=0;
-    if(anchor&&route()==="train"&&ACTIVE?.id===anchor.workout&&ACTIVE.start===anchor.start&&!$("#sheet")&&
+    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&Math.abs(window.scrollY-anchor.y)<=2&&
+       route()==="train"&&ACTIVE?.id===anchor.workout&&ACTIVE.start===anchor.start&&!$("#sheet")&&
        !document.activeElement?.matches("input,select,textarea,[contenteditable]")){
       const card=document.getElementById("ex-"+anchor.uid);
       if(card){
