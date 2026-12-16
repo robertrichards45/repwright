@@ -741,11 +741,18 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         await deliver(answer,approval)
 
     await expect(status).to_contain_text("planned warm-up")
-    await prepare("Log warm-up for one minute","Confirm or cancel")
-    await confirm.click()
+    if spoken:
+        await spoken_review("Log warm-up for one minute","confirm","of warm-up as completed? Confirm or cancel.")
+    else:
+        await prepare("Log warm-up for one minute","Confirm or cancel")
+        await confirm.click()
     await expect(page.locator("#view:has([data-phase-card])")).to_contain_text("Warm-up: 1 min")
-    await prepare("First set done: 8 reps at 135 pounds, then rest for 10 seconds","10-second rest timer")
-    await confirm.click()
+    if spoken:
+        await spoken_review("First set done: eight reps at one hundred thirty-five pounds, then rest for ten seconds",
+                            "confirm this set and rest","set 1: 8 reps at 135 lb. Start one 10-second rest timer?")
+    else:
+        await prepare("First set done: 8 reps at 135 pounds, then rest for 10 seconds","10-second rest timer")
+        await confirm.click()
     await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
     await expect(status).to_contain_text("Started one 10-second rest timer.")
     rested=await read()
