@@ -17016,7 +17016,15 @@ function groundedSwapRequest(words){
     /^what (?:else )?(?:can|could|should) i (?:do|use) instead of (.+)$/.exec(local)||
     (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(lead))||
     (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(lead));
-  if(!m)return null;
+  if(!m){
+    // In an explicit current-workout request, “swap out X” can ask for
+    // options without already knowing a replacement. It never approves one.
+    if(!current||!/(?: in this workout| for this workout| today)(?: only)?(?: please)?$/.test(lead))return null;
+    const name=current[1].replace(/^(?:the|my) /,"");
+    if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(name)||
+       /\b(?:and|or|then|also|instead|rather|with|for|to|all|every|except)\b/.test(name))return null;
+    return request({name});
+  }
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
   if(/^(?:next|upcoming) (?:exercise|movement)$/.test(name))
     return request({next:true},unavailable);
