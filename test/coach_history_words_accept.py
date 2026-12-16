@@ -200,6 +200,15 @@ async def main():
         await expect(r).to_contain_text("I’ll add Pull-up after them: 3 sets of 8 reps")
         r = await say("no")
         check(await page.evaluate(EXS) == before_ex, "no saves nothing")
+        # "Forgot" said without "to log", and a weight written straight after the reps
+        r = await say("I forgot squats yesterday, 3 sets of 5 at 225")
+        await expect(r).to_contain_text("I’ll add Back squat after them: 3 sets of 225 lb × 5")
+        r = await say("no")
+        check(await page.evaluate(EXS) == before_ex, "no keeps the forgotten squats out")
+        r = await say("forgot to log my squats yesterday 3x5 225")
+        await expect(r).to_contain_text("I’ll add Back squat after them: 3 sets of 225 lb × 5")
+        r = await say("no")
+        check(await page.evaluate(EXS) == before_ex, "no keeps the 3x5 squats out")
 
         # Logged in the wrong unit: the numbers stay, only the unit changes on yes, undo puts pounds back
         BENCH_U = "async () => (await RWDB.get('sessions','y')).exercises.filter(e => /bench/.test(e.exId)).flatMap(e => e.sets.map(z => z.u))"
