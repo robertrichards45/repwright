@@ -48,6 +48,63 @@ def check(cond, label):
     if not cond: raise Fail(label)
     print("  ok", label)
 
+async def exact_feedback_reserve_hold(browser):
+    """Mounted local Coach loads verified History but never applies the proposal."""
+    for low in (False, True):
+        ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+        requests=[]
+        async def route(r):
+            if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+                requests.append((r.request.method,r.request.url));return await r.abort()
+            if r.request.url.endswith("/api/health"):
+                return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            if "/api/" in r.request.url:
+                requests.append((r.request.method,r.request.url));return await r.abort()
+            await r.continue_()
+        await ctx.route("**/*",route)
+        page=await ctx.new_page()
+        await page.goto(BASE+"/#coach")
+        field=page.locator("#coachIn")
+        await expect(field).to_be_visible()
+        await page.evaluate("""async low=>{
+          const now=new Date(), start=new Date(now), future=new Date(now);
+          start.setDate(start.getDate()-7);future.setDate(future.getDate()+2);
+          const ymd=d=>new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const state=window.__rw.state.S;
+          Object.assign(state,{activeProgramId:'rir-plan',startDate:ymd(start),pause:false,welcomeDismissed:true});
+          Object.assign(state.settings,{aiConsent:false,guideAutoStart:false});
+          state.profile={...state.profile,equipment:['bb','rk','bn','db']};
+          await RWDB.put('kv','state',state);
+          const exId='barbell-bench-press', name='Barbell bench press';
+          await RWDB.put('programs','rir-plan',{id:'rir-plan', name:'RIR Plan',weeksTotal:4,
+            blocks:[{name:'Build',weeks:[1,2,3,4],days:[{dow:future.getDay(),name:'Upper',
+              items:[{exId,ex:name,kind:'main',sets:3,reps:'6-8',load:'135 lb',rest:120}]}]}]});
+          for(const offset of [1,5]){
+            const id='rir-log-'+offset, at=+now-offset*864e5;
+            await RWDB.put('sessions',id,{id,programId:'rir-plan',start:at,end:at+1800e3,name:'Upper',
+              setCount:3,volumeLb:3240,prs:[],exercises:[{uid:id+'-bench',exId,name,kind:'strength',
+                target:{sets:3,reps:'6-8'},feedback:{effort:'easy',note:'It felt easy.',stoppedEarly:false},
+                sets:[1,2,3].map(n=>({id:id+'-'+n,t:'n',w:'135',u:'lb',r:'8',done:true,at:at+n*120000,
+                  ...(low&&n===3?{rir:0}:{})}))}]});
+          }
+        }""",low)
+        await page.reload()
+        read=lambda:page.evaluate("()=>Promise.all([RWDB.get('programs','rir-plan'),RWDB.all('sessions'),RWDB.get('kv','active')])")
+        before=await read()
+        replies=page.locator("#chat .msg.a")
+        previous=await replies.count()
+        await field.fill("Review my notes and make adjustments.")
+        await field.press("Enter")
+        answer=replies.nth(previous)
+        if low:
+            await expect(answer).to_contain_text("fewer than three reps in reserve")
+            await expect(answer.locator("[data-act=coachChangeConfirm]")).to_have_count(0)
+        else:
+            await expect(answer).to_contain_text("140 lb")
+            await expect(answer.locator("[data-act=coachChangeConfirm]")).to_be_visible()
+        check(await read()==before and not requests,"local feedback preview/hold leaves plan, History and active records exact without provider")
+        await ctx.close()
+
 async def stale_gym_switch(browser):
     """A gym preview cannot erase a set completed after it opened."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
@@ -2863,6 +2920,7 @@ async def main():
             await tap("coachChangeUndo")
             check(await read_correction()==initial and len(ai)==correction_calls,"Undo restores exact active workout without a provider call")
         check(not errors, f"no page errors {errors}")
+        await exact_feedback_reserve_hold(browser)
         await stale_gym_switch(browser)
         await exact_same_gym_refresh(browser)
         for mode in ("saved","decline","stale","profile","program","other-topic"):
