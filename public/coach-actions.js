@@ -3433,7 +3433,7 @@
       .sort((a, b) => b.start - a.start || String(a.id || "").localeCompare(String(b.id || "")))
       .map(s => ({s, matches:(Array.isArray(s.exercises) ? s.exercises : []).filter(e => e?.exId === exId)}))
       .filter(x => x.matches.length);
-    const out = {sessions:0, easy:0, hard:0, concern:false, comments:[], allRepsHit:true, rpe:[], anchor:null, ready:false, incompatible:false};
+    const out = {sessions:0, easy:0, hard:0, concern:false, comments:[], allRepsHit:true, rpe:[], anchor:null, ready:false, incompatible:false, lowReserve:false};
     const cap = Number.isInteger(limit) ? Math.max(1, Math.min(8, limit)) : 4;
     // A reported symptom in this exercise still blocks a heavier proposal even
     // if it occurred during warm-up or in another program. It isn't work evidence.
@@ -3486,7 +3486,11 @@
       // Named gym selection is persisted in equipmentToday. Also accept the
       // top-level ID on older/imported records; the actual selected gym wins.
       const gymProfileId = [s.equipmentToday?.gym?.id, s.gymProfileId].find(id => typeof id === "string" && id.trim()) ?? null;
-      rows.push({s, easy, eligible:complete && !!repsHit,
+      // An exact low reserve on completed working sets contradicts a
+      // heavier recommendation, but does not by itself indicate pain or warrant reducing load.
+      const lowReserve = done.some(z => decimal(z.rir) && Number.isInteger(Number(z.rir)) &&
+        Number(z.rir) >= 0 && Number(z.rir) < 3);
+      rows.push({s, easy, lowReserve, eligible:complete && !!repsHit,
         anchor:Object.freeze({weight, unit, basis, gymProfileId, repFloor:floor, repCeiling:ceiling, requiredSets:required}),
         setup:JSON.stringify([s.programId ?? null, gymProfileId, equipmentKey(s), floor, ceiling, e.target?.sets ?? null])});
     }
@@ -3497,7 +3501,8 @@
     out.incompatible = !!b && (!a.eligible || !b.eligible || a.setup !== b.setup ||
       a.anchor.weight !== b.anchor.weight || a.anchor.unit !== b.anchor.unit || a.anchor.basis !== b.anchor.basis ||
       localDay(a.s.start) === localDay(b.s.start));
-    out.ready = !!b && !out.incompatible && a.easy && b.easy && now - a.s.start <= 21 * REVIEW_DAY;
+    out.lowReserve = !!b && !out.incompatible && (a.lowReserve || b.lowReserve);
+    out.ready = !!b && !out.incompatible && !out.lowReserve && a.easy && b.easy && now - a.s.start <= 21 * REVIEW_DAY;
     return out;
   }
   // A proposal, never a write: two recent, comparable sessions must agree,
@@ -3507,6 +3512,7 @@
     const avgRpe = signals.rpe.length ? signals.rpe.reduce((a, b) => a + b, 0) / signals.rpe.length : null;
     if (signals.hard >= 2 || (avgRpe != null && avgRpe >= 9.5)) return {decrease:true, why:`Your recent work on ${name} had repeated signs of high effort${avgRpe ? ` (average RPE ${avgRpe.toFixed(1)})` : ""}.`};
     if (signals.hard) return {hold:`Your recent feedback for ${name} includes hard work. I won’t suggest adding load while the evidence conflicts.`};
+    if (signals.lowReserve) return {hold:`A recent comparable ${name} set had fewer than three reps in reserve. I’ll keep the load unchanged.`};
     if (signals.ready && signals.anchor && Number(load) === signals.anchor.weight && (avgRpe == null || avgRpe <= 7.5)) {
       const weight = signals.anchor.weight;
       const step = feedbackStep(weight,signals.anchor.unit);
