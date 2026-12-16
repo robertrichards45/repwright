@@ -347,6 +347,9 @@
     const DAY = String.raw`(?:(?:on |from )?(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day) )?`;
     m = new RegExp(String.raw`(?:^| )(?:all|every|each)(?: one)?(?: of)? (?:the |my |those )?${N}sets? (${DAY})(?:(?:were|was|are|is) )?(?:(?:at|@) )?(?=\d|rpe )`).exec(t);
     if (m) return {text:(t.slice(0, m.index) + " " + m[1] + "was " + t.slice(m.index + m[0].length)).replace(/ {2,}/g, " ").trim(), name:null};
+    // "My bench sets yesterday were RPE 8": sets said together, with no count or order, are every set.
+    m = new RegExp(String.raw`^(?:my |the )(?!(?:\d+|two|three|four|five|last|first|final|working|warm[ -]?ups?|both|those|these|other|remaining|top|back[ -]?off)\b)([a-z][a-z' -]*?) sets (${DAY})(?:were|felt like) (?=rpe (?:10|[1-9](?:\.5)?)$)`).exec(t);
+    if (m) return {text:`my ${m[1]} ${m[2]}was ${t.slice(m[0].length)}`.replace(/ {2,}/g, " ").trim(), name:clean(m[1])};
     return null;
   }
   function historySetList(t, WHEN) {
@@ -955,7 +958,9 @@
         // "My squat yesterday was 225 for 5", "my bench on Monday was 215, not 205"
         || new RegExp(String.raw`^(?:${WHEN},? )?(?:my|the) ([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt|should|took|lasted)\b`).exec(t)
         // "Bench yesterday should be 205 for 8", "squat yesterday 225x5"
-        || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t);
+        || new RegExp(String.raw`^(?!(?:i|my|the|it|that|this) )([a-z][a-z' -]*?) (?:on |from )?${WHEN} (?:was |were |is |should (?:have )?be(?:en)? )?(?=\d)`).exec(t)
+        // "Bench yesterday was RPE 9", "yesterday bench was RPE 9": how hard the lift felt, said with no "my".
+        || new RegExp(String.raw`^(?:${WHEN},? )?(?!(?:i|my|the|it|that|this|everything|all|${WHEN})\b)([a-z][a-z' -]*?) (?:(?:on |from )?${WHEN} )?(?:was|were|felt like) (?=rpe (?:10|[1-9](?:\.5)?)$)`).exec(t);
       if (on && !/^(?:it|that|this|workout|session|set|sets|last (?:workout|session|time))$/.test(clean(on[1])) && !/\b(?:sets?|warm[ -]?ups?)\b/.test(clean(on[1]))) out.exercise = clean(on[1]).replace(/ (?:average |avg )?(?:heart rate|hr|bpm|distance|pace|speed|time|weight|reps?|load)$/, "");
     }
     // "Yesterday I benched 215 for 7 on the last set": the set is named after the numbers.
