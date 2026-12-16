@@ -18960,6 +18960,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  // "Clear today's food diary" asked again after the diary changed under its review gets a fresh review here too.
+  const wholeDiary = stage !== "answers" ? C.parseBulkRemoval(q) : null;
+  if (wholeDiary?.whole && wholeDiary.scope === "food") { await coachBulkRemovalAnswer(q, wholeDiary); return true; }
   const liftRevision=coachLiftReviewRevision(q);
   if(liftRevision){await reviseCoachFutureLift(q,liftRevision);return true;}
   const equipmentCap=C.parseEquipmentCap(q);
