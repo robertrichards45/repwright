@@ -629,8 +629,19 @@
     if (!/\bsets?\b|\b\d+ ?[x×] ?\d+\b/.test(t)) return t;
     return t.replace(/^((?:yesterday|today|this morning|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day),? )?(?:i )?forgot (?:to (?:log|add|record|enter) )?(?!(?:to|about|that|it|this|how|what|which|if|whether|my (?:belt|phone|watch|headphones|shoes|straps))\b)(?=[a-z0-9])/, (m, day) => `${day || ""}i forgot to log `);
   }
+  // "The last set of squats yesterday was to failure", "I went to failure on my last bench set": a set taken to failure
+  // is RPE 10 on the effort scale, so it's read the way "was RPE 10" is.
+  function failureAsEffort(t) {
+    // A note or feedback keeps the words the person gave it.
+    if (/:|\b(?:note|notes|feedback|comment|comments|saying|says)\b/.test(t)) return t;
+    const out = t.replace(/ (?:was|were) (?:taken |done |gone |pushed )?(?:to|until|till) failure$| (?:was|were) (?:a |my )?failure sets?$/, " was rpe 10")
+      .replace(/^((?:yesterday|today|this morning|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day),? )?i (?:went|took (?:it|that|the set)|pushed (?:it|that|the set)) to failure (?:on|for|in) (?!(?:it|that|this|everything|all|every)\b)([a-z].*)$/,
+        (m, day, rest) => `${rest}${day ? " " + day.replace(/,? $/, "") : ""} was rpe 10`);
+    return / was rpe 10$/.test(out) ? out : t;
+  }
   function parseHistoryCorrectionBody(text) {
     if (text != null && forgotToLog(normalize(text)) !== normalize(text)) text = forgotToLog(normalize(text));
+    if (text != null && failureAsEffort(normalize(text)) !== normalize(text)) text = failureAsEffort(normalize(text));
     if (text != null) {
       // Only the request names the workout: a note after a colon keeps the words and capitals the user gave it.
       const raw = String(text), colon = raw.indexOf(":"), head = colon >= 0 ? raw.slice(0, colon) : raw;

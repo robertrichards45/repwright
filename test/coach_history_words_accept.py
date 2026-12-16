@@ -581,6 +581,12 @@ async def main():
         r = await say("no")
         await expect(r).to_contain_text("didn’t change anything")
         check(await page.evaluate(RPES) == before_rpes, "no saves nothing")
+        # A set taken to failure is RPE 10
+        for words in ["the last set of bench yesterday was to failure", "I went to failure on my last set of bench yesterday"]:
+            r = await say(words)
+            await expect(r).to_contain_text("I’ll record RPE 10 for set 3")
+            r = await say("no")
+            check(await page.evaluate(RPES) == before_rpes, f"no saves nothing for “{words}”")
         # A set that was really a drop set is marked as one, with undo
         r = await say("the last set of bench yesterday was a drop set")
         await expect(r).to_contain_text("I’ll mark set 3 (205 lb × 8) as a drop set")

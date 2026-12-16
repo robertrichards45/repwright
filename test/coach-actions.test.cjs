@@ -3498,3 +3498,17 @@ test("history corrections: effort said with no \"my\", or for plural sets, is re
     "bench yesterday was rpe 9 and 6 reps", "my warm up sets yesterday were rpe 5", "my bench sets yesterday were rpe 8 and 6 reps"])
     assert.equal(P(words), null, words);
 });
+
+test("history corrections: a set taken to failure is RPE 10", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("the last set of squats yesterday was to failure"), {daysAgo:1, set:-1, exercise:"squats", rpe:10});
+  assert.deepEqual(P("I went to failure on my last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("yesterday I went to failure on the last set of bench"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("my last set of bench yesterday was a failure set"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("set 2 of squats on monday was taken to failure"), {weekday:1, set:2, exercise:"squats", rpe:10});
+  assert.deepEqual(P("all my bench sets yesterday were to failure"), {daysAgo:1, exercise:"bench", rpe:10, allSets:true});
+  for (const words of ["i went to failure yesterday", "my workout yesterday was to failure"]) assert.equal(P(words), null, words);
+  assert.equal(P("add a note to yesterday's workout: The Bench Was To Failure").workoutNote, "The Bench Was To Failure");
+  assert.equal(P("note on bench yesterday: last set was to failure").rpe, undefined);
+  assert.equal(P("feedback for squats yesterday the last set was to failure")?.rpe, undefined);
+});
