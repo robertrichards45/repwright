@@ -4361,17 +4361,18 @@
     if (!m) return null;
     const rest = m[2];
     const day = /\byesterday(?:'s)?\b/.test(rest) ? "yesterday" : "today";
-    const whole = /^(?:my |the |today's |yesterday's )?(?:whole |entire )?(?:food |nutrition |meal )?(?:log|diary|journal|food|meals|nutrition)(?: (?:for |from )?(?:today|yesterday))?$/.test(rest) &&
+    // "Remove all my food from yesterday", "delete all of today's meals": "all" over the whole diary.
+    const whole = /^(?:all (?:of )?(?:the )?)?(?:my |the |today's |yesterday's )?(?:whole |entire )?(?:food |nutrition |meal )?(?:log|diary|journal|food|foods|meals|nutrition)(?: (?:i (?:logged|ate|had) )?(?:for |from |on )?(?:today|yesterday))?$/.test(rest) &&
       /\b(?:food|nutrition|meal|meals|diary|journal)\b/.test(rest);
     const head = rest.replace(/^(?:out |off )/, "");
     if (!whole && !MANY_ENTRIES.test(head)) return null;
     // "Undo everything" and "clear everything" with nothing else are about a review, not saved entries.
     if (!whole && /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$/.test(head)) return null;
     // "Delete the first two sets of bench yesterday" names one lift; its own reader removes those sets.
-    if (parseHistoryCorrection(text) || parseFoodLogEdit(text) || /\bsets? (?:of|on|from) (?!(?:it|them|that|those|these|today|yesterday|my (?:workout|log)|the (?:workout|log))\b)\w/.test(rest)) return null;
+    if (!whole && (parseHistoryCorrection(text) || parseFoodLogEdit(text)) || /\bsets? (?:of|on|from) (?!(?:it|them|that|those|these|today|yesterday|my (?:workout|log)|the (?:workout|log))\b)\w/.test(rest)) return null;
     const scope = /\b(?:food|foods|nutrition|meals?|snacks?|diary|journal|ate|eaten|calories)\b/.test(rest) ? "food"
       : /\b(?:sets?|reps?|workouts?|exercises?|lifts?|sessions?|cardio)\b/.test(rest) ? "workout" : "any";
-    return {scope, day};
+    return {scope, day, ...(whole && scope === "food" ? {whole:true} : {})};
   }
   // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": edits to a food
   // already in today's or yesterday's diary. Workout words ("set", "exercise") never land here.

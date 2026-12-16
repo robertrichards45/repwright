@@ -851,6 +851,24 @@ window.RWDB = (() => {
       await req(store.put(keep,day));
       return {meals:keep,removed:true};
     }),
+    // "Clear today's food diary": every entry goes only while the day is exactly what was reviewed.
+    clearFoodDay: (day, expected) => tx("meals","readwrite",async store=>{
+      if(!foodCorrectionDay(day))return {saved:false};
+      const current=await req(store.get(day));
+      if(!Array.isArray(current)||!current.length||JSON.stringify(current)!==expected)return {saved:false,stale:true};
+      await req(store.put([],day));
+      return {saved:true,meals:[],removed:current};
+    }),
+    // Undo of a cleared day: the entries come back ahead of anything logged since, unless one of them is already there.
+    restoreFoodDay: (day, entries) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      const ids=new Set(list.map(entry=>entry?.id));
+      if(!Array.isArray(entries)||!entries.length||entries.some(entry=>!entry||ids.has(entry.id)))return {meals:list,restored:false};
+      const meals=[...entries,...list];
+      await req(store.put(meals,day));
+      return {meals,restored:true};
+    }),
     moveFoodEntry: (fromDay, toDay, id, expected) => tx("meals","readwrite",async store=>{
       if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay)return {saved:false};
       const from=await req(store.get(fromDay)), to=await req(store.get(toDay));
