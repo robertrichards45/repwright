@@ -3501,12 +3501,12 @@ for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"
 }
 function rememberTrainViewport(){
   if(trainViewportWidth!==window.innerWidth)return;
-  if(route()!=="train"||!ACTIVE||window.scrollY<=1||$("#sheet")||document.activeElement?.matches("input,select,textarea,[contenteditable]")){trainViewportAnchor=null;return;}
-  const top=$("#narrowTrainNext")?.getBoundingClientRect().bottom||$("header.top")?.getBoundingClientRect().bottom||0;
+  if(route()!=="train"||!ACTIVE||!(window.scrollY>1)||$("#sheet")||document.activeElement?.matches("input,select,textarea,[contenteditable]")){trainViewportAnchor=null;return;}
+  const top=$("#narrowTrainNext")?.getBoundingClientRect?.().bottom||$("header.top")?.getBoundingClientRect?.().bottom||0;
   const line=Math.max(top,Math.min(window.innerHeight-1,window.innerHeight*.45));
   const visibleCards=ACTIVE.exercises.map(e=>{
     const card=document.getElementById("ex-"+e.uid);
-    return {uid:e.uid,rect:card?.getBoundingClientRect()};
+    return {uid:e.uid,rect:card?.getBoundingClientRect?.()};
   }).filter(({rect})=>rect&&rect.bottom>line&&rect.top<window.innerHeight);
   const visible=visibleCards.find(({rect})=>rect.top>=top&&rect.top<window.innerHeight*.65)||visibleCards[0];
   trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,interaction:trainViewportInteraction}:null;
