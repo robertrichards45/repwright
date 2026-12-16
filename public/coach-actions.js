@@ -4341,10 +4341,11 @@
     // "Two thirds of the oatmeal instead of one" is a fraction, so it goes on to the fraction reader below.
     const COUNT = "(\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)";
     const count = w => /^\d/.test(w) ? Number(w) : /^an?$/.test(w) ? 1 : NUM[w];
-    if ((m = new RegExp(`^(?:i )?(?:only |actually |really )?(?:ate|had|eaten) ${COUNT} (.+?),? (?:not|instead of) ${COUNT}$`).exec(t)) && !/^(?:halfs?|halves|thirds?|quarters?|fourths?)\b/.test(m[2])) {
+    if ((m = new RegExp(`^(?:i )?(?:only |actually |really )?(?:ate|had|eaten) ${COUNT} (.+?),? (?:not|instead of) ${COUNT}(?:,? (yesterday|today))?$`).exec(t)) && !/^(?:halfs?|halves|thirds?|quarters?|fourths?)\b/.test(m[2])) {
       const ate = count(m[1]), logged = count(m[3]);
       if (!(Number.isInteger(ate) && Number.isInteger(logged) && ate >= 1 && logged >= 1 && ate !== logged && ate <= 20 && logged <= 20)) return null;
-      const tgt = target(m[2]);
+      // "I ate 2 eggs, not 3, yesterday": the day said after the counts is the entry's day.
+      const tgt = target(m[4] ? `${m[2]} ${m[4]}` : m[2]);
       return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged}} : null;
     }
     // "That was 2 servings, not 1", "the oatmeal was one serving instead of two": servings said against servings logged.

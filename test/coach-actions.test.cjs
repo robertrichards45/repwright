@@ -2393,6 +2393,7 @@ test("food diary edits: a count eaten instead of the count logged, or the same f
   assert.deepEqual(p("i ate 2 eggs not 3"), {action:"scale", factor:2 / 3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}});
   assert.deepEqual(p("I only had one slice of pizza instead of two").counts, {ate:1, logged:2});
   assert.deepEqual(p("i had 3 eggs, not 2").factor, 1.5);
+  assert.deepEqual(p("i ate 2 eggs not 3 yesterday").target, {name:"eggs", day:"yesterday"});
   // "Two eggs instead of three" was read as double the entry "eggs instead of three".
   assert.deepEqual(p("i ate two eggs instead of three").target, {name:"eggs", day:"today"});
   assert.deepEqual(p("i had the protein bar twice"), {action:"scale", factor:2, target:{name:"protein bar", day:"today"}});
