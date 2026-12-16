@@ -13320,7 +13320,7 @@ function liveCoachSetDraft(workout,words,wakeReview=false,releaseWakeFeedback) {
   if(repeat&&(window.RWLiveCoach?.exactWakeSameLoad!==true||RWDB.guardsActiveWriteLease!==true))
     return {text:"This Coach review needs an app update. When done training, use Settings → Reload app update. Nothing was logged."};
   const needsOrdinal=wakeReview&&!repeat&&!Number.isInteger(parsed.ordinal);
-  const unnumbered=needsOrdinal?RWGuided.parseExactUnnumberedWakeSet?.(words):null;
+  const unnumbered=needsOrdinal?RWGuided.parseExactUnnumberedWakeSet?.(words,{allowCompletedSetLead:true}):null;
   const unnumberedRefusal={text:"Nothing was logged. For the next lifting set, give actual reps and weight with a unit, or name the set number in Train."};
   if(needsOrdinal&&!unnumbered){
     // Complete alternate forms retain the existing trusted-tap Guided path,

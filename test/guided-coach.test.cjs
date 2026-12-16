@@ -2210,3 +2210,15 @@ test("durable opt-out and foreground lease gate spoken removal in the real DB wr
   assert.equal(await write(()=>true,"local-file"),true);
   assert.equal(writes,1);
 });
+
+test("wake can review an exact completed set with an explicit leading completion phrase",()=>{
+  const parse=RWGuided.parseExactUnnumberedWakeSet;
+  const phrase="I finished my set, I did eight reps at 135 pounds";
+  assert.deepEqual(parse(phrase,{allowCompletedSetLead:true}),{type:"set",reps:8,load:135,unit:"lb",bodyweight:false});
+  assert.equal(parse(phrase),null,"the practice parser stays unchanged");
+  for(const text of [phrase+"?",phrase+" yesterday",phrase+" then rest",phrase+" and it was hard",
+                     "I finished my set, I plan to do eight reps at 135 pounds",
+                     "I finished my set, I did eight reps at 135",
+                     "I finished the set, I did eight reps at 135 pounds"])
+    assert.equal(parse(text,{allowCompletedSetLead:true}),null,text);
+});
