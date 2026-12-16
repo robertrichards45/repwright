@@ -173,6 +173,8 @@ async def pending_cardio_chime_ownership(browser):
     await page.add_init_script(SPEECH + """
       window.cardioResumes=[];
       window.cardioFallback=[];
+      window.cardioFixtureReady=false;
+      addEventListener("rw-coach-readiness",()=>{cardioFixtureReady=true;});
       const HTMLAudio=window.Audio;
       window.Audio=function(src){
         if(!window.useCardioFallback)return new HTMLAudio(src);
@@ -343,13 +345,21 @@ async def pending_cardio_chime_ownership(browser):
     }""")
     await page.set_viewport_size({"width":320,"height":720})
     await page.reload()
+    # The virtual interval clock is paused; poll readiness from Python.
+    # Measure the real controls after the unrelated startup redraw completes.
+    for _ in range(100):
+        if await page.evaluate("()=>cardioFixtureReady"):
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise AssertionError("Startup readiness did not settle before measuring the cardio controls")
     await expect(page.get_by_text("Go hard · Round 1 of 1",exact=True)).to_be_visible()
     one_before=await page.evaluate("()=>RWDB.get('kv','active')")
     pause_btn=page.locator('#intervalTimer [data-act=intervalPause]')
     stop_btn=page.locator('#intervalTimer [data-act=stopIntervals]')
     for button in [pause_btn,stop_btn]:
         box=await button.bounding_box()
-        assert 0<=box["x"] and box["x"]+box["width"]<=320 and box["width"]>=44,box
+        assert box is not None and 0<=box["x"] and box["x"]+box["width"]<=320 and box["width"]>=44,box
     await pause_btn.evaluate("button=>button.click()")
     await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
     assert (await page.evaluate("()=>RWDB.get('kv','active')"))["interval"]["pausedMs"]>0
