@@ -1493,18 +1493,24 @@ VIEWS.plan = () => {
         <a class="btn sm ghost" href="#review">Program review</a></div>
       <div class="seg plan-weeks" role="tablist" aria-label="Week">${Array.from({length:p.weeksTotal},(_,i) => `<button role="tab" aria-selected="${i+1 === wk}" class="${i+1 === wk ? "on" : ""}" data-act="planWeek" data-wk="${i+1}">Wk ${i+1}${i+1 === current ? " •" : ""}</button>`).join("")}</div>
       ${block.note ? `<p class="small mute plan-phase-note">${esc(block.note)}</p>` : ""}
-      ${days.length ? days.map(d => `<div class="card plan-session">
+      ${days.length ? days.map(d => {
+        const phaseBookends=window.RWWorkoutPhases?.plannedPhaseOrder?.(d,trainingProfile(p).limits||[],workoutCategory(d)||"general",id=>plannedPhaseActivityFits(id,p))?.bookends||{};
+        const phaseRow=phase=>{
+          const row=phaseBookends[phase];
+          return row?`<div class="li plan-phase-item" data-planned-phase="${phase}"><span class="grow"><b>${esc(row.label)}</b><span class="small mute">${esc(row.description)} · Optional</span></span></div>`:"";
+        };
+        return `<div class="card plan-session">
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
-        ${(window.RWWorkoutPhases?.targetSummary(d)||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
+        ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         ${workoutPlanLocks(p,d,wk)}
-        <div class="list plan-exercises">${d.items.map(it => {
+        <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
           return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
-        }).join("")}</div>
-      </div>`).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
+        }).join("")}${phaseRow("cooldown")}</div>
+      </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
       <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
     </section>
     ${savedPlans}
