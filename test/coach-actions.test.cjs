@@ -2405,6 +2405,20 @@ test("food diary edits: a count eaten instead of the count logged, or the same f
   assert.deepEqual([eggs.cal, eggs.protein, eggs.fat], [140, 12, 10]);
 });
 
+test("food diary edits: servings said against servings logged, and the wrong day said with the right one", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("that was 2 servings not 1"), {action:"scale", factor:2, target:{last:true}, counts:{ate:2, logged:1, unit:"serving"}});
+  assert.deepEqual(p("the oatmeal was one serving instead of two"),
+    {action:"scale", factor:0.5, target:{name:"oatmeal", day:"today"}, counts:{ate:1, logged:2, unit:"serving"}});
+  assert.deepEqual(p("i had the protein bar yesterday, not today"), {action:"move", toDay:"yesterday", target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("i ate it yesterday not today"), {action:"move", toDay:"yesterday", target:{last:true}});
+  // Without a food word the name has to match a diary entry, so "bench was today, not yesterday" still reaches the workout history.
+  assert.deepEqual(p("the oatmeal was from yesterday not today"), {action:"move", toDay:"yesterday", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.equal(p("bench was today not yesterday").loose, true);
+  for (const t of ["it was yesterday not today", "that was 2 servings not 2", "the oatmeal was yesterday not yesterday", "i had 2 servings yesterday not today"])
+    assert.equal(p(t), null, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});

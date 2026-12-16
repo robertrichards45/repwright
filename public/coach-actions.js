@@ -4347,6 +4347,14 @@
       const tgt = target(m[2]);
       return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged}} : null;
     }
+    // "That was 2 servings, not 1", "the oatmeal was one serving instead of two": servings said against servings logged.
+    if ((m = new RegExp(`^(.+?) (?:was|were|is) (?:actually |really |only )?${COUNT} (?:servings?|portions?),? (?:not|instead of) ${COUNT}(?: (?:servings?|portions?))?$`).exec(t))) {
+      const ate = count(m[2]), logged = count(m[3]);
+      if (!(Number.isInteger(ate) && Number.isInteger(logged) && ate >= 1 && logged >= 1 && ate !== logged && ate <= 20 && logged <= 20)) return null;
+      const said = m[1].replace(/^i (?:ate|had) /, "");
+      const tgt = /^(?:that|it|this|my last entry)$/.test(said) ? {last:true} : target(said);
+      return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged, unit:"serving"}} : null;
+    }
     if ((m = /^(?:i )?(?:actually |really )?(?:ate|had) (.+?) twice(?:,? not once)?$/.exec(t))) {
       const tgt = /^(?:it|that|this)$/.test(m[1]) ? {last:true} : target(m[1]);
       return tgt ? {action:"scale", factor:2, target:tgt} : null;
@@ -4372,6 +4380,15 @@
       if (tgt.day === m[2]) return null;
       const loose = !/\b(?:logged|ate|had|food|meal|snack|breakfast|lunch|dinner)\b/.test(t);
       return {action:"move", toDay:m[2], target:tgt, ...(loose ? {loose:true} : {})};
+    }
+    // "I had the protein bar yesterday, not today", "the oatmeal was from yesterday, not today": logged on the wrong day.
+    if ((m = /^(?:i (?:actually |really )?(?:ate|had) (.+?) |(.+?) (?:was|were) (?:actually |really )?(?:from |on |for )?)(yesterday|today),? (?:not|instead of) (yesterday|today)$/.exec(t)) && m[3] !== m[4]) {
+      const said = m[1] || m[2];
+      // A bare "it was yesterday" may be a workout; "I ate it yesterday" is food.
+      const tgt = /^(?:that|it|this|my last entry)$/.test(said) ? (m[1] ? {last:true} : null) : target(said);
+      if (!tgt || (!tgt.last && /\b(?:yesterday|today)\b/.test(said))) return null;
+      return tgt.last ? (m[3] === "yesterday" ? {action:"move", toDay:"yesterday", target:{last:true}} : null)
+        : {action:"move", toDay:m[3], target:{...tgt, day:m[4]}, ...(/\b(?:ate|had|food|meal|snack|breakfast|lunch|dinner)\b/.test(t) ? {} : {loose:true})};
     }
     // "The protein bar was 250 calories", "the oatmeal had 30 g protein and 5 g fat", "change the calories of my protein bar to 250":
     // the recorded values of one entry, replaced with the numbers said.
