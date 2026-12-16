@@ -3146,7 +3146,7 @@ window.RWGuidedSession = (() => {
       }
       const removal=session.pending;
       if(removal?.kind==="active-removal"&&removal.spokenReady&&
-         (resting()||!api.activeRemovalVoiceLabel?.(state().ACTIVE,removal.command))){
+         (resting()||!api.activeRemovalVoiceLabel?.(state().ACTIVE,removal.command,removal.voice?.file))){
         session.pending=null;render();
         return status("The workout or audio changed. Nothing was removed.");
       }
@@ -3283,13 +3283,25 @@ window.RWGuidedSession = (() => {
         scope.spoken&&S.settings.guideSpoken===true&&restPhoneReadbackEnabled()&&!micMuted()&&
         !currentPrompt()&&!document.querySelector("#sheet");
     }
-    function activeRemovalVoiceLease(origin,command,recognition,peer){
+    function activeRemovalVoiceLease(origin,command,recognition,peer,file){
       const workout=state().ACTIVE;
       return !!origin?.shortcut&&canSpeakPrivateGuidedReadback(origin)&&
         state().S.settings.guideConfirmationMic===true&&window.RW_NATIVE?.platform==="ios"&&
         origin.workoutKey===command.target&&workoutTarget(workout)===command.target&&
         listenId===recognition&&remainingPeerEpoch===peer&&!resting()&&
-        api.activeRemovalVoiceLabel?.(workout,command)===true;
+        api.activeRemovalVoiceLabel?.(workout,command,file)===true;
+    }
+    async function speakRemovalOverFile(line,owned){
+      const synth=window.speechSynthesis, scope=session;
+      if(!owned()||!synth||synth.speaking||synth.pending||audio&&!audio.paused||
+         request&&request!==finishedRoutineSay||Date.now()<nativeRoutineCueUntil)return false;
+      const controller=request=new AbortController(), deadline=Date.now()+13500;
+      const watch=setInterval(()=>{
+        if(!owned()||request!==controller||scope!==session||Date.now()>=deadline)controller.abort();
+      },100);
+      rememberLine(line);
+      try{return await speakOnDevice(line,controller.signal,scope.style,true)&&owned();}
+      finally{clearInterval(watch);if(request===controller)request=null;}
     }
     function exactExerciseRecovery(workout){
       if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)return null;
@@ -4497,18 +4509,28 @@ window.RWGuidedSession = (() => {
         render();
         const voice=pending.voice;
         const visible=()=>!!voice&&canSpeakPrivateGuidedReadback(voice.origin)&&
-          activeRemovalVoiceLease(origin,pending.command,recognition,voice.peer)&&
+          activeRemovalVoiceLease(origin,pending.command,recognition,voice.peer,voice.file)&&
           state().S.voiceEngine===voice.engine&&scope.voice===voice.voice&&
           recognition>voice.recognition&&origin.started>=voice.completed&&
           now>=origin.started&&now-origin.started<18000&&Date.now()<pending.expiry;
         if(!pending.spokenReady||!nativeReview||expectedPrompt||!visible()||/^cancel/i.test(text.trim()))return status(noWrite);
         scope.applying=true;
         let result;
-        try{result=await dispatchAction({...pending.command,guidedReviewVisible:visible,spokenActiveRemoval:true});}
+        try{result=await dispatchAction({...pending.command,guidedReviewVisible:visible,spokenActiveRemoval:true,activeRemovalFileLease:voice.file});}
         catch{}
         finally{scope.applying=false;}
         if(scope!==session||window.location?.hash!=="#train"||document.hidden)return;
         const receipt=result?.message||"I couldn’t verify the removal. Check Train before trying again.";
+        if(result?.ok===true&&voice.file){
+          status(receipt);
+          const savedWorkout=state().ACTIVE, key=workoutTarget(savedWorkout);
+          const current=()=>scope===session&&recognition===listenId&&remainingPeerEpoch===voice.peer&&
+            state().ACTIVE===savedWorkout&&workoutTarget(savedWorkout)===key&&
+            canSpeakPrivateGuidedReadback(origin)&&state().S.settings.guideConfirmationMic===true&&
+            scope.voice===voice.voice&&state().S.voiceEngine==="device"&&!resting()&&voice.file();
+          if(current())await speakRemovalOverFile("Removed the exercise from this workout only.",current);
+          return;
+        }
         if(result?.ok===true&&recognition===listenId&&canSpeakPrivateGuidedReadback(origin)&&
            optionalWorkoutCueAudioReady?.()===true&&!resting())
           return say(receipt,true,false,true,"Removed the exercise from this workout only.");
@@ -4535,15 +4557,16 @@ window.RWGuidedSession = (() => {
         status(line);
         render();
         const origin=scopedReviewOrigin, recognition=listenId, peer=remainingPeerEpoch, now=Date.now(), engine=state().S.voiceEngine, voice=scope.voice;
+        const file=nativeReview&&origin?.shortcut?api.captureActiveRemovalFileMusic?.():null;
         const ready=()=>scope.pending===pending&&state().S.voiceEngine===engine&&scope.voice===voice&&Date.now()<pending.expiry&&
-          activeRemovalVoiceLease(origin,pending.command,recognition,peer);
+          activeRemovalVoiceLease(origin,pending.command,recognition,peer,file);
         if(nativeReview&&origin&&now>=origin.started&&now-origin.started<18000&&ready()){
           scope.applying=true;
           try{
-            const spoken=await say(line,true,false,true,
-              `Remove ${match.exercise.name} from this workout only. Use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal. To cancel, say cancel followed by those same words.`);
+            const speech=`Remove ${match.exercise.name} from this workout only. Use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal. To cancel, say cancel followed by those same words.`;
+            const spoken=file?await speakRemovalOverFile(speech,ready):await say(line,true,false,true,speech);
             if(spoken===true&&ready()){
-              pending.voice={origin,recognition,peer,engine,voice,completed:Date.now()};
+              pending.voice={origin,recognition,peer,engine,voice,file,completed:Date.now()};
               pending.spokenReady=true;
               status(line+" Or use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal.");
             }
