@@ -10861,9 +10861,17 @@ VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
   <div id="diagList" class="stack"><p class="small mute">Loading…</p></div></div>`;
 // Intentionally separate from sanitized diagnostics; only local editing
 // turns that actually posted a reply are included in this private trace.
+let coachTroubleshootingVisit=0;
+function closeCoachTroubleshooting(){
+  coachTroubleshootingVisit++;
+  if($("#sheet")?.dataset.coachTroubleshooting==="true")closeSheet();
+}
+window.addEventListener("hashchange",closeCoachTroubleshooting);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closeCoachTroubleshooting();});
 async function openCoachTroubleshooting(){
+  const visit=++coachTroubleshootingVisit;
   const snapshot=await RWDB.coachTroubleshooting("read").catch(()=>null);
-  if(!snapshot||document.hidden||routeName()!=="diagnostics")return;
+  if(!snapshot||visit!==coachTroubleshootingVisit||document.hidden||routeName()!=="diagnostics")return;
   const text=snapshot.rows.map(row=>`${new Date(row.at).toLocaleString()} · ${row.path} · ${row.status}\n${row.heard?"You: "+row.heard+"\n":""}${row.reply?"Coach: "+row.reply:""}`).join("\n\n");
   const view=sheet(`<div class="stack"><h2>Private Coach troubleshooting</h2>
     <p>Optional local Coach edit trace. It keeps up to 40 entries from the last 7 days. It may contain private workout details. This trace is not included in problem reports or backups and is not sent automatically. The ordinary Coach conversation is separate and may still appear in a full backup. Turning this off clears the trace.</p>
@@ -10873,6 +10881,7 @@ async function openCoachTroubleshooting(){
     <label>Review before copying<textarea readonly rows="8">${esc(text)}</textarea></label>
     <button type="button" data-trace="copy" ${text?"":"disabled"}>Copy reviewed trace</button>
     <button type="button" data-act="close">Done</button></div>`);
+  view.dataset.coachTroubleshooting="true";
   view.addEventListener("click",async event=>{
     const action=event.target.closest("[data-trace]")?.dataset.trace;
     if(!event.isTrusted||!action||!view.isConnected||document.hidden||routeName()!=="diagnostics")return;
@@ -16434,7 +16443,9 @@ async function confirmCoachChange(id, trusted=false) {
     // Something else saved first. Re-check the same request against the latest records (once) instead of making the
     // athlete repeat it; the new proposal still needs a fresh yes.
     if (result?.stale && handler.q && route() !== "plan" && !message.change.recurringCardioTiming&&!message.change.singleWorkingSetSkip&&!message.change.spokenGymReview) {
-      await coachPost(null, "Nothing was saved because the records changed. I checked again with the latest version:");
+      const staleReply="Nothing was saved because the records changed. I checked again with the latest version:";
+      await coachPost(null,staleReply);
+      record("not saved",staleReply);
       coachReplay = true;
       try { if (!await coachChangeTurn(handler.q, "requests")) await coachPost(null, "That change no longer applies."); }
       finally { coachReplay = false; }

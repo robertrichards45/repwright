@@ -38,6 +38,8 @@ async def private_workout_trace(browser):
             {id:'open',t:'n',done:false,r:'',w:'135',u:'lb'},{id:'later',t:'n',done:false,w:'135',u:'lb'}]}]});
     }""")
     await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state?.ACTIVE?.id==='trace-bench'")
+    await expect(field).to_be_visible()
     trace = lambda: page.evaluate("()=>RWDB.coachTroubleshooting('read')")
     async def open_trace():
         await page.goto(BASE + "/#diagnostics")
@@ -46,8 +48,13 @@ async def private_workout_trace(browser):
     async def say(words):
         return await page.evaluate("words=>window.__rw.coachVoiceChange(words)", words)
     async def wait_rows(count):
-        await page.wait_for_function("async n=>(await RWDB.coachTroubleshooting('read')).rows.length===n", arg=count)
-        return (await trace())["rows"]
+        # Poll the awaited IndexedDB value, not an async predicate's Promise handle.
+        for _ in range(100):
+            rows = (await trace())["rows"]
+            if len(rows) == count:
+                return rows
+            await asyncio.sleep(.05)
+        raise Fail(f"expected {count} private edit trace entries, got {len(rows)}")
 
     off = "Change my remaining barbell bench press sets to 115 lb"
     on = "Change my remaining barbell bench press sets to 125 lb"
@@ -58,6 +65,7 @@ async def private_workout_trace(browser):
     await page.get_by_role("button", name="Turn on local trace").click()
     await expect(page.get_by_text("Recording is on.", exact=True)).to_be_visible()
     await page.goto(BASE + "/#coach")
+    await expect(page.get_by_role("dialog", name="Private Coach troubleshooting")).to_have_count(0)
 
     offered = await say(on)
     rows = await wait_rows(1)
@@ -67,7 +75,8 @@ async def private_workout_trace(browser):
     check(await sets() == ["135", "135", "135"], "an offer alone makes no durable update")
     await page.locator("[data-act=coachChangeConfirm]").last.click()
     rows = await wait_rows(2)
-    check(rows[-1]["status"] == "saved and verified" and await sets() == ["135","125","125"],
+    weights = await sets()
+    check(sum(r["path"] == "Coach review" and r["status"] == "saved and verified" for r in rows) == 1 and weights == ["135","125","125"],
           "deliberate Coach confirmation agrees with exact durable rows")
 
     # Exercise the typed route as well and simulate a definite refused write,
@@ -76,13 +85,15 @@ async def private_workout_trace(browser):
     await field.fill(typed)
     await field.press("Enter")
     rows = await wait_rows(3)
-    check(rows[-1]["heard"] == typed and rows[-1]["status"] == "review offered", "typed workout review records the exact request")
+    check(sum(r["heard"] == typed and r["status"] == "review offered" for r in rows) == 1, "typed workout review records the exact request")
     await page.evaluate("""()=>{window.originalActiveCAS=RWDB.compareAndPutActive;
       RWDB.compareAndPutActive=async()=>false;}""")
     await page.locator("[data-act=coachChangeConfirm]").last.click()
     rows = await wait_rows(4)
     await page.evaluate("()=>{RWDB.compareAndPutActive=window.originalActiveCAS;delete window.originalActiveCAS;}")
-    check(rows[-1]["status"] != "saved and verified" and await sets() == ["135","125","125"],
+    check(sum(r["status"] == "saved and verified" for r in rows) == 1 and
+          sum(r["path"] == "Coach review" and not r["heard"] and r["status"] == "not saved" for r in rows) == 1 and
+          await sets() == ["135","125","125"],
           "a refused write never receives the verified status")
 
     # A trace-only sentinel distinguishes new diagnostic storage from normal
