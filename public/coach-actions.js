@@ -253,6 +253,8 @@
     const out = {count, ...(Number.isInteger(nth) ? {nth} : {})};
     const R = String.raw`(\d+|[a-z]+)`, W = String.raw`(\d+(?:\.\d+)?) ?(lb|kg)?`;
     const lift = new RegExp(String.raw`\bsets? of ${R}(?: reps?)? (?:at|with|@) ${W}`).exec(t)
+      // "3x5 225": a weight written straight after the reps, as people write it in a log.
+      || new RegExp(String.raw`\bsets? of (\d+)(?: reps?)?,? (\d{2,4}(?:\.\d+)?) ?(lb|kg)?(?=,|$| (?:yesterday|today|on |last |this |in |for ))`).exec(t)
       || new RegExp(String.raw`\b${R} reps? (?:at|with|@) ${W}`).exec(t)
       || new RegExp(String.raw`(?:^|, |: | )(\d+) (?:at|@) ${W}`).exec(t);
     const reversed = new RegExp(String.raw`\b(?:at |with )?${W}(?: for | ?[x×] ?)${R}(?: reps?)?\b`).exec(t);
@@ -609,7 +611,14 @@
       .replace(new RegExp(String.raw`\b${IN}yesterday'?s ${KIND}\b`), "yesterday")
       .replace(new RegExp(String.raw`\b${IN}(sun|mon|tues|wednes|thurs|fri|satur)day'?s ${KIND}\b`), "on $1day");
   }
+  // "I forgot squats yesterday, 3 sets of 5 at 225", "forgot to log my curls on Monday 3x10 at 30": sets that were never
+  // logged, said without "to log", are read the way "I forgot to log" is, so "forgot" never becomes part of the lift's name.
+  function forgotToLog(t) {
+    if (!/\bsets?\b|\b\d+ ?[x×] ?\d+\b/.test(t)) return t;
+    return t.replace(/^((?:yesterday|today|this morning|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day),? )?(?:i )?forgot (?:to (?:log|add|record|enter) )?(?!(?:to|about|that|it|this|how|what|which|if|whether|my (?:belt|phone|watch|headphones|shoes|straps))\b)(?=[a-z0-9])/, (m, day) => `${day || ""}i forgot to log `);
+  }
   function parseHistoryCorrectionBody(text) {
+    if (text != null && forgotToLog(normalize(text)) !== normalize(text)) text = forgotToLog(normalize(text));
     if (text != null) {
       // Only the request names the workout: a note after a colon keeps the words and capitals the user gave it.
       const raw = String(text), colon = raw.indexOf(":"), head = colon >= 0 ? raw.slice(0, colon) : raw;
