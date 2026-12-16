@@ -572,6 +572,20 @@
     // BR3-28.01: everyday ways of saying the warm-up is done; the dispatcher still asks for actual minutes.
     if (/^(?:i (?:already |just )?warmed up(?: already| at home| on the way)?|(?:i'm |i am )?already warmed up)$/.test(text))
       return {type:"workout_phase_finished",phase:"warmup"};
+    // Dictation often puts the duration before the phase name. Route only a
+    // complete command to the same timed review, never a question or compound.
+    const durationFirstPhase=source.length<=100&&!/[?\r\n;]/.test(source)&&
+      /^(?:please )?start (?:a )?(\d+(?:\.\d+)?|[a-z]+)[- ‐‑]minutes? (warm[ -]?up|cool[ -]?down) timer(?: please)?$/.exec(text);
+    if(durationFirstPhase){
+      const phase=durationFirstPhase[2].startsWith("warm")?"warmup":"cooldown";
+      const minutes=readNumber(durationFirstPhase[1]),mode="start";
+      if(!Number.isInteger(minutes)||minutes<1||minutes>15)return {type:"workout_phase_invalid",phase,mode};
+      return {type:"workout_phase",phase,mode,minutes};
+    }
+    const elapsedPhaseReview=source.length<=100&&!/[?\r\n;]/.test(source)&&
+      /^(?:please )?review (?:the |my )?(?:elapsed )?(warm[ -]?up|cool[ -]?down) time(?: please)?$/.exec(text);
+    if(elapsedPhaseReview)
+      return {type:"workout_phase",phase:elapsedPhaseReview[1].startsWith("warm")?"warmup":"cooldown",mode:"review"};
     const phaseMatch = /^(how do i|guide me through|status of|start|pause|resume|review|discard|skip|log) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)(?: timer)?(?: (?:for|as) (\d+(?:\.\d+)?|[a-z]+) minutes?)?$/.exec(text);
     if (phaseMatch) {
       const [,verb,phaseName,value] = phaseMatch;
