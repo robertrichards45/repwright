@@ -3486,3 +3486,15 @@ test("history corrections: a lift that ended early keeps only the sets done", ()
   for (const t of ["I stopped after 2 sets yesterday", "I stopped my workout after 2 sets yesterday", "I quit the gym after 2 sets yesterday"])
     assert.equal(p(t), null, t);
 });
+
+test("history corrections: effort said with no \"my\", or for plural sets, is read", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("bench yesterday was rpe 9"), {daysAgo:1, exercise:"bench", rpe:9});
+  assert.deepEqual(P("yesterday bench was rpe 8.5"), {daysAgo:1, exercise:"bench", rpe:8.5});
+  assert.deepEqual(P("bench on monday was rpe 9"), {weekday:1, exercise:"bench", rpe:9});
+  assert.deepEqual(P("my bench sets yesterday were rpe 8"), {daysAgo:1, exercise:"bench", rpe:8, allSets:true});
+  assert.deepEqual(P("the squat sets on monday felt like rpe 9"), {weekday:1, exercise:"squat", rpe:9, allSets:true});
+  for (const words of ["yesterday was rpe 8", "everything yesterday was rpe 8", "i was rpe 9 yesterday", "workout yesterday was rpe 8",
+    "bench yesterday was rpe 9 and 6 reps", "my warm up sets yesterday were rpe 5", "my bench sets yesterday were rpe 8 and 6 reps"])
+    assert.equal(P(words), null, words);
+});
