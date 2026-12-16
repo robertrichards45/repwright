@@ -18409,7 +18409,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
 }
 // Guided Coach picks up the updated workout; a running rest timer is left alone and the cue waits for it.
 function coachResumeGuided() {
-  try { if (guide.enabled()) guide.nextCue(restEnd > Date.now()); } catch {}
+  try { if (!restEnd && guide.enabled()) guide.nextCue(); } catch {}
 }
 // The cloud reply may carry one structured proposal. It's validated here against the saved plan and the library,
 // shown as an ordinary change card, and saved only after the athlete confirms. The text is never trusted to save.

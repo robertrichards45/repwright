@@ -33,6 +33,17 @@ SEED = """async () => {
       prs: i % 10 === 0 ? [{exId:ex[i % 5], kind:'e1rm', value:w * 1.17}] : [],
       ...(i % 7 === 0 ? {overallFeedback:{version:1, note:`Private note ${i}: felt strong`}} : {})});
   }
+  // A warm-up can be the only recorded activity; a cooldown is recorded
+  // after genuine work, with no additional working sets attributed to it.
+  for (const [id, phase, minutes] of [['w-0', 'warmup', 3], ['w-1', 'cooldown', 5]]) {
+    const session = await RWDB.get('sessions', id);
+    const warmup = phase === 'warmup';
+    const at = warmup ? session.start + minutes * 60e3 : session.end;
+    const prePost = RWWorkoutPhases.change(warmup ? {exercises:[]} : session,
+      {phase, action:'performed', minutes, category:'general'}, at);
+    await RWDB.put('sessions', id, {...session, prePost, ...(warmup ?
+      {end:at, volumeLb:0, setCount:0, exercises:[], unloggedExercises:['Barbell bench press'], prs:[]} : {})});
+  }
   for (let i = 0; i < 60; i++) {
     const d = new Date(now - i * day).toISOString().slice(0, 10);
     await RWDB.put('meals', d, [{id:`m${i}`, name:'Chicken and rice', kcal:650, protein:48, carbs:70, fat:14, src:'manual'}]);
@@ -102,6 +113,17 @@ async def main():
         check(sum(1 for s in backup["sessions"] if s.get("overallFeedback")) == 18, "private workout notes are in the backup")
         check(len(backup.get("chat", [])) == 40 and backup.get("active", {}).get("id") == "open-1", "Coach conversation and the unfinished workout are in the backup")
         check("integrity" in backup, "backup carries a checksum")
+        phase_rows = {row["id"]: row for row in backup["sessions"] if row["id"] in ("w-0", "w-1")}
+        for row_id, phase, minutes in (("w-0", "warmup", 3), ("w-1", "cooldown", 5)):
+            entry = phase_rows[row_id]
+            original = json.loads(before["sessions"][row_id])
+            check(entry["prePost"][phase] == original["prePost"][phase] and
+                  entry["prePost"][phase]["status"] == "performed" and
+                  entry["prePost"][phase]["minutes"] == minutes and
+                  entry["exercises"] == original["exercises"] and
+                  entry["setCount"] == (0 if phase == "warmup" else 3) and
+                  entry.get("unloggedExercises") == original.get("unloggedExercises"),
+                  f"{row_id} backup preserves exact {phase} history without extra working sets")
 
         # New install (TestFlight switch, reinstall or a new phone): restore with the defaults.
         new = await phone(browser, errors)
@@ -117,6 +139,11 @@ async def main():
         check(after["units"] == "lb" and after["restDefault"] == 150, "settings restored")
         check(after["chat"] == before["chat"], "Coach conversation restored")
         check(after["active"] == "open-1", "unfinished workout restored")
+        for row_id, label in (("w-0", "Warm-up: 3 min (reported performed)"),
+                              ("w-1", "Cool-down: 5 min (reported performed)")):
+            await new.goto(BASE + f"/#session/{row_id}")
+            await expect(new.locator("p.small").filter(has_text=label)).to_be_visible()
+
 
         # The same file again: nothing is duplicated or changed.
         preview2 = await restore(new, path, False)
