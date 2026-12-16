@@ -2527,6 +2527,16 @@ test("food diary edits: an entry swapped for another food", () => {
     assert.equal(p(t), null, t);
 });
 
+test("food diary edits: yesterday's food copied into today", () => {
+  const p = t => C.parseFoodLogEdit(t), copy = {action:"copyDay", from:"yesterday", to:"today"};
+  for (const t of ["copy yesterday's food to today", "Repeat yesterday’s meals", "log yesterday's food diary again", "copy my food from yesterday to today",
+    "I ate the same as yesterday", "I had the same thing as yesterday", "log the same food as yesterday", "same food as yesterday", "add yesterday's entries"])
+    assert.deepEqual(p(t), copy, t);
+  // A workout, a meal or another day isn't this copy.
+  for (const t of ["copy yesterday's workout", "repeat yesterday's breakfast", "copy today's food to tomorrow", "I did the same as yesterday", "did I eat the same as yesterday?"])
+    assert.notDeepEqual(p(t), copy, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
