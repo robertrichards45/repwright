@@ -17884,6 +17884,27 @@ async function coachBulkRemovalAnswer(q, bulk) {
   await coachPost(q, text, {movementNoWriteAt:Date.now()});
 }
 
+// Where a swapped-in food's values come from: the newest diary day with an entry of exactly that name (one set of values),
+// else one food in the common foods list ("banana" is "Banana (medium)").
+async function coachFoodSwapSource(food, exceptId) {
+  const key = s => typeof s === "string" ? s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase() : "";
+  // "apples" is "Apple", "potatoes" is "Potato": a plural drops "s" or "es", whichever leaves the singular.
+  const want = key(food), forms = w => new Set([w, w.replace(/s$/, ""), w.replace(/es$/, "")]), same = (a, b) => [...forms(a)].some(f => forms(b).has(f));
+  let days;
+  try { days = await RWDB.all("meals"); } catch { return {error:"I couldn’t read the Nutrition diary on this device. Nothing changed."}; }
+  const hits = days.filter(([d, rows]) => typeof d === "string" && Array.isArray(rows)).sort(([a], [b]) => b.localeCompare(a))
+    .map(([d, rows]) => [d, rows.filter(r => r && r.id !== exceptId && (key(r.name) === want || key(r.name).replace(/\s*\([^)]*\)$/, "") === want) && foodValueRecorded(r, "cal"))]).find(([, rows]) => rows.length);
+  if (hits) {
+    const [d, rows] = hits, values = new Set(rows.map(r => foodLogFields.map(([k]) => foodValueRecorded(r, k) ? Number(r[k]) : "").join("|")));
+    return values.size === 1 ? {row:rows.at(-1), day:d} : {ambiguous:rows.slice(0, 3).map(r => `${r.name} (${Math.round(Number(r.cal))} calories)`)};
+  }
+  const common = (RW.FOODS || []).filter(f => { const base = key(String(f[0]).split(/[,(]/)[0]); return key(f[0]) === want || same(base, want); });
+  if (common.length > 1) return {ambiguous:common.slice(0, 3).map(f => f[0])};
+  if (!common.length) return {missing:true};
+  const [name, cal, protein, carbs, fat] = common[0];
+  return {row:{name, cal, protein, carbs, fat}};
+}
+
 async function coachFoodLogEdit(q, request) {
   const C = RWCoachActions, target = request.target;
   const dayOf = which => ymd(which === "yesterday" ? addDays(new Date(), -1) : new Date());
@@ -17953,6 +17974,33 @@ async function coachFoodLogEdit(q, request) {
       refresh(day, stored);
       return {ok:true, message:`Saved: ${name} is now called ${request.name} in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
     }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll rename it ${request.name} and keep its values. Save it?`);
+    return true;
+  }
+  // "I had a banana instead of the oatmeal": the entry takes another food's name and values, from an earlier diary entry
+  // with that exact name or from the common foods list. A food with no known values changes nothing.
+  if (request.action === "swap") {
+    const source = await coachFoodSwapSource(request.food, entry.id);
+    if (source.error) { await coachPost(q, source.error); return true; }
+    if (source.missing) { await coachPost(q, `I don’t have nutrition values for ${request.food.toLowerCase()} yet. Log it in Nutrition with Manual entry, then tell me “remove the ${name.toLowerCase()}”. Nothing changed.`); return true; }
+    if (source.ambiguous) { await coachPost(q, `More than one food matches “${request.food}”: ${source.ambiguous.join(", ")}. Say which one. Nothing changed.`); return true; }
+    const from = source.row, next = {...entry, name:from.name};
+    for (const key of ["coachIntake", "portionFactor", "calFromMacros", "src"]) delete next[key];
+    for (const [k] of foodLogFields) { if (foodValueRecorded(from, k)) next[k] = Number(from[k]); else delete next[k]; }
+    if (from.calFromMacros === true) next.calFromMacros = true;
+    if (typeof from.src === "string" && from.src.trim()) next.src = from.src.slice(0, 120);
+    const where = source.day ? `the values you logged for it on ${parseYmd(source.day).toLocaleDateString(undefined, {month:"short", day:"numeric"})}` : "the common foods list";
+    const rows = [{label:"Food", before:name, after:from.name}, ...foodLogFields.filter(([k]) => foodValueRecorded(entry, k) || foodValueRecorded(next, k)).map(([k, label]) =>
+      ({label, before:foodValueRecorded(entry, k) ? `${Math.round(Number(entry[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}` : "not recorded",
+        after:foodValueRecorded(next, k) ? `${Math.round(Number(next[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}` : "not recorded"}))];
+    await offerCoachChange(q, {title:`Replace ${name} with ${from.name}`, rows, scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`,
+      reason:`Only this entry changes. Its values come from ${where}.`, major:false}, async () => {
+      const result = await RWDB.replaceFoodEntry(day, entry.id, expected, next);
+      if (!result?.saved) { if (Array.isArray(result?.meals)) refresh(day, result.meals); return {ok:false, stale:true, message:"That diary entry changed. Ask me again."}; }
+      const stored = await RWDB.get("meals", day).catch(() => null), saved = Array.isArray(stored) ? stored.filter(e => e?.id === entry.id) : [];
+      if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t verify the change. Check Nutrition before trying again."};
+      refresh(day, stored);
+      return {ok:true, message:`Saved: ${name} is now ${from.name}, ${cal(next)}, in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
+    }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll replace it with ${from.name}, ${cal(next)}, using ${where}. Save it?`);
     return true;
   }
   // "Log the protein bar again", "I had another protein bar": a copy of that entry, always in today's diary.

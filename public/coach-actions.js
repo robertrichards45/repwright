@@ -4404,7 +4404,9 @@
     }
     if ((m = /^(?:i )?(?:only |actually |really )?(?:ate|had|finished|eaten) (half|a half|a third|one third|two thirds|a quarter|one quarter|a fourth|three quarters|double|twice|two) (?:of )?(.+?)(?: (?:not|instead of) (?:all of it|the whole thing|the whole portion|one))?$/.exec(t))) {
       const frac = FOOD_FRACTIONS.find(([re]) => re.test(m[1]));
-      const tgt = /^(?:it|that|this|those|them)$/.test(m[2]) ? {last:true} : target(m[2]);
+      // "I had half instead of the whole thing" names no food: it's the last entry.
+      if (/^(?:not|instead of) /.test(m[2]) && !/^(?:not|instead of) (?:all of it|all of that|the whole thing|the whole portion|the whole serving|the full portion|one)$/.test(m[2])) return null;
+      const tgt = /^(?:it|that|this|those|them)$|^(?:not|instead of) /.test(m[2]) ? {last:true} : target(m[2]);
       return frac && tgt ? {action:"scale", factor:frac[1], target:tgt} : null;
     }
     // "Rename the protein bar to quest bar", "change the name of that to Greek yogurt": only the entry's name changes.
@@ -4514,6 +4516,23 @@
     }
     if ((m = /^i (?:actually )?(?:ate|had) (?:that|it|this) yesterday$/.exec(t)))
       return {action:"move", toDay:"yesterday", target:{last:true}};
+    // "I had a banana instead of the oatmeal", "swap the oatmeal for a banana", "the oatmeal was actually granola": the entry
+    // becomes another food. The app takes that food's values from an earlier diary entry or the common foods list.
+    let swap = null;
+    if ((m = /^(?:i )?(?:actually |really )?(?:ate|had|drank) (.+?) instead of (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[1], said:m[2], day:m[3], eat:true};
+    else if ((m = /^(?:please )?(?:swap|switch|replace) (.+?) (?:for|with) (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[2], said:m[1], day:m[3]};
+    else if ((m = /^(.+?) (?:was|were) actually (.+?)(?:,? not .+)?$/.exec(t))) swap = {food:m[2], said:m[1]};
+    if (swap) {
+      const MEAL_SLOT = / for (?:breakfast|lunch|dinner|supper|a snack|my snack|snack)$/;
+      const food = swap.food.replace(MEAL_SLOT, "").replace(/^(?:a|an|some|the|my) /, "").trim(), said = swap.said.replace(MEAL_SLOT, "").trim();
+      const NOT_FOOD = /\d|\b(?:yesterday|today|tomorrow|servings?|portions?|grams?|oz|ounces?|calories|cals|half|third|quarter|double|twice|once|more|less|only|just)\b|^(?:breakfast|lunch|dinner|supper|snacks?|meals?|protein|carbs|fat|it|that|this|them|those|all|none|nothing|everything|great|good|bad|fine|ok|okay|wrong|right)$/;
+      if (!/\p{L}/u.test(food) || food.length > 60 || NOT_FOOD.test(food) || /^(?:it|that|this)$/.test(said) || /\d/.test(said)) return null;
+      const tgt = target(swap.day ? `${said} ${swap.day}` : said);
+      if (!tgt || tgt.last || tgt.name === food) return null;
+      // "Swap bench for incline press" is a lift: without "ate"/"had" or a food word it needs a diary entry by that name.
+      const loose = !swap.eat && !/\b(?:food|meal|snack|diary|logged|ate|eaten|had)\b/.test(t);
+      return {action:"swap", food:food[0].toUpperCase() + food.slice(1), target:tgt, ...(loose ? {loose:true} : {})};
+    }
     return null;
   }
   // Which diary entry the words point to: the last one logged that day, or the one whose name matches.
