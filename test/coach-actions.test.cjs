@@ -703,6 +703,37 @@ test("progression takes structured working-set feedback and the comparable worko
     assert.equal(reviewOf([reviewSession("kg1",1,{weight,unit:"kg"}),reviewSession("kg2",2,{weight,unit:"kg"})]).plan.increase,increment);
 });
 
+test("verified low working-set reserve holds the load despite comfortable overall feedback",()=>{
+  const make=(id,day,rir,extra={})=>{
+    const row=reviewSession(id,day,{efforts:[],feedback:{effort:"easy"},...extra});
+    if(rir!==undefined)row.exercises[0].sets[2].rir=rir;
+    return row;
+  };
+  const newest=make("newest",1,undefined), easy=make("easy",3,"3");
+  assert.equal(reviewOf([newest,easy]).plan.increase,10);
+  for(const rir of [0,"0",1,"2"]){
+    const rows=[newest,make("prior",3,rir)];
+    const before=structuredClone(rows);
+    const {signals,plan}=reviewOf(rows);
+    assert.equal(signals.ready,false);
+    assert.match(plan.hold,/reps in reserve/);
+    assert.equal(plan.increase,undefined);
+    assert.equal(plan.safety,undefined);
+    assert.equal(plan.decrease,undefined);
+    assert.deepEqual(rows,before);
+  }
+  for(const mismatch of [{weight:195},{target:{sets:3,reps:"7-8"}}]){
+    const historic=make("older",5,0,mismatch);
+    assert.equal(reviewOf([newest,easy,historic]).plan.increase,10);
+    const incompatible=reviewOf([newest,historic]);
+    assert.equal(incompatible.signals.lowReserve,false);
+    assert.equal(incompatible.plan.increase,undefined);
+  }
+  const warm=structuredClone(easy);
+  warm.exercises[0].sets.unshift({done:true,t:"w",r:"5",w:"90",u:"lb",rir:0});
+  assert.equal(reviewOf([newest,warm]).plan.increase,10);
+});
+
 test("the immutable load anchor retains the exact named gym without loosening setup parity", () => {
   const a = {...reviewSession("a",1), gymProfileId:"home-gym"};
   const b = {...reviewSession("b",2), gymProfileId:"home-gym"};
