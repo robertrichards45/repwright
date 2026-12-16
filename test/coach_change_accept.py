@@ -1524,7 +1524,7 @@ async def exact_named_swap_with_rest(browser):
     await page.evaluate("""async()=>{
       const now=Date.now(), s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       s.activeProgramId='named-swap-guard';s.startDate='2026-12-07';
-      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:true,guideSpoken:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       const move=(id,ex)=>({exId:id,ex,kind:'main',sets:2,reps:'8',rest:120});
       await RWDB.put('programs','named-swap-guard',{id:'named-swap-guard',name:'Named swap plan',weeksTotal:1,
@@ -1573,6 +1573,12 @@ async def exact_named_swap_with_rest(browser):
         await page.evaluate("w=>RWDB.put('kv','active',w)",base)
         await page.reload()
         snapshot=await read()
+        await page.evaluate("""() => {
+          const el=document.createElement("output"); el.id="guidedStatus";
+          document.body.appendChild(el);
+          window.editCues=[];
+          new MutationObserver(() => editCues.push(el.textContent)).observe(el,{childList:true,subtree:true});
+        }""")
         related_bridge="()=>window.__restSwapBridge.filter(row=>['restStart','restCancel','guidedListen'].includes(row.type))"
         bridge=await page.evaluate(related_bridge)
         preview=await say(request)
@@ -1608,9 +1614,35 @@ async def exact_named_swap_with_rest(browser):
         assert replacement["exId"]=="dumbbell-bench-press" and replacement["sets"][0]["id"]=="open"
         assert not replacement["sets"][0]["done"] and not replacement["sets"][0]["w"]
         assert await page.evaluate(related_bridge)==bridge
+        assert await page.evaluate("()=>editCues.filter(s=>s.includes('Dumbbell bench press'))")==[], await page.evaluate("()=>editCues")
+        if paused:
+            assert await page.evaluate("()=>editCues.some(s=>s.includes('Resume or skip it'))")
         await undo.click()
         await expect(undo).to_have_count(0)
         assert await read()==snapshot
+    # New run: hold through trusted save, then let the real live clock expire.
+    restored=copy.deepcopy(refused_before[0])
+    restored["equipmentToday"]["available"].append("db")
+    await page.evaluate("w=>RWDB.put('kv','active',w)",restored)
+    await page.reload()
+    await page.evaluate("""() => {
+      const el=document.createElement("output"); el.id="guidedStatus";
+      document.body.appendChild(el);
+      window.editCues=[];
+      new MutationObserver(() => editCues.push(el.textContent)).observe(el,{childList:true,subtree:true});
+    }""")
+    card=await say(request)
+    await card.get_by_role("button",name="Make this change",exact=True).click()
+    await expect(card.get_by_role("button",name="Undo",exact=True)).to_be_visible()
+    assert await page.evaluate("()=>editCues.filter(s=>s.includes('Dumbbell bench press'))")==[], await page.evaluate("()=>({editCues, deadline:window.__rw.restEnd()})")
+    await page.clock.set_fixed_time("2026-12-07T12:01:31Z")
+    await page.wait_for_function("()=>window.__rw.restEnd()===0")
+    await page.wait_for_function("()=>editCues.some(s=>s.includes('Dumbbell bench press'))")
+    await page.wait_for_timeout(500)
+    assert len(await page.evaluate("()=>editCues.filter(s=>s.includes('Dumbbell bench press'))"))==1
+    await page.clock.set_fixed_time("2026-12-07T12:00:00Z")
+    await page.evaluate("w=>RWDB.put('kv','active',w)",restored)
+    await page.reload()
     stale_card=await say(request)
     stale_button=stale_card.get_by_role("button",name="Make this change",exact=True)
     await expect(stale_button).to_be_visible()
