@@ -1523,14 +1523,19 @@ window.RWLiveCoach = (() => {
       if(await draft.verifyShortcutDraft?.()===true&&Date.now()>=arrived&&Date.now()-arrived<2500&&eligible())
         listenOnce(undefined,false,false,false,draft);
     };
+    let pendingForegroundHealth=false;
     const background = () => {
       if(document.hidden)clearPrivateProfileStatus();
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
       else if (feedbackCard) controls();
+      if(!document.hidden&&pendingForegroundHealth)foregroundHealth();
     };
     const foregroundHealth = () => {
-      if(window.RW_NATIVE?.platform!=="ios")return;
+      if(window.RW_NATIVE?.platform!=="ios"||disposed||!dialog.isConnected||!refreshForegroundHealth)return;
+      // AppState active can arrive before WKWebView reports visible. Preserve
+      // the readiness-only signal until the still-owned panel is foreground.
+      pendingForegroundHealth=document.hidden;
       const visible=()=>!disposed&&dialog.isConnected&&!document.hidden&&!call;
       if(visible())void refreshForegroundHealth?.(visible);
     };
