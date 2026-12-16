@@ -3709,8 +3709,20 @@ function refreshSavedHistory(sessions) {
 function previousWorkingSet(e, si) {
   if (e.sets[si].t !== "n") return null;
   const ordinal = e.sets.slice(0, si).filter(set => set.t === "n").length;
-  const previous=prevSetsFor(e.exId),row=previous?.sets.filter(set => set.t === "n")[ordinal];
-  return row?{row,exercise:previous.e}:null;
+  const previous=prevSetsFor(e.exId);
+  if (!previous) return null;
+  const source=previous.e;
+  if (source.sets.some(set=>set?.recordedPosition!=null)) {
+    // Finish compacts sparse history. Never copy an adjacent set's load.
+    if (previous.s.source!=="repwright" || source.sets.some(set=>!set) || !verifiedFinishedSetPositions(source) ||
+        e.kind!=="strength" || source.kind!=="strength" || e.sides || source.sides ||
+        e.assisted || source.assisted || e.timed || source.timed) return null;
+    const label=deriveSetPositions(e)[si].working;
+    const matches=source.sets.filter(set=>set.t==="n" && !set.side && set.recordedPosition.working===label);
+    return matches.length===1 && previous.sets.includes(matches[0]) ? {row:matches[0],exercise:source} : null;
+  }
+  const row=previous.sets.filter(set => set.t === "n")[ordinal];
+  return row?{row,exercise:source}:null;
 }
 function nextSetBar({e, ei, si}) {
   const entered=enteredTrainLoad(e,e.sets[si]);
