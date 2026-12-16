@@ -139,6 +139,11 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("back to what you logged")
         check(await page.evaluate(NAMES) == ["Oatmeal", "Protein bar"], "undo puts the name back")
+        # A past day's entry renamed by its day: the food diary, not a workout, even though the words name a day
+        r = await say("rename yesterday's chicken breast to grilled chicken")
+        await expect(r).to_contain_text("I’ll rename it Grilled chicken and keep its values")
+        r = await say("no")
+        check(await page.evaluate(DIARY) == original, "no keeps yesterday's chicken as logged")
         r = await say("I had another chicken breast")
         await expect(r).to_contain_text("I’ll log it again in today’s diary, which adds 270 calories to today")
         r = await say("yes")

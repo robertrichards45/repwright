@@ -240,7 +240,7 @@ async def main():
         await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
         r = await say("no")
         check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, "no keeps the lift as logged")
-        for words in ["I actually did incline bench yesterday not bench", "I did incline bench instead of bench yesterday", "yesterday the bench was actually incline bench"]:
+        for words in ["I actually did incline bench yesterday not bench", "I did incline bench instead of bench yesterday", "yesterday the bench was actually incline bench", "rename yesterday's bench to incline bench"]:
             r = await say(words)
             await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
             r = await say("no")
