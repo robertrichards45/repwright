@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -1529,6 +1529,11 @@ window.RWLiveCoach = (() => {
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
       else if (feedbackCard) controls();
     };
+    const foregroundHealth = () => {
+      if(window.RW_NATIVE?.platform!=="ios")return;
+      const visible=()=>!disposed&&dialog.isConnected&&!document.hidden&&!call;
+      if(visible())void refreshForegroundHealth?.(visible);
+    };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
     function leave() {
       if (dialog.isConnected) closeSheet();
@@ -1548,6 +1553,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
       window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
+      window.removeEventListener("rw-health-resume", foregroundHealth);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
       unsubscribeScopedFeedbackMute?.();
@@ -1566,6 +1572,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
     if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
+    if(refreshForegroundHealth)window.addEventListener("rw-health-resume",foregroundHealth);
     document.addEventListener("visibilitychange", background);
     if(!previewOnly&&!document.hidden){
       // Start in the dialog without opening the phone keyboard or mic.

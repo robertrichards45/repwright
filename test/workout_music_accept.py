@@ -2260,10 +2260,57 @@ async def missing_atomic_wake_writer(browser):
     print("PASS missing atomic Wake writer: no permission on enable; explicit Off still stops locally")
 
 
+async def installed_live_foreground_readiness(browser):
+    ctx=await browser.new_context(service_workers="block")
+    health=0
+    healthy=False
+    blocked=[]
+    async def route(r):
+        nonlocal health
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            blocked.append(r.request.url);return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            health+=1
+            if healthy:return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            return await r.fulfill(status=503)
+        await r.continue_()
+    await ctx.route("**/*",route)
+    await ctx.add_init_script("""window.RW_NATIVE={platform:'ios',guidedCoach:true,coachWake:true};
+      window.mediaCalls=[];window.readinessSeen=0;addEventListener('rw-coach-readiness',()=>readinessSeen++);
+      window.ReactNativeWebView={postMessage:raw=>{const m=JSON.parse(raw);
+        if(/guidedListen|guidedSpeak|appleMusic/.test(m.type))mediaCalls.push(m.type);}};
+      navigator.mediaDevices.getUserMedia=()=>{mediaCalls.push('mic');throw Error('unexpected mic');};
+      window.RTCPeerConnection=class{constructor(){mediaCalls.push('rtc');throw Error('unexpected RTC');}};
+      window.AudioContext=class{constructor(){mediaCalls.push('audio');throw Error('unexpected audio');}};""")
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&window.readinessSeen>0")
+    await page.evaluate("""async()=>{const s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:true,coachWakeEnabled:false});
+      await RWDB.put('kv','state',s);}""")
+    await page.reload()
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()&&window.readinessSeen>0")
+    await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+    live=page.get_by_role("button",name="Start live voice",exact=True)
+    await expect(live).to_be_disabled()
+    old=health
+    healthy=True
+    await page.evaluate("""()=>{const fire=()=>dispatchEvent(new Event('rw-health-resume'));
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      fire();delete document.hidden;fire();fire();fire();}""")
+    await expect(live).to_be_enabled()
+    assert health==old+1,(old,health)
+    assert await page.evaluate("()=>mediaCalls")==[]
+    assert not blocked,blocked
+    await ctx.close()
+    print("PASS installed Coach foreground rechecks readiness without acquiring audio or starting Live voice")
+
+
 async def run():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
+        await installed_live_foreground_readiness(browser)
         await coach_off_timer_preserves_workout_music(browser,written_options=True)
         await coach_off_timer_preserves_workout_music(browser)
         for finality in ("with-rest","final"):
