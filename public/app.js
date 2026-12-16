@@ -3446,7 +3446,7 @@ VIEWS.train = () => {
   }
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
-  return `${narrowTrainNext(next)}<div class="stack logger">
+  return `${narrowTrainNext(A,next)}<div class="stack logger">
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
@@ -3496,11 +3496,32 @@ function enteredTrainLoad(e,set){
     Number.isFinite(Number(set.w))&&Number(set.w)>=0&&Number(set.w)<=2000
     ? `Entered load: ${String(set.w).trim()} ${set.u}${e.assisted?" assistance":previousLoadLabel(e)}`:"";
 }
-function narrowTrainNext(next){
+function narrowTrainNext(workout,next){
+  const phase=window.RWWorkoutPhases?.timer(workout);
+  const track=workout.interval||workout.outdoorRun;
+  let active="";
+  // A different lift's entered load is not the identity of a running clock.
+  // If saved ownership is inconsistent, don't borrow the name of another row.
+  if([workout.interval,workout.outdoorRun,workout.phaseTimer].filter(Boolean).length>1){
+    active="Check active timer in Train";
+  }else if(track){
+    const owners=typeof track.exercise==="string"&&track.exercise
+      ?workout.exercises.filter(e=>e.uid===track.exercise):[];
+    const owner=owners.length===1?owners[0]:null;
+    const target=workout.interval?track.sets?.[track.index]:track.set;
+    const proven=owner?.kind==="cardio"&&typeof target==="string"&&!!target&&
+      owner.sets.filter(z=>z.id===target).length===1&&(!workout.interval||track.exId===owner.exId);
+    const kind=workout.interval?"cardio":"outdoor run";
+    active=proven?`Active ${kind}: ${owner.name}`:`Check active ${kind} in Train`;
+  }else if(workout.phaseTimer){
+    const label=phase?.phase==="warmup"?"Warm-up":"Cool-down";
+    active=phase?`${label} timer${phase.status==="paused"?" paused":phase.status==="review"?" ready to review":""}`:"Check active timer in Train";
+  }
+  if(active)return `<div id="narrowTrainNext" class="train-narrow-next"><b>${esc(active)}</b></div>`;
   if(!next)return "";
   const {e,si}=next,weight=enteredTrainLoad(e,e.sets[si]);
   return `<div id="narrowTrainNext" class="train-narrow-next" aria-label="Next workout set">
-    <b>${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
+    <b>Next: ${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
 }
 let trainViewportAnchor=null, trainViewportWidth=window.innerWidth, trainViewportFrame=0, trainViewportInteraction=0;
 for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"]){
@@ -6958,8 +6979,9 @@ async function dispatchGuidedAction(action) {
       if (guide.pendingExerciseFeedbackDrafts?.().length)
         return {ok:false,message:"There’s unsaved exercise feedback in Train. Review or discard it before finishing."};
       if(pendingExactIntervalHeartRate(workout))return {ok:false,message:"There’s an unsaved interval heart rate in Train. Save or discard it before finishing."};
+      if (workout.interval || workout.outdoorRun) return {ok:false,message:"Finish or stop the running tracker before ending the workout."};
       if (window.RWWorkoutPhases?.timer(workout)) return {ok:false,message:"Review or discard the warm-up or cool-down timer before finishing."};
-      if (finishingWorkout || !workout.exercises.some(exercise => exercise.sets.some(set => recordedSet(exercise,set)))) {
+      if (finishingWorkout || !hasFinishableWorkoutLog(workout)) {
         return {ok:false, reason:"no_history"};
       }
       finishingWorkout = true;
@@ -8791,10 +8813,20 @@ function recordedSet(exercise, set) {
   return set.done || (exercise.kind === "cardio" && !set.excludeFromWorkout &&
     (Number(set.min) > 0 || Number(set.hr) > 0 || parseFloat(set.dist) > 0));
 }
+// A confirmed warm-up/cool-down is actual workout history even when the
+// user ends before lifting. Phase plans, skipped phases and unsaved clocks
+// are not results. Keep the existing manual feedback-only behavior.
+function hasFinishableWorkoutLog(workout,{allowFeedbackOnly=false}={}) {
+  if (!workout) return false;
+  return (workout.exercises || []).some(e => e && ((allowFeedbackOnly && e.feedback) ||
+    e.sets?.some(set => set && recordedSet(e,set)))) ||
+    Object.values(window.RWWorkoutPhases?.records(workout) || {}).some(row => row.status === "performed");
+}
 let finishingWorkout = false;
 async function finishWorkout(expected,{spokenRecap=false}={}) {
   const A = ACTIVE, end = Date.now();
-  if (!A || guidedWorkoutKey(A)!==expected || pendingSetFeedbackDrafts().length ||
+  if (!A || guidedWorkoutKey(A)!==expected || !hasFinishableWorkoutLog(A,{allowFeedbackOnly:true}) ||
+      A.interval || A.outdoorRun || window.RWWorkoutPhases?.timer(A) || pendingSetFeedbackDrafts().length ||
       guide.pendingExerciseFeedbackDrafts?.().length || pendingExactIntervalHeartRate(A)) return false;
   const kept=A.exercises.map(e=>{
     const positions=deriveSetPositions(e);
@@ -23739,7 +23771,7 @@ document.addEventListener("click", async e => {
       if (finishingWorkout || ACTIVE!==A) break;
       if (A.interval) { toast(A.interval.steady ? "Tap Finish cardio to log your time before finishing the workout." : "Stop the interval timer or finish the rounds before finishing the workout."); break; }
       if (A.outdoorRun) { toast("Stop and log your outdoor run before finishing."); break; }
-      if (!A.exercises.some(e => e.feedback || e.sets.some(z => recordedSet(e, z)))) {
+      if (!hasFinishableWorkoutLog(A,{allowFeedbackOnly:true})) {
         sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`);
         break;
       }
