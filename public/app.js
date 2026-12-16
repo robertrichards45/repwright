@@ -17823,10 +17823,11 @@ async function coachFoodLogEdit(q, request) {
   if (request.action === "scale") {
     const next = C.scaleFoodEntry(entry, request.factor);
     if (!next) { await coachPost(q, `${name} has no recorded nutrition values I can change by portion. Edit it in Nutrition. Nothing changed.`); return true; }
-    const words = {0.5:"half", 0.25:"a quarter", 0.75:"three quarters", 2:"twice"}[request.factor] || (request.factor < 0.5 ? "a third" : "two thirds");
+    const counts = request.counts, words = counts ? `${counts.ate} instead of ${counts.logged}`
+      : {0.5:"half", 0.25:"a quarter", 0.75:"three quarters", 2:"twice"}[request.factor] || (request.factor < 0.5 ? "a third" : "two thirds");
     const rows = foodLogFields.filter(([k]) => foodValueRecorded(entry, k)).map(([k, label]) =>
       ({label, before:`${Math.round(Number(entry[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}`, after:`${Math.round(Number(next[k]) * 10) / 10}${k === "cal" ? " kcal" : " g"}`}));
-    await offerCoachChange(q, {title:`Change ${name} to ${words} the portion`, rows, scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`,
+    await offerCoachChange(q, {title:counts ? `Change ${name} to ${words}` : `Change ${name} to ${words} the portion`, rows, scopeLabel:`${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary`,
       reason:"Only this entry changes. Values that weren’t recorded stay unrecorded.", major:false}, async () => {
       const result = await RWDB.replaceFoodEntry(day, entry.id, expected, next);
       if (!result?.saved) { if (Array.isArray(result?.meals)) refresh(day, result.meals); return {ok:false, stale:true, message:"That diary entry changed. Ask me again."}; }
@@ -17834,7 +17835,8 @@ async function coachFoodLogEdit(q, request) {
       if (saved.length !== 1 || JSON.stringify(saved[0]) !== JSON.stringify(next)) return {ok:false, message:"I couldn’t verify the change. Check Nutrition before trying again."};
       refresh(day, stored);
       return {ok:true, message:`Saved: ${name} is now ${cal(next)} in ${dayWord} diary.`, undo:{type:"foodReplaced", day, id:entry.id, before:expected, after:JSON.stringify(next)}};
-    }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${words} of what you logged, ${cal(next)}. Save it?`);
+    }, counts ? `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${counts.ate} ${counts.ate < counts.logged ? "of the" : "instead of the"} ${counts.logged} you logged, ${cal(next)}. Save it?`
+      : `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll change it to ${words}${request.factor === 2 ? "" : " of"} what you logged, ${cal(next)}. Save it?`);
     return true;
   }
   // "The protein bar was 250 calories", "the oatmeal had 30 g protein": the recorded values of this one entry.

@@ -2388,6 +2388,20 @@ test("food diary edits: a portion of what was logged, removing it, or moving it 
   assert.equal(Math.round(C.resizeFoodEntry({id:"r", name:"Rice (200 g)", cal:260}, {value:7, unit:"oz"}).next.cal), 258);
 });
 
+test("food diary edits: a count eaten instead of the count logged, or the same food twice", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("i ate 2 eggs not 3"), {action:"scale", factor:2 / 3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}});
+  assert.deepEqual(p("I only had one slice of pizza instead of two").counts, {ate:1, logged:2});
+  assert.deepEqual(p("i had 3 eggs, not 2").factor, 1.5);
+  // "Two eggs instead of three" was read as double the entry "eggs instead of three".
+  assert.deepEqual(p("i ate two eggs instead of three").target, {name:"eggs", day:"today"});
+  assert.deepEqual(p("i had the protein bar twice"), {action:"scale", factor:2, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("I had it twice"), {action:"scale", factor:2, target:{last:true}});
+  for (const t of ["i ate 3 eggs not 3", "i had 2 sets not 3", "i ate 30 eggs not 3"]) assert.equal(p(t), null, t);
+  const eggs = C.scaleFoodEntry({id:"e", name:"Eggs (3 large)", cal:210, protein:18, fat:15}, 2 / 3);
+  assert.deepEqual([eggs.cal, eggs.protein, eggs.fat], [140, 12, 10]);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});

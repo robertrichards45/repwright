@@ -4337,6 +4337,19 @@
       return {name:m[1], day:m[2] || "today"};
     };
     let m;
+    // "I ate 2 eggs, not 3", "I only had one slice of pizza instead of two": the logged entry scaled by the count said.
+    const COUNT = "(\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)";
+    const count = w => /^\d/.test(w) ? Number(w) : /^an?$/.test(w) ? 1 : NUM[w];
+    if ((m = new RegExp(`^(?:i )?(?:only |actually |really )?(?:ate|had|eaten) ${COUNT} (.+?),? (?:not|instead of) ${COUNT}$`).exec(t))) {
+      const ate = count(m[1]), logged = count(m[3]);
+      if (!(Number.isInteger(ate) && Number.isInteger(logged) && ate >= 1 && logged >= 1 && ate !== logged && ate <= 20 && logged <= 20)) return null;
+      const tgt = target(m[2]);
+      return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged}} : null;
+    }
+    if ((m = /^(?:i )?(?:actually |really )?(?:ate|had) (.+?) twice(?:,? not once)?$/.exec(t))) {
+      const tgt = /^(?:it|that|this)$/.test(m[1]) ? {last:true} : target(m[1]);
+      return tgt ? {action:"scale", factor:2, target:tgt} : null;
+    }
     if ((m = /^(?:i )?(?:only |actually |really )?(?:ate|had|finished|eaten) (half|a half|a third|one third|two thirds|a quarter|one quarter|a fourth|three quarters|double|twice|two) (?:of )?(.+?)(?: (?:not|instead of) (?:all of it|the whole thing|the whole portion|one))?$/.exec(t))) {
       const frac = FOOD_FRACTIONS.find(([re]) => re.test(m[1]));
       const tgt = /^(?:it|that|this|those|them)$/.test(m[2]) ? {last:true} : target(m[2]);

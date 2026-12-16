@@ -115,6 +115,13 @@ async def main():
         r = await say("no")
         check(await page.evaluate(DIARY) == original, "no keeps the oatmeal's values")
 
+        r = await say("I had the protein bar twice")
+        await expect(r).to_contain_text("I’ll change it to twice what you logged, 420 calories")
+        r = await say("no")
+        r = await say("I ate 2 eggs, not 3")
+        await expect(r).to_contain_text("couldn’t find “eggs”")
+        check(await page.evaluate(DIARY) == original, "a count with no matching food, or a no, changes nothing")
+
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
         check(await page.evaluate(DIARY) == original, "a food that isn't logged changes nothing")
