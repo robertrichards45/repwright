@@ -455,7 +455,7 @@ test('logging a set does not acquire workout audio over observed iPhone music',(
   const route=runInNewContext(source+'\narmAudioOnInteraction',{
     armWorkoutAudio(){count++;},
     protectWorkoutMusicFromTimerMedia(){return playing;},
-    staleWorkoutAppleMusic(){return aged;}
+    staleWorkoutAppleMusic(){return aged;},quietManualFinalSet(){return false;}
   });
   const interaction=()=>route({isTrusted:true,target:{closest:s=>s==='[data-act="doneSet"]'?{}:null}});
   interaction();
@@ -466,4 +466,18 @@ test('logging a set does not acquire workout audio over observed iPhone music',(
   aged=false;
   interaction();
   assert.equal(count,1,'without observed music, prepare the existing audio path');
+});
+
+test('silent manual final-set exception is limited to installed iOS, Coach off, and no planned rest',()=>{
+  const source=app.slice(app.indexOf('function quietManualFinalSet('),app.indexOf('// A zero-rest final lifting set'));
+  const first={t:'n',done:true}, last={t:'n',done:false};
+  const exercise={kind:'strength',sets:[first,last],target:{rest:0}};
+  const workout={guidanceOff:true,exercises:[exercise]};
+  const window={RW_NATIVE:{platform:'ios'}};
+  const quiet=runInNewContext(source+'\nquietManualFinalSet',{window,ACTIVE:workout,S:{settings:{restDefault:90}}});
+  assert.equal(quiet(0,1),true);
+  exercise.target.rest=90; assert.equal(quiet(0,1),false);
+  exercise.target.rest=0; workout.guidanceOff=false; assert.equal(quiet(0,1),false);
+  workout.guidanceOff=true; first.done=false; assert.equal(quiet(0,1),false);
+  first.done=true; window.RW_NATIVE=null; assert.equal(quiet(0,1),false);
 });

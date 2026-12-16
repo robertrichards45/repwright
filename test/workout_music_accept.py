@@ -126,7 +126,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
       if(manual){
         lift.sets[0].done=false;
         delete lift.sets[0].at;
-        if(manual==='final'){lift.target.sets=1;lift.target.rest=0;lift.sets.pop();}
+        if(manual==='final'||manual==='unobserved-final'){lift.target.sets=1;lift.target.rest=0;lift.sets.pop();}
       }
       await RWDB.put('kv','active',{id:'coach-off-music',name:'Workout',guidanceOff:!guided,start:n-15000,
         ...(manual?{}:countdown?{interval}:rest),swaps:[],exercises:countdown?[bike]:[lift,bike]});
@@ -159,6 +159,22 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         assert not outside and not errors,(outside,errors)
         await ctx.close()
         print("PASS: written exercise options and Back preserve simulated external music and active rest")
+        return
+    if manual_set=="unobserved-final":
+        await page.evaluate("""()=>{window.blindClaims=0;window.AudioContext=class{
+          constructor(){blindClaims++;this.state='suspended';}
+          resume(){blindClaims++;this.state='running';fakeApplePlayback='paused';return Promise.resolve();}
+        };}""")
+        await page.locator('[data-act="doneSet"][data-ei="0"][data-si="0"]').click()
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE.exercises[0].sets[0].done")
+        saved=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert saved["exercises"][0]["sets"][0]["done"] and not saved.get("restEnd")
+        assert await page.evaluate("""()=>blindClaims===0&&fakeApplePlayback==='playing'&&
+          !musicGuardPlayers.length&&!musicGuardVoice.length&&musicGuardPackets.some(p=>p.type==='haptic')&&
+          !musicGuardPackets.some(p=>['appleMusic','guidedListen','restStart'].includes(p.type))""")
+        assert not outside and not errors,(outside,errors)
+        await ctx.close()
+        print("PASS Coach-off zero-rest final set preserves unobserved external playback")
         return
     if guided:
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
@@ -2313,7 +2329,7 @@ async def run():
         await installed_live_foreground_readiness(browser)
         await coach_off_timer_preserves_workout_music(browser,written_options=True)
         await coach_off_timer_preserves_workout_music(browser)
-        for finality in ("with-rest","final"):
+        for finality in ("with-rest","final","unobserved-final"):
             await coach_off_timer_preserves_workout_music(browser,manual_set=finality)
         await coach_off_timer_preserves_workout_music(browser,paused=True)
         await coach_off_timer_preserves_workout_music(browser,suspended=True)
