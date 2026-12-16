@@ -222,6 +222,17 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("copies of yesterday’s food were removed")
         check(await page.evaluate(DIARY) == original, "undo removes only the copies")
+        # Yesterday's diary changed after the review: nothing is copied, and the review is shown again with the new values.
+        r = await say("copy yesterday's food to today")
+        YEDIT = """async cal => { %s const list = await RWDB.get('meals', key(y)); list[0] = {...list[0], cal}; await RWDB.put('meals', key(y), list); }""" % DAYS
+        await page.evaluate(YEDIT, 300)
+        r = await say("yes")
+        await expect(r).to_contain_text("Nothing was saved because the records changed")
+        await expect(answers.last).to_contain_text("Yesterday’s diary has 1 entry, 300 calories.")
+        check(await page.evaluate(DIARY) == {"today":original["today"], "yesterday":[["k1", 300]]}, "a changed day is not copied")
+        r = await say("no")
+        await page.evaluate(YEDIT, 270)
+        check(await page.evaluate(DIARY) == original, "yesterday is back as seeded")
         # A second copy of foods today already has is named before the yes; a no keeps today as it is.
         r = await say("log the chicken breast again")
         r = await say("yes")
