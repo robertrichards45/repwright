@@ -392,6 +392,10 @@ async def main():
         # The saved chat keeps the latest 200 messages, so start a new chat here too to keep every answer countable.
         await page.locator("[data-act=clearChat]").click()
         await expect(answers).to_have_count(0)
+        # A lift said as done on another day gets the same answer as moving it
+        r = await say("I did bench today, not yesterday")
+        await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
+        check(await page.evaluate(SETS) == original, "a lift said as done on another day reads the same way")
         # A set named with only the day keeps its number, and "add a fourth set" adds the next set
         r = await say("the second set yesterday was 6 reps")
         await expect(r).to_contain_text("for set 2. I’ll correct that to 6 reps at 205 pounds")
