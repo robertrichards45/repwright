@@ -219,12 +219,20 @@ async def main():
         after = await page.evaluate(DIARY)
         check(after["yesterday"] == Y and after["today"][:2] == original["today"] and len(after["today"]) == 3
               and after["today"][2][1] == 270 and after["today"][2][0] != "k1", "yesterday's chicken is copied into today with its own id")
-        r = await say("I ate the same as yesterday")
-        await expect(r).to_contain_text("Today’s diary already has all of these foods, so they’d be logged a second time.")
-        r = await say("no")
         r = await say("undo that")
         await expect(r).to_contain_text("copies of yesterday’s food were removed")
         check(await page.evaluate(DIARY) == original, "undo removes only the copies")
+        # A second copy of foods today already has is named before the yes; a no keeps today as it is.
+        r = await say("log the chicken breast again")
+        r = await say("yes")
+        await expect(r).to_contain_text("is logged again in today’s diary")
+        r = await say("I ate the same as yesterday")
+        await expect(r).to_contain_text("Today’s diary already has all of these foods, so they’d be logged a second time.")
+        r = await say("no")
+        check(len((await page.evaluate(DIARY))["today"]) == 3, "no adds nothing")
+        r = await say("remove the chicken breast from my food log")
+        r = await say("yes")
+        check(await page.evaluate(DIARY) == original, "the chicken copy is removed again")
 
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
