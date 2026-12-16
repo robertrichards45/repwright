@@ -3512,3 +3512,12 @@ test("history corrections: a set taken to failure is RPE 10", () => {
   assert.equal(P("note on bench yesterday: last set was to failure").rpe, undefined);
   assert.equal(P("feedback for squats yesterday the last set was to failure")?.rpe, undefined);
 });
+
+test("history corrections: a lift said as done on another day is moved there", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("I did bench on tuesday not monday"), {weekday:1, exercise:"bench", moveTo:{weekday:2}, moveLift:true});
+  assert.deepEqual(P("bench was on tuesday, not monday"), {weekday:1, exercise:"bench", moveTo:{weekday:2}, moveLift:true});
+  assert.deepEqual(P("i did bench today, not yesterday"), {daysAgo:1, exercise:"bench", moveTo:{daysAgo:0}, moveLift:true});
+  assert.equal(P("i did it on tuesday not monday"), null);
+  assert.equal(C.scopeOf("I did bench on tuesday not monday"), "history");
+});

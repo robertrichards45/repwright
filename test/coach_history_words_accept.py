@@ -282,6 +282,9 @@ async def main():
         r = await say("move bench from yesterday to today")
         await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
         check(await page.evaluate(SETS) == original, "a lift that shares its workout stays where it was")
+        r = await say("I did bench today, not yesterday")
+        await expect(r).to_contain_text("Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout")
+        check(await page.evaluate(SETS) == original, "a lift said as done on another day reads the same way")
         # Extra sets logged by mistake: the last ones are removed on yes, undo puts them back
         r = await say("I only did 2 sets of bench yesterday")
         await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
