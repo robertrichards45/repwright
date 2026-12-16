@@ -2478,6 +2478,24 @@ test("food diary edits: servings said with no count logged", () => {
     assert.equal(p(t), null, t);
 });
 
+test("food diary edits: an entry swapped for another food", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I had a banana instead of the oatmeal"), {action:"swap", food:"Banana", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("I had the protein bar instead of the oatmeal yesterday"), {action:"swap", food:"Protein bar", target:{name:"oatmeal", day:"yesterday"}});
+  assert.deepEqual(p("I had chicken instead of steak for dinner"), {action:"swap", food:"Chicken", target:{name:"steak", day:"today"}});
+  // Without "ate" or "had", the words may be a lift ("swap squats for leg press"), so a diary entry by that name must exist.
+  assert.deepEqual(p("swap the oatmeal for a banana"), {action:"swap", food:"Banana", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.deepEqual(p("the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+  // Counts, fractions, values, days and words that aren't a food keep their own readers or none.
+  assert.equal(p("I ate 2 eggs instead of 3").action, "scale");
+  assert.deepEqual(p("I had half instead of the whole thing"), {action:"scale", factor:0.5, target:{last:true}});
+  // "Half instead of the oatmeal" names no portion of one entry; it's never read as the last entry.
+  assert.equal(p("I had half instead of the oatmeal"), null);
+  assert.equal(p("the oatmeal was actually 250 calories").action, "values");
+  for (const t of ["the chicken was actually yesterday", "it was actually lunch", "my workout was actually great", "I had it instead of the oatmeal"])
+    assert.equal(p(t), null, t);
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
