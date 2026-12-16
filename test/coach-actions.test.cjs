@@ -3382,3 +3382,24 @@ test("a scoped spoken named swap can ask for options without specifying a replac
   assert.equal(request("Swap out the bench press and the row in this workout"),null);
   assert.equal(request("Swap out the bench press with dumbbell bench press in this workout"),null);
 });
+
+test("history corrections: the workout said after the lift names the day", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("the 2nd set of squats in my last workout was 225"), {last:true, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("the last set of bench in my last session was 6 reps"), {last:true, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(p("the second set of squats in yesterday's workout was 225"), {daysAgo:1, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("the second set of squats in Monday's workout was 225"), {weekday:1, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("I did 3 sets of bench in my last workout, not 4"), {last:true, exercise:"bench", keepSets:3, wasSets:4});
+  assert.deepEqual(p("add a note to bench in yesterday's workout: shoulder felt tight"), {daysAgo:1, feedback:"shoulder felt tight", exercise:"bench"});
+  // "The date of yesterday's workout" is the workout itself, and wordings that already read the workout as the day stay as they were.
+  assert.deepEqual(p("change the date of yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
+  assert.deepEqual(p("remove the curls from yesterday's workout"), {daysAgo:1, exercise:"curls", removeExercise:true});
+  assert.deepEqual(p("move the curls from yesterday's workout to today"), {daysAgo:1, exercise:"curls", moveTo:{daysAgo:0}, moveLift:true});
+  // A note keeps the words and capitals it was given, even when it mentions a workout.
+  assert.deepEqual(p("add a note to yesterday's workout: Felt Stronger Than In My Last Workout"), {daysAgo:1, workoutNote:"Felt Stronger Than In My Last Workout"});
+  // These wordings reach the history review in the app, which asks scopeOf first.
+  for (const q of ["the second set of squats in Monday's workout was 225", "the second set of bench in my most recent workout was 7 reps",
+    "the second set of bench in my latest workout was 7 reps", "the second set of bench in my last workout was 7 reps"]) assert.equal(C.scopeOf(q), "history", q);
+  assert.equal(C.scopeOf("swap bench for incline in Monday's workout"), null);
+  assert.equal(C.scopeOf("what did I do in my next workout"), null);
+});

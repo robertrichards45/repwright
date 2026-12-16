@@ -716,7 +716,7 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         view=page.get_by_role("dialog",name="Coach check-in")
         await view.locator("#guideInput").fill(words)
         await view.get_by_role("button",name="Send",exact=True).click()
-        await expect(status).to_contain_text(text)
+        await expect(status).to_contain_text(re.compile(re.escape(text),re.I))
         await expect(confirm).to_be_visible()
         assert await read()==before, "a review is not a write"
 

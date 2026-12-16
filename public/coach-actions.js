@@ -69,6 +69,9 @@
     const t = normalize(text);
     if (/\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
+    // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
+    if (!/\bnext\b/.test(t) && (/\b(?:in|from|during|at) (?:my |the |that )?(?:most recent|latest) (?:workout|session|gym session|training session|lifting session)\b/.test(t)
+      || (/\b(?:in|from|during|at) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day'?s (?:workout|session)\b/.test(t) && /\b(?:was|were|did|had)\b/.test(t)))) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
     if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
@@ -596,7 +599,21 @@
   }
   // Collective words only: "All Bran" is one food, "all of it" and "everything I logged" are not.
   const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises|sets|workouts|lifts)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks|sets|exercises)\b/;
+  // "The second set of squats in my last workout", "bench in yesterday's workout": the workout named after the lift is
+  // only the day, so it's said the way the readers below read a day, and never becomes part of the exercise's name.
+  function workoutAsDay(t) {
+    const IN = String.raw`(?:in|from|during|at) (?:my |the |that )?`, KIND = String.raw`(?:workout|session|gym session|training session|lifting session)`;
+    return t.replace(new RegExp(String.raw`\b${IN}(?:last|previous|most recent|latest) ${KIND}\b`), "last workout")
+      .replace(new RegExp(String.raw`\b${IN}yesterday'?s ${KIND}\b`), "yesterday")
+      .replace(new RegExp(String.raw`\b${IN}(sun|mon|tues|wednes|thurs|fri|satur)day'?s ${KIND}\b`), "on $1day");
+  }
   function parseHistoryCorrectionBody(text) {
+    if (text != null) {
+      // Only the request names the workout: a note after a colon keeps the words and capitals the user gave it.
+      const raw = String(text), colon = raw.indexOf(":"), head = colon >= 0 ? raw.slice(0, colon) : raw;
+      const asked = normalize(head), read = workoutAsDay(asked);
+      if (read !== asked && (colon >= 0 || !/\b(?:note|notes|feedback|saying|comment)\b/.test(asked))) text = colon >= 0 ? `${read}:${raw.slice(colon + 1)}` : read;
+    }
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
       const moved = text != null ? liftMove(normalize(text)) : null;
