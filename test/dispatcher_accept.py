@@ -1,7 +1,7 @@
 """Chromium conformance for the Coach action dispatcher (RW-16.01, .04, .05). Every write action is checked for
 success, a stale target, invalid values and replay, against real IndexedDB. Synthetic data."""
 import asyncio, os, json
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 D = "(a) => window.__rw.dispatch(a)"
@@ -312,6 +312,87 @@ async def main():
 
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         assert not errors, errors
+        # Ending early preserves actual phase minutes, never planned/skipped
+        # phases or a clock. Exercise rows must not be invented to save it.
+        for entry in ("guided", "manual"):
+            phase_ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+            await phase_ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") and r.request.method == "GET" else r.abort())
+            if entry == "guided":
+                await phase_ctx.add_init_script("""window.phaseFinishBridge=[];
+                  window.RW_NATIVE={platform:"ios",guidedCoach:true};
+                  window.ReactNativeWebView={postMessage:raw=>phaseFinishBridge.push(JSON.parse(raw))};
+                """)
+            pp = await phase_ctx.new_page()
+            pp.set_default_timeout(8000)
+            await pp.goto(BASE)
+            await pp.get_by_role("button", name="Start blank workout", exact=True).click()
+            await pp.get_by_role("button", name="Add exercise", exact=True).click()
+            await pp.locator("#pickSafe").uncheck()
+            await pp.locator("#pickQ").fill("Barbell bench press")
+            await pp.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
+            warmup = pp.locator('[data-phase-card="warmup"]')
+            finish = pp.locator('.train-overview [data-act="finishW"]')
+            async def action():
+                return {"type": "finish_workout", "target": (await pp.evaluate(KEYS))["workout"]}
+            async def records():
+                return await pp.evaluate("()=>RWDB.all('sessions')")
+            async def refuse():
+                before = await pp.evaluate(STORED)
+                assert not (await pp.evaluate(D, await action()))["ok"]
+                assert await pp.evaluate(STORED) == before and not await records()
+
+            await refuse()
+            await warmup.get_by_role("button", name="Skip warm-up", exact=True).click()
+            await expect(warmup).to_contain_text("Skipped", ignore_case=True)
+            await refuse()
+            await warmup.get_by_role("button", name="Undo warm-up record", exact=True).click()
+            await warmup.get_by_role("button", name="Start warm-up timer", exact=True).click()
+            await expect(warmup.get_by_label("Phase timer", exact=True)).to_be_visible()
+            await refuse()
+            await warmup.get_by_role("button", name="Review elapsed time", exact=True).click()
+            await warmup.get_by_role("button", name="Log warm-up", exact=True).wait_for()
+            await refuse()
+            await warmup.get_by_role("button", name="Discard timer", exact=True).click()
+            field = warmup.locator("#phaseMinutes_warmup")
+            if not await field.is_visible():
+                await warmup.get_by_text("Timer and options", exact=True).click()
+            await field.fill("3")
+            await warmup.get_by_role("button", name="Log warm-up", exact=True).click()
+            await expect(pp.locator(".toast")).to_contain_text("Warm-up saved")
+            durable = await pp.evaluate("()=>RWDB.get('kv','active')")
+            assert durable["prePost"]["warmup"]["status"] == "performed"
+            current = await action()
+            assert not (await pp.evaluate(D, {**current, "target": "stale"}))["ok"]
+            assert not await records()
+            if entry == "guided":
+                await pp.get_by_role("button", name="Guided Coach", exact=True).click()
+                await pp.locator("#guideSpoken").uncheck()
+                await pp.locator("#guideEffort").uncheck()
+                await pp.locator("#guideStart").click()
+                await pp.get_by_role("button", name="Voice check-in", exact=True).click()
+                await pp.evaluate("""()=>{
+                  const capture=phaseFinishBridge.findLast(m=>m.type==="guidedListen");
+                  if(!capture)throw Error("No native check-in was requested");
+                  dispatchEvent(new CustomEvent("rw-guided-result",{detail:{id:capture.id,text:"Finish workout"}}));
+                }""")
+                await expect(pp.locator("#guidedStatus")).to_contain_text("Finish the workout and save your logged sets?")
+                assert not await records() and await pp.evaluate("()=>RWDB.get('kv','active')") == durable
+                await pp.get_by_role("button", name="Confirm", exact=True).click()
+            else:
+                await finish.click()
+            await expect(pp.locator("#sheet")).to_contain_text("Workout complete")
+            sessions = await records()
+            assert len(sessions) == 1 and sessions[0][0] == durable["id"], sessions
+            sid, saved = sessions[0]
+            assert saved["prePost"] == durable["prePost"] and saved["setCount"] == 0
+            assert saved["exercises"] == [] and "phaseTimer" not in saved
+            assert saved["unloggedExercises"] == ["Barbell bench press"]
+            assert not await pp.evaluate("()=>RWDB.get('kv','active')")
+            assert not (await pp.evaluate(D, current))["ok"] and await records() == sessions
+            await pp.goto(BASE + "/#session/" + sid)
+            await expect(pp.get_by_text("3 min (reported performed)", exact=False).first).to_be_visible()
+            await phase_ctx.close()
+        checked.append("early Guided and manual finish keep only a performed warm-up")
         await browser.close()
     print("PASS Chromium 390px: dispatcher refuses unknown/untyped actions, stale targets, invalid values and replays without writing; succeeds and persists for " + ", ".join(checked))
 
