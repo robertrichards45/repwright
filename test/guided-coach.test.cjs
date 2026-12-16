@@ -2210,3 +2210,42 @@ test("durable opt-out and foreground lease gate spoken removal in the real DB wr
   assert.equal(await write(()=>true,"local-file"),true);
   assert.equal(writes,1);
 });
+
+test("wake can review an exact completed set with an explicit leading completion phrase",()=>{
+  const parse=RWGuided.parseExactUnnumberedWakeSet;
+  const phrase="I finished my set, I did eight reps at 135 pounds";
+  assert.deepEqual(parse(phrase,{allowCompletedSetLead:true}),{type:"set",reps:8,load:135,unit:"lb",bodyweight:false});
+  assert.equal(parse(phrase),null,"the practice parser stays unchanged");
+  for(const text of [phrase+"?",phrase+" yesterday",phrase+" then rest",phrase+" and it was hard",
+                     "I finished my set, I plan to do eight reps at 135 pounds",
+                     "I finished my set, I did eight reps at 135",
+                     "I finished the set, I did eight reps at 135 pounds"])
+    assert.equal(parse(text,{allowCompletedSetLead:true}),null,text);
+});
+
+test("a successful phase chime does not authorize device fallback over observed workout music",async()=>{
+  const source=readFileSync(require.resolve("../public/guided-session.js"),"utf8");
+  const start=source.indexOf("    function capturePhaseTimerHandoff"),end=source.indexOf("    function captureNaturalRestHandoff",start);
+  assert.ok(start>=0&&end>start);
+  for(const [phase,engine,observed,exactFile,wantSpeech] of [
+    ["warmup","coral",true,false,false],["cooldown","coral",true,false,false],
+    ["warmup","device",true,true,true],["cooldown","device",true,true,true],["warmup","coral",false,false,true]
+  ]){
+    const spoken=[], written=[], now=Date.now(), row={}, workout={phaseTimer:{phase}},
+      next=phase==="warmup"?{e:{sets:[row]},si:0}:null, S={voiceEngine:engine,settings:{guideSpoken:true,deviceRoutineReadback:true}};
+    const capture=runInNewContext("let naturalRestHandoffAudio;\n"+source.slice(start,end)+"\ncapturePhaseTimerHandoff",{
+      state:()=>({ACTIVE:workout,S}),session:{spoken:true},routeEpoch:1,currentSet:()=>next,
+      enabled:()=>true,resting:()=>false,currentPrompt:()=>null,document:{hidden:false,querySelector:()=>null},
+      window:{location:{hash:"#train"}},phaseCueVisitStarted:now-100,describe:()=>"Next up, Bench press.",
+      api:{captureDeviceVoiceOverLocalMusic:()=>exactFile?()=>true:null,warmupHandoffAudioReady:()=>true,
+        cueExerciseName:()=>"Bench press",workoutMusicObservedPlaying:()=>observed},
+      status:line=>written.push(line),nativeRoutineCueUntil:0,request:null,audio:null,steadyHandoffAudio:null,clipKey:()=>null,
+      selectedEffortCacheAllowed:()=>false,clipCache:new Map(),restPhoneReadbackEnabled:()=>true,
+      AbortController,setInterval,clearInterval,speakOnDevice:async text=>{spoken.push(text);return true;}
+    });
+    capture(()=>true,now)();
+    await new Promise(setImmediate);
+    assert.match(written[0],/timer’s up/);
+    assert.equal(spoken.length,wantSpeech?1:0,[phase,engine,observed,exactFile].join("/"));
+  }
+});
