@@ -3437,3 +3437,15 @@ test("history corrections: a lift said as skipped is taken out of that workout",
   for (const t of ["I skipped leg day yesterday", "I skipped breakfast yesterday", "I skipped my run yesterday", "yesterday I skipped my workout", "I skipped the gym yesterday"])
     assert.equal(p(t), null, t);
 });
+
+test("history corrections: sets said as forgotten are added, with a weight written straight after the reps", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  const squats = {daysAgo:1, exercise:"squats", add:{count:3, reps:5, weight:225, unit:null}};
+  assert.deepEqual(p("I forgot squats yesterday, 3 sets of 5 at 225"), squats);
+  assert.deepEqual(p("forgot to log my squats yesterday 3x5 225"), squats);
+  assert.deepEqual(p("I forgot to log squats yesterday 3 sets of 5 225 lb"), {...squats, add:{...squats.add, unit:"lb"}});
+  assert.deepEqual(p("yesterday I forgot curls, 3x10 at 30"), {daysAgo:1, exercise:"curls", add:{count:3, reps:10, weight:30, unit:null}});
+  // Forgetting something else, or a lift not done, adds nothing.
+  for (const t of ["I forgot to do squats yesterday", "I forgot my belt yesterday, 3 sets of squats felt rough", "I forgot that bench yesterday was 3 sets"])
+    assert.equal(p(t), null, t);
+});
