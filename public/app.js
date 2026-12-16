@@ -2466,12 +2466,13 @@ async function openSavedWorkoutFromCoach(acceptsInput){
 let coachStartLease=null;
 function coachStartTodayWorkout(words,acceptsInput) {
   const actions=window.RWCoachActions;
-  if(actions?.parseStartTodayWorkout?.(words))return startTodayFromCoach(acceptsInput);
+  const request=actions?.parseStartTodayWorkout?.(words);
+  if(request)return startTodayFromCoach(acceptsInput,{skipCheckIn:request.skipCheckIn===true});
   if(actions?.isUnsupportedWorkoutStart?.(words))
     return Promise.resolve({text:"I can only start today’s scheduled workout here. Nothing was started."});
   return null;
 }
-async function startTodayFromCoach(acceptsInput) {
+async function startTodayFromCoach(acceptsInput,{skipCheckIn=false}={}) {
   if(document.hidden||!acceptsInput())return {text:"Nothing was started."};
   if(ACTIVE)return {text:"You already have a workout in progress. Nothing new was started."};
   if(pendingCoachChange()?.scheduledPlan)return {text:"Confirm or cancel the proposed plan change before starting. Nothing was started."};
@@ -2520,7 +2521,9 @@ async function startTodayFromCoach(acceptsInput) {
     if(published&&start.cleared)toast(heldStartLoadNotice);
     return published;
   };
-  if(S.settings.readinessCheckIn!==false){
+  // The same optional Skip control, requested explicitly for this start
+  // only. Do not turn off future check-ins or bypass setup/storage guards.
+  if(!skipCheckIn&&S.settings.readinessCheckIn!==false){
     lease.view=readinessCheckIn(draft,{commit,persistAnswers:false,onView:view=>{lease.view=view;}});
     return {text:"Answer or skip the optional workout check-in before starting."};
   }
@@ -19005,7 +19008,10 @@ async function coachChangeTurnInner(q, stage = "all") {
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
-  const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  const pastRead=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  // "Rename yesterday's oatmeal to porridge" names no lift on either side, so it is left for the food diary.
+  const foodNotLift=pastRead?.replaceWith&&!pastRead.equipment&&!C.matchExercise(pastRead.replaceFrom,EX)&&!C.matchExercise(pastRead.replaceWith,EX)&&C.parseFoodLogEdit(q);
+  const pastRemoval=foodNotLift?null:pastRead;
   if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   // "Change set 2 of bench yesterday to 6 reps" names a logged workout, so it corrects the record when Coach can read it.

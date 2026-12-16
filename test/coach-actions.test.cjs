@@ -1143,6 +1143,19 @@ test("only an exact current or scheduled workout imperative can start Guided",()
   ]) assert.deepEqual(C.parseStartTodayWorkout(text),{guided:true},text);
 });
 
+test("an explicit optional check-in skip only accompanies an exact launch today",()=>{
+  for(const words of ["Start today’s workout and skip the check-in",
+    "Hey Coach, let’s start my guided workout and skip today’s readiness check in.",
+    "Begin my scheduled workout now and skip the optional readiness check-in"])
+    assert.deepEqual(C.parseStartTodayWorkout(words),{guided:true,skipCheckIn:true},words);
+  for(const words of ["Start tomorrow’s workout and skip the check-in",
+    "Start today’s workout and skip the warm-up", "Start today’s workout and skip the check-in and log a set",
+    "Start today’s workout; skip the check-in", "Will you start today’s workout and skip the check-in?",
+    "Start today’s workout and skip the check-in next time", "Start today’s workout and skip the check-in if it opens",
+    "Start today’s workout and don’t skip the check-in"])
+    assert.equal(C.parseStartTodayWorkout(words),null,words);
+});
+
 test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
   for(const text of [
     "", "  ", null, {}, "start", "start workout", "start my workout", "start guided coach",
@@ -3447,5 +3460,42 @@ test("history corrections: sets said as forgotten are added, with a weight writt
   assert.deepEqual(p("yesterday I forgot curls, 3x10 at 30"), {daysAgo:1, exercise:"curls", add:{count:3, reps:10, weight:30, unit:null}});
   // Forgetting something else, or a lift not done, adds nothing.
   for (const t of ["I forgot to do squats yesterday", "I forgot my belt yesterday, 3 sets of squats felt rough", "I forgot that bench yesterday was 3 sets"])
+    assert.equal(p(t), null, t);
+});
+
+test("history corrections: a logged lift renamed is swapped for the one named", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("rename yesterday's bench to incline bench"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
+  assert.deepEqual(p("change the name of yesterday's curls to hammer curls"), {daysAgo:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  assert.deepEqual(p("rename my curls on monday to hammer curls"), {weekday:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  // "Monday's squats" alone may be the plan's Monday, so a rename said that way isn't read as the record.
+  assert.equal(p("can you rename monday's squats to front squats"), null);
+  // A weekday said with "'s" before "was actually" is a logged lift, and is routed to the record.
+  assert.deepEqual(p("monday's squats were actually front squats"), {weekday:1, replaceFrom:"squats", replaceWith:"front squats"});
+  assert.equal(C.scopeOf("monday's squats were actually front squats"), "history");
+  assert.equal(C.scopeOf("rename my curls on monday to hammer curls"), "history");
+  assert.notEqual(C.scopeOf("change monday's squats to front squats"), "history");
+  assert.notEqual(C.scopeOf("next monday's squats were actually going to be front squats"), "history");
+  // Renaming a whole workout, or with no day, is not a lift swap.
+  assert.deepEqual(p("rename yesterday's workout to push day"), {daysAgo:1, renameTo:"Push day"});
+  assert.equal(p("rename bench to incline bench"), null);
+});
+
+test("food diary edits: a day said with 's names that day's entry", () => {
+  const f = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(f("rename yesterday's oatmeal to porridge").target, {name:"oatmeal", day:"yesterday"});
+  assert.deepEqual(f("yesterday's oatmeal was actually porridge").target, {name:"oatmeal", day:"yesterday"});
+});
+
+test("history corrections: a lift that ended early keeps only the sets done", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  const bench = {daysAgo:1, exercise:"bench", keepSets:2};
+  for (const t of ["I stopped bench after 2 sets yesterday", "yesterday I stopped bench after 2 sets", "I quit bench after 2 sets yesterday",
+    "I stopped after 2 sets of bench yesterday", "I only got through 2 sets of bench yesterday", "I cut bench short at 2 sets yesterday", "I stopped bench yesterday after two sets"])
+    assert.deepEqual(p(t), bench, t);
+  assert.deepEqual(p("I made it through 3 sets of squats on monday"), {weekday:1, exercise:"squats", keepSets:3});
+  assert.deepEqual(p("I called it after 3 sets of deadlifts yesterday"), {daysAgo:1, exercise:"deadlifts", keepSets:3});
+  // A whole workout stopped early, or no lift named, isn't one lift's sets.
+  for (const t of ["I stopped after 2 sets yesterday", "I stopped my workout after 2 sets yesterday", "I quit the gym after 2 sets yesterday"])
     assert.equal(p(t), null, t);
 });

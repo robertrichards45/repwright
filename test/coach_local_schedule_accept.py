@@ -1276,7 +1276,7 @@ async def main():
         # Existing deliberate on-device check-in can start the same exact
         # workout without an active Voice call or any new AI request.
         await ctx.add_init_script("""window.__startNative=[];
-          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
           window.ReactNativeWebView={postMessage:m=>__startNative.push(JSON.parse(m))};
         """)
         await page.evaluate("""async()=>{
@@ -1304,6 +1304,48 @@ async def main():
         assert not second.get("prePost") and not second.get("phaseTimer"),second
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
+
+        # A genuine mocked Hey Coach wake can explicitly skip the optional
+        # readiness sheet for this start without turning future check-ins off.
+        await page.evaluate("""async()=>{
+          await RWDB.del('kv','active');
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{readinessCheckIn:true,aiConsent:false,coachWakeEnabled:true,coachMicMuted:false});
+          delete s.readinessToday;
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#today")
+        await page.reload()
+        await page.wait_for_function("()=>__startNative.some(m=>m.type==='coachWakePoll')")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        assert not await page.evaluate("()=>__startNative.some(m=>m.type==='guidedListen')")
+        await page.evaluate("""()=>{
+          const {name,epoch}=__startNative.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));
+        }""")
+        await page.wait_for_function("()=>__startNative.some(m=>m.type==='guidedListen'&&m.source==='wake')")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        words="Start today's guided workout and skip the optional readiness check-in."
+        async def start_result(stale):
+            await page.evaluate("""([stale,text])=>{
+              const listen=__startNative.findLast(m=>m.type==='guidedListen'&&m.source==='wake');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:stale?'stale':listen.id,text}}));
+            }""",[stale,words])
+        await start_result(True)
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await start_result(False)
+        await start_result(False)
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(guidance).to_contain_text(re.compile("warm.up",re.I))
+        await expect(page.get_by_role("dialog",name="Quick check-in",exact=True)).to_have_count(0)
+        third=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert third["id"] not in {second["id"],started["id"]} and (third["programId"],third["wk"],third["dow"])==("schedule-fixture",1,1),third
+        assert third["phaseTargets"]==edited_monday["phaseTargets"] and not third.get("phaseTimer") and not third.get("prePost")
+        assert await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+          return s.settings.readinessCheckIn===true&&!s.readinessToday;}""")
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        assert len(sent)==2 and not errors,(sent,errors)
+
         for mode in ("saved","unset","invalid","changed","hidden","guided","home","guided-replaced","home-replaced"):
             await local_physical_profile(browser,mode)
         for mode in ("configured","unset","empty","guided","stale"):

@@ -38,11 +38,14 @@
     return keepInvitation?command:command.replace(/^let's /,"");
   }
   function parseStartTodayWorkout(text) {
-    const words=workoutStartCommandWords(text,{keepInvitation:true})?.replace(/ now$/,"");
-    if(/^let's (?:start|begin) my (?:guided )?workout$/.test(words))return {guided:true};
+    let words=workoutStartCommandWords(text,{keepInvitation:true});
+    const skipCheckIn=/ and skip (?:(?:my|the|today's) )?(?:optional )?(?:readiness )?check[ -]?in$/.exec(words||"");
+    if(skipCheckIn)words=words.slice(0,skipCheckIn.index);
+    words=words?.replace(/ now$/,"");
     const command=words?.replace(/^let's /,"");
-    return /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command)
-      ? {guided:true} : null;
+    const today=/^let's (?:start|begin) my (?:guided )?workout$/.test(words) ||
+      /^(?:start|begin) (?:today's (?:(?:scheduled|guided) )?workout|(?:my|the) (?:(?:scheduled|guided) )?workout (?:for )?today|(?:my|the) scheduled workout|(?:my|the) (?:guided )?workout scheduled for today)$/.test(command);
+    return today?(skipCheckIn?{guided:true,skipCheckIn:true}:{guided:true}):null;
   }
   // Reopen an already active workout; never interpret this as starting,
   // restarting, or taking an action on any workout timer.
@@ -72,6 +75,8 @@
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
     if (!/\bnext\b/.test(t) && (/\b(?:in|from|during|at) (?:my |the |that )?(?:most recent|latest) (?:workout|session|gym session|training session|lifting session)\b/.test(t)
       || (/\b(?:in|from|during|at) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day'?s (?:workout|session)\b/.test(t) && /\b(?:was|were|did|had)\b/.test(t)))) return "history";
+    // "Monday's squats were actually front squats": "was actually" says a logged lift, though "Monday's" alone may be the plan.
+    if (!/\bnext\b/.test(t) && /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day's [a-z][a-z' -]*? (?:was|were) (?:actually|really) [a-z]/.test(t)) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
     if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
@@ -195,8 +200,15 @@
     const m = new RegExp(String.raw`^(?:my |the )?${LIFT},? (${DAY}),? (?:was|were) (?:actually|really) ${TO}$`).exec(t)
       || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY})'s ${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
       // "Yesterday the deadlifts were actually RDLs": the day said first.
-      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t));
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
+      // "Rename yesterday's bench to incline bench", "change the name of my curls on Monday to hammer curls": a logged lift
+      // renamed is the wrong lift logged, so it is swapped for the one named, with its sets kept.
+      // "Monday's squats" alone may be the plan's Monday, so only yesterday is read this way.
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?(yesterday)'s ${LIFT} (?:to|as) ${TO}$`).exec(t))
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?${LIFT} (?:from |on )?(${DAY}) (?:to|as) ${TO}$`).exec(t);
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
+    // A weekday is read with "on", as "change squats on monday to front squats".
+    if (/^(?:sun|mon|tues|wednes|thurs|fri|satur)day$/.test(m[2])) m[2] = `on ${m[2]}`;
     return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
   }
   // "Make set 2 of bench yesterday 6 reps": "make" with no "to" reads as "set 2 of bench yesterday was 6 reps".
@@ -812,6 +824,20 @@
     if (fewer && (fewer[1] || fewer[2] || fewer[5]) && !/\b(?:reps?|sets?|warm ?ups?)\b/.test(fewer[4])) {
       const keep = num(fewer[3]), was = fewer[5] ? num(fewer[5]) : null;
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
+    }
+    // "I stopped bench after 2 sets yesterday", "I only got through 2 sets of squats on Monday": the lift ended early, so the
+    // sets after those were logged by mistake.
+    {
+      const LN = String.raw`(?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)`;
+      const early = new RegExp(String.raw`^(?:${WHEN},? )?i (?:only |just )?(?:got through|made it through|managed) (?:only |just )?${CW} sets? of ${LN}(?: (?:on |from )?${WHEN})?$`).exec(t)
+        || new RegExp(String.raw`^(?:${WHEN},? )?i only (?:finished|completed) ${CW} sets? of ${LN}(?: (?:on |from )?${WHEN})?$`).exec(t)
+        || (m => m && [m[0], m[2], m[1] && !/^(?:it|short|it short)$/.test(m[1]) ? m[1] : m[3]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:stopped|quit|ended|cut|called)(?: ${LN})?(?: (?:it|short|it short))?(?: (?:on |from )?${WHEN})? (?:after|at) ${CW} sets?(?: of ${LN})?(?: (?:on |from )?${WHEN})?$`).exec(t));
+      const name = early?.[2]?.trim();
+      if (early && name && (early[0].match(/ of |stopped [a-z]|quit [a-z]|ended [a-z]|cut [a-z]|called [a-z]/)) && !/^(?:it|short|it short|that|this|my|the)$/.test(name)
+        && !/\b(?:reps?|sets?|warm ?ups?|workout|session|gym|run|cardio)\b/.test(name)) {
+        const keep = num(early[1]);
+        if (Number.isInteger(keep) && keep >= 1) return {...dayIn(t), exercise:name, keepSets:keep};
+      }
     }
     // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
     const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(last|final|first) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
@@ -4396,8 +4422,11 @@
     // A bare "that" or "it" points at food only after "ate" or "had"; "remove it" alone may mean an exercise.
     const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|my last (?:entry|meal|snack|food))$/;
     const target = phrase => {
-      const p = phrase.trim();
+      let p = phrase.trim();
       if (LAST.test(p)) return {last:true};
+      // "Yesterday's oatmeal" names the day the way "the oatmeal from yesterday" does.
+      const own = /^(?:the |my )?(today|yesterday)'s (.+)$/.exec(p);
+      if (own) p = `${own[2]} ${own[1]}`;
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
       // "Everything", "all of it" and "the last two things" name more than one entry; one entry is what these edits change.

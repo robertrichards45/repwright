@@ -240,11 +240,17 @@ async def main():
         await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
         r = await say("no")
         check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, "no keeps the lift as logged")
-        for words in ["I actually did incline bench yesterday not bench", "I did incline bench instead of bench yesterday", "yesterday the bench was actually incline bench"]:
+        for words in ["I actually did incline bench yesterday not bench", "I did incline bench instead of bench yesterday", "yesterday the bench was actually incline bench", "rename yesterday's bench to incline bench"]:
             r = await say(words)
             await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
             r = await say("no")
             check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press" and await page.evaluate(SETS) == original, f"no keeps the lift as logged for “{words}”")
+        # Yesterday named by its weekday with "'s", through Coach itself
+        weekday = await page.evaluate("() => new Date(Date.now() - 864e5).toLocaleDateString('en-US', {weekday: 'long'})")
+        r = await say(f"{weekday}'s bench was actually incline bench")
+        await expect(r).to_contain_text("I’ll change it to Incline barbell bench press")
+        r = await say("no")
+        check(await page.evaluate("async () => (await RWDB.get('sessions','y')).exercises[0].exId") == "barbell-bench-press", "no keeps the lift said by weekday")
         r = await say("change set 2 of bench yesterday to 6 reps and set 3 to 5")
         await expect(r).to_contain_text("I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 8 to 205 lb × 5")
         r = await say("no")
@@ -288,6 +294,12 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("That set is back in your history")
         check(await page.evaluate(SETS) == original, "undo put the set back")
+        # A lift that ended early, said as stopping or getting through only some sets
+        for words in ["I stopped bench after 2 sets yesterday", "I only got through 2 sets of bench yesterday"]:
+            r = await say(words)
+            await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
+            r = await say("no")
+            check(await page.evaluate(SETS) == original, f"no keeps every set for “{words}”")
         # Renaming a past workout changes only its name; undo puts the old name back
         NAME = "async () => (await RWDB.get('sessions','y')).name"
         r = await say("rename yesterday's workout to Push Day")
