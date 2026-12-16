@@ -659,7 +659,7 @@ async def paired_private_feedback_handoff(browser):
     await ctx.close()
     print("PASS offline pairing: recovering private A1 feedback after B1 leaves the exact pair rest and all other rows unchanged.")
 
-async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False):
+async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False, spoken=False):
     """Real Guided work, rest and natural cardio completion reach a confirmed cool-down and Share."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                   service_workers="block",timezone_id="UTC")
@@ -673,7 +673,11 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         return await route.continue_()
     await ctx.route("**/*",local_only)
-    await ctx.add_init_script("""window.naturalMixedBridge=[];window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+    await ctx.add_init_script("""window.naturalMixedBridge=[];window.mixedSpoken=[];
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}};
+      speechSynthesis.getVoices=()=>[{name:'Installed fixture',localService:true,lang:'en-US',default:true}];
+      speechSynthesis.speak=u=>{mixedSpoken.push(u.text);setTimeout(()=>u.onend?.(),20);};
+      window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>naturalMixedBridge.push(JSON.parse(raw))};""")
     page=await ctx.new_page()
     page.set_default_timeout(8000)
@@ -682,23 +686,24 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async spoken=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(s.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
-        guideSpoken:false,guideEffort:false,guideHeartRate:false,guideConfirmationMic:false,guideCardio:true,
+        guideSpoken:false,guideEffort:false,guideHeartRate:false,guideConfirmationMic:spoken,guideCardio:true,
+        deviceVoiceFallback:spoken,deviceRoutineReadback:spoken,coachMicMuted:false,
         intervalCountdown:false,sound:false,automaticWorkoutReviews:false,announceRecords:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'natural-mixed-finish',name:'Natural mixed Guided workout',start:Date.now()-120000,
         phaseTargets:{version:1,warmup:1,cooldown:2},swaps:[],exercises:[
           {uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:30},
             sets:[{id:'bench-actual',t:'n',done:false,w:'',u:'lb',r:''}]},
-          {uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',target:{sets:1,reps:'30 s hard',rest:60},
-            sets:[{id:'true-round',t:'n',done:false,min:'',dist:''}]}
+          {uid:'bike',exId:'spin-bike-intervals',name:'Spin bike',kind:'cardio',target:{sets:spoken?2:1,reps:'30 s hard',rest:60},
+            sets:[{id:'true-round',t:'n',done:false,min:'',dist:''},...(spoken?[{id:'second-round',t:'n',done:false,min:'',dist:''}]:[])]}
         ]});
-    }""")
+    }""",spoken)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
     await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -715,6 +720,26 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
         await expect(confirm).to_be_visible()
         assert await read()==before, "a review is not a write"
 
+    captures=lambda:page.evaluate("()=>naturalMixedBridge.filter(m=>m.type==='guidedListen').map(m=>m.id)")
+    async def deliver(id,text):
+        await page.evaluate("([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))",[id,text])
+    async def spoken_review(words, approval, review_text):
+        before=await read()
+        previous=len(await captures())
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("n=>naturalMixedBridge.filter(m=>m.type==='guidedListen').length===n",arg=previous+1)
+        request=(await captures())[-1]
+        await deliver(request,words)
+        await page.wait_for_function("line=>mixedSpoken.some(x=>x.includes(line))",arg=review_text)
+        await page.clock.run_for(450)
+        await page.wait_for_function("n=>naturalMixedBridge.filter(m=>m.type==='guidedListen').length===n",arg=previous+2)
+        answer=(await captures())[-1]
+        assert request!=answer and await read()==before
+        await deliver(request,approval)
+        assert await read()==before
+        await deliver(answer,approval)
+        await deliver(answer,approval)
+
     await expect(status).to_contain_text("planned warm-up")
     await prepare("Log warm-up for one minute","Confirm or cancel")
     await confirm.click()
@@ -729,35 +754,50 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     assert rested[0]["restSource"]=={"exercise":"bench","set":"bench-actual","at":a1["at"]}
     await page.clock.fast_forward((await page.evaluate("()=>window.__rw.restEnd()-Date.now()"))+500)
     await expect(status).to_contain_text("Next up, Spin bike")
-    await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
+    if spoken:
+        await spoken_review("start the planned intervals","confirm these intervals","30 seconds work and 60 seconds recovery")
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='work'")
+    else:
+        await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
     remaining=lambda:page.evaluate("()=>window.__rw.state.ACTIVE.interval.end-Date.now()")
     await page.clock.fast_forward((await remaining())+500)
     await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")
     await page.clock.fast_forward((await remaining())+500)
+    if spoken:
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='work'")
+        await page.clock.fast_forward((await remaining())+500)
+        await page.wait_for_function("()=>window.__rw.state.ACTIVE.interval?.phase==='recovery'")
+        await page.clock.fast_forward((await remaining())+500)
     await expect(page.locator("#cardioCompletion")).to_contain_text("Cardio intervals complete and logged.")
     await expect(status).to_contain_text("planned cool-down")
     await expect(status).to_contain_text("2 minutes")
     pending_cooldown=await read()
     assert not pending_cooldown[0].get("interval") and not pending_cooldown[0].get("phaseTimer")
     assert not pending_cooldown[0]["prePost"].get("cooldown") and pending_cooldown[1]==[]
-    await prepare("Skip cool-down" if skip_cooldown else "Log cool-down for two minutes","Confirm or cancel")
-    await confirm.click()
+    if spoken:
+        await spoken_review("Log cool-down for two minutes","confirm","Log 2 minutes of cool-down as completed? Confirm or cancel.")
+    else:
+        await prepare("Skip cool-down" if skip_cooldown else "Log cool-down for two minutes","Confirm or cancel")
+        await confirm.click()
     await expect(page.locator("#view:has([data-phase-card])")).to_contain_text(
         "Cool-down: skipped" if skip_cooldown else "Cool-down: 2 min")
     exact_before_finish=(await read())[0]["exercises"]
-    await prepare("Finish workout","Finish the workout and save your logged sets?")
-    await confirm.click()
+    if spoken:
+        await spoken_review("Finish workout","confirm","Finish the workout and save your logged sets? Confirm or cancel.")
+    else:
+        await prepare("Finish workout","Finish the workout and save your logged sets?")
+        await confirm.click()
     recap=page.locator("#sheet")
     await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     await expect(recap.locator(".kpi").filter(has_text="Working strength sets")).to_have_text(re.compile(r"^1\s*Working strength sets$"))
-    await expect(recap.locator(".kpi").filter(has_text="Measured cardio entries")).to_have_text(re.compile(r"^1\s*Measured cardio entries$"))
+    await expect(recap.locator(".kpi").filter(has_text="Measured cardio entries")).to_have_text(re.compile(rf"^{2 if spoken else 1}\s*Measured cardio entries$"))
     await recap.get_by_role("link",name="View session",exact=True).click()
     await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
     await page.reload()
     await expect(page.get_by_role("heading",name="Natural mixed Guided workout",exact=True)).to_be_visible()
-    await expect(page.get_by_text("Round time 1:30",exact=False)).to_be_visible()
+    await expect(page.get_by_text("Round time 1:30",exact=False).first).to_be_visible()
     await expect(page.locator(".fp-tile").filter(has_text="Working strength sets")).to_have_text(re.compile(r"^1\s*Working strength sets$"))
-    await expect(page.locator(".fp-tile").filter(has_text="Measured cardio entries")).to_have_text(re.compile(r"^1\s*Measured cardio entries$"))
+    await expect(page.locator(".fp-tile").filter(has_text="Measured cardio entries")).to_have_text(re.compile(rf"^{2 if spoken else 1}\s*Measured cardio entries$"))
     await page.get_by_role("button",name="Share workout",exact=True).click()
     share=await page.locator("#shareText").input_value()
     cooldown="Cool-down: Planned 2 min · "+("skipped" if skip_cooldown else "2 min (reported performed)")
@@ -767,18 +807,20 @@ async def natural_mixed_workout_finishes_in_history(browser, skip_cooldown=False
     active,sessions=await read()
     assert not active and len(sessions)==1
     _,saved=sessions[0]
-    assert saved["id"]=="natural-mixed-finish" and saved["setCount"]==2 and saved["volumeLb"]==1080
+    assert saved["id"]=="natural-mixed-finish" and saved["setCount"]==(3 if spoken else 2) and saved["volumeLb"]==1080
     assert [e["sets"] for e in saved["exercises"]]==[e["sets"] for e in exact_before_finish]
     assert saved["prePost"]["cooldown"]["status"]==("skipped" if skip_cooldown else "performed")
     review=await page.evaluate("saved=>workoutReviewData(saved)",saved)
-    assert (review["workingSets"],review["cardioEntries"],review["otherWorkoutEntries"])==(1,1,0)
+    assert (review["workingSets"],review["cardioEntries"],review["otherWorkoutEntries"])==(1,2 if spoken else 1,0)
     assert "loggedEntries" not in review
     assert saved["exercises"][0]["sets"][0]["id"]=="bench-actual"
-    completed,=saved["exercises"][1]["sets"]
-    assert completed["id"]=="true-round" and completed["interval"]=={"work":30,"recovery":60}
-    assert not completed.get("hr") and not completed.get("dist")
+    rounds=saved["exercises"][1]["sets"]
+    assert [row["id"] for row in rounds]==(["true-round","second-round"] if spoken else ["true-round"])
+    for row in rounds:
+        assert row["interval"]=={"work":30,"recovery":60}
+        assert not row.get("hr") and not row.get("dist")
     assert not saved.get("restEnd") and not saved.get("phaseTimer")
-    assert not await page.evaluate("()=>naturalMixedBridge.some(m=>m.type==='guidedListen')")
+    if not spoken: assert not await captures()
     if skip_cooldown:
         # Old aggregate-only logs are useful, but don't fabricate a split.
         await page.evaluate("""async()=>{
@@ -805,6 +847,7 @@ async def main():
         browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await paired_private_feedback_handoff(browser)
         await natural_mixed_workout_finishes_in_history(browser)
+        await natural_mixed_workout_finishes_in_history(browser,spoken=True)
         await natural_mixed_workout_finishes_in_history(browser,skip_cooldown=True)
         await browser.close()
 
