@@ -252,6 +252,10 @@ async def main():
         await expect(r).to_contain_text("I’ll remove it from the record")
         r = await say("no")
         check(await page.evaluate(SETS) == original, "no keeps bench")
+        r = await say("I skipped bench yesterday")
+        await expect(r).to_contain_text("I’ll remove it from the record")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps bench said as skipped")
         r = await say("make set 2 of bench yesterday 6 reps")
         await expect(r).to_contain_text("I’ll correct that to 6 reps at 205 pounds")
         r = await say("no")
@@ -609,6 +613,10 @@ async def main():
         check(await page.evaluate("async () => !!(await RWDB.get('sessions','y'))"), "the workout is still there")
 
         # A logged set that shouldn't be there: removed on yes, records and volume recalculated, undo puts it back
+        r = await say("I skipped the last set of bench yesterday")
+        await expect(r).to_contain_text("I’ll remove that set")
+        r = await say("no")
+        check(await page.evaluate(SETS) == original, "no keeps the set said as skipped")
         r = await say("delete the last set of bench from yesterday")
         await expect(r).to_contain_text("I’ll remove that set")
         check(await page.evaluate(SETS) == original, "nothing removed before yes")
