@@ -2434,6 +2434,19 @@ test("food diary edits: a new name for one entry, or a copy of it logged again",
     "rename yesterday's workout to push day"]) assert.equal(p(t), null, t);
 });
 
+test("food diary edits: a food said not eaten is removed; more than one entry is never read as one", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I didn't eat the oatmeal"), {action:"remove", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("i never ate that"), {action:"remove", target:{last:true}});
+  assert.deepEqual(p("i didn't drink the protein shake yesterday"), {action:"remove", target:{name:"protein shake", day:"yesterday"}});
+  // "Have" alone needs a matching diary entry, so "I didn't have time" goes on to other readers.
+  assert.deepEqual(p("i didn't have the protein bar"), {action:"remove", target:{name:"protein bar", day:"today"}, loose:true});
+  for (const t of ["delete everything i logged today", "remove the last two things i logged", "remove all of it"]) {
+    assert.equal(p(t), null, t);
+    assert.equal(C.parseHistoryCorrection(t), null, t);
+  }
+});
+
 test("food diary edits: one entry's calories and macros, said as numbers", () => {
   const p = t => C.parseFoodLogEdit(t);
   assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
