@@ -193,7 +193,9 @@
     const DAY = String.raw`(?:yesterday|today|earlier today|this morning|\d+ days? ago|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
     const LIFT = String.raw`([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}?)`, TO = String.raw`(?:a |an |the )?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})`;
     const m = new RegExp(String.raw`^(?:my |the )?${LIFT},? (${DAY}),? (?:was|were) (?:actually|really) ${TO}$`).exec(t)
-      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY})'s ${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t));
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY})'s ${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
+      // "Yesterday the deadlifts were actually RDLs": the day said first.
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t));
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
     return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
   }
@@ -875,7 +877,9 @@
     // "the curls I logged yesterday were hammer curls": the wrong exercise was logged.
     const NAME = String.raw`([a-z][a-z' -]*?)`, A = String.raw`(?:the |a |an |my )?`;
     const swap = (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:replace|swap|switch|change) ${A}${NAME} (?:with|for|to) ${A}${NAME} (?:in|on|from) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session))$`).exec(t))
-      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:did|used|was doing) ${A}${NAME},? not ${A}${NAME}(?: ${WHEN})?$`).exec(t))?.reverse()
+      || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:actually |really )?(?:did|used|was doing) ${A}${NAME},? (?:not|instead of) ${A}${NAME}(?: ${WHEN})?$`).exec(t))?.reverse()
+      // "It was squats not deadlifts yesterday": never a word about how it went.
+      || (m => m && !FELT.test(m[1]) && !FELT.test(m[2]) ? [m[1], m[2]] : null)(new RegExp(String.raw`^(?:${WHEN},? )?it (?:was|were) (?:actually |really )?${A}${NAME},? not ${A}${NAME}(?: ${WHEN})?$`).exec(t))?.reverse()
       || (m => m && [m[1], m[2]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:change|swap|replace|switch) (?:my |the )?(?:${WHEN}'s )?${NAME}(?: (?:from|in|on) (?:my |the )?(?:${WHEN}(?:'s)?(?: workout| session)?|(?:last|previous) (?:workout|session)))?(?: ${WHEN})? (?:to|with|for) ${A}${NAME}$`).exec(t))
       || (m => m && [m[1], m[2]])(new RegExp(String.raw`^${A}${NAME} i (?:logged|did|recorded)(?: ${WHEN})? (?:was|were) (?:actually |really )?${A}${NAME}$`).exec(t))
       // "Bench yesterday should have been incline bench", "yesterday's squats should have been front squats": never a word about how it
@@ -4553,7 +4557,8 @@
     let swap = null;
     if ((m = /^(?:i )?(?:actually |really )?(?:ate|had|drank) (.+?) instead of (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[1], said:m[2], day:m[3], eat:true};
     else if ((m = /^(?:please )?(?:swap|switch|replace) (.+?) (?:for|with) (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[2], said:m[1], day:m[3]};
-    else if ((m = /^(.+?) (?:was|were) actually (.+?)(?:,? not .+)?$/.exec(t))) swap = {food:m[2], said:m[1]};
+    // "Yesterday the oatmeal was actually granola": the day said first.
+    else if ((m = /^(?:(yesterday|today),? )?(.+?) (?:was|were) actually (.+?)(?:,? not .+)?$/.exec(t))) swap = {food:m[3], said:m[2], day:m[1]};
     if (swap) {
       const MEAL_SLOT = / for (?:breakfast|lunch|dinner|supper|a snack|my snack|snack)$/;
       const food = swap.food.replace(MEAL_SLOT, "").replace(/^(?:a|an|some|the|my) /, "").trim(), said = swap.said.replace(MEAL_SLOT, "").trim();
