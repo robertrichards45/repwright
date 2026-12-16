@@ -4405,6 +4405,7 @@
     if ((m = /^(?:i )?(?:only |actually |really )?(?:ate|had|finished|eaten) (half|a half|a third|one third|two thirds|a quarter|one quarter|a fourth|three quarters|double|twice|two) (?:of )?(.+?)(?: (?:not|instead of) (?:all of it|the whole thing|the whole portion|one))?$/.exec(t))) {
       const frac = FOOD_FRACTIONS.find(([re]) => re.test(m[1]));
       // "I had half instead of the whole thing" names no food: it's the last entry.
+      if (/^(?:not|instead of) /.test(m[2]) && !/^(?:not|instead of) (?:all of it|all of that|the whole thing|the whole portion|the whole serving|the full portion|one)$/.test(m[2])) return null;
       const tgt = /^(?:it|that|this|those|them)$|^(?:not|instead of) /.test(m[2]) ? {last:true} : target(m[2]);
       return frac && tgt ? {action:"scale", factor:frac[1], target:tgt} : null;
     }

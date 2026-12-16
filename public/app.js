@@ -17888,7 +17888,8 @@ async function coachBulkRemovalAnswer(q, bulk) {
 // else one food in the common foods list ("banana" is "Banana (medium)").
 async function coachFoodSwapSource(food, exceptId) {
   const key = s => typeof s === "string" ? s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase() : "";
-  const want = key(food), bare = w => w.replace(/(?:es|s)$/, "");
+  // "apples" is "Apple", "potatoes" is "Potato": a plural drops "s" or "es", whichever leaves the singular.
+  const want = key(food), forms = w => new Set([w, w.replace(/s$/, ""), w.replace(/es$/, "")]), same = (a, b) => [...forms(a)].some(f => forms(b).has(f));
   let days;
   try { days = await RWDB.all("meals"); } catch { return {error:"I couldn’t read the Nutrition diary on this device. Nothing changed."}; }
   const hits = days.filter(([d, rows]) => typeof d === "string" && Array.isArray(rows)).sort(([a], [b]) => b.localeCompare(a))
@@ -17897,7 +17898,7 @@ async function coachFoodSwapSource(food, exceptId) {
     const [d, rows] = hits, values = new Set(rows.map(r => foodLogFields.map(([k]) => foodValueRecorded(r, k) ? Number(r[k]) : "").join("|")));
     return values.size === 1 ? {row:rows.at(-1), day:d} : {ambiguous:rows.slice(0, 3).map(r => `${r.name} (${Math.round(Number(r.cal))} calories)`)};
   }
-  const common = (RW.FOODS || []).filter(f => { const base = key(String(f[0]).split(/[,(]/)[0]); return key(f[0]) === want || base === want || bare(base) === bare(want); });
+  const common = (RW.FOODS || []).filter(f => { const base = key(String(f[0]).split(/[,(]/)[0]); return key(f[0]) === want || same(base, want); });
   if (common.length > 1) return {ambiguous:common.slice(0, 3).map(f => f[0])};
   if (!common.length) return {missing:true};
   const [name, cal, protein, carbs, fat] = common[0];

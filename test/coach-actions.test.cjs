@@ -2489,6 +2489,8 @@ test("food diary edits: an entry swapped for another food", () => {
   // Counts, fractions, values, days and words that aren't a food keep their own readers or none.
   assert.equal(p("I ate 2 eggs instead of 3").action, "scale");
   assert.deepEqual(p("I had half instead of the whole thing"), {action:"scale", factor:0.5, target:{last:true}});
+  // "Half instead of the oatmeal" names no portion of one entry; it's never read as the last entry.
+  assert.equal(p("I had half instead of the oatmeal"), null);
   assert.equal(p("the oatmeal was actually 250 calories").action, "values");
   for (const t of ["the chicken was actually yesterday", "it was actually lunch", "my workout was actually great", "I had it instead of the oatmeal"])
     assert.equal(p(t), null, t);
