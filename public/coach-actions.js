@@ -4351,6 +4351,32 @@
       const loose = !/\b(?:logged|ate|had|food|meal|snack|breakfast|lunch|dinner)\b/.test(t);
       return {action:"move", toDay:m[2], target:tgt, ...(loose ? {loose:true} : {})};
     }
+    // "The protein bar was 250 calories", "the oatmeal had 30 g protein and 5 g fat", "change the calories of my protein bar to 250":
+    // the recorded values of one entry, replaced with the numbers said.
+    const FIELD = w => /^(?:kcal|calories|cals?)$/.test(w) ? "cal" : /^protein$/.test(w) ? "protein" : /^(?:carbs?|carbohydrates)$/.test(w) ? "carbs" : /^fat$/.test(w) ? "fat" : null;
+    const ITEM = String.raw`(\d{1,5}(?:\.\d{1,2})?) ?(?:(kcal|calories|cals?)|(?:g|grams?)? ?(?:of )?(protein|carbs?|carbohydrates|fat))`;
+    const readValues = list => {
+      const out = {};
+      for (const x of list.matchAll(new RegExp(ITEM, "g"))) { const k = FIELD(x[2] || x[3]); if (!k || k in out) return null; out[k] = Number(x[1]); }
+      return Object.keys(out).length ? out : null;
+    };
+    const LIST = String.raw`(${ITEM.replace(/\((?!\?)/g, "(?:")}(?:(?:,? and|,)? ${ITEM.replace(/\((?!\?)/g, "(?:")}){0,3})`;
+    const valuesTarget = said => {
+      const p = said.trim();
+      if (/^(?:i|we|it all|everything|today|yesterday|my day|(?:my |the )?(?:breakfast|lunch|dinner|snacks?|meals?))$/.test(p) || /\b(?:target|goal|daily|intake|macros?|limit|total)\b/.test(p)
+        || /^(?:my |the )?(?:protein|calories|carbs|fat|fiber|sugar)(?: (?:today|yesterday))?$/.test(p)) return null;
+      return /^(?:that|it|this|that entry|this entry|my last entry)$/.test(p) ? {last:true} : target(p);
+    };
+    if ((m = new RegExp(String.raw`^(.+?) (?:was|were|is|had|has)(?: actually| really| only)? ${LIST}(?:,? not .+)?$`).exec(t))) {
+      const values = readValues(m[2]), tgt = values && valuesTarget(m[1]);
+      return tgt ? {action:"values", values, target:tgt} : null;
+    }
+    if ((m = /^(?:please )?(?:change|set|update|correct|fix|make) (?:the )?(calories|cals|protein|carbs|fat) (?:of|in|for|on) (.+?) to (\d{1,5}(?:\.\d{1,2})?)(?: ?(?:g|grams|kcal|calories))?$/.exec(t))
+      || (m = /^(?:please )?(?:change|set|update|correct|fix|make) (.+?)'s (calories|protein|carbs|fat) to (\d{1,5}(?:\.\d{1,2})?)(?: ?(?:g|grams|kcal|calories))?$/.exec(t))) {
+      const [field, said] = FIELD(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
+      const tgt = valuesTarget(said);
+      return tgt ? {action:"values", values:{[FIELD(field)]:Number(m[3])}, target:tgt} : null;
+    }
     // "change that serving to eight ounces", "make the chicken 200 grams", "that was actually 6 oz": a new portion size.
     const AMOUNT = "(\\d{1,4}(?:\\.\\d{1,2})?|[a-z]+) (oz|ounces?|g|grams?)";
     const amountOf = (n, u) => { const v = /^\d/.test(n) ? Number(n) : NUM[n]; return Number.isFinite(v) && v > 0 ? {value:v, unit:/^o/.test(u) ? "oz" : "g"} : null; };
@@ -4399,6 +4425,25 @@
     return next;
   }
 
+  // The same entry with the values someone gave. Calories figured from macros are figured again when a macro changes
+  // and all three are recorded; otherwise the calories stay as logged and no longer claim to come from the macros.
+  function setFoodValues(entry, values) {
+    const next = {...entry}, changed = [];
+    for (const [k, v] of Object.entries(values || {})) {
+      if (!["cal", "protein", "carbs", "fat"].includes(k) || !Number.isFinite(v) || v < 0 || v > (k === "cal" ? 20000 : 2500)) return null;
+      const had = entry[k] == null || (typeof entry[k] === "string" && !entry[k].trim()) ? null : Number(entry[k]);
+      if (had !== v) changed.push(k);
+      next[k] = v;
+    }
+    if (!changed.length) return {same:true};
+    if ("cal" in values) delete next.calFromMacros;
+    else if (entry.calFromMacros === true && changed.some(k => k !== "cal")) {
+      const [p, c, f] = ["protein", "carbs", "fat"].map(k => next[k] == null || next[k] === "" ? NaN : Number(next[k]));
+      if ([p, c, f].every(Number.isFinite)) { next.cal = Math.round(p * 4 + c * 4 + f * 9); if (!changed.includes("cal") && next.cal !== Number(entry.cal)) changed.push("cal"); }
+      else delete next.calFromMacros;
+    }
+    return {next, changed};
+  }
   // The amount written in a diary entry's name, as estimates save it: "Chicken breast (6 oz)", "Rice 200 g".
   const OZ_G = 28.3495;
   function foodAmount(name) {
@@ -4431,6 +4476,8 @@
       const re = new RegExp(`\\b(?:set|change|make|put|update|raise|increase|bump|lower|decrease|drop|reduce|cut)?\\s*(?:my |the )?(?:daily )?${what}(?: target| goal| intake)?(?: (?:to|at|up to|down to) (\\d{2,5})| (?:up|down) by (\\d{2,4})| by (\\d{2,4}))(?: ?(?:g|grams|kcal|calories|cals))?\\b`);
       const m = re.exec(t);
       if (!m) return null;
+      // "Change the protein bar's protein to 20" is about one diary entry, not the daily target.
+      if (/\b(?!today's|day's)[a-z]+'s ?$/.test(t.slice(0, m.index))) return null;
       if (m[1]) return {value:Number(m[1])};
       const delta = Number(m[2] || m[3]);
       const down = /\b(?:lower|decrease|drop|reduce|cut|down by)\b/.test(m[0]);
@@ -4713,6 +4760,7 @@
   api.parseFoodLogEdit = parseFoodLogEdit;
   api.findFoodEntry = findFoodEntry;
   api.scaleFoodEntry = scaleFoodEntry;
+  api.setFoodValues = setFoodValues;
   api.parseProgressQuestion = parseProgressQuestion;
   api.describeProgress = describeProgress;
   api.volumeGroup = volumeGroup;
