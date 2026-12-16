@@ -148,7 +148,12 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         await page.get_by_role("button",name="Options for Barbell bench press",exact=True).click()
         await page.get_by_role("button",name="How to do it",exact=True).click()
         await expect(page.locator(".exercise-guide-sheet")).to_be_visible()
-        await page.get_by_role("button",name="Back to workout",exact=True).click()
+        if written_options=="escape":
+            # The removed options button leaves focus outside the new sheet.
+            assert await page.evaluate("()=>!document.activeElement.closest('#sheet')")
+            await page.keyboard.press("Escape")
+        else:
+            await page.get_by_role("button",name="Back to workout",exact=True).click()
         await expect(page.locator(".exercise-guide-sheet")).to_have_count(0)
         await expect(page).to_have_url(BASE+"/#train")
         await expect(page.locator("#timer")).to_be_visible()
@@ -158,7 +163,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         assert await page.evaluate("()=>RWDB.get('kv','active')")==initial
         assert not outside and not errors,(outside,errors)
         await ctx.close()
-        print("PASS: written exercise options and Back preserve simulated external music and active rest")
+        print(f"PASS: written exercise options and {written_options} preserve simulated external music and active rest")
         return
     if manual_set=="unobserved-final":
         await page.evaluate("""()=>{window.blindClaims=0;window.AudioContext=class{
@@ -2335,7 +2340,8 @@ async def run():
         await quiet_launch_and_music_controls(browser)
         await installed_live_foreground_readiness(browser)
         await installed_live_foreground_readiness(browser, hidden_first=True)
-        await coach_off_timer_preserves_workout_music(browser,written_options=True)
+        for exit_mode in ("back","escape"):
+            await coach_off_timer_preserves_workout_music(browser,written_options=exit_mode)
         await coach_off_timer_preserves_workout_music(browser)
         for finality in ("with-rest","final","unobserved-final"):
             await coach_off_timer_preserves_workout_music(browser,manual_set=finality)

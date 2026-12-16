@@ -2249,3 +2249,11 @@ test("a successful phase chime does not authorize device fallback over observed 
     assert.equal(spoken.length,wantSpeech?1:0,[phase,engine,observed,exactFile].join("/"));
   }
 });
+
+test("future weight-only decoder requires one bounded word quantity and exact unit",()=>{
+  const parse=RWGuided.parseExactSpokenWeightWords;
+  assert.equal(parse("one hundred and thirty-five lb"),"135 lb");
+  assert.equal(parse("eighty-five kg"),"85 kg");
+  for(const bad of ["135 lb","zero lb","one hundred and lb","two hundred or fifty lb","fifty","fifty lb and eight reps","fifty kg today","fifty lb or sixty lb"])
+    assert.equal(parse(bad),null,bad);
+});

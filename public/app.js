@@ -20426,6 +20426,10 @@ function coachFutureLiftRequest(words){
   const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
   const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
+  // A single dictated weight can contain “and” inside its spelled quantity.
+  // Keep this addition limited to an explicitly future-scoped weight-only request.
+  const spokenLoad=suffix&&RWGuided.parseExactSpokenWeightWords?.(m[3]);
+  if(spokenLoad)return {name,changes:{load:spokenLoad},invalid:false};
   const clauses=m[3].split(/\s+and\s+/);
   if(clauses.length===1){
     const target=coachReadLiftTargetClause(clauses[0]);
@@ -23035,7 +23039,9 @@ const armAudioOnInteraction=event=>{
   const separateAudio='[data-act="liveCoach"],[data-act="previewCoachVoice"],[data-act="deviceMicCheck"],[data-act="deviceMicMusicCheck"],[data-act="deviceMicPracticeSet"],[data-act="deviceMicPracticeConfirm"],[data-act="deviceMicCancel"],[data-act="deviceWakeCheck"],[data-act="deviceWakeCancel"],[data-act="deviceToneCheck"],[data-premium="music"],[data-premium="prepareMusicFiles"],.br-launch,#coachWakeSetting,#browserMusicPrioritySetting,#workoutMusicSourceSetting';
   // Opening exercise options, the written guide, or leaving the guide
   // does not start a timer or spoken cue. Do not acquire audio for it.
-  if(panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]')||
+  // Escape can dismiss the guide while focus remains on the body/opener.
+  if((event.key==="Escape"&&$("#sheet .exercise-guide-sheet"))||
+     panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]')||
      target?.closest?.('[data-act="exMenu"]'))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
