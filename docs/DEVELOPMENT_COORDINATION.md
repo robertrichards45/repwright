@@ -34,6 +34,10 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 
 - Compact Train follow-up (issue #842): `narrowTrainNext` distinguishes the exact active clock owner from the next lift; `test/train_fold_resume_accept.py` checks narrow layout, timer ownership and restoration. No workout-state or native audio changes. Physical phone fold and lock remain unverified.
 
+## Dot · cached spoken set receipt
+
+- Guided native confirmation, ordinary non-final strength sets only: `completeSet` exact durable read-back, existing effort prompt ownership and selected cached clips in `public/app.js` / `public/guided-session.js`; browser coverage in `test/workout_music_accept.py`. No new audio route, cloud request or phone fallback. No overlap with manual set flow, widget identity, timers or History edit parsing. Physical iPhone and external playback remain separate gates.
+
 ## Recent verified handoff
 
 - [#537](https://github.com/robertrichards45/repwright/pull/537): automatic next-exercise cue after warm-up and installed bridge token compatibility. Live on the web deployment at `22916d8`. Physical-device audio and lock-screen behavior are not verified.
