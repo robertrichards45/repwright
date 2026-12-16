@@ -1817,6 +1817,7 @@ window.RWGuidedSession = (() => {
       const exact=cooldown?local:prefix+describe(next);
       const selectedKey=clipKey(local,scope);
       const mixLease=api.captureDeviceVoiceOverLocalMusic?.();
+      const musicAtExpiry=api.workoutMusicObservedPlaying?.()===true;
       let consumed=false;
       return ({musicProtected=false}={})=>{
         if(consumed)return;
@@ -1836,7 +1837,15 @@ window.RWGuidedSession = (() => {
         // No extra synthesis call just because a timer expired. The coach's
         // selected audio is used only if already cached; installed speech
         // requires an explicit routine-readback setting.
-        const localAllowed=()=>restPhoneReadbackEnabled()||state().S.voiceEngine==="device"&&state().S.settings.deviceVoiceFallback!==false;
+        const localAllowed=()=>{
+          const {voiceEngine,settings}=state().S;
+          const optedIn=restPhoneReadbackEnabled()||voiceEngine==="device"&&settings.deviceVoiceFallback!==false;
+          // A successful Web Audio chime says nothing about whether an
+          // installed voice may take the output route. Only a still-playing
+          // same-file lease and explicitly selected Device voice can mix.
+          const music=musicProtected||musicAtExpiry||api.workoutMusicObservedPlaying?.()===true;
+          return optedIn&&(!music||voiceEngine==="device"&&typeof mixLease==="function"&&mixLease());
+        };
         // A written cue still advances when we suppress the chime. Audible
         // mixing here requires the explicit Device voice and the same track.
         const stillMixing=()=>!musicProtected||typeof mixLease==="function"&&mixLease();
@@ -1844,7 +1853,8 @@ window.RWGuidedSession = (() => {
         const controller=naturalRestHandoffAudio=new AbortController();
         const ready=()=>audioAllowed()&&stillMixing()&&!controller.signal.aborted;
         const selectedReady=()=>ready()&&selectedAllowed();
-        const watchdog=setInterval(()=>{if(!ready())controller.abort();},100);
+        let usingLocal=false;
+        const watchdog=setInterval(()=>{if(!ready()||usingLocal&&!localAllowed())controller.abort();},100);
         void (async()=>{
           try{
             if(!ready())return;
@@ -1853,7 +1863,7 @@ window.RWGuidedSession = (() => {
               return;
             }
             // Don't delay an approved installed cue on a cache round trip.
-            if(localAllowed()){await speakOnDevice(local,controller.signal,scope.style,true);return;}
+            if(localAllowed()){usingLocal=true;await speakOnDevice(local,controller.signal,scope.style,true);return;}
             if(!lookupAllowed())return;
             const blob=await fetchVoice(local,scope,AbortSignal.any([controller.signal,AbortSignal.timeout(1000)]),true);
             if(blob&&selectedReady()){

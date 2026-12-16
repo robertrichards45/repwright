@@ -2278,6 +2278,7 @@ async def wake_ordinary_set_receipt(browser,mode):
             "natural-dumbbell-each":"I got eight reps at thirty-five pounds each",
             "natural-dumbbell-missing":"I got eight reps at thirty-five pounds",
             "natural-dumbbell-wrong":"I got eight reps at thirty-five pounds each",
+            "natural-finished-lead":"I finished my set, I did eight reps at 135 pounds",
             "natural-got":"I got 8 reps at 135 pounds","natural-with":"I got eight reps with one hundred and thirty-five pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
                 mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
     if mode.startswith("reuse-"):
@@ -5782,7 +5783,7 @@ async def main():
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale","natural-interrupted",
                      "natural-question","natural-same","natural-compound","natural-previous",
-                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight",
+                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-finished-lead","natural-got","natural-with","natural-legacy-bodyweight",
                      "natural-dumbbell-each","natural-dumbbell-missing","natural-dumbbell-wrong"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("cached-wake-hit","cached-wake-miss","cached-wake-stale","cached-wake-revoke-during","cached-wake-revoke-before","cached-wake-delayed"):

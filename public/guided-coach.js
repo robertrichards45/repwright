@@ -30,9 +30,13 @@
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
   const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
     workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|per dumbbell))?[.!]?$","i");
-  function parseExactUnnumberedWakeSet(raw) {
+  function parseExactUnnumberedWakeSet(raw,{allowCompletedSetLead=false}={}) {
     if(typeof raw!=="string"||raw.length>120||/[?\r\n]/.test(raw))return null;
-    const match=exactUnnumberedWakeSet.exec(raw.trim().toLowerCase());
+    let text=raw.trim().toLowerCase();
+    // This lead is enabled only for a wake-origin set review. The measured
+    // report still has to match the entire existing grammar.
+    if(allowCompletedSetLead)text=text.replace(/^i finished my set, (?=i did )/,"");
+    const match=exactUnnumberedWakeSet.exec(text);
     if(!match)return null;
     const reps=readWorkoutNumber(match[1]),load=readWorkoutNumber(match[2]);
     return Number.isInteger(reps)&&reps>=1&&reps<=100&&Number.isFinite(load)&&load>0&&load<=2000?
