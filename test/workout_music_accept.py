@@ -483,7 +483,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine=(chosenWithoutDevice||chosenWithReadback)?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic||exerciseOnly,guideEachSetFeedback:effortMusic,
-        deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:true,vibrate:workingRest});
+        deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:exerciseOnly!=="selected",vibrate:workingRest});
       await RWDB.put('kv','state',s);
       const roundCount=typeof intervalIdentity==='string'&&intervalIdentity.startsWith('rounds'), one=intervalIdentity==='rounds-final';
       const bike={uid:'bike',exId:'spin-bike-intervals',name:intervalIdentity==='private'?'My private cardio drill':'Spin bike — intervals',kind:'cardio',
@@ -754,6 +754,36 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         assert not outside,outside
         await ctx.close()
         print("PASS native Workout Coach Check-in with local music",shortcut_mix)
+        return
+    if exercise_only=="selected":
+        await page.clock.install()
+        await page.evaluate("""()=>{
+          window.simulateIOSRecordingRoute=true;wakeGuidedTrace.length=0;musicWarmupSpeech.length=0;
+        }""")
+        await page.get_by_role("button",name="Log set",exact=True).click()
+        quick=page.locator("#quickSet")
+        await quick.locator('input[name="reps"]').fill("8")
+        await quick.get_by_role("button",name="Complete set",exact=True).click()
+        await page.clock.run_for(1800)
+        status=page.locator("#guidedStatus")
+        await expect(status).to_contain_text("Coach couldn’t play that check-in")
+        logged=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert logged["exercises"][0]["sets"][0]["done"] and not logged["exercises"][0].get("feedback")
+        assert await page.evaluate("()=>!musicWarmupSpeech.length&&!wakeGuidedTrace.some(m=>m.type==='guidedListen')")
+        await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+        await page.wait_for_function("()=>wakeGuidedTrace.some(m=>m.type==='guidedListen')")
+        capture=await page.evaluate("()=>wakeGuidedTrace.findLast(m=>m.type==='guidedListen')")
+        assert capture["source"]=="wake",capture
+        await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'That felt hard'}}))""",capture["id"])
+        await expect(status).to_contain_text("saved")
+        saved=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert saved["exercises"][0]["feedback"]["effort"]=="hard",saved
+        assert saved["exercises"][0]["sets"]==logged["exercises"][0]["sets"]
+        assert saved["restEnd"]==logged["restEnd"] and saved["restSource"]==logged["restSource"]
+        assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===0&&!musicWarmupSpeech.length")
+        assert not outside,outside
+        await ctx.close()
+        print("PASS unavailable selected-voice final exercise feedback stays visible and saves on fresh wake over music")
         return
     if exercise_only:
         await page.clock.install()
@@ -2428,6 +2458,7 @@ async def run():
         await guided_wake_while_music_plays(browser,working_rest=True,protected_rest=True,chosen_without_device=True)
         await guided_wake_while_music_plays(browser,effort_music=True)
         await guided_wake_while_music_plays(browser,exercise_only=True)
+        await guided_wake_while_music_plays(browser,exercise_only="selected",chosen_without_device=True)
         await guided_wake_while_music_plays(browser,journey=True)
         for shortcut_mode in (True,"silence","set","paused","receipt"):
             await guided_wake_while_music_plays(browser,journey=True,shortcut_mix=shortcut_mode)
