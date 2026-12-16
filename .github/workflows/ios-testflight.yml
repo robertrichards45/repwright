@@ -7,6 +7,11 @@ on:
         type: choice
         options: [verify, upload]
         default: verify
+      runner:
+        description: Standard macOS runner (Intel is available when ARM runners are busy)
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
   pull_request:
     paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/fastlane/**']
   push:
@@ -60,7 +65,7 @@ jobs:
   verify:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify')
     needs: preflight
-    runs-on: macos-26
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 45
     concurrency:
       group: beyondrep-testflight-unsigned-verify-${{ github.ref }}
@@ -81,7 +86,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
       (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
     needs: preflight
-    runs-on: macos-26
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 50
     environment: beyondrep-testflight
     concurrency:
