@@ -3449,3 +3449,27 @@ test("history corrections: sets said as forgotten are added, with a weight writt
   for (const t of ["I forgot to do squats yesterday", "I forgot my belt yesterday, 3 sets of squats felt rough", "I forgot that bench yesterday was 3 sets"])
     assert.equal(p(t), null, t);
 });
+
+test("history corrections: a logged lift renamed is swapped for the one named", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("rename yesterday's bench to incline bench"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
+  assert.deepEqual(p("change the name of yesterday's curls to hammer curls"), {daysAgo:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  assert.deepEqual(p("rename my curls on monday to hammer curls"), {weekday:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  // "Monday's squats" alone may be the plan's Monday, so a rename said that way isn't read as the record.
+  assert.equal(p("can you rename monday's squats to front squats"), null);
+  // A weekday said with "'s" before "was actually" is a logged lift, and is routed to the record.
+  assert.deepEqual(p("monday's squats were actually front squats"), {weekday:1, replaceFrom:"squats", replaceWith:"front squats"});
+  assert.equal(C.scopeOf("monday's squats were actually front squats"), "history");
+  assert.equal(C.scopeOf("rename my curls on monday to hammer curls"), "history");
+  assert.notEqual(C.scopeOf("change monday's squats to front squats"), "history");
+  assert.notEqual(C.scopeOf("next monday's squats were actually going to be front squats"), "history");
+  // Renaming a whole workout, or with no day, is not a lift swap.
+  assert.deepEqual(p("rename yesterday's workout to push day"), {daysAgo:1, renameTo:"Push day"});
+  assert.equal(p("rename bench to incline bench"), null);
+});
+
+test("food diary edits: a day said with 's names that day's entry", () => {
+  const f = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(f("rename yesterday's oatmeal to porridge").target, {name:"oatmeal", day:"yesterday"});
+  assert.deepEqual(f("yesterday's oatmeal was actually porridge").target, {name:"oatmeal", day:"yesterday"});
+});

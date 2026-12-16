@@ -19005,7 +19005,10 @@ async function coachChangeTurnInner(q, stage = "all") {
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
-  const pastRemoval=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  const pastRead=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
+  // "Rename yesterday's oatmeal to porridge" names no lift on either side, so it is left for the food diary.
+  const foodNotLift=pastRead?.replaceWith&&!pastRead.equipment&&!C.matchExercise(pastRead.replaceFrom,EX)&&!C.matchExercise(pastRead.replaceWith,EX)&&C.parseFoodLogEdit(q);
+  const pastRemoval=foodNotLift?null:pastRead;
   if(pastRemoval&&(pastRemoval.renameTo||pastRemoval.startAt||Number.isInteger(pastRemoval.keepSets)||pastRemoval.unitTo||pastRemoval.deleteWorkout||pastRemoval.add||pastRemoval.remove||pastRemoval.removeExercise||pastRemoval.moveTo||pastRemoval.replaceWith||Number.isFinite(pastRemoval.durationMin))){await coachHistory(q,pastRemoval);return true;}
   const setTarget=C.parseSetTargetChange(q);
   // "Change set 2 of bench yesterday to 6 reps" names a logged workout, so it corrects the record when Coach can read it.

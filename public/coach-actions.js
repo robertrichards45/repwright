@@ -72,6 +72,8 @@
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
     if (!/\bnext\b/.test(t) && (/\b(?:in|from|during|at) (?:my |the |that )?(?:most recent|latest) (?:workout|session|gym session|training session|lifting session)\b/.test(t)
       || (/\b(?:in|from|during|at) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day'?s (?:workout|session)\b/.test(t) && /\b(?:was|were|did|had)\b/.test(t)))) return "history";
+    // "Monday's squats were actually front squats": "was actually" says a logged lift, though "Monday's" alone may be the plan.
+    if (!/\bnext\b/.test(t) && /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day's [a-z][a-z' -]*? (?:was|were) (?:actually|really) [a-z]/.test(t)) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
     if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
@@ -195,8 +197,15 @@
     const m = new RegExp(String.raw`^(?:my |the )?${LIFT},? (${DAY}),? (?:was|were) (?:actually|really) ${TO}$`).exec(t)
       || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY})'s ${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
       // "Yesterday the deadlifts were actually RDLs": the day said first.
-      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t));
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(${DAY}),? (?:my |the )?${LIFT} (?:was|were) (?:actually|really) ${TO}$`).exec(t))
+      // "Rename yesterday's bench to incline bench", "change the name of my curls on Monday to hammer curls": a logged lift
+      // renamed is the wrong lift logged, so it is swapped for the one named, with its sets kept.
+      // "Monday's squats" alone may be the plan's Monday, so only yesterday is read this way.
+      || (m => m && [m[0], m[2], m[1], m[3]])(new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?(yesterday)'s ${LIFT} (?:to|as) ${TO}$`).exec(t))
+      || new RegExp(String.raw`^(?:please |can you |could you )?(?:rename|change the name of) (?:my |the )?${LIFT} (?:from |on )?(${DAY}) (?:to|as) ${TO}$`).exec(t);
     if (!m || FELT.test(m[3]) || /\b(?:i|it|that|this|workout|session|set|sets|of|for|on|in|was|were|my|the)\b/.test(m[1])) return t;
+    // A weekday is read with "on", as "change squats on monday to front squats".
+    if (/^(?:sun|mon|tues|wednes|thurs|fri|satur)day$/.test(m[2])) m[2] = `on ${m[2]}`;
     return `change ${m[1]} ${m[2]} to ${MOD.test(m[3]) ? `${m[3]} ${m[1]}` : m[3]}`;
   }
   // "Make set 2 of bench yesterday 6 reps": "make" with no "to" reads as "set 2 of bench yesterday was 6 reps".
@@ -4396,8 +4405,11 @@
     // A bare "that" or "it" points at food only after "ate" or "had"; "remove it" alone may mean an exercise.
     const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|my last (?:entry|meal|snack|food))$/;
     const target = phrase => {
-      const p = phrase.trim();
+      let p = phrase.trim();
       if (LAST.test(p)) return {last:true};
+      // "Yesterday's oatmeal" names the day the way "the oatmeal from yesterday" does.
+      const own = /^(?:the |my )?(today|yesterday)'s (.+)$/.exec(p);
+      if (own) p = `${own[2]} ${own[1]}`;
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
       // "Everything", "all of it" and "the last two things" name more than one entry; one entry is what these edits change.
