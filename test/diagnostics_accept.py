@@ -116,8 +116,14 @@ async def private_workout_trace(browser):
     await page.evaluate("()=>delete navigator.clipboard")
     await page.get_by_role("button",name="Done",exact=True).click()
     await page.locator("[data-act=diagCopy]").click()
-    await page.wait_for_function("async()=> (await navigator.clipboard.readText()).startsWith('# BeyondRep incident report')")
-    check(marker not in await page.evaluate("()=>navigator.clipboard.readText()"), "sanitized diagnostics copy excludes the private trace")
+    # Verify the newly copied report, not the previous private clipboard value.
+    for _ in range(100):
+        report = await page.evaluate("()=>navigator.clipboard.readText()")
+        if report.startswith("# BeyondRep incident report"):
+            break
+        await asyncio.sleep(.05)
+    check(report.startswith("# BeyondRep incident report"), "sanitized diagnostics report reaches the clipboard")
+    check(marker not in report, "sanitized diagnostics copy excludes the private trace")
     await page.goto(BASE + "/#settings")
     async with page.expect_download() as downloaded:
         await page.locator("[data-act=backup]").click()

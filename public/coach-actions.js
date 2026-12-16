@@ -3383,6 +3383,13 @@
     if (singleAutomaticEffort(t)) return true;
     // Permit exactly one contrast between two known pieces of feedback. The second
     // clause has its own allowlist: no requests, unrelated context, or side intents.
+    // Only a completed lifting exercise can carry this extra one-clause
+    // quality note. Do not make the automatic mic a free-form notes input.
+    if(scope==="exercise"){
+      const quality=/^(.+?) (?:but|and) (.+)$/.exec(t);
+      if(quality&&(EXACT_EFFORT.test(quality[1])&&!/^(?:no )?pain$/.test(quality[1])||
+         FELT_EFFORT.test(quality[1])||REP_EFFORT.test(quality[1]))&&TECHNIQUE_EFFORT.test(quality[2]))return true;
+    }
     const contrast = /^(.+?) but (.+)$/.exec(t);
     return Boolean(contrast && singleAutomaticEffort(contrast[1]) &&
       (BODY_EFFORT.test(contrast[2]) || WEIGHT_EFFORT.test(contrast[2]) || COMPLETED_REPS.test(contrast[2])));
@@ -3399,6 +3406,7 @@
   const STOPPED_EFFORT = /^i stopped(?: (?:that|the|my) (?:set|rep|interval))?(?: early)? because (?:my grip slipped|(?:it|that set) (?:felt|was) too (?:hard|heavy))$/;
   const BODY_EFFORT = /^(?:my (?:left |right )?(?:knees?|shoulders?|wrists?|elbows?|ankles?|hips?|(?:lower |upper )?back|neck|feet|foot|hamstrings?|calves|calf|quads?|chest) (?:really )?(?:hurts?|hurt a little|started hurting|felt (?:sore|painful)|(?:is|are) (?:(?:a little|very) )?sore)(?: (?:on|during|after) (?:that|the last|my last) (?:rep|set|interval))?)$/;
 
+  const TECHNIQUE_EFFORT = /^(?:my|the) (?:form|technique) (?:stayed|felt|was) (?:steady|controlled|sloppy|shaky)$/;
   const WEIGHT_EFFORT = /^(?:the|that) (?:weight|load) (?:was|felt) too (?:heavy|light)$/;
   const COMPLETED_REPS = /^i (?:got|finished|completed) all (?:of )?(?:my|the) reps$/;
 

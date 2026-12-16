@@ -756,7 +756,7 @@ async def manual_early_cardio_preserves_measured_time(browser):
     assert not posts,posts
     await ctx.close()
 
-async def exercise_only_default(browser):
+async def exercise_only_default(browser, technique=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,service_workers="block")
     paid=[]
     async def route(r):
@@ -807,12 +807,25 @@ async def exercise_only_default(browser):
     await expect(page.locator("#guidedStatus")).to_contain_text("Listening for your feedback")
     await page.wait_for_function("()=>effortCaptures.length===1 && effortQuestions.some(text=>text.includes('How did that exercise feel overall?'))")
     assert await page.evaluate("()=>effortQuestions.filter(text=>/how did/i.test(text)).length")==1
-    note="It felt good but my lower back started hurting."
+    note="It felt good but my form stayed steady." if technique else "It felt good but my lower back started hurting."
     await page.evaluate("""text=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:effortCaptures[0],text}}))""",note)
     await expect(page.locator("#guidedStatus")).to_contain_text("I saved how that felt")
     saved=await page.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0]")
-    assert saved["feedback"]=={"effort":"pain","note":note,"stoppedEarly":False}
+    assert saved["feedback"]=={"effort":"right" if technique else "pain","note":note,"stoppedEarly":False}
     assert all(row["done"] and not row.get("feedback") and row["r"]=="8" and row["w"]=="135" for row in saved["sets"])
+    if technique:
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Finish workout")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await page.locator('[data-act="guideConfirm"]').click()
+        await page.wait_for_function("async()=>!!(await RWDB.get('sessions','exercise-only-default'))")
+        result=await page.evaluate("""async()=>{
+          const session=await RWDB.get('sessions','exercise-only-default');
+          const evidence=RWCoachActions.feedbackSignals([session],'barbell-bench-press');
+          return {feedback:session.exercises[0].feedback,comments:evidence.comments,easy:evidence.easy,ready:evidence.ready};
+        }""")
+        assert result["feedback"]==saved["feedback"] and "it felt good but my form stayed steady" in result["comments"]
+        assert result["easy"]==0 and result["ready"] is False
     assert not paid,paid
     await ctx.close()
     print("PASS default exercise-only voice: four verified sets, one saved overall report, no provider")
@@ -822,6 +835,7 @@ async def main():
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         await manual_early_cardio_preserves_measured_time(browser)
         await exercise_only_default(browser)
+        await exercise_only_default(browser, technique=True)
         ctx = await browser.new_context(viewport={"width":390,"height":844}, is_mobile=True)
         posts = []
         async def route(r):
