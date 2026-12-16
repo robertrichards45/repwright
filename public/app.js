@@ -17911,11 +17911,13 @@ async function coachFoodLogEdit(q, request) {
   const cal = e => foodValueRecorded(e, "cal") ? `${Math.round(Number(e.cal))} calories` : "calories not recorded";
   const refresh = (d, meals) => { FOOD[d] = meals; if (route() === "fuel") render(); };
   if (request.action === "scale" && request.servings) {
-    // "The oatmeal was 2 servings": what was logged is one serving, or the saved portions Coach logged.
-    const intake = Number(entry.coachIntake?.quantity), logged = Number.isFinite(intake) && intake > 0 ? intake : 1;
+    // "The oatmeal was 2 servings": what was logged is one serving, or the saved portions Coach logged, or the portion
+    // an earlier Coach change left (portionFactor), so a second "2 servings" changes nothing instead of doubling again.
+    const intake = Number(entry.coachIntake?.quantity), factor = Number(entry.portionFactor);
+    const known = Number.isFinite(intake) && intake > 0 ? intake : Number.isFinite(factor) && factor > 0 ? factor : null, logged = known ?? 1;
     const one = n => `${n} serving${n === 1 ? "" : "s"}`;
     if (request.servings === logged) { await coachPost(q, `${name} is already logged as ${one(logged)} in ${dayWord} diary. Nothing changed.`); return true; }
-    request = {...request, factor:request.servings / logged, counts:{ate:request.servings, logged, unit:"serving", assumed:!(Number.isFinite(intake) && intake > 0)}};
+    request = {...request, factor:request.servings / logged, counts:{ate:request.servings, logged, unit:"serving", assumed:known === null}};
   }
   if (request.action === "scale") {
     const next = C.scaleFoodEntry(entry, request.factor);
