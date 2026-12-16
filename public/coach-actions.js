@@ -592,8 +592,10 @@
   function parseHistoryCorrection(text) {
     const r = parseHistoryCorrectionBody(text);
     return r && typeof r.exercise === "string" &&
-      /^(?:everything|all|all of it|all of them|both|(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple) (?:things|entries|items|foods))\b/.test(r.exercise) ? null : r;
+      MANY_ENTRIES.test(r.exercise) ? null : r;
   }
+  // Collective words only: "All Bran" is one food, "all of it" and "everything I logged" are not.
+  const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks)\b/;
   function parseHistoryCorrectionBody(text) {
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
@@ -4339,7 +4341,7 @@
       const m = /^(?:the |my |that )?(.+?)(?: i (?:just )?(?:logged|ate|had|entered|added))?(?: (?:from |on )?(today|yesterday))?(?: from (?:my |the )?(?:food |nutrition )?(?:log|diary|journal))?$/.exec(p);
       if (!m || !m[1] || /^(?:last|it|that|this)$/.test(m[1]) || m[1].split(" ").length > 6) return null;
       // "Everything", "all of it" and "the last two things" name more than one entry; one entry is what these edits change.
-      if (/^(?:everything|all|all of it|all of them|both|(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple) (?:things|entries|items|foods|meals|snacks))\b/.test(m[1])) return null;
+      if (MANY_ENTRIES.test(m[1])) return null;
       // "two saved portions of oatmeal for lunch" logs new portions; it never edits the entry it came from.
       if (/\b(?:saved|portions?|servings?)\b|\bfor (?:breakfast|lunch|dinner|a snack|snack)\b/.test(m[1])) return null;
       return {name:m[1], day:m[2] || "today"};
@@ -4404,6 +4406,8 @@
     if ((m = /^i (?:(?:didn't|did not|didnt) (?:actually |really )?(eat|have|drink)|never (?:actually |really )?(?:ate|had|drank)) (.+?)(?: after all)?$/.exec(t))) {
       if (!m[1]) m[1] = /\bhad\b/.test(t) ? "have" : "eat";
       const said = m[2];
+      // "I didn't eat the oatmeal, only half" or "… all of the oatmeal" is a portion, not a food never eaten.
+      if (/\b(?:only|just|half|some|much|most|whole|entire|all|any|but|except|instead|more|less|than|quarter|third|bite|bites)\b/.test(said)) return null;
       if (/^(?:it|that|this)$/.test(said)) return {action:"remove", target:{last:true}};
       const tgt = target(said);
       if (!tgt) return null;

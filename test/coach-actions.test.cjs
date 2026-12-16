@@ -2441,6 +2441,10 @@ test("food diary edits: a food said not eaten is removed; more than one entry is
   assert.deepEqual(p("i didn't drink the protein shake yesterday"), {action:"remove", target:{name:"protein shake", day:"yesterday"}});
   // "Have" alone needs a matching diary entry, so "I didn't have time" goes on to other readers.
   assert.deepEqual(p("i didn't have the protein bar"), {action:"remove", target:{name:"protein bar", day:"today"}, loose:true});
+  // A portion said with the negative isn't a food never eaten, and a food named "All Bran" is still one entry.
+  for (const t of ["I didn't eat the oatmeal, only half", "i didn't eat all of the oatmeal", "i didn't eat the whole protein bar"]) assert.equal(p(t), null, t);
+  assert.deepEqual(p("remove All Bran from my food log"), {action:"remove", target:{name:"all bran", day:"today"}});
+  assert.deepEqual(p("the All Bran was 250 calories").target, {name:"all bran", day:"today"});
   for (const t of ["delete everything i logged today", "remove the last two things i logged", "remove all of it"]) {
     assert.equal(p(t), null, t);
     assert.equal(C.parseHistoryCorrection(t), null, t);
