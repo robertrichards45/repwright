@@ -149,6 +149,16 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("The copy Coach added was removed")
         check(await page.evaluate(DIARY) == original, "undo removes only the copy")
+        r = await say("log the oatmeal again")
+        await expect(r).to_contain_text("I’ll log it again in today’s diary, which adds 300 calories to today")
+        EDIT = """async cal => { %s const list = await RWDB.get('meals', key(now)); list[0] = {...list[0], cal}; await RWDB.put('meals', key(now), list); }""" % DAYS
+        await page.evaluate(EDIT, 150)
+        r = await say("yes")
+        await expect(r).to_contain_text("Nothing was saved because the records changed")
+        await expect(answers.last).to_contain_text("which adds 150 calories to today")
+        check(await page.evaluate(DIARY) == {"today":[["f1", 150], ["f2", 210]], "yesterday":Y}, "an entry changed in the meantime is not copied")
+        r = await say("no")
+        await page.evaluate(EDIT, 300)
 
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")

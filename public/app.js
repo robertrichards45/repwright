@@ -17933,9 +17933,14 @@ async function coachFoodLogEdit(q, request) {
     await offerCoachChange(q, {title:`Log ${name} again`, rows:[{label:"Today’s diary", before:"", after:`${name} (${cal(entry)})`}], scopeLabel:"Today’s food diary",
       reason:"This adds one copy of the entry. The original stays as it is.", major:false}, async () => {
       if (dayOf("today") !== today) return {ok:false, stale:true, message:"The day changed. Ask me again."};
-      let meals;
-      try { meals = await RWDB.appendFoodEntry(today, copy); } catch { return {ok:false, message:"I couldn’t save that on this device. Nothing changed."}; }
-      if (!Array.isArray(meals) || meals.filter(e => e?.id === copy.id).length !== 1) return {ok:false, message:"I couldn’t verify the new entry. Check Nutrition before trying again."};
+      // The copy is saved only while the entry it copies is still exactly what was reviewed.
+      let result;
+      try { result = await RWDB.appendReviewedFoodEntry({sourceDay:day, sourceId:entry.id, sourceExpected:expected, day:today, item:copy,
+        itemExpected:JSON.stringify(copy), localDay:today, validUntil:Date.now() + 30 * 60 * 1000}); }
+      catch { return {ok:false, message:"I couldn’t save that on this device. Nothing changed."}; }
+      if (!result?.saved) return {ok:false, stale:true, message:result?.reason === "source-changed" ? `${name} changed after I showed it. Ask me again. Nothing changed.` : "That diary changed. Ask me again. Nothing changed."};
+      const meals = await RWDB.get("meals", today).catch(() => null);
+      if (!Array.isArray(meals) || meals.filter(e => e?.id === copy.id && JSON.stringify(e) === JSON.stringify(copy)).length !== 1) return {ok:false, message:"I couldn’t verify the new entry. Check Nutrition before trying again."};
       refresh(today, meals);
       return {ok:true, message:`Saved: ${name} is logged again in today’s diary.`, undo:{type:"foodAdded", day:today, entry:copy}};
     }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll log it again in today’s diary${adds}. Save it?`);
