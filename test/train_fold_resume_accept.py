@@ -161,6 +161,22 @@ async def main():
      await pg.keyboard.press("Shift")
      await pg.evaluate("()=>{releaseTrainFrames();return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}")
      assert await pg.evaluate("()=>trainStaleScrollCalls===0")
+    if lock == 'skip' and not guide:
+     # The compact identity must agree with what the actual dock action saves.
+     await pg.locator('.tb-main [data-act="quickLog"]').tap()
+     await expect(pg.get_by_role('heading',name='Dumbbell row · Set 1')).to_be_visible()
+     await expect(pg.locator('#quickSet [name="weight"]')).to_have_value('35')
+     await pg.locator('#quickSet [name="weight"]').fill('37')
+     await pg.get_by_role('button',name='Complete set',exact=True).tap()
+     await pg.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[1].sets[0].done")
+     committed=await pg.evaluate("()=>RWDB.get('kv','active')")
+     assert committed['exercises'][0]==ended['exercises'][0]
+     assert committed['exercises'][2]==ended['exercises'][2]
+     row=committed['exercises'][1]['sets'][0]
+     assert row['id']=='second-set' and str(row['w'])=='37' and row['u']=='lb',row
+     assert committed['restSource']['exercise']=='second' and committed['restSource']['set']=='second-set',committed
+     await expect(pg.locator('#narrowTrainNext')).to_contain_text('Next: Barbell squat · Set 1')
+     await expect(pg.locator('#narrowTrainNext')).to_contain_text('Entered load: 185 lb')
     print(json.dumps({'lock':lock,'guide':guide,'before':a,'folded':folded,'after':b}))
     await c.close()
 asyncio.run(main())

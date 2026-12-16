@@ -25,7 +25,7 @@ This is a device test procedure, not evidence that a feature passes. It does not
 | B02 | Normal working set voice log | One spoken set result creates exactly one matching exercise/set/weight/reps record |
 | B03 | Timed or assisted set | Duration or assistance captured in correct units and correct set |
 | B04 | Rest timer | Audible chime when permitted, correct visible countdown, no stale expiry |
-| B05 | Set feedback | Feedback acknowledged and stored against the correct set |
+| B05 | Exercise feedback | With per-set questions off, Coach asks after the final working set only; feedback is acknowledged, saved to the correct exercise, and available for program review |
 | B06 | Ambient voices/music | No unintended set entry or destructive command; explicit confirmation for ambiguous requests |
 | B07 | Bluetooth headphones | Coach speech and mic follow selected audio route; disconnect handled safely |
 | B08 | Screen lock during rest | Timer does not drift or duplicate; audio behavior matches actual supported capabilities |
@@ -36,6 +36,16 @@ This is a device test procedure, not evidence that a feature passes. It does not
 | B13 | Cooldown and summary | Cooldown presented where planned; summary and share match recorded workout |
 | B14 | Coach unavailable or budget exceeded | Clear status; manual workout remains usable and local timers continue |
 | B15 | Edit workout | Requested scope (today or future) respected; no unwanted history changes |
+
+### Integrated hands-free workout check
+
+After individual checks, repeat a complete mixed workout twice on the same build with Bluetooth headphones and external music playing. Use a synthetic plan with a named warm-up, one multi-set lift, cardio, and a named cooldown. Exercise these existing scenarios together; passing one row alone does not establish hands-free readiness.
+
+1. **Start and progress (B01, B02, B04, B05).** Start by voice. Verify each recorded set against the exact exercise, set number, load and reps. Coach should give a save receipt only after saving. With per-set questions disabled, do not accept a feedback prompt after a non-final set. After the final set, answer once and verify the feedback in History and in program review; no program change should be reported as saved without verification.
+2. **Preserve place and audio (B06–B10, B15).** During rest, edit an upcoming exercise and verify that the running timer and completed sets remain intact. Exercise timer expiry and skip separately; each should lead to the correct exercise, set and prescribed load with no duplicate progress. Lock and reopen the phone; on devices with a cover display or compact mode, resize mid-workout as a separate trial. Identify the active exercise, set and load without relying on the timer alone. Record whether the actual player continues or resumes and whether Coach recovers without repeating or inventing a save.
+3. **Finish and reconcile (B11, B13).** Complete the planned cardio and cooldown, then reopen History. Compare the named phases, performed time, strength records, feedback and cardio measurements against the intended workout. A timeout, skipped item or backgrounded action must not create an invented result.
+
+The scenario requires physical verification for microphone, external music, lock behavior, and headphones. Do not authorize provider-billed tests, unattended updates or external distribution from this procedure. Record unsupported or untested combinations as BLOCKED or NOT RUN, not PASS.
 
 ## Gate C — in-place upgrade, no uninstall
 

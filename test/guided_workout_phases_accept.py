@@ -1,5 +1,7 @@
 """Browser checks for Guided Coach phase commands, including the native dictation bridge fixture."""
 import asyncio
+import io
+import wave
 import os
 import re
 
@@ -710,7 +712,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     print("PASS Chromium mock native: verified steady handoff audio policy:",handoff) if handoff else print(
         "PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
-async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False):
+async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False, local_music=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -738,6 +740,10 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
       }});""")
     if interrupt_journey:
         await ctx.add_init_script("window.RW_NATIVE.coachWake=true;")
+    if local_music:
+        await ctx.add_init_script("""window.journeyPlayers=[];
+          const AudioClass=window.Audio;
+          window.Audio=function(...args){const player=new AudioClass(...args);journeyPlayers.push(player);return player;};""")
     page=await ctx.new_page()
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
@@ -766,6 +772,22 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
+    if local_music:
+        fixture=io.BytesIO()
+        with wave.open(fixture,"wb") as clip:
+            clip.setnchannels(1);clip.setsampwidth(2);clip.setframerate(8000)
+            clip.writeframes(bytes(8000*2*45))
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        panel=page.get_by_role("dialog",name="Workout music",exact=True)
+        await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":fixture.getvalue()})
+        await panel.get_by_role("button",name="Play",exact=True).click()
+        await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
+        await panel.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          window.journeyTrack=journeyPlayers.find(p=>p.src.startsWith('blob:'));
+          window.journeyPauses=0;
+          journeyTrack.addEventListener('pause',()=>journeyPauses++);
+        }""")
     status=page.locator("#guidedStatus")
     phase=page.locator("#view:has([data-phase-card])")
     active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
@@ -967,6 +989,22 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     assert await page.evaluate("()=>journeySpeech.filter(t=>t.startsWith('How did the whole workout feel?')).length")==1
     assert len(await ids())==opening+2
     recapLine="In this saved workout, you logged 1 working set, 2 cardio entries."
+    if local_music:
+        # Completed recap readback deliberately fails quiet when the track
+        # owns audio. Verify that the exact written result and History remain
+        # available without claiming that this is fully spoken acceptance.
+        audio=await page.evaluate("()=>journeySpeech.length")
+        await command("How did I do?")
+        await expect(feedback.get_by_role("status")).to_contain_text(recapLine,timeout=2500)
+        await page.clock.run_for(750)
+        assert await page.evaluate("()=>journeySpeech.length")==audio
+        assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+        track=await page.evaluate("()=>({paused:journeyTrack.paused, pauses:journeyPauses, connected:!!journeyTrack.src})")
+        assert track=={"paused":False,"pauses":0,"connected":True},track
+        assert not blocked and not errors,(blocked,errors)
+        await ctx.close()
+        print("PASS mixed Guided workout and exact History with local music; completed recap is written while music owns audio")
+        return
     if not close_preflight:
         # Summary belongs to the just-finished model shown in this sheet,
         # and must not consume its separate optional feedback offer.
@@ -1861,6 +1899,7 @@ async def main():
         await complete_shortcut_journey(browser)
         await complete_shortcut_journey(browser,close_preflight=True)
         await complete_shortcut_journey(browser,interrupt_journey=True)
+        await complete_shortcut_journey(browser,local_music=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
         for stale_edit in ("timer-canceled","cursor-roundtrip"):
