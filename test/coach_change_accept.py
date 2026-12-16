@@ -732,7 +732,7 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
     await ctx.close()
 
 
-async def grounded_swap(browser, mode="typed"):
+async def grounded_swap(browser, mode="typed", request_override=None):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     traffic=[]; errors=[]
     async def local(r):
@@ -1061,7 +1061,7 @@ async def grounded_swap(browser, mode="typed"):
             "guided":"What can I do instead of the bench press for this workout?",
             "guided-open-lift-next":"Swap the next exercise",
         }.get(mode,"Hey, swap the next exercise" if mode=="guided-rest-next-stale" else "Hey, swap out the bench press for something else")
-        await speak(request)
+        await speak(request_override or request)
         await expect(status).to_contain_text("Option 1:")
         listed=await status.inner_text()
         if mode in ("guided-music","guided-cardio","guided-cardio-stale"):
@@ -2871,6 +2871,7 @@ async def main():
             await exact_single_next_set_refusal(browser,timer_words)
         for mode in ("typed","multi","gear-revise","gear-none","gear-stale","gear-initial","clarify","back","planned-gear-only","profile-gear-only","stale","voice","guided","guided-rest-next","guided-rest-next-gear","guided-rest-next-paused","guided-rest-next-stale","guided-open-lift-next","guided-open-lift-blocked","guided-music","guided-cardio","guided-cardio-stale"):
             await grounded_swap(browser,mode)
+        await grounded_swap(browser,"guided",request_override="Can you swap out the bench press in this workout?")
         for mode in ("guided-swap-current-finished","guided-swap-current-open","guided-swap-current-ready",
                      "guided-swap-current-paused","guided-swap-current-stale"):
             await grounded_swap(browser,mode)
