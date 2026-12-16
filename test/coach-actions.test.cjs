@@ -3534,3 +3534,14 @@ test("history corrections: a lift said as done on another day is moved there", (
   assert.equal(P("i did it on tuesday not monday"), null);
   assert.equal(C.scopeOf("I did bench on tuesday not monday"), "history");
 });
+
+test("food diary edits: a time earlier today, a unit written with its number, and the newest entry", () => {
+  const F = C.parseFoodLogEdit;
+  assert.deepEqual(F("the oatmeal this morning was 400 calories"), {action:"values", values:{cal:400}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("my oatmeal this morning was 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("remove the oatmeal from this morning").target, {name:"oatmeal", day:"today"});
+  assert.deepEqual(F("the chicken was 200g"), {action:"amount", amount:{value:200, unit:"g"}, target:{name:"chicken", day:"today"}});
+  assert.deepEqual(F("change the chicken to 6oz"), {action:"amount", amount:{value:6, unit:"oz"}, target:{name:"chicken", day:"today"}});
+  assert.deepEqual(F("delete my last food entry"), {action:"remove", target:{last:true}});
+  assert.deepEqual(F("remove the most recent entry"), {action:"remove", target:{last:true}});
+});
