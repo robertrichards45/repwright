@@ -253,3 +253,37 @@ test("interval progression needs two complete matching timers and explicit comfo
   const tooShort=studio.rebuild(revised,draft,{...rebuild,limit:7.6});
   assert.equal(dayAt({...revised,blocks:tooShort.blocks},3,1).items[0].reps,"30 s brisk");
 });
+
+test("Studio previews one extra rep at an exact ceiling from two explicit overall ratings without invented RPE",()=>{
+  const program=plan([workout(1,[bench])]);
+  const logs=[makeLog(1,{reps:7,rpe:"",feedback:{effort:"easy",note:"It felt easy and my form stayed steady.",stoppedEarly:false}}),
+    makeLog(5,{reps:6,rpe:"",feedback:{effort:"right",note:"It felt about right.",stoppedEarly:false}})];
+  const baseline=structuredClone({program,logs});
+  const atCap={...opts,atEquipmentCeiling:(_item,last,basis)=>last.weight===135&&last.unit==="lb"&&basis===""};
+  assert.equal(studio.adapt(program,logs,opts).details.length,0,"no registered ceiling");
+  assert.equal(studio.adapt(program,logs,{...atCap,withinLimit:()=>false}).details.length,0,"failed equipment guard");
+  assert.equal(studio.adapt(program,logs.map(row=>({...row,exercises:row.exercises.map(ex=>({...ex,sets:ex.sets.map(set=>({...set,r:8}))}))})),atCap).details.length,0,
+    "overall ratings alone cannot increase load or exceed the rep ceiling");
+  for(const [label,alter] of Object.entries({
+    "neutral note only":(row,ex)=>{ex.feedback={note:"My form stayed steady."};},
+    "pain":(row,ex)=>{ex.feedback={effort:"pain"};},
+    "hard":(row,ex)=>{ex.feedback={effort:"hard"};},
+    "high RPE":(row,ex)=>{ex.sets[0].rpe=9;},
+    "moderately high RPE":(row,ex)=>{ex.sets[0].rpe=8;},
+    "near failure":(row,ex)=>{ex.sets[0].rir=1;},
+    "explicit set conflict":(row,ex)=>{ex.sets[0].feedback={effort:"hard"};},
+    "incomplete":(row,ex)=>{ex.sets[0].done=false;},
+    "incompatible gym":row=>{row.equipmentToday={gym:{id:"other"},available:["bb"]};}
+  })){
+    const changed=structuredClone(logs);
+    alter(changed[0],changed[0].exercises[0]);
+    assert.equal(studio.adapt(program,changed,atCap).details.length,0,label);
+  }
+  const result=studio.adapt(program,logs,atCap);
+  assert.deepEqual({program,logs},baseline,"preview does not mutate the stored plan or measured History");
+  assert.equal(result.details[0]?.after,"7 reps per set");
+  const next=dayAt({...program,blocks:result.blocks},3,1).items[0];
+  assert.equal(next.load,"135 lb");
+  assert.equal(next.reps,"6-8");
+  assert.deepEqual(next.setTargets.rows.map(row=>row.r),["7","7","7"]);
+});

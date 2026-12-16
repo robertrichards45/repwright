@@ -36,11 +36,15 @@ def day(plan, week, weekday):
     return next(item for item in block["days"] if item["dow"] == weekday)
 
 
-async def check_progression_at_ceiling(page):
+async def check_progression_at_ceiling(page, overall=False):
     await page.clock.set_fixed_time(datetime(2026,12,9,15,tzinfo=timezone.utc))
     await page.goto(BASE+"/#planstudio")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     seed = SEED.replace("reps:'6-8'", "reps:'5–8'").replace("load:'135 lb'", "load:'Leave about 2–3 reps in reserve'").replace("r:'8'", "r:'6'")
+    if overall:
+        seed = seed.replace("rpe:'7',", "").replace(
+            "target:{sets:3,reps:'5–8'},sets",
+            "target:{sets:3,reps:'5–8'},feedback:{effort:daysAgo===1?'right':'easy'},sets")
     await page.evaluate(seed)
     await page.reload()
     await page.evaluate("""()=>RWDB.put('kv','gymProfiles',[{id:'gym',label:'Gym',equipment:['bb','bn','rk','db','bk'],
@@ -255,6 +259,11 @@ async def main():
         await cap_context.route("**/*",route)
         await check_progression_at_ceiling(await cap_context.new_page())
         await cap_context.close()
+        overall_context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
+                                                    service_workers="block",timezone_id="America/New_York")
+        await overall_context.route("**/*",route)
+        await check_progression_at_ceiling(await overall_context.new_page(), overall=True)
+        await overall_context.close()
         interval_context = await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,
                                                      service_workers="block",timezone_id="America/New_York")
         await interval_context.route("**/*",route)
