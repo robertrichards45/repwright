@@ -486,7 +486,9 @@
     let m, lead;
     if ((m = new RegExp(String.raw`^(?:please |can you |could you )?(?:move|shift|put) (?:my |the )?(.+?) to (?:the )?${TARGET}$`).exec(t))) lead = m[1].replace(/ from (?=\S+)/, " ");
     else if ((m = new RegExp(String.raw`^i (?:logged|put|entered|recorded|saved) (?:my |the )?(.+?),? but it was (?:actually |really )?(?:on |done on )?${TARGET}$`).exec(t))) lead = m[1];
-    else if ((m = new RegExp(String.raw`^(?:my |the )?([a-z][a-z' ]*?) (?:was|were) (?:actually |really )?(?:on |done on )?${TARGET},? not (?:on )?(yesterday|today|(?:\d+|[a-z]+) days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$`).exec(t))) lead = `${m[1]} ${m[5]}`;
+    else if ((m = new RegExp(String.raw`^(?:my |the )?([a-z][a-z' ]*?) (?:was|were) (?:actually |really )?(?:on |done on )?${TARGET},? not (?:on )?(yesterday|today|(?:\d+|[a-z]+) days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$`).exec(t))) lead = `${m[1]} ${/day$/.test(m[5]) && !/^(?:yester|to)day$/.test(m[5]) ? "on " : ""}${m[5]}`;
+    // "I did bench on Tuesday, not Monday": the day it was done comes first, the day it was logged second.
+    else if ((m = new RegExp(String.raw`^i (?:actually |really )?(?:did|trained|lifted|hit|ran) (?:my |the )?(?!(?:it|that|this|everything|all|them|those)\b)([a-z][a-z' ]*?) (?:on |done on )?${TARGET},? not (?:on )?(yesterday|today|(?:\d+|[a-z]+) days? ago|(?:last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day)$`).exec(t))) lead = `${m[1]} ${/day$/.test(m[5]) && !/^(?:yester|to)day$/.test(m[5]) ? "on " : ""}${m[5]}`;
     else if ((m = new RegExp(String.raw`^(?:my |the )?(.+?) (?:was|were|happened|should(?:'ve| have)? been|should be) (?:actually |really )?(?:on |done on )?${TARGET}$`).exec(t))) lead = m[1];
     else return null;
     const [, , target, ago, weekday] = m;
