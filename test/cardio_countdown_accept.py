@@ -173,6 +173,8 @@ async def pending_cardio_chime_ownership(browser):
     await page.add_init_script(SPEECH + """
       window.cardioResumes=[];
       window.cardioFallback=[];
+      window.cardioFixtureReady=false;
+      addEventListener("rw-coach-readiness",()=>{cardioFixtureReady=true;});
       const HTMLAudio=window.Audio;
       window.Audio=function(src){
         if(!window.useCardioFallback)return new HTMLAudio(src);
@@ -343,13 +345,21 @@ async def pending_cardio_chime_ownership(browser):
     }""")
     await page.set_viewport_size({"width":320,"height":720})
     await page.reload()
+    # The virtual interval clock is paused; poll readiness from Python.
+    # Measure the real controls after the unrelated startup redraw completes.
+    for _ in range(100):
+        if await page.evaluate("()=>cardioFixtureReady"):
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise AssertionError("Startup readiness did not settle before measuring the cardio controls")
     await expect(page.get_by_text("Go hard · Round 1 of 1",exact=True)).to_be_visible()
     one_before=await page.evaluate("()=>RWDB.get('kv','active')")
     pause_btn=page.locator('#intervalTimer [data-act=intervalPause]')
     stop_btn=page.locator('#intervalTimer [data-act=stopIntervals]')
     for button in [pause_btn,stop_btn]:
         box=await button.bounding_box()
-        assert 0<=box["x"] and box["x"]+box["width"]<=320 and box["width"]>=44,box
+        assert box is not None and 0<=box["x"] and box["x"]+box["width"]<=320 and box["width"]>=44,box
     await pause_btn.evaluate("button=>button.click()")
     await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
     assert (await page.evaluate("()=>RWDB.get('kv','active')"))["interval"]["pausedMs"]>0
@@ -2130,19 +2140,51 @@ async def spoken_terminal_interval_next(browser, mode="normal", *, steady=False)
 
 async def starting_reading_draft(browser,mode):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
-    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
-    await ctx.add_init_script(SPEECH)
+    hold_health=False
+    health_arrived=asyncio.Event()
+    release_health=asyncio.Event()
+    async def local(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            if hold_health:
+                health_arrived.set()
+                await release_health.wait()
+            return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    await ctx.add_init_script(SPEECH+"""
+    window.odometerReadyEvents=0;
+    addEventListener('rw-coach-readiness',()=>{odometerReadyEvents++;});
+    """)
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>RWDB.put('kv','active',{id:'odometer-draft',name:'Cardio',start:Date.now(),swaps:[],
       exercises:[{uid:'bike',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',odometerStart:'3 km',
       target:{sets:2,reps:'30 s hard',rest:60},sets:[{id:'first',t:'n'},{id:'second',t:'n'}]}]})""")
+    hold_health=mode=="health-during-entry"
     await page.reload()
     field=page.get_by_label("Starting machine reading (optional)")
+    if hold_health:
+        # A real typist may select an unchanged baseline just before the
+        # startup health response, before there is draft text to restore.
+        await asyncio.wait_for(health_arrived.wait(),timeout=5)
+        await field.select_text()
+        await expect(field).to_be_focused()
+        await page.evaluate("()=>window.odometerFocusedField=document.activeElement")
+        release_health.set()
+        await page.wait_for_function("()=>odometerReadyEvents===1")
+        await page.keyboard.insert_text("0 km")
+        observed=await page.evaluate("""()=>({same:odometerFocusedField.isConnected&&document.activeElement===odometerFocusedField,
+          reading:document.querySelector('[data-odometer-start] input').value})""")
+        assert observed=={"same":True,"reading":"0 km"},observed
+    else:
+        # Exercise the deliberate redraw, not an uncontrolled startup one.
+        await page.wait_for_function("()=>odometerReadyEvents===1")
     if mode=="clear":
         await field.fill("")
-    else:
+    elif not hold_health:
         await field.fill("0 km")
     await page.evaluate("""mode=>{
       window.odometerOldField=document.querySelector('[data-odometer-start] input');
@@ -2151,14 +2193,14 @@ async def starting_reading_draft(browser,mode):
       dispatchEvent(new HashChangeEvent('hashchange'));
     }""",mode)
     assert await page.evaluate("()=>!odometerOldField.isConnected")
-    expected={"save":"0 km","clear":"","changed":"3 km","new-baseline":"9 km"}[mode]
+    expected={"save":"0 km","clear":"","changed":"3 km","new-baseline":"9 km","health-during-entry":"0 km"}[mode]
     await expect(field).to_have_value(expected)
-    if mode in ("save","clear"):
+    if mode in ("save","clear","health-during-entry"):
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]["odometerStart"]=="3 km"
         await page.get_by_role("button",name="Save starting reading").click()
-        await expect(page.get_by_text(f"Starting reading {'saved' if mode=='save' else 'cleared'}.",exact=True)).to_be_visible()
+        await expect(page.get_by_text(f"Starting reading {'cleared' if mode=='clear' else 'saved'}.",exact=True)).to_be_visible()
         exercise=(await page.evaluate("()=>RWDB.get('kv','active')"))["exercises"][0]
-        assert exercise.get("odometerStart")==("0 km" if mode=="save" else None)
+        assert exercise.get("odometerStart")==(None if mode=="clear" else "0 km")
     print(f"PASS starting distance draft during Train redraw: {mode}")
     await ctx.close()
 
@@ -2166,7 +2208,7 @@ async def starting_reading_draft(browser,mode):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
-        for draft_mode in ("save","clear","changed","new-baseline"):
+        for draft_mode in ("save","clear","changed","new-baseline","health-during-entry"):
             await starting_reading_draft(browser,draft_mode)
         for mode in ("normal","optout","sound-off","music","music-device","music-optout","music-interrupted","peer","peer-active","route","stale"):
             await spoken_terminal_interval_next(browser,mode)
