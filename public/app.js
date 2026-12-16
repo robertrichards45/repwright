@@ -5838,6 +5838,12 @@ function startRest(e, set, notify = true) {
   ACTIVE.restSource={exercise:e.uid,set:set.id,at:set.at};
   if (notify) native({type:"restStart", seconds:sec, title:nextOpenSet()?.e.name || e.name});
 }
+function quietManualFinalSet(ei,si){
+  const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
+  return window.RW_NATIVE?.platform==="ios"&&workout?.guidanceOff===true&&
+    exercise?.kind==="strength"&&!exercise.skipped&&!exercise.group&&set&&!set.done&&set.t!=="w"&&
+    Number(exercise.target?.rest??S.settings.restDefault)===0&&exercise.sets.every(row=>row===set||row.done===true);
+}
 // A zero-rest final lifting set has no rest clock to signal its finish.
 // Play one completion cue after the saved set, not a second rest alarm.
 function finishExerciseWithoutRest(workout,exercise,set,onDone){
@@ -5861,7 +5867,7 @@ function finishExerciseWithoutRest(workout,exercise,set,onDone){
   },done);
   return true;
 }
-async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false} = {}) {
+async function completeSet(ei, si, {usePlaceholders = true, strict = false, values, expected, notifyGuide = true, restSeconds, writeLease, skipRest=false,suppressFallbackCue=false,suppressZeroRestCue=false} = {}) {
   const workout = ACTIVE;
   // A reviewed one-time rest is written in the same CAS as the set, but the
   // running clock is not published to the UI/native bridge until that CAS wins.
@@ -5962,7 +5968,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   render();
   if(z.done&&notifyGuide){
     const after=()=>guide.afterSet(z,e,{suppressFallbackCue});
-    if(!finishExerciseWithoutRest(workout,e,z,after))after();
+    if(suppressZeroRestCue||!finishExerciseWithoutRest(workout,e,z,after))after();
   }
   const committedSet=JSON.stringify(z);
   const undo = async () => {
@@ -6000,7 +6006,7 @@ async function completeSet(ei, si, {usePlaceholders = true, strict = false, valu
   };
   toast(z.done ? `${e.name}: set ${setLabelSeq(e)[si]} logged` : "Set unmarked",undo);
 }
-async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false}={}) {
+async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,expectedWorkout,notifyGuide=true,skipRest=false,suppressZeroRestCue=false}={}) {
   const workout=ACTIVE,exercise=workout?.exercises[ei],set=exercise?.sets[si];
   if(!set||exercise.skipped)return false;
   const marker=[set.done,set.at];
@@ -6018,7 +6024,7 @@ async function completeManualSet(ei,si,{usePlaceholders=true,values,writeLease,e
   if(expectedWorkout!==undefined&&expected!==expectedWorkout)return false;
   guidedWrite=true;
   try {
-    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected,writeLease,notifyGuide,skipRest});
+    await completeSet(ei,si,{usePlaceholders,strict:true,values,expected,writeLease,notifyGuide,skipRest,suppressZeroRestCue});
     return true;
   } catch(error) {
     if(error.message==="guided_stale"){
@@ -22951,8 +22957,9 @@ const armAudioOnInteraction=event=>{
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
   // logging the set when BeyondRep has seen music on the installed iPhone.
-  if(target?.closest?.('[data-act="doneSet"]')&&
-     (protectWorkoutMusicFromTimerMedia()||staleWorkoutAppleMusic()))return;
+  const doneSet=target?.closest?.('[data-act="doneSet"]');
+  if(doneSet&&(protectWorkoutMusicFromTimerMedia()||staleWorkoutAppleMusic()||
+      quietManualFinalSet(+doneSet.dataset?.ei,+doneSet.dataset?.si)))return;
   void armWorkoutAudio(true);
 };
 document.addEventListener("click",armAudioOnInteraction,true);
@@ -23360,7 +23367,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
-    case "doneSet": await completeManualSet(ei, si); break;
+    case "doneSet": await completeManualSet(ei,si,{suppressZeroRestCue:quietManualFinalSet(ei,si)}); break;
     case "addSet": {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
