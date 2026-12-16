@@ -160,6 +160,15 @@ async def main():
         r = await say("no")
         await page.evaluate(EDIT, 300)
 
+        r = await say("I didn't eat the oatmeal")
+        await expect(r).to_contain_text("I found Oatmeal in today’s diary (300 calories). I’ll remove it.")
+        r = await say("no")
+        r = await say("delete everything I logged today")
+        await expect(r).to_contain_text("Nothing was removed. I remove one entry at a time, so tell me which one, like a food (“remove the oatmeal”)")
+        r = await say("clear my food log")
+        await expect(r).to_contain_text("I remove food diary entries one at a time, so tell me which one, like “remove the oatmeal”")
+        check(await page.evaluate(DIARY) == original, "no keeps the oatmeal, and everything isn't read as one entry")
+
         r = await say("remove the pizza from my food log")
         await expect(r).to_contain_text("couldn’t find")
         check(await page.evaluate(DIARY) == original, "a food that isn't logged changes nothing")

@@ -17865,6 +17865,25 @@ async function saveReviewedFoodPortion(review,{claim=()=>true,focusDiary=false,w
 }
 // "I only ate half of that", "remove the snack I just logged", "move the protein bar to yesterday": a diary entry already
 // logged today or yesterday changes after a yes. Returns false when loose words match no diary food, so other edits run.
+async function coachBulkRemovalAnswer(q, bulk) {
+  const day = ymd(bulk.day === "yesterday" ? addDays(new Date(), -1) : new Date()), dayWord = bulk.day === "yesterday" ? "yesterday’s" : "today’s";
+  let first = null, empty = false;
+  if (bulk.scope !== "workout" && S.settings.nutritionOn) {
+    try {
+      const list = await RWDB.get("meals", day);
+      first = Array.isArray(list) ? list.find(e => e && typeof e.name === "string" && e.name.trim()) : null;
+      empty = !Array.isArray(list) || !list.length;
+    } catch { first = null; }
+  }
+  const food = first ? `“remove the ${first.name.trim().toLowerCase()}”` : "“remove the oatmeal”";
+  const text = bulk.scope === "food" && empty ? `Nothing was removed. ${dayWord[0].toUpperCase() + dayWord.slice(1)} food diary has nothing logged yet.`
+    : bulk.scope === "food" ? `Nothing was removed. I remove food diary entries one at a time, so tell me which one, like ${food}.`
+    : bulk.scope === "workout"
+      ? "Nothing was removed. Tell me which lift and which sets, like “delete the last two sets of bench yesterday” or “undo my last set”."
+      : `Nothing was removed. I remove one entry at a time, so tell me which one, like a food (${food}) or a set (“undo my last set”).`;
+  await coachPost(q, text, {movementNoWriteAt:Date.now()});
+}
+
 async function coachFoodLogEdit(q, request) {
   const C = RWCoachActions, target = request.target;
   const dayOf = which => ymd(which === "yesterday" ? addDays(new Date(), -1) : new Date());
@@ -21762,6 +21781,9 @@ async function askUnwatched(q,{typedHere=false}={}) {
       return;
     }
     if(coachOverallFeedbackRequested(q)){await openCoachOverallFeedback();return;}
+    // "Delete everything I logged today" or "clear my food log": Coach removes one entry at a time, so it says so and removes nothing.
+    const bulk=RWCoachActions.parseBulkRemoval(q);
+    if(bulk){await coachBulkRemovalAnswer(q,bulk);return;}
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
