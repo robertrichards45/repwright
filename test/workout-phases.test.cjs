@@ -735,3 +735,17 @@ test('workout cards show the verified named phase rather than a different concre
  const matched={html:'<p>Tracked elliptical row</p>',items:[{exId:'elliptical-steady'}]};
  assert.match(P.renderCard(selected,'warmup','general',[],false,()=>true,matched),/Tracked elliptical row/);
 });
+
+test("named schedule rows suppress only their own summary and never create a phase on a rest day",()=>{
+  const day={items:[{exId:"barbell-bench-press",ex:"Bench press",kind:"strength"}],
+    phaseTargets:{version:1,warmup:5,cooldown:3},
+    phaseActivities:{version:1,warmup:"spin-bike-steady",cooldown:"rowing-machine-steady"}};
+  const saved=JSON.stringify(day);
+  const {bookends}=P.plannedPhaseOrder(day,[],"general",id=>id!=="rowing-machine-steady");
+  assert.deepEqual(bookends,{warmup:{label:"Warm-up",description:"stationary bike, 5 min"}});
+  assert.deepEqual(P.targetSummary(day,Object.keys(bookends)),[
+    "Cool-down target: 3 min (optional)","Cool-down opening activity: rowing machine (optional)"
+  ]);
+  assert.equal(P.plannedPhaseOrder({...day,items:[{kind:"rest"}]}),null);
+  assert.equal(JSON.stringify(day),saved);
+});

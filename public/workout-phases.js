@@ -573,11 +573,11 @@
       <option value="cardio-first" ${selected?"selected":""}>Easy start, cardio rehearsal, then lifting rehearsal</option></select></label>
       <p class="small mute">This changes the selected plan day only. Readiness and equipment rules still apply when starting it.</p>`;
   }
-  function targetSummary(workout){
+  function targetSummary(workout,orderedPhases=[]){
     const planned=scheduledTargets(workout), activities=scheduledActivities(workout);
     return phases.flatMap(p=>[
-      ...(planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
-      ...(phaseRoutine(workout,p)?[labels[p]+' activity sequence: '+routineText(phaseRoutine(workout,p))+' (optional)']:
+      ...(!orderedPhases.includes(p)&&planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
+      ...(orderedPhases.includes(p)?[]:phaseRoutine(workout,p)?[labels[p]+' activity sequence: '+routineText(phaseRoutine(workout,p))+' (optional)']:
         activities?.[p]?[labels[p]+' opening activity: '+activityLabel(activities[p])+' (optional)']:[]),
       ...(p==="warmup"&&scheduledSequence(workout)?["Warm-up sequence: easy start, cardio rehearsal, then lifting rehearsal."]:[])
     ]);
@@ -652,19 +652,26 @@
     return collapsed?`<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary>${body}</details>`
       :`<section class="stack" aria-label="Plan warm-up note"><b>Plan warm-up note</b>${body}</section>`;
   }
-  function renderPlannedDay(day,limits=[],category='general',canUseActivity,concrete=null){
-    if(!Array.isArray(day?.items))return '';
-    const work=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest');
-    if(!work.length)return '';
+  function plannedPhaseOrder(day,limits=[],category='general',canUseActivity){
+    const work=Array.isArray(day?.items)?day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest'):[];
+    if(!work.length)return null;
     const exercises=work.map(({kind,exId})=>({kind,exId}));
     const state={exercises,authoredWarmup:scheduledWarmup(day),phaseActivities:scheduledActivities(day),phaseRoutines:scheduledRoutines(day),phaseStepOrder:scheduledSequence(day)?day.phaseStepOrder:undefined};
     const targets=scheduledTargets(day), plans=Object.fromEntries(phases.map(phase=>[phase,plan(phase,category,state,limits,canUseActivity)]));
-    const namedRow=phase=>{
+    const bookends=Object.fromEntries(phases.flatMap(phase=>{
       const info=plans[phase];
       const entries=info.routine||(info.preferred&&targets?.[phase]?[{id:info.preferred,minutes:targets[phase]}]:[]);
-      if(!entries.length)return "";
-      const descriptions=entries.map(({id,minutes})=>`${activityLabel(id)}, ${minutes} min`);
-      return `<li data-planned-phase="${phase}"><b>${labels[phase]}</b>: ${esc(descriptions.join('; then '))} <span class="mute">(skippable)</span></li>`;
+      return entries.length?[[phase,{label:labels[phase],description:entries.map(({id,minutes})=>`${activityLabel(id)}, ${minutes} min`).join('; then ')}]]:[];
+    }));
+    return {work,targets,plans,bookends};
+  }
+  function renderPlannedDay(day,limits=[],category='general',canUseActivity,concrete=null){
+    const order=plannedPhaseOrder(day,limits,category,canUseActivity);
+    if(!order)return '';
+    const {work,targets,plans,bookends}=order;
+    const namedRow=phase=>{
+      const row=bookends[phase];
+      return row?`<li data-planned-phase="${phase}"><b>${row.label}</b>: ${esc(row.description)} <span class="mute">(skippable)</span></li>`:"";
     };
     const start=namedRow('warmup'),end=namedRow('cooldown');
     const ordered=start||end?`<section class="fp-card stack" aria-label="Workout order"><h3>Workout order</h3>
@@ -740,6 +747,6 @@
       ${p==='cooldown'?`<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details>`:''}
     </section>`;
   }
-  const api={renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
+  const api={renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,plannedPhaseOrder,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);
