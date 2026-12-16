@@ -285,12 +285,28 @@ async function refreshActiveCoachPause(signal){
   SERVER={...SERVER,checked:true,online:true,ai:false,paused:true};
   return true;
 }
+function serverHealthState(j){
+    const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
+  return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
+}
+let liveForegroundHealth=null;
+function refreshLiveForegroundHealth(stillOpen){
+  if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
+  if(!liveForegroundHealth)liveForegroundHealth=readServerHealth().finally(()=>{liveForegroundHealth=null;});
+  return liveForegroundHealth.then(health=>{
+    if(document.hidden||!stillOpen()||navigator.onLine===false||SERVER.online&&SERVER.checked)return;
+    SERVER=serverHealthState(health);
+    // Update only the open Coach controls, never resume a conversation,
+    // redraw Train or start a queued workout review.
+    window.dispatchEvent(new Event("rw-coach-readiness"));
+  },()=>{});
+}
 async function checkServer() {
   try {
     const j = await readServerHealth();
-    const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-    SERVER = {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
-      disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
+    SERVER=serverHealthState(j);
+    const {provider}=SERVER;
     if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
     lastCueHealth={provider,passcode:SERVER.passcode,disabled:SERVER.disabled.slice()};
     if (provider && S.settings.aiConsent && S.settings.aiConsentProvider !== provider) {
@@ -13568,7 +13584,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
     voiceSetting:RWGuided.voices.includes(voiceSetting) ? voiceSetting : "auto", passcode,
-    unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null,
+    unavailable, getLiveStartBlock:!previewOnly?()=>liveCoachStartBlock(passcode):null, refreshForegroundHealth:!previewOnly?refreshLiveForegroundHealth:null,
     emergencyPaused:!previewOnly?()=>SERVER.online&&SERVER.checked&&SERVER.paused===true:null,
     refreshEmergencyPause:!previewOnly?refreshActiveCoachPause:null,
     explicitStartOnly:unavailable===liveCoachChecking,
