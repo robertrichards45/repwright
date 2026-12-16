@@ -456,13 +456,19 @@ async def short_workout_clock(browser,mode="rest"):
         await expect(send).to_be_enabled()
         await field.fill(question)
         await send.click()
-        await page.wait_for_function("""async ([before,question])=>{
-          const rows=(await RWDB.get('kv','chat'))||[];
-          return rows.length>=before+2&&rows[before]?.role==='user'&&
-            rows[before]?.content===question&&rows[before+1]?.role==='assistant';
-        }""",arg=[len(previous),question],timeout=5000)
-        actual=await chat()
-        assert len(actual)==len(previous)+2,(mode,question,[(m["role"],m["content"]) for m in actual])
+        # Poll the resolved IndexedDB value and assert against that same snapshot.
+        # A Promise returned to wait_for_function is not a readiness barrier.
+        offset=len(previous)
+        deadline=asyncio.get_running_loop().time()+5
+        while True:
+            actual=await chat()
+            if len(actual)>=offset+2:
+                break
+            if asyncio.get_running_loop().time()>=deadline:
+                raise AssertionError((mode,question,"no durable reply",[(m["role"],m["content"]) for m in actual]))
+            await asyncio.sleep(.05)
+        assert len(actual)==offset+2,(mode,question,[(m["role"],m["content"]) for m in actual])
+        assert (actual[offset]["role"],actual[offset]["content"],actual[offset+1]["role"])==("user",question,"assistant")
         # A read can cancel an earlier confirmation card, not replace the
         # earlier user/Coach messages or duplicate the current answer.
         fields=lambda rows:[(m.get("mid"),m["role"],m["content"]) for m in rows]
