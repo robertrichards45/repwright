@@ -3508,4 +3508,7 @@ test("history corrections: a set taken to failure is RPE 10", () => {
   assert.deepEqual(P("set 2 of squats on monday was taken to failure"), {weekday:1, set:2, exercise:"squats", rpe:10});
   assert.deepEqual(P("all my bench sets yesterday were to failure"), {daysAgo:1, exercise:"bench", rpe:10, allSets:true});
   for (const words of ["i went to failure yesterday", "my workout yesterday was to failure"]) assert.equal(P(words), null, words);
+  assert.equal(P("add a note to yesterday's workout: The Bench Was To Failure").workoutNote, "The Bench Was To Failure");
+  assert.equal(P("note on bench yesterday: last set was to failure").rpe, undefined);
+  assert.equal(P("feedback for squats yesterday the last set was to failure")?.rpe, undefined);
 });

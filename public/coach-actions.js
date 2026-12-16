@@ -632,6 +632,8 @@
   // "The last set of squats yesterday was to failure", "I went to failure on my last bench set": a set taken to failure
   // is RPE 10 on the effort scale, so it's read the way "was RPE 10" is.
   function failureAsEffort(t) {
+    // A note or feedback keeps the words the person gave it.
+    if (/:|\b(?:note|notes|feedback|comment|comments|saying|says)\b/.test(t)) return t;
     const out = t.replace(/ (?:was|were) (?:taken |done |gone |pushed )?(?:to|until|till) failure$| (?:was|were) (?:a |my )?failure sets?$/, " was rpe 10")
       .replace(/^((?:yesterday|today|this morning|(?:on |last )?(?:sun|mon|tues|wednes|thurs|fri|satur)day),? )?i (?:went|took (?:it|that|the set)|pushed (?:it|that|the set)) to failure (?:on|for|in) (?!(?:it|that|this|everything|all|every)\b)([a-z].*)$/,
         (m, day, rest) => `${rest}${day ? " " + day.replace(/,? $/, "") : ""} was rpe 10`);
