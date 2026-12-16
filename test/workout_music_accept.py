@@ -2276,7 +2276,7 @@ async def missing_atomic_wake_writer(browser):
     print("PASS missing atomic Wake writer: no permission on enable; explicit Off still stops locally")
 
 
-async def installed_live_foreground_readiness(browser):
+async def installed_live_foreground_readiness(browser, hidden_first=False):
     ctx=await browser.new_context(service_workers="block")
     health=0
     healthy=False
@@ -2311,10 +2311,17 @@ async def installed_live_foreground_readiness(browser):
     await expect(live).to_be_disabled()
     old=health
     healthy=True
-    await page.evaluate("""()=>{const fire=()=>dispatchEvent(new Event('rw-health-resume'));
-      Object.defineProperty(document,'hidden',{value:true,configurable:true});
-      fire();delete document.hidden;fire();fire();fire();}""")
+    if hidden_first:
+        await page.evaluate("""()=>{const fire=()=>dispatchEvent(new Event('rw-health-resume'));
+          Object.defineProperty(document,'hidden',{value:true,configurable:true});
+          fire();fire();}""")
+        assert health==old
+        await expect(live).to_be_disabled()
+        await page.evaluate("""()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));}""")
+    else:
+        await page.evaluate("""()=>{for(let i=0;i<3;i++)dispatchEvent(new Event('rw-health-resume'));}""")
     await expect(live).to_be_enabled()
+    await page.evaluate("""()=>document.dispatchEvent(new Event('visibilitychange'))""")
     assert health==old+1,(old,health)
     assert await page.evaluate("()=>mediaCalls")==[]
     assert not blocked,blocked
@@ -2327,6 +2334,7 @@ async def run():
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         await quiet_launch_and_music_controls(browser)
         await installed_live_foreground_readiness(browser)
+        await installed_live_foreground_readiness(browser, hidden_first=True)
         await coach_off_timer_preserves_workout_music(browser,written_options=True)
         await coach_off_timer_preserves_workout_music(browser)
         for finality in ("with-rest","final","unobserved-final"):
