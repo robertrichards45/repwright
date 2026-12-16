@@ -3314,7 +3314,7 @@ async def spoken_future_cardio_split(browser,mode):
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
       const bike=mode.startsWith('future-bike-');
-      const row=mode==='lift-review'?{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',reps:'5',sets:3,rest:90}:{exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
+      const row=mode.startsWith('lift-')?{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',reps:'5',sets:3,rest:90}:{exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
       S.activeProgramId='plan';S.startDate='2026-12-07';S.dayOverrides={};delete S.pause;
       await RWDB.put('kv','state',S);
       await RWDB.put('programs','plan',{id:'plan',name:'Fixture plan',weeksTotal:3,revisions:[],blocks:[
@@ -3358,8 +3358,12 @@ async def spoken_future_cardio_split(browser,mode):
     plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
     history=lambda:page.evaluate("()=>RWDB.all('sessions')")
     active,prior,logs=await read(),await plan(),await history()
-    if mode=="lift-review":
-        await reply(await wake(),"Change all my Barbell bench press to 8 reps going forward")
+    if mode.startswith("lift-"):
+        weight=mode=="lift-load"
+        initial="one hundred and thirty-five pounds" if weight else "8 reps"
+        final="135 pounds" if weight else initial
+        phrase=lambda target:f"Change all my Barbell bench press to {target} going forward"
+        await reply(await wake(),phrase(initial))
         await expect(status).to_contain_text("future workouts")
         assert await read()==active and await plan()==prior
         review=page.get_by_role("region",name="Future plan review",exact=True)
@@ -3374,14 +3378,20 @@ async def spoken_future_cardio_split(browser,mode):
         await expect(review).to_have_count(0)
         await reply(await wake(),"yes")
         assert await plan()==prior
-        await reply(await wake(),"Change all my Barbell bench press to 8 reps going forward")
+        await reply(await wake(),phrase(final))
         await expect(review).to_be_visible()
+        if weight:
+            await expect(review).to_contain_text("135 lb")
+            await review.get_by_role("button",name="Cancel",exact=True).click()
+            assert await plan()==prior
+            await reply(await wake(),phrase(initial))
+            await expect(review).to_contain_text("135 lb")
         await save.click()
         await expect(page).to_have_url(BASE+"/#train")
         await expect(status).to_contain_text("Plan change saved and verified")
         revised=await plan()
         assert len(revised["revisions"])==1
-        assert any(item["reps"]=="8" for block in revised["blocks"] for day in block["days"] for item in day["items"])
+        assert any(item.get("load" if weight else "reps")==("135 lb" if weight else "8") for block in revised["blocks"] for day in block["days"] for item in day["items"])
         assert await read()==active and await history()==logs and posts==[] and errors==[]
         await ctx.close()
         return
@@ -5767,6 +5777,7 @@ async def main():
         for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch","bike-15","wrong-total","unavailable","changed-equipment"):
             await spoken_exact_cardio_split(browser,mode)
         await spoken_future_cardio_split(browser,"lift-review")
+        await spoken_future_cardio_split(browser,"lift-load")
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged","future-bike-15","future-bike-wrong-total","future-bike-gear-change"):
             await spoken_future_cardio_split(browser,mode)
         for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):

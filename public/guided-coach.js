@@ -27,6 +27,13 @@
     const tens = tensWords.indexOf(parts[0]), ones = smallNumbers.indexOf(parts[1]);
     return parts.length === 2 && tens >= 2 && ones >= 1 && ones <= 9 ? hundreds + tens * 10 + ones : NaN;
   }
+  const exactSpokenWeightWords = new RegExp("^("+workoutNumberWord+"(?:[ -]"+workoutNumberWord+"){0,5}) (lb|kg)$");
+  function parseExactSpokenWeightWords(value) {
+    const m=exactSpokenWeightWords.exec(value);
+    if(!m)return null;
+    const amount=readWorkoutNumber(m[1]);
+    return Number.isSafeInteger(amount)&&amount>0&&amount<=2000?amount+" "+m[2]:null;
+  }
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
   const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
     workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|per dumbbell))?[.!]?$","i");
@@ -958,7 +965,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

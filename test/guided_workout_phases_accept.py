@@ -21,13 +21,13 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.stepVoice=[];window.stepBridge=[];
+    await ctx.add_init_script("""window.stepVoice=[];window.stepVoiceEnded=[];window.stepBridge=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>stepBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{
         getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
-        speak(u){stepVoice.push(u.text);setTimeout(()=>u.onend?.(),10);}
+        speak(u){stepVoice.push(u.text);setTimeout(()=>{const finish=u.onend;if(finish){finish();stepVoiceEnded.push(u.text);}},10);}
       }});""")
     if peer_step:
         await ctx.add_init_script("""window.phaseTones=[];window.stepHidden=0;window.phaseMedia={plays:0,pauses:0};
@@ -149,18 +149,25 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
             await result(ids[-1],"next step")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
         else:
-            await wake(3,"next step and log warm-up")
-            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('No warm-up step changed'))")
+            async def wake_and_hear(n,text,cue):
+                # Repeat and rejected timer commands don't change the cursor.
+                # A visible matching status from an earlier turn cannot prove
+                # the new exact saved-workout read or cue has finished.
+                before_end=await page.evaluate("()=>stepVoiceEnded.length")
+                await wake(n,text)
+                await page.wait_for_function(
+                    "([start,cue])=>stepVoiceEnded.slice(start).some(x=>x.includes(cue))",
+                    arg=[before_end,cue])
+            await wake_and_hear(3,"next step and log warm-up","No warm-up step changed")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
-            await wake(4,"start the step timer")
+            await wake_and_hear(4,"start the step timer","No warm-up step changed")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
             await expect(dialog.get_by_role("timer",name="Step time left")).to_have_count(0)
-            await wake(5,"next step")
+            await wake_and_hear(5,"next step","Step 2 of 2 is shown")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
-            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 2 of 2 is shown'))")
-            await wake(6,"repeat this step")
+            await wake_and_hear(6,"repeat this step","Step 2 of 2 is shown")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
-            await wake(7,"finish guide")
+            await wake_and_hear(7,"finish guide","End of the guide")
             await expect(dialog.get_by_role("status")).to_contain_text("End of warm-up guide")
             await wake(8,"close the guide")
             await expect(dialog).to_have_count(0)
