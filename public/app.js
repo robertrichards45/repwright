@@ -228,9 +228,9 @@ function redrawAfterConnectionChange(){
   // An already open Coach sheet is separate from the page render. Tell
   // it to re-read current availability even if we preserve a focused form.
   window.dispatchEvent(new Event("rw-coach-readiness"));
-  // Keep the same input and keyboard while a lifter is entering a set.
-  // Connection changes only need to update the header while this field is focused.
-  if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus"))||
+  // Keep the same input and keyboard during set or odometer entry. The
+  // connection update only needs to update the header while either is focused.
+  if((route()==="train"&&ACTIVE&&$("#view .logger input[data-in]:focus, #view .logger [data-odometer-owner] input[name=baseline]:focus"))||
       (route()==="settings"&&hasWorkoutReminderDraft())){
     $("#netDot").hidden=noticeHidden();
     return;
