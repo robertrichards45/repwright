@@ -596,7 +596,16 @@
   }
   // Collective words only: "All Bran" is one food, "all of it" and "everything I logged" are not.
   const MANY_ENTRIES = /^(?:everything|all|both|all of (?:it|them|that|those)|both of (?:them|those|these))$|^(?:everything|all) (?:i|that|we|from)\b|^(?:all|both) (?:of )?(?:my|the|those|these) (?:entries|foods|meals|snacks|things|items|exercises|sets|workouts|lifts)\b|^(?:the )?(?:last|first) (?:\d+|two|three|four|five|few|couple)(?: of)? (?:things|entries|items|foods|meals|snacks|sets|exercises)\b/;
+  // "The second set of squats in my last workout", "bench in yesterday's workout": the workout named after the lift is
+  // only the day, so it's said the way the readers below read a day, and never becomes part of the exercise's name.
+  function workoutAsDay(t) {
+    const IN = String.raw`(?:in|from|during|at) (?:my |the |that )?`, KIND = String.raw`(?:workout|session|gym session|training session|lifting session)`;
+    return t.replace(new RegExp(String.raw`\b${IN}(?:last|previous|most recent|latest) ${KIND}\b`), "last workout")
+      .replace(new RegExp(String.raw`\b${IN}yesterday'?s ${KIND}\b`), "yesterday")
+      .replace(new RegExp(String.raw`\b${IN}(sun|mon|tues|wednes|thurs|fri|satur)day'?s ${KIND}\b`), "on $1day");
+  }
   function parseHistoryCorrectionBody(text) {
+    if (text != null && workoutAsDay(normalize(text)) !== normalize(text)) text = workoutAsDay(normalize(text));
     {
       // "Bench yesterday I did 8, 8 and 6": every set's reps in order, and the weights stay as logged.
       const moved = text != null ? liftMove(normalize(text)) : null;

@@ -135,6 +135,14 @@ async def main():
         r = await say("no")
         await expect(r).to_contain_text("didn’t change anything")
         check(await page.evaluate(SETS) == original, "no saves nothing")
+
+        # The workout said after the lift is the day, never part of the lift's name
+        for words in ["the second set of bench in my last workout was 7 reps", "set 2 of bench in yesterday's workout was 7 reps"]:
+            r = await say(words)
+            await expect(r).to_contain_text("for set 2")
+            await expect(r).not_to_contain_text("in my")
+            r = await say("no")
+            check(await page.evaluate(SETS) == original, f"no saves nothing for “{words}”")
         # A set done but never logged: added after the logged sets on yes, volume recalculated, undo takes it out
         r = await say("I did one more set of bench yesterday, 6 reps at 205")
         await expect(r).to_contain_text("I’ll add a set of 205 lb × 6 after them")
