@@ -837,8 +837,18 @@ input:not([type]),input[type=text],input[type=number],input[type=search],input[t
 .btn.sm,.fp-btn.sm{min-width:44px}.seg button,.fp-act,.fp-chips a{min-height:44px}.fp-icon{min-width:44px;min-height:44px}
 .seg button[data-act="calcBump"]{min-width:44px}
 label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
+.train-narrow-next{display:none}
+@media(max-width:520px){
+.train-dock .timer{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px 6px}
+.train-dock .timer .t-wrap{grid-column:1/-1;display:flex;align-items:center;gap:8px;min-width:0}
+.train-dock .timer .t-wrap .small{min-width:0;overflow-wrap:anywhere}
+.train-dock .timer .t{font-size:calc(22px * var(--ts,1));flex:none;margin-inline-start:auto}
+.train-dock #timer button{padding-inline:2px;min-height:44px;min-width:44px}
+}
+
 /* Very narrow screens or 200% text zoom: keep the workout bar, tab bar and set table usable. */
 @media(max-width:320px){
+.train-narrow-next{position:sticky;top:var(--hdr-h,64px);z-index:19;display:grid;gap:2px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:calc(12px * var(--ts,1));line-height:1.25;overflow-wrap:anywhere}.train-narrow-next span{color:var(--mute)}
 .thumbbar.train-dock{position:static;margin-top:12px;border:1px solid var(--line);border-radius:14px}.thumbbar .tb-main{flex-wrap:wrap}.thumbbar .tb-info{flex:1 1 100%}.thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
 nav.tabs{padding-inline:2px;grid-template-columns:repeat(5,minmax(0,1fr))}nav.tabs a{min-width:0;font-size:calc(9px * var(--ts,1));overflow:hidden}nav.tabs a span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}nav.tabs a svg{width:20px;height:20px}
 header.top{gap:6px;padding-inline:8px}header.top .chip{min-width:0;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;font-size:calc(11px * var(--ts,1))}header.top .iconbtn{width:44px;height:44px;flex-shrink:0}

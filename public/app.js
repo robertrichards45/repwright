@@ -951,6 +951,7 @@ function render() {
   }
   fpHeaderWatch();
   if (r !== lastRoute) { window.scrollTo(0, 0); lastRoute = r; }
+  if(r==="train")rememberTrainViewport();
 }
 window.addEventListener("hashchange", render);
 
@@ -3436,7 +3437,7 @@ VIEWS.train = () => {
   }
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
-  return `<div class="stack logger">
+  return `${narrowTrainNext(next)}<div class="stack logger">
   <section class="card train-overview" aria-label="Workout progress">
     <div class="row between train-heading"><div><span class="tag">In progress</span><h1>${esc(A.name)}</h1></div>
       <button class="btn pri" data-act="finishW">Finish</button></div>
@@ -3480,6 +3481,60 @@ VIEWS.train = () => {
     <div class="row tb-main">${next ? nextSetBar(next) : `<div class="tb-info"><b>All planned sets done</b><span class="small mute">Add more or finish</span></div><button class="btn pri" data-act="finishW">Finish</button>`}</div>`}
   </div>`;
 };
+// A narrow display keeps the full dock in the page, not over the controls.
+function enteredTrainLoad(e,set){
+  return e.kind==="strength"&&recordedLoadBasis(e)!=="unknown"&&hasEnteredLoad(set)&&["lb","kg"].includes(set.u)&&
+    Number.isFinite(Number(set.w))&&Number(set.w)>=0&&Number(set.w)<=2000
+    ? `Entered load: ${String(set.w).trim()} ${set.u}${e.assisted?" assistance":previousLoadLabel(e)}`:"";
+}
+function narrowTrainNext(next){
+  if(!next)return "";
+  const {e,si}=next,weight=enteredTrainLoad(e,e.sets[si]);
+  return `<div id="narrowTrainNext" class="train-narrow-next" aria-label="Next workout set">
+    <b>${esc(e.name)} · Set ${esc(setLabelSeq(e)[si])}</b><span data-train-entered-load ${weight?"":"hidden"}>${esc(weight)}</span></div>`;
+}
+let trainViewportAnchor=null, trainViewportWidth=window.innerWidth, trainViewportFrame=0, trainViewportInteraction=0;
+for(const name of ["pointerdown","touchmove","wheel","keydown","input","focusin"]){
+  document.addEventListener(name,event=>{
+    if(event.isTrusted&&route()==="train")trainViewportInteraction++;
+  },{capture:true,passive:true});
+}
+function rememberTrainViewport(){
+  if(trainViewportWidth!==window.innerWidth)return;
+  if(route()!=="train"||!ACTIVE||!(window.scrollY>1)||$("#sheet")||document.activeElement?.matches("input,select,textarea,[contenteditable]")){trainViewportAnchor=null;return;}
+  const top=$("#narrowTrainNext")?.getBoundingClientRect?.().bottom||$("header.top")?.getBoundingClientRect?.().bottom||0;
+  const line=Math.max(top,Math.min(window.innerHeight-1,window.innerHeight*.45));
+  const visibleCards=ACTIVE.exercises.map(e=>{
+    const card=document.getElementById("ex-"+e.uid);
+    return {uid:e.uid,rect:card?.getBoundingClientRect?.()};
+  }).filter(({rect})=>rect&&rect.bottom>line&&rect.top<window.innerHeight);
+  const visible=visibleCards.find(({rect})=>rect.top>=top&&rect.top<window.innerHeight*.65)||visibleCards[0];
+  trainViewportAnchor=visible?{workout:ACTIVE.id,start:ACTIVE.start,uid:visible.uid,top:visible.rect.top,y:window.scrollY,interaction:trainViewportInteraction}:null;
+}
+window.addEventListener("scroll",rememberTrainViewport,{passive:true});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)rememberTrainViewport();});
+window.addEventListener("hashchange",()=>requestAnimationFrame(rememberTrainViewport));
+window.addEventListener("resize",()=>{
+  const width=window.innerWidth;
+  if(width===trainViewportWidth)return;
+  const anchor=trainViewportAnchor, oldWidth=trainViewportWidth, interaction=trainViewportInteraction;
+  trainViewportWidth=width;
+  if(Math.abs(oldWidth-width)<120&&(oldWidth<=320)===(width<=320)){rememberTrainViewport();return;}
+  if(trainViewportFrame)cancelAnimationFrame(trainViewportFrame);
+  trainViewportFrame=requestAnimationFrame(()=>{
+    trainViewportFrame=0;
+    if(anchor&&anchor.interaction===interaction&&interaction===trainViewportInteraction&&Math.abs(window.scrollY-anchor.y)<=2&&
+       route()==="train"&&ACTIVE?.id===anchor.workout&&ACTIVE.start===anchor.start&&!$("#sheet")&&
+       !document.activeElement?.matches("input,select,textarea,[contenteditable]")){
+      const card=document.getElementById("ex-"+anchor.uid);
+      if(card){
+        const delta=card.getBoundingClientRect().top-anchor.top;
+        if(Math.abs(delta)>1)window.scrollBy(0,delta);
+      }
+    }
+    rememberTrainViewport();
+  });
+});
 function nextOpenSet() { if (!ACTIVE) return null; for (let ei = 0; ei < ACTIVE.exercises.length; ei++) { const e = ACTIVE.exercises[ei]; if (e.skipped) continue; const si = e.sets.findIndex(z => !z.done); if (si >= 0) return {e, ei, si}; } return null; }
 const pairedSetUnverified="I couldn’t verify the next set in this superset. Check and log the exact row in Train. Nothing was logged.";
 function guidedNextOpenSet(){
@@ -3628,6 +3683,7 @@ function previousWorkingSet(e, si) {
   return row?{row,exercise:previous.e}:null;
 }
 function nextSetBar({e, ei, si}) {
+  const entered=enteredTrainLoad(e,e.sets[si]);
   const prior = previousWorkingSet(e, si);
   const previous = prior && e.kind === "strength" && prior.row.r
     ? `Last: ${hasEnteredLoad(prior.row) ? fmtW(prior.row.w, prior.row.u) + " " + S.settings.units +
@@ -3636,7 +3692,8 @@ function nextSetBar({e, ei, si}) {
   const interval = cardioTiming(e);
   const action = interval ? "startIntervals" : e.kind === "strength" ? "quickLog" : "jumpSet";
   return `<div class="tb-info"><span class="small mute">Next set · ${esc(setLabelSeq(e)[si])}</span><b>${esc(e.name)}</b>
-    ${previous ? `<span class="small mute">${esc(previous)}</span>` : ""}</div>
+    <span class="small mute" data-train-entered-load ${entered?"":"hidden"}>${esc(entered)}</span>
+    ${previous ? `<span class="small mute" data-train-last-load ${entered?"hidden":""}>${esc(previous)}</span>` : ""}</div>
     <button class="btn pri" data-act="${action}" data-ei="${ei}" data-si="${si}">${interval ? interval.steady ? "Start cardio" : "Start intervals" : e.kind === "strength" ? "Log set" : "Open set"}</button>`;
 }
 function quickLog(ei, si) {
@@ -5106,7 +5163,7 @@ function pausedLiftingRestMs(workout) {
 function timerHtml() {
   const paused=pausedLiftingRestMs(ACTIVE), left=Math.max(0,Math.ceil((paused||restEnd-Date.now())/1000));
   return `<div class="timer" id="timer" data-until="${restEnd}" role="timer" aria-live="off">
-    <div class="t-wrap"><span class="small">${paused?"Rest paused":"Rest"}${restFor?" · "+esc(restFor):""}</span><span class="t" id="tleft">${Math.floor(left/60)}:${pad(left%60)}</span></div>
+    <div class="t-wrap"><span class="small">${paused?"Rest paused":"Rest"}${restFor?" after "+esc(restFor):""}</span><span class="t" id="tleft">${Math.floor(left/60)}:${pad(left%60)}</span></div>
     ${paused?'<button data-act="rest" data-d="resume" aria-label="Resume rest timer">Resume</button>':
       '<button data-act="rest" data-d="-15" aria-label="Subtract 15 seconds">−15</button><button data-act="rest" data-d="15" aria-label="Add 15 seconds">+15</button><button data-act="rest" data-d="pause" aria-label="Pause rest timer">Pause</button>'}
     <button data-act="rest" data-d="skip">Skip</button></div>`;
@@ -23846,6 +23903,12 @@ document.addEventListener("input", e => {
     z[t.dataset.in]=t.value;delete z.excludeFromWorkout;
     if(t.dataset.in==="w"){
       z.u=S.settings.units;
+      const next=guide.enabled()?guidedNextOpenSet():nextOpenSet();
+      if(next?.e===exercise&&exercise.sets[next.si]===z){
+        const label=enteredTrainLoad(exercise,z);
+        for(const output of $$("[data-train-entered-load]")){output.textContent=label;output.hidden=!label;}
+        const history=$("[data-train-last-load]");if(history)history.hidden=!!label;
+      }
       const warning=t.closest?.(".exc")?.querySelector("[data-workout-limit-warning]");
       if(warning)warning.hidden=!workoutHasOverLimitSet(exercise);
     }

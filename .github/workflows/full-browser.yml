@@ -103,6 +103,7 @@ jobs:
             test/multiwindow_accept.py \
             test/navigation_accept.py \
             test/workout_music_accept.py \
+            test/train_fold_resume_accept.py \
             test/new_user_calm_accept.py \
             test/nutrition_accept.py \
             test/premium.py \
