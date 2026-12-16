@@ -856,6 +856,27 @@ test("automatic Coach effort listening accepts narrowly scoped replies, not back
   ]) assert.equal(C.automaticEffortReply(input), false, String(input));
 });
 
+test("automatic overall feedback permits one bounded form clause, not other speech",()=>{
+  assert.equal(C.automaticEffortReply("It felt good but my lower back started hurting.","exercise"),true);
+  for(const q of ["It felt good but my form stayed steady.","This exercise felt hard and my technique was sloppy."]){
+    assert.equal(C.automaticEffortReply(q,"exercise"),true,q);
+    for(const scope of ["set","cardio-exercise",undefined])assert.equal(C.automaticEffortReply(q,scope),false,q);
+  }
+  const checked={id:"technique",start:Date.now()-60000,exercises:[{
+    exId:"barbell-bench-press",kind:"strength",target:{sets:2,reps:"8"},
+    sets:[{t:"n",done:true,r:"8",w:"135",u:"lb"},{t:"n",done:true,r:"8",w:"135",u:"lb"}],
+    feedback:{effort:"right",note:"It felt good but my form stayed steady.",stoppedEarly:false}
+  }]};
+  const signals=C.feedbackSignals([checked],"barbell-bench-press");
+  assert.deepEqual(signals.comments,["it felt good but my form stayed steady"]);
+  assert.equal(signals.easy,0);
+  assert.equal(signals.ready,false);
+  for(const q of ["It did not feel good but my form stayed steady.","It felt good but my form was not steady.",
+    "It felt good but my form stayed steady and change the weight.","This set felt good but my form stayed steady.",
+    "It felt good but my medicine wore off.","It felt good but my form stayed steady or sloppy."])
+    assert.equal(C.automaticEffortReply(q,"exercise"),false,q);
+});
+
 test("shared effort owner only recognizes an explicit leading subject",()=>{
  assert.deepEqual(C.explicitEffortOwner("That set felt hard"),{form:"that",subject:"set"});
  assert.deepEqual(C.explicitEffortOwner("My last rep felt hard"),{form:"my last",subject:"set"});
