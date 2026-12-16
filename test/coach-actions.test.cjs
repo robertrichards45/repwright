@@ -2398,6 +2398,9 @@ test("food diary edits: a count eaten instead of the count logged, or the same f
   assert.deepEqual(p("i had the protein bar twice"), {action:"scale", factor:2, target:{name:"protein bar", day:"today"}});
   assert.deepEqual(p("I had it twice"), {action:"scale", factor:2, target:{last:true}});
   for (const t of ["i ate 3 eggs not 3", "i had 2 sets not 3", "i ate 30 eggs not 3"]) assert.equal(p(t), null, t);
+  // A fraction said with a count after it stays a fraction of the entry.
+  assert.deepEqual(p("i ate two thirds of the oatmeal instead of one"), {action:"scale", factor:2 / 3, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("i ate a third of the oatmeal instead of one"), {action:"scale", factor:1 / 3, target:{name:"oatmeal", day:"today"}});
   const eggs = C.scaleFoodEntry({id:"e", name:"Eggs (3 large)", cal:210, protein:18, fat:15}, 2 / 3);
   assert.deepEqual([eggs.cal, eggs.protein, eggs.fat], [140, 12, 10]);
 });
