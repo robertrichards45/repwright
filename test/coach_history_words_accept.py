@@ -294,6 +294,12 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("That set is back in your history")
         check(await page.evaluate(SETS) == original, "undo put the set back")
+        # A lift that ended early, said as stopping or getting through only some sets
+        for words in ["I stopped bench after 2 sets yesterday", "I only got through 2 sets of bench yesterday"]:
+            r = await say(words)
+            await expect(r).to_contain_text("I’ll remove the last one (205 lb × 8), so 2 sets stay")
+            r = await say("no")
+            check(await page.evaluate(SETS) == original, f"no keeps every set for “{words}”")
         # Renaming a past workout changes only its name; undo puts the old name back
         NAME = "async () => (await RWDB.get('sessions','y')).name"
         r = await say("rename yesterday's workout to Push Day")

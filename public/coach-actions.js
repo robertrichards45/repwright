@@ -822,6 +822,20 @@
       const keep = num(fewer[3]), was = fewer[5] ? num(fewer[5]) : null;
       if (Number.isInteger(keep) && (was == null || Number.isInteger(was))) return {...dayIn(t), exercise:fewer[4].trim(), keepSets:keep, ...(was != null ? {wasSets:was} : {})};
     }
+    // "I stopped bench after 2 sets yesterday", "I only got through 2 sets of squats on Monday": the lift ended early, so the
+    // sets after those were logged by mistake.
+    {
+      const LN = String.raw`(?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)`;
+      const early = new RegExp(String.raw`^(?:${WHEN},? )?i (?:only |just )?(?:got through|made it through|managed) (?:only |just )?${CW} sets? of ${LN}(?: (?:on |from )?${WHEN})?$`).exec(t)
+        || new RegExp(String.raw`^(?:${WHEN},? )?i only (?:finished|completed) ${CW} sets? of ${LN}(?: (?:on |from )?${WHEN})?$`).exec(t)
+        || (m => m && [m[0], m[2], m[1] && !/^(?:it|short|it short)$/.test(m[1]) ? m[1] : m[3]])(new RegExp(String.raw`^(?:${WHEN},? )?i (?:stopped|quit|ended|cut|called)(?: ${LN})?(?: (?:it|short|it short))?(?: (?:on |from )?${WHEN})? (?:after|at) ${CW} sets?(?: of ${LN})?(?: (?:on |from )?${WHEN})?$`).exec(t));
+      const name = early?.[2]?.trim();
+      if (early && name && (early[0].match(/ of |stopped [a-z]|quit [a-z]|ended [a-z]|cut [a-z]|called [a-z]/)) && !/^(?:it|short|it short|that|this|my|the)$/.test(name)
+        && !/\b(?:reps?|sets?|warm ?ups?|workout|session|gym|run|cardio)\b/.test(name)) {
+        const keep = num(early[1]);
+        if (Number.isInteger(keep) && keep >= 1) return {...dayIn(t), exercise:name, keepSets:keep};
+      }
+    }
     // "Delete the last two sets of bench yesterday": the extra sets at the end were logged by mistake.
     const dropped = new RegExp(String.raw`^(?:please |can you |could you )?(?:delete|remove|drop|erase|get rid of|take (?:off|out)) (?:the |my )?(last|final|first) ${CW} sets? (?:of|from|for|on|in) (?:my |the |${WHEN}'s )?([a-z][a-z' -]*?)(?: (?:from |on )?${WHEN})?$`).exec(t);
     // "Delete the first two sets of bench yesterday" removes sets from the start instead.

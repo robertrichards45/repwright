@@ -3473,3 +3473,16 @@ test("food diary edits: a day said with 's names that day's entry", () => {
   assert.deepEqual(f("rename yesterday's oatmeal to porridge").target, {name:"oatmeal", day:"yesterday"});
   assert.deepEqual(f("yesterday's oatmeal was actually porridge").target, {name:"oatmeal", day:"yesterday"});
 });
+
+test("history corrections: a lift that ended early keeps only the sets done", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  const bench = {daysAgo:1, exercise:"bench", keepSets:2};
+  for (const t of ["I stopped bench after 2 sets yesterday", "yesterday I stopped bench after 2 sets", "I quit bench after 2 sets yesterday",
+    "I stopped after 2 sets of bench yesterday", "I only got through 2 sets of bench yesterday", "I cut bench short at 2 sets yesterday", "I stopped bench yesterday after two sets"])
+    assert.deepEqual(p(t), bench, t);
+  assert.deepEqual(p("I made it through 3 sets of squats on monday"), {weekday:1, exercise:"squats", keepSets:3});
+  assert.deepEqual(p("I called it after 3 sets of deadlifts yesterday"), {daysAgo:1, exercise:"deadlifts", keepSets:3});
+  // A whole workout stopped early, or no lift named, isn't one lift's sets.
+  for (const t of ["I stopped after 2 sets yesterday", "I stopped my workout after 2 sets yesterday", "I quit the gym after 2 sets yesterday"])
+    assert.equal(p(t), null, t);
+});
