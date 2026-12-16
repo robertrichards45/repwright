@@ -572,6 +572,15 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(RPES) == before_rpes, "undo put both efforts back")
+        # Effort said with no "my" or with plural sets: one set is asked about, plural sets are every set
+        r = await say("bench yesterday was rpe 9")
+        await expect(r).to_contain_text("Which set was RPE 9, or was it every set?")
+        check(await page.evaluate(RPES) == before_rpes, "a question saves nothing")
+        r = await say("my bench sets yesterday were rpe 8")
+        await expect(r).to_contain_text("I’ll record RPE 8 for every set")
+        r = await say("no")
+        await expect(r).to_contain_text("didn’t change anything")
+        check(await page.evaluate(RPES) == before_rpes, "no saves nothing")
         # A set that was really a drop set is marked as one, with undo
         r = await say("the last set of bench yesterday was a drop set")
         await expect(r).to_contain_text("I’ll mark set 3 (205 lb × 8) as a drop set")
