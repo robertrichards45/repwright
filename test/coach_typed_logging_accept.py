@@ -48,6 +48,10 @@ async def main():
                 await page.locator("#sheet [data-act=close]").click()
                 assert await page.evaluate(SETS) == '[[true,"185","12"],[false,"190",""],[false,"190",""]]', "cancel changes nothing"
                 print("  ok 'put another five pounds on there' / 'take 10 pounds off' reviewed, finished set untouched")
+                await send("give me another 30 seconds")
+                await expect(page.locator("#sheet .sheet")).to_contain_text("Add 30 seconds to rest?")
+                await page.locator("#sheet [data-act=close]").click()
+                print("  ok 'give me another 30 seconds' during rest reviews the rest timer")
             else:
                 await send("log 5 reps at 225")
                 await expect(page.locator("#sheet .sheet")).to_contain_text("5 reps at 225 lb")
