@@ -1646,7 +1646,7 @@ window.RWPremium = (() => {
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
-      planDraft.answers = [...shiftLines, ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI}) || []), ...answers.unused];
+      planDraft.answers = [...shiftLines, ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI,daysPerWeek:(cfg.weekdays||[]).length||Number(cfg.days)||0}) || []), ...answers.unused];
       planDraft.why = [...(window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [])];
       draftPhaseValues = {};
       if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);

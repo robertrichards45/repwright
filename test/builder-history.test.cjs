@@ -50,3 +50,12 @@ test("last time: heaviest finished working set of the latest workout per exercis
   assert.equal(H.lastText(m.get("pushup")), "Last time: 20 reps");
   assert.equal(H.lastText(undefined), "");
 });
+
+test("a plan far busier than the log gets a gentle note; a close match doesn't", () => {
+  const twoAWeek = [3, 6, 10, 13, 17, 20, 24, 27, 31, 34, 38, 41, 45, 48, 52, 55].map(d => session(d, "back-squat"));
+  const s = H.summarize(twoAWeek, {now});
+  assert.equal(s.perWeek, 2);
+  assert.match(H.explain(s, {daysPerWeek:5}).join(" "), /This plan has 5 workouts a week; your log shows about 2\. If that's a big jump, 3 days a week/);
+  assert.doesNotMatch(H.explain(s, {daysPerWeek:3}).join(" "), /This plan has/);
+  assert.doesNotMatch(H.explain(H.summarize(twoAWeek.slice(0, 3), {now}), {daysPerWeek:6}).join(" "), /This plan has/);
+});

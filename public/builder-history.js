@@ -35,9 +35,13 @@
 
   // Plain lines for the plan's "how your answers were used" list. Only what the logs show.
   // gentleStart: the on-device builder applied the gentler start; Coach (AI) was only told about the gap.
-  function explain(summary, {gentleStart = true} = {}) {
+  function explain(summary, {gentleStart = true, daysPerWeek = 0} = {}) {
     if (!summary?.workouts) return [];
     const lines = [];
+    // A plan far busier than the log shows is easy to fall behind on; say so, and leave the choice to the person.
+    const usual = Math.max(1, Math.round(summary.perWeek));
+    if (summary.recentWorkouts >= 4 && !summary.returning && daysPerWeek >= usual + 2)
+      lines.push(`This plan has ${daysPerWeek} workouts a week; your log shows about ${summary.perWeek}. If that's a big jump, ${usual + 1} days a week is easier to keep up with, and you can add days later.`);
     if (summary.recentWorkouts) lines.push(`Your log shows ${summary.recentWorkouts} workout${summary.recentWorkouts === 1 ? "" : "s"} in the last 8 weeks (about ${summary.perWeek} a week).`);
     if (summary.returning) lines.push(gentleStart
       ? `Your last logged workout was ${summary.daysSinceLast} days ago, so the plan starts with fewer sets and lighter progression for the first weeks.`
