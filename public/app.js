@@ -1749,10 +1749,19 @@ VIEWS.planstudio=()=>{
       ${detailViews||`<p class="card empty">${review.mode==="rebuild"?"The rebuilt draft matches the eligible workouts. Try another design to review different exercises.":"No changes to apply. Log comparable working sets and effort to give Coach new evidence."}</p>`}
       ${review.details.length?`<div class="studio-footer"><button class="btn pri" data-act="studioApply" ${studioBusy?"disabled":""}>${review.mode==="rebuild"?"Save rebuilt plan":"Apply reviewed changes"}</button>
         <button class="btn ghost" data-act="studioDiscard" ${studioBusy?"disabled":""}>Discard review</button></div>`:""}</section>`:
-      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'}
+      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'+studioEditList(program)}
     ${review?actions:""}
   </div>`;
 };
+// Manual editing from the studio: this week's workouts, each opening the day editor (exercises, sets, tempo, day).
+function studioEditList(program){
+  const wk=Math.min(Math.max(1,curWeek()),program.weeksTotal||1), block=blockFor(program,wk);
+  const days=[...(block?.days||[])].sort((a,b)=>((a.dow+6)%7)-((b.dow+6)%7));
+  if(!days.length)return "";
+  return `<section class="card stack studio-edit" aria-label="Edit workouts yourself"><h2>Edit workouts yourself</h2>
+    <p class="mute small">Week ${wk}${block?.name?` · ${esc(block.name)}`:""}. Change exercises, sets, reps, rest, tempo or the day; you choose whether it applies to this week or the whole phase.</p>
+    <div class="list">${days.map(d=>`<a class="row between studio-edit-day" href="#edit/${wk}:${d.dow}"><span><b>${esc(d.name)}</b><span class="small mute"> · ${DOWL[d.dow]} · ${(d.items||[]).length} exercise${(d.items||[]).length===1?"":"s"}</span></span><span class="btn sm">Edit</span></a>`).join("")}</div></section>`;
+}
 async function reviewStudioAdapt(){
   if(studioBusy)return;
   studioBusy=true;studioReview=null;studioMessage="";render();
