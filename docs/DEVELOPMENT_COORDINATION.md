@@ -270,3 +270,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - Existing permanent exercise preferences and explicit nutrition diaries keep their original review paths instead of matching one-workout exercise removal or named plan days. Ordinary workout removal is unchanged.
 - A deliberate Guided Resume tap can survive a harmless Train redraw after exact current and stored workout verification. A route change, loss of visibility, or a changed saved workout still refuses. No automatic microphone, extra playback, or timer write.
 - Local and hosted browser verification use synthetic data; physical iPhone testing remains separate.
+
+## Dot · deferred Guided audio ownership
+
+- Delayed Guided cue audio and playback errors stay within the screen visit that requested them. Leaving, returning, or a page hide invalidates the old cue without changing workout or timer state. The same uninterrupted visit still receives its cue. Already-playing audio and native hardware behavior are outside this change.
+- The Phase 2 regression uses mocked audio and a held response. No provider calls, native build, or physical-device claim.
