@@ -40,19 +40,26 @@ platform :ios do
       profile_uuid: ENV.fetch("IOS_PROFILE_UUID"),
       profile_name: ENV.fetch("IOS_PROFILE_NAME")
     )
-    ipa = build_app(
+    archive = File.join(output, "BeyondRep.xcarchive")
+    build_app(
       workspace: File.join(mobile, ENV.fetch("IOS_WORKSPACE")),
       scheme: scheme,
       configuration: "Release",
       destination: "generic/platform=iOS",
       clean: true,
-      archive_path: File.join(output, "BeyondRep.xcarchive"),
+      archive_path: archive,
       output_directory: output,
       output_name: "BeyondRep.ipa",
-      export_method: "app-store-connect",
-      export_options: export_options,
+      # Fastlane 2.242 accepts the legacy method name only. Archive with
+      # Fastlane, then give Xcode the original internal-only export plist.
+      export_method: "app-store",
+      skip_package_ipa: true,
       skip_profile_detection: true
     )
+    sh("xcrun", "xcodebuild", "-exportArchive", "-archivePath", archive,
+       "-exportOptionsPlist", export_options, "-exportPath", output)
+    ipa = File.join(output, "BeyondRep.ipa")
+    UI.user_error!("Expected BeyondRep.ipa from the internal-only export") unless File.file?(ipa)
     verifier = File.join(repo, "scripts", "testflight-verify.py")
     sh("python3", verifier, "ipa", ipa, config_path)
     unpacked = File.join(signing, "verified-ipa")
