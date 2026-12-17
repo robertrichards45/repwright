@@ -4318,7 +4318,7 @@
   const NOT_A_LIFT = /^(?:(?:my |the )?(?:body ?weight|weight|weight loss|fat loss|body fat|bodyfat|body composition|waist|hips|measurements?|body|physique|diet|nutrition|eating|calories|calorie intake|protein|protein intake|carbs|fats?|macros|food|meals|hydration|water intake|cardio|conditioning|endurance|running|jogging|cycling|biking|swimming|walking|steps|step count|daily steps|5k|10k|half marathon|marathon|mile|mile time|pace|program|plan|routine|split|schedule|goals?|fitness|health|progress|gains))$/;
   function parseProgressQuestion(text) {
     const ask = parseProgressQuestionWords(text);
-    return ask && ["trend", "stall", "frequency"].includes(ask.kind) && NOT_A_LIFT.test(ask.exercise) ? null : ask;
+    return ask && ["trend", "stall", "frequency", "best"].includes(ask.kind) && NOT_A_LIFT.test(ask.exercise) ? null : ask;
   }
   function parseProgressQuestionWords(text) {
     const raw = String(text || "").trim();
@@ -4329,6 +4329,12 @@
     if ((m = new RegExp(`^(?:am i|have i) (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|hit(?:ting)? a (?:plateau|wall)|hit a plateau)(?: (?:on|with|at|in) ${ex})?$`).exec(t)) ||
         (m = new RegExp(`^(?:is|has) ${ex} (?:plateau(?:ing|ed)|stall(?:ing|ed)|stuck|been stuck|stalled out)$`).exec(t)))
       return m[1] ? {kind:"stall", exercise:m[1]} : null;
+    // Best lift: "what's my best squat?", "my bench PR", "heaviest deadlift", "personal record on bench".
+    if ((m = /^(?:what(?:'?s| is| was) )?my (?:best|heaviest|top|max|biggest) (.{2,60}?)(?: ever| so far| lift| set)?$/.exec(t)) ||
+        (m = /^(?:what(?:'?s| is) )?my (.{2,60}?) (?:pr|p r|personal (?:record|best)|max|best)$/.exec(t)) ||
+        (m = /^(?:what(?:'?s| is) )?my (?:pr|personal (?:record|best)|max) (?:on|for|in) (?:the )?(.{2,60})$/.exec(t)) ||
+        (m = /^(?:what(?:'?s| is) )?the (?:most|heaviest) (?:weight )?i(?:'ve| have)? (?:ever )?(?:lifted|done|used) (?:on|for) (?:the )?(.{2,60})$/.exec(t)))
+      return /^(?:workouts?|week|day|session|streak|time)$/.test(m[1]) ? null : {kind:"best", exercise:m[1]};
     // Recovery: "how has my recovery been?", "am I recovering well?", "how have I been sleeping?" read check-ins, not lifts.
     if (/^(?:how (?:is|has|have) my (?:recovery|sleep|soreness|energy)(?: been)?(?: going| doing| lately| recently)*|(?:am i|have i been) (?:recovering|bouncing back)(?: well| ok| okay| enough| properly)?(?: between (?:workouts|sessions))?(?: lately| recently)?|how (?:am i|have i been) (?:recovering|sleeping)(?: between (?:workouts|sessions))?(?: lately| recently)?|(?:am i|have i been) (?:overtraining|over training|training too hard|doing too much)(?: lately| recently)?)$/.test(t))
       return {kind:"recovery"};

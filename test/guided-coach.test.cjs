@@ -2371,3 +2371,18 @@ test("weight steps for the current lift (voice and typed)", () => {
   for (const input of ["add five pounds each side","add a set","add five minutes of cardio","add 5 reps"])
     assert.notEqual(RWGuided.parse(input).type, "adjust_open_load", input);
 });
+
+test("everyday timer phrasing starts a rest of the stated length",()=>{
+  for(const [words,seconds] of [["Start a 2 minute timer",120],["set a timer for 90 seconds",90],["Start a two-minute timer",120],
+    ["start a rest timer for 2 minutes",120],["rest 2 minutes",120],["start a 90 second rest",90]])
+    assert.deepEqual(RWGuided.parse(words),{type:"start_rest_timer",seconds},words);
+  assert.equal(RWGuided.parse("start a 10 minute timer").type,"invalid_rest");
+  assert.equal(RWGuided.parse("start a timer").type,"question");
+});
+
+test("history of one lift in everyday words names the lift",()=>{
+  for(const [words,exercise] of [["What did I squat last time?","squat"],["how much did I bench last week","bench"],
+    ["What weight did I use on bench press last time","bench press"],["last time on deadlifts","deadlifts"]])
+    assert.deepEqual(RWGuided.parse(words),{type:"get_exercise_history",exercise},words);
+  assert.deepEqual(RWGuided.parse("what did I lift last time"),{type:"get_exercise_history"});
+});
