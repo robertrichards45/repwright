@@ -3573,6 +3573,16 @@ test("food diary edits: a meal beside the food, values said with \"as\", and \"X
   assert.equal(F("it was yesterday, not today"), null);
 });
 
+test("plain removals leave the food diary and lasting dislikes to their own readers", () => {
+  assert.equal(C.parseExerciseListChange("remove the turkey sandwich from my food log"), null);
+  assert.equal(C.parseExerciseListChange("delete the eggs from my breakfast"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do lateral raises anymore"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do burpees ever again"), null);
+  assert.deepEqual(C.parseNeverExercise("I don't want to do lateral raises anymore"), {name:"lateral raises"});
+  assert.equal(C.parseExerciseListChange("remove lateral raises from Upper A").dayName, "upper a");
+  assert.equal(C.parseExerciseListChange("I don't want to do lunges today").skip, true);
+});
+
 test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)", () => {
   assert.deepEqual(C.parseExerciseListChange("remove lateral raises from Upper A"), {action:"remove", exercise:"lateral raises", dow:null, scope:null, dayName:"upper a"});
   assert.equal(C.parseExerciseListChange("add curls to upper b").dayName, "upper b");
