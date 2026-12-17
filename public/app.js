@@ -816,7 +816,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
 document.addEventListener("focusout", () => { if (otherWindowChanged) queueOtherWindowRefresh(); });
 // RW-P55.06: keyboard users can dismiss a sheet the same way a tap outside it does.
 document.addEventListener("keydown", e => { if (e.key === "Escape") dismissSheet(e); });
-const backRestrictionRecorded=prof=>/\b(?:bad back|back pain|back limitations?|back restrictions?|back issues?|lower back|lumbar|spine loading|spinal loading)\b/i
+const backRestrictionRecorded=prof=>/\b(?:bad back|back pain|back limitations?|back restrictions?|back issues?|back problems?|lower back|lumbar|spine loading|spinal loading)\b/i
   .test([prof.limitNotes,prof.avoid,prof.limits?.join(" ")].join(" "));
 function riskFor(x, prof = trainingProfile()) {
   const L = prof.limits || []; let r = "ok";
@@ -2446,49 +2446,38 @@ function feedbackTargetEditor(workout, exercise) {
   dialog.querySelector("#useFeedbackTarget").onclick = () => choose("apply");
   dialog.querySelector("#keepFeedbackTarget").onclick = () => choose("keep");
 }
-const startingCoachLoads=new WeakMap();
-function prefillCoachLoads(draft,items=[]){
-  const sources=draft.exercises.map((exercise,i)=>({
-    studio:items[i]?.studioLoad===true&&exercise.plannedSetTargets,
-    blank:new Set(exercise.sets.filter(set=>set.t==="n"&&set.w==="").map(set=>set.id))
-  }));
-  guide.applySaved(draft,S.guidedLoads,S.settings.units);
-  const watched=new Map();
-  draft.exercises.forEach((exercise,i)=>{
-    const {studio,blank}=sources[i];
-    const rows=exercise.sets.filter(set=>set.t==="n"&&Number(set.w)>0&&(studio||blank.has(set.id)));
-    if(rows.length)watched.set(exercise.uid,{id:exercise.exId,studio,rows:new Set(rows.map(set=>set.id)),
-      prescribed:studio?{weight:Number(rows[0].w),unit:rows[0].u}:null});
-  });
-  if(watched.size)startingCoachLoads.set(draft,watched);
+function scheduledLoad(text){
+  const match=/^\s*(\d+(?:\.\d+)?)\s*(lb|lbs|pounds?|kg|kilograms?)(?:\s+(each|total))?\s*$/i.exec(String(text??""));
+  return match?{weight:Number(match[1]),unit:/^k/i.test(match[2])?"kg":"lb",basis:match[3]?.toLowerCase()}:null;
 }
 async function prepareStartingWorkout(draft){
-  // Keep the persisted workout shape and the untouched plan. Only weights
-  // supplied by a saved Coach default or an adaptive plan review are checked.
+  // Review the final draft after readiness and before either start commits.
+  // A blocked target is left open for verification at the actual machine.
   const workout=JSON.parse(JSON.stringify(draft));
-  const watched=startingCoachLoads.get(draft);
-  if(!watched)return {workout};
+  const loads=workout.exercises.filter(exercise=>exercise.kind==="strength").map(exercise=>({
+    exercise, target:scheduledLoad(exercise.target?.load),
+    sets:exercise.sets.filter(set=>!set.done&&set.w!==""&&Number(set.w)>0)
+  })).filter(({target,sets})=>target||sets.length);
+  if(!loads.length)return {workout};
   const raw=(await RWDB.get("kv","gymProfiles"))??null, expectedGymProfiles=JSON.stringify(raw);
   let gyms, cleared=false;
   try{gyms=RWNamedGyms.normalize(raw,Object.keys(RW.EQUIP));}catch{}
-  for(const exercise of workout.exercises){
-    const review=watched.get(exercise.uid);
-    if(review?.id!==exercise.exId)continue;
-    const limits=gyms?.flatMap(gym=>[RWNamedGyms.loadLimit(gym,exercise.exId,exercise.loadBasis||""),
-      RWNamedGyms.loadLimit(gym,exercise.exId,"")]).filter(Boolean);
-    const unsupported=(weight,unit)=>!gyms||!Number.isFinite(weight)||weight<=0||!["lb","kg"].includes(unit)||
-      limits.some(cap=>RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},weight,unit));
-    for(const set of exercise.sets){
-      if(set.done||!review.rows.has(set.id)||set.w===""||!unsupported(Number(set.w),set.u))continue;
+  for(const {exercise,target,sets} of loads){
+    const basis=exercise.loadBasis||"";
+    const exceeds=(weight,unit,loadBasis)=>!gyms||!Number.isFinite(weight)||weight<0||!["lb","kg"].includes(unit)||
+      gyms.some(gym=>[RWNamedGyms.loadLimit(gym,exercise.exId,loadBasis),RWNamedGyms.loadLimit(gym,exercise.exId,"")]
+        .some(cap=>cap&&RWGuided.exceedsEquipmentLoadLimit({workoutLoadLimit:cap},weight,unit)));
+    for(const set of sets){
+      if(!exceeds(Number(set.w),set.u,basis))continue;
       set.w="";cleared=true;
     }
-    if(review.prescribed&&unsupported(review.prescribed.weight,review.prescribed.unit)){
+    if(target&&exceeds(target.weight,target.unit,target.basis??basis)){
       exercise.target.load="";cleared=true;
     }
   }
   return {workout,expectedGymProfiles,cleared};
 }
-const heldStartLoadNotice="Coach left some weights blank. Review your current equipment before loading those exercises.";
+const heldStartLoadNotice="Some scheduled weights were left blank. Check the equipment limits before loading those exercises.";
 function buildScheduledWorkout(p, d, wk, dow) {
   const items=d.items.filter(item=>item.kind!=="warmup");
   const draft = {id:uid(), name:d.name, start:Date.now(), programId:p.id, wk, dow, exercises:items.map(makeExercise), warmupNote:window.RWWorkoutPhases?.listedWarmup?.(d) ?? ((d.items.find(i => i.kind === "warmup") || {}).note || ""), swaps:[]};
@@ -2501,7 +2490,7 @@ function buildScheduledWorkout(p, d, wk, dow) {
   const routines=window.RWWorkoutPhases?.scheduledRoutines(d);
   if(routines)draft.phaseRoutines=routines;
   if(window.RWWorkoutPhases?.scheduledSequence(d))draft.phaseStepOrder={version:1,warmup:d.phaseStepOrder.warmup.slice()};
-  prefillCoachLoads(draft,items);
+  guide.applySaved(draft,S.guidedLoads,S.settings.units);
   const recentTargets = S.voiceAdapt ? S.voiceRepPreferences?.[p.id] : null;
   for (const exercise of draft.exercises) {
     const hint = recentTargets?.[exercise.exId];
@@ -2800,28 +2789,44 @@ async function startTodayWorkout() {
   if (ACTIVE) {
     // Fill the empty blank workout that's already running instead of starting another.
     if (!blankFillable()) return toast("Finish or discard your current workout first");
-    ACTIVE.exercises = d.items.map(makeExercise);
-    ACTIVE.name = `Today · ${d.name}`;
-    ACTIVE.adaptive = {focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where};
+    const active = ACTIVE, expected = guidedWorkoutKey(active), view = $("#sheet");
+    const draft = JSON.parse(expected);
+    draft.exercises = d.items.map(makeExercise);
+    draft.name = `Today · ${d.name}`;
+    draft.adaptive = {focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where};
     const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
-    if (planned) ACTIVE.phaseTargets = planned;
-    prefillCoachLoads(ACTIVE);
-    todayDraft = null;
-    try { await saveActive(); } catch { toast("I couldn’t save that on this device."); return; }
-    closeSheet(); render(); toast(`Added ${d.items.length} exercises to this workout.`);
-    return true;
+    if (planned) draft.phaseTargets = planned;
+    guide.applySaved(draft,S.guidedLoads,S.settings.units);
+    const current = () => ACTIVE === active && guidedWorkoutKey(active) === expected && !document.hidden && view?.isConnected;
+    try {
+      await waitForLocalActiveWrites();
+      const start = await prepareStartingWorkout(draft);
+      if (!current() || !await RWDB.compareAndPutActive(expected,start.workout,{expectedGymProfiles:start.expectedGymProfiles,lease:current})) {
+        toast("Your workout or saved equipment changed. Reopen the workout to check it.");
+        queueOtherWindowRefresh();
+        return false;
+      }
+      if (ACTIVE !== active || guidedWorkoutKey(active) !== expected) {
+        queueOtherWindowRefresh();
+        return false;
+      }
+      Object.assign(active,start.workout);
+      todayDraft = null;
+      closeSheet(); render(); toast(start.cleared ? heldStartLoadNotice : `Added ${d.items.length} exercises to this workout.`);
+      return true;
+    } catch { toast("I couldn’t save that on this device."); return false; }
   }
   const draft = {id:uid(), name:`Today · ${d.name}`, start:Date.now(), exercises:d.items.map(makeExercise), swaps:[], adaptive:{focus:d.focus, minutes:d.minutes, feeling:d.feeling, where:todayPick.where === "usual" || todayPick.where === "bodyweight" ? todayPick.where : "gym"}};
   const planned = window.RWWorkoutPhases?.scheduledTargets?.(d);
   if (planned) draft.phaseTargets = planned;
-  prefillCoachLoads(draft);
+  guide.applySaved(draft,S.guidedLoads,S.settings.units);
   todayDraft = null;
   return persistManualWorkoutStart(draft, $("#sheet"));
 }
 async function startBlank(from) {
   const draft = {id:uid(), name:from ? from.name : "Workout", start:Date.now(), exercises:[], swaps:[]};
   if (from) draft.exercises = from.exercises.filter(e => !e.skipped).map(e => { const ex = makeExercise({exId:e.exId, sets:e.sets.filter(z => z.t !== "w").length || 3, reps:"", rest:S.settings.restDefault}); return ex; });
-  prefillCoachLoads(draft);
+  guide.applySaved(draft,S.guidedLoads,S.settings.units);
   return persistManualWorkoutStart(draft,$("#sheet"));
 }
 // Finish omits unlogged rows, but their positions can still identify a
@@ -17728,7 +17733,7 @@ function groundedSwapRequest(words, guidedWorkout=null){
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
   if(/^(?:next|upcoming) (?:exercise|movement)$/.test(name))
     return request({next:true},unavailable);
-  return request({name},unavailable,/\b(?:bad back|back limitations?|back restrictions?|back issues?|lower back|spine loading)\b/.test(text));
+  return request({name},unavailable,/\b(?:bad back|back limitations?|back restrictions?|back issues?|back problems?|lower back|spine loading)\b/.test(text));
 }
 function groundedSwapMatch(workout,source){
   const normalize=raw=>RWCoachActions.normalize(raw).replace(/[^a-z0-9 ]/g," ").replace(/\bcurls\b/g,"curl").trim().split(/\s+/)
