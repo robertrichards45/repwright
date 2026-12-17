@@ -19512,6 +19512,8 @@ const COACH_EDIT_VERB="(?:remove|drop|take out|add|swap|replace|switch|change|ma
 function splitCoachCompound(q){
   const t=String(q||"").trim().replace(/[.!]+$/,"");
   if(t.length>300||!new RegExp(`^(?:(?:please|can you|could you)\\s+)?${COACH_EDIT_VERB}\\b`,"i").test(t))return null;
+  // A message that one reader already takes whole (a warm-up and cool-down pair, two sets, two cardio numbers) stays one change.
+  if(coachActivePhaseRequest(t)||coachFuturePhaseRequest(t)||coachUnscopedPhaseRequest(t)||coachSetPairRequested(t)||coachCardioMetricPairRequested(t))return null;
   // A new part starts only after "and"/"then"/"also"/"plus" or a comma, semicolon or full stop, never at any verb.
   const parts=t.split(new RegExp(`\\s*[,;.]\\s*(?:(?:and then|and also|and|then|also|plus)\\s+)?(?=${COACH_EDIT_VERB}\\b)|\\s+(?:and then|and also|and|then|also|plus)\\s+(?=${COACH_EDIT_VERB}\\b)`,"i"))
     .map(x=>x.trim().replace(/^(?:and|then|also|plus)\s+/i,"").replace(/[,;]+$/,"")).filter(Boolean);
