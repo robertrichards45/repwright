@@ -508,3 +508,8 @@ details.plan-locks[open]>summary{color:inherit}
 .builder-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
 .builder-other-ways .row .btn{flex:1 1 140px}
 .builder-ex .builder-last{display:block;color:var(--acc2,var(--acc));font-weight:600}
+
+/* Fitness profile: a sticky row of section buttons so a long form is quick to move around. */
+.profile-jump{position:sticky;top:calc(var(--hdr-h,60px) + 4px);z-index:5;display:flex;gap:8px;overflow-x:auto;padding:6px 0;background:linear-gradient(var(--bg) 70%,transparent);scrollbar-width:none}
+.profile-jump .btn{flex:1 0 auto;min-height:44px}
+#pf-goals,#pf-equipment,#pf-body,#pf-limits,#pf-food{scroll-margin-top:calc(var(--hdr-h,60px) + 64px)}

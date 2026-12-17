@@ -10421,7 +10421,7 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
   const heightUnit=display.height,weightUnit=display.weight,metricHeight=heightUnit==="cm",metricWeight=weightUnit==="kg";
   const food = profile.foodPreferences || {};
   return `<form id="fitnessProfile" class="stack">
-    <section class="card stack"><h3>Goals and training</h3><div class="grid2">
+    <section class="card stack" id="pf-goals"><h3>Goals and training</h3><div class="grid2">
       <label class="f">Primary goal<select name="goal">${options(RW.FITNESS_GOALS,profile.goals?.[0] || "general")}</select></label>
       <label class="f">Training experience<select name="experience">${options(RW.TRAINING_LEVELS,profile.experience)}</select></label>
       <label class="f">Workouts per week<select name="daysPerWeek">${[1,2,3,4,5,6,7].map(day => `<option ${day === Number(profile.daysPerWeek) ? "selected" : ""}>${day}</option>`).join("")}</select></label>
@@ -10434,9 +10434,9 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       <label class="switch"><input type="checkbox" name="onlyActivities" ${profile.onlyActivities ? "checked" : ""}> Use only the selected activity types</label>
       <label class="switch"><input type="checkbox" name="noWeights" ${profile.noWeights ? "checked" : ""}> Leave out weights and strength machines</label>
       <label class="f">What do you like or want to avoid?<input name="activityNotes" maxlength="320" placeholder="I like bike rides and band work. I don’t like lifting weights." value="${esc(profile.activityNotes)}"></label>
-      <b>Available equipment</b>${checkboxList("equipment", RW.EQUIP, profile.equipment)}
+      <b id="pf-equipment">Available equipment</b>${checkboxList("equipment", RW.EQUIP, profile.equipment)}
     </section>
-    <section class="card stack"><h3>Body measurements</h3><div class="grid2">
+    <section class="card stack" id="pf-body"><h3>Body measurements</h3><div class="grid2">
       ${numeric("age","Age",18,120,1)}
       <label class="f">Sex for training context (optional)<select name="trainingSex">${options(RW.TRAINING_SEX,profile.trainingSex)}</select></label>
       ${numeric("heightIn",`Height (${heightUnit})`,metricHeight ? 90 : 35,metricHeight ? 250 : 100,0.01,converted(profile.heightIn,metricHeight ? 2.54 : 1))}
@@ -10444,13 +10444,13 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
       ${numeric("goalWeightLb",`Goal weight (${weightUnit})`,metricWeight ? 25 : 55,metricWeight ? 450 : 1000,0.01,converted(profile.goalWeightLb,metricWeight ? KG : 1))}
       ${numeric("bodyFatPct","Estimated body fat (%)",1,80,0.1)}
     </div><p class="small mute">Enter measurements you know. You can update them anytime.</p></section>
-    <section class="card stack"><h3>Movement limitations</h3>${checkboxList("limits",FITNESS_LIMITS,profile.limits)}
+    <section class="card stack" id="pf-limits"><h3>Movement limitations</h3>${checkboxList("limits",FITNESS_LIMITS,profile.limits)}
       <label class="switch"><input type="checkbox" name="noBodyweight" ${profile.noBodyweight ? "checked" : ""}> Exclude bodyweight strength exercises</label>
       <label class="f">Exercises to avoid<input name="avoid" maxlength="220" placeholder="Separate exercise names with commas" value="${esc(profile.avoid)}"></label>
       <label class="f">Restrictions or recovery considerations<textarea name="limitNotes" rows="3" maxlength="400">${esc(profile.limitNotes)}</textarea></label>
       <label class="f">Sex-specific training considerations (optional)<textarea name="sexNotes" rows="2" maxlength="300" placeholder="Example: cycle-related symptoms or menopause-related recovery changes">${esc(profile.sexNotes)}</textarea></label>
     </section>
-    <section class="card stack"><h3>Food preferences</h3>
+    <section class="card stack" id="pf-food"><h3>Food preferences</h3>
       <label class="f">Eating style<select name="diet">${options(RW.FOOD_STYLES,food.diet || "any")}</select></label>
       <b>Food exclusions</b>${checkboxList("exclusions",Object.fromEntries(RW.FOOD_EXCLUSIONS.map(name => [name,name])),food.exclusions)}
       <label class="f">Other foods to exclude<input name="foodAvoid" maxlength="180" placeholder="Separate foods with commas" value="${esc(food.avoid)}"></label>
@@ -10461,7 +10461,7 @@ function profileFields(profile, metric, display=profileEntryUnits(null,metric)) 
     <div class="row"><button class="btn pri">Save fitness profile</button></div>
   </form>`;
 }
-VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
+VIEWS.profile = () => `<div class="stack"><h1>Fitness profile</h1><p class="mute">Your profile is saved on this device. Workout and meal planners use relevant details when you request AI help and have allowed AI features.</p><nav class="profile-jump" aria-label="Profile sections">${[["pf-goals","Goals"],["pf-equipment","Equipment"],["pf-body","Body"],["pf-limits","Limitations"],["pf-food","Food"]].map(([id,label])=>`<button type="button" class="btn sm" data-act="profileJump" data-to="${id}">${label}</button>`).join("")}</nav>${profileFields(S.profile,S.settings.units === "kg",profileEntryUnits(S.settings,S.settings.units === "kg"))}</div>`;
 function profileFromForm(form, metric, previous, display=profileEntryUnits(null,metric)) {
   const number = name => { const value = Number(form.get(name)); return Number.isFinite(value) && value > 0 ? value : ""; };
   const scale = (name,factor) => {
@@ -23668,6 +23668,7 @@ document.addEventListener("click", async e => {
     case "edAdd": pickExercise("Add exercise", {profile:trainingProfile(prog())}, id => { editBuf.day.items.push({ex:exOf(id).n, exId:id, sets:3, reps:"10", load:"Could do 2 more reps", rest:90, note:"", uid:uid()}); render(); }); break;
     case "edSave": await persistDayEdit(false); break;
     case "edDup": await persistDayEdit(true); break;
+    case "profileJump": document.getElementById(b.dataset.to)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}); break;
     case "edCancel": editBuf = null; break;
     case "restoreRev": reviewPlanRestore(Number(b.dataset.i)); break;
     case "restoreOrig": reviewPlanRestore(); break;
