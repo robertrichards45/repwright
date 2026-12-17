@@ -296,7 +296,7 @@ async def main():
         card = answers.last
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
         await card.locator('[data-act="coachChangeConfirm"]').click()
-        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'barbell-bench-press' && i.sets === 5)))")
+        await expect(answers.last).to_contain_text("Saved to your plan")
         bench = await page.evaluate(ITEMS, "barbell-bench-press")
         check(all(x[2] == 5 and x[3] == "8" for x in bench if 4 in x[0]), f"later bench is 5x8 {bench}")
         r = await say("undo that")
@@ -308,7 +308,7 @@ async def main():
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
         check(await page.evaluate(BLOCKS) == original, "the plan-wide review saves nothing")
         await card.locator('[data-act="coachChangeConfirm"]').click()
-        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'back-squat' && i.sets === 2)))")
+        await expect(answers.last).to_contain_text("Saved to your plan")
         squats = await page.evaluate(ITEMS, "back-squat")
         check(all(x[2] == 2 for x in squats if 4 in x[0]), f"later back squat is 2 sets {squats}")
         r = await say("undo that")
