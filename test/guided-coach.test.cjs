@@ -164,9 +164,12 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
     if (!ui.has(selector)) ui.set(selector, {checked:false});
     return ui.get(selector);
   }};
-  const window = {addEventListener() {}};
-  const document = {hidden:false, addEventListener() {}, querySelector:() => null};
-  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided,clearTimeout});
+  const events={window:new Map(),document:new Map()};
+  const bind=(type,name,cb)=>events[type].set(name,[...(events[type].get(name)||[]),cb]);
+  const emit=(type,name,event={})=>events[type].get(name)?.forEach(cb=>cb(event));
+  const window = {location:{hash:"#train"},addEventListener:(name,cb)=>bind("window",name,cb)};
+  const document = {hidden:false, addEventListener:(name,cb)=>bind("document",name,cb), querySelector:() => null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided,clearTimeout,URL});
   const guide = window.RWGuidedSession.install({
     state:() => state,
     currentSet:() => z.done ? {e, ei:0, si:1} : {e, ei:0, si:0},
@@ -202,8 +205,27 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   assert.equal(z.done, true);
   assert.equal(z.r, "6");
   assert.match(guide.controls(), /About right/);
+  for(const interruption of ["route","pagehide","hidden"]){
+    await guide.submit("too hard");
+    assert.match(guide.controls(),/Confirm to save/);
+    assert.equal(S.guidedLoads,undefined);
+    if(interruption==="route"){
+      window.location.hash="#today";
+      emit("window","hashchange",{oldURL:"https://fixture.test/#train"});
+      window.location.hash="#train";
+      emit("window","hashchange",{oldURL:"https://fixture.test/#today"});
+    }else if(interruption==="pagehide"){
+      emit("window","pagehide");
+    }else{
+      document.hidden=true;
+      emit("document","visibilitychange");
+      document.hidden=false;
+      emit("document","visibilitychange");
+    }
+    await guide.submit("confirm weight");
+    assert.equal(S.guidedLoads,undefined,interruption+" must not save the old suggested weight");
+  }
   await guide.submit("too hard");
-  assert.equal(S.guidedLoads, undefined);
   await guide.submit("confirm weight");
   assert.equal(S.guidedLoads.p.bench.weight, 95);
   const later = {programId:"p", exercises:[{exId:"bench",kind:"strength",sets:[{t:"n",w:""},{t:"w",w:""}]}]};

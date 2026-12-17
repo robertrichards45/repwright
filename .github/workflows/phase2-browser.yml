@@ -57,6 +57,8 @@ jobs:
             test/profile_unit_choices_accept.py \
             test/guided_workout_phases_accept.py \
             test/guided_cue_visit_accept.py \
+            test/guided_load_visit_accept.py \
+            test/workout_finish_visit_accept.py \
             test/guided_question_lifecycle_accept.py \
             test/train_fold_resume_accept.py \
             test/workout_adjust_atomic_accept.py \

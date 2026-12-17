@@ -842,7 +842,8 @@ label:has(>input[type=checkbox]),label:has(>input[type=radio]){min-height:44px}
 .train-narrow-next{display:none}
 /* Short phone screens (a closed iPhone Duo is about 466 x 678 points): the workout dock keeps every control but uses
    fewer rows, so more of the set table stays visible above it (#842). */
-@media(max-width:520px) and (max-height:740px){
+/* At very narrow zoom widths retain the standard wrapping controls. */
+@media(min-width:360px) and (max-width:520px) and (max-height:740px){
 .train-dock{gap:4px;padding-top:6px;padding-bottom:6px}
 .train-dock-tools{flex-wrap:nowrap}
 .train-dock-tools>.small{font-size:0;flex:none}.train-dock-tools>.small b{font-size:calc(13px * var(--ts,1))}.train-dock-tools>.small b::before{content:"Total ";font-weight:500}
