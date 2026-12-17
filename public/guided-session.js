@@ -5441,6 +5441,14 @@ window.RWGuidedSession = (() => {
         if (command.type === "extend_rest_timer" && state().restEnd <= Date.now()) return reply("No rest timer is running. Say start rest and the duration.",true);
         if (command.type === "start_rest_timer" && state().restEnd > Date.now()) return reply("Rest is already running. Say how much time to add.",true);
         if (["add_set","skip_exercise"].includes(command.type) && !set) return reply("There’s no next exercise to change.",true);
+        if(command.type==="add_set"&&(n.e.group||n.e.sides||n.e.sets.some(row=>row.side))){
+          const previous=session.pending;
+          session.pending=null;
+          if(previous&&currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+          if(previous)render();
+          return reply(n.e.group?"To keep this superset matched, add a set to both exercises in Train. Nothing was added."
+            :"Add the set in Train so both sides stay matched. Nothing was added.",true);
+        }
         const prompt = command.type === "add_set" ? `Add a set to ${n.e.name}?`
           : command.type === "skip_exercise" ? `Skip ${n.e.name}? Previously logged sets will be kept.`
           : command.type === "extend_rest_timer" ? `Add ${command.seconds} seconds to your rest?`
