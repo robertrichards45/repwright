@@ -16,6 +16,13 @@ check_runner() {
   xcode=$(awk '/^Xcode / {print $2; exit}' <<< "$xcode_info")
   sdk=$(xcrun --sdk iphoneos --show-sdk-version)
   [[ "${xcode%%.*}" -ge 26 && "${sdk%%.*}" -ge 26 ]] || { echo "::error::The default Xcode must provide an iOS 26 or newer SDK."; exit 1; }
+  if [[ "${REQUIRE_DUO_SDK:-false}" == true ]]; then
+    IFS=. read -r sdk_major sdk_minor _ <<< "$sdk"
+    if (( sdk_major < 27 || (sdk_major == 27 && ${sdk_minor:-0} < 1) )); then
+      echo "::error::iPhone Duo full-screen support requires the iOS 27.1 SDK or newer."
+      exit 1
+    fi
+  fi
   xcodebuild -help > "$RUNNER_TEMP/beyondrep-xcode-help.txt" 2>&1
   if ! grep -Fq testFlightInternalTestingOnly "$RUNNER_TEMP/beyondrep-xcode-help.txt"; then
     echo "::error::Xcode cannot export a TestFlight Internal Only build."

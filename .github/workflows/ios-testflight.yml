@@ -8,10 +8,10 @@ on:
         options: [verify, upload]
         default: verify
       runner:
-        description: Standard macOS runner (Intel is available when ARM runners are busy)
+        description: Standard macOS runner (Xcode 27 for iPhone Duo)
         type: choice
-        options: [macos-26, macos-26-intel]
-        default: macos-26
+        options: [xcode-27, macos-26, macos-26-intel]
+        default: xcode-27
   pull_request:
     paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/fastlane/**']
   push:
@@ -25,6 +25,7 @@ env:
   FASTLANE_SKIP_UPDATE_CHECK: '1'
   FASTLANE_HIDE_CHANGELOG: '1'
   FASTLANE_OPT_OUT_USAGE: '1'
+  REQUIRE_DUO_SDK: ${{ github.event_name != 'workflow_dispatch' || inputs.runner == 'xcode-27' }}
 jobs:
   preflight:
     if: >-
@@ -65,7 +66,7 @@ jobs:
   verify:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify')
     needs: preflight
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 45
     concurrency:
       group: beyondrep-testflight-unsigned-verify-${{ github.ref }}
@@ -86,7 +87,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.mode == 'upload') ||
       (github.event_name == 'push' && vars.BEYONDREP_TESTFLIGHT_AUTO == '1')) }}
     needs: preflight
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26-intel' && 'macos-26-intel' || github.event_name == 'workflow_dispatch' && inputs.runner == 'macos-26' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 50
     environment: beyondrep-testflight
     concurrency:
