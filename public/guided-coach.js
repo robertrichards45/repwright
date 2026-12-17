@@ -414,7 +414,23 @@
     for(const [pattern,write] of ALIASES){const m=pattern.exec(text);if(m)return write(m);}
     return null;
   }
+  // "Add five pounds", "put another 10 on there", "take 10 pounds off": a weight step for the current lift's
+  // unfinished sets. "Each side" and anything longer stay questions.
+  const LOAD_WORDS={two:2,"two and a half":2.5,five:5,ten:10,fifteen:15,twenty:20,"twenty five":25,thirty:30,forty:40,fifty:50};
+  function parseLoadStep(input){
+    const t=String(input||"").trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+|^coach[,:]\s+/,"").replace(/[.!?]+$/,"").replaceAll("’","'").replace(/-/g," ");
+    if(t.length>70||/each side|per side/.test(t))return null;
+    const num="(\\d+(?:\\.\\d+)?|two and a half|twenty five|two|five|ten|fifteen|twenty|thirty|forty|fifty)", unit="(pounds?|lbs?|kgs?|kilos?|kilograms?)";
+    let m=new RegExp(`^(?:can you |could you |please )?(?:add|put|throw|slap)(?: on)?(?: another| an extra| an additional)? ${num}(?: more)? ?${unit}?(?: more)?(?: on(?: there| it| the bar)?)?(?: please)?$`).exec(t), sign=1;
+    if(!m){m=new RegExp(`^(?:can you |could you |please )?(?:take|drop|pull|strip|knock)(?: off)? ${num} ?${unit}?(?: off)?(?: of (?:it|that|the bar))?(?: please)?$`).exec(t);sign=-1;}
+    if(!m)return null;
+    const amount=LOAD_WORDS[m[1]]??Number(m[1]);
+    if(!(amount>0)||amount>200)return null;
+    return {type:"adjust_open_load",delta:sign*amount,unit:!m[2]?null:/^k/.test(m[2])?"kg":"lb"};
+  }
   function parse(input, checkCompound=true) {
+    const loadStep=parseLoadStep(input);
+    if(loadStep)return loadStep;
     const alias=aliasCommand(input);
     if(alias&&alias!==String(input).trim().toLowerCase())return parse(alias,checkCompound);
     const physicalField=savedPhysicalQuestion(input);

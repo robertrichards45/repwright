@@ -2363,3 +2363,11 @@ test("everyday workout phrasings map to the exact commands (AI Coach directive, 
   // Deliberately unmapped: which timer, or the rest of the workout.
   for (const input of ["Skip the timer", "Pause the timer", "Skip the rest"]) assert.ok(!/rest_timer$/.test(RWGuided.parse(input).type), input);
 });
+
+test("weight steps for the current lift (voice and typed)", () => {
+  for (const [input, delta, unit] of [["add five pounds",5,"lb"],["Put another five pounds on there",5,"lb"],["take 10 pounds off",-10,"lb"],
+    ["Hey coach, add 2.5 kg",2.5,"kg"],["drop five",-5,null],["add ten more pounds",10,"lb"]])
+    assert.deepEqual(RWGuided.parse(input), {type:"adjust_open_load", delta, unit}, input);
+  for (const input of ["add five pounds each side","add a set","add five minutes of cardio","add 5 reps"])
+    assert.notEqual(RWGuided.parse(input).type, "adjust_open_load", input);
+});
