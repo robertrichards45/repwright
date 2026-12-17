@@ -52,7 +52,8 @@ Last updated: 2026-12-15 (America/New_York).
   previews show exact matches only (d792b02, closed); #834 Builder AI failure stays recoverable with retry and
   on-device build, no duplicate requests (ea2b893, `test/builder_ai_failure_accept.py`; provider-vs-proxy cause
   left for Codex). Builder favors exercises from the person's own log and starts gently after a 4+ week break
-  (ecb87b6, `public/builder-history.js`). Plan screen tidy (54f7c12). Manual tempo per lift in the day editor, carried into workouts (f32919e,
+  (ecb87b6, `public/builder-history.js`). Plan screen tidy (54f7c12). Progress milestone text fix (67b3ec0 batch). Day editor names its weeks and
+  points to later phases (67b3ec0). Shift workers get limited-recovery programming (9fc9f75). Manual tempo per lift in the day editor, carried into workouts (f32919e,
   `test/plan_tempo_accept.py`).
 - iPhone build 10 (version 1.5.1) packaged by the "BeyondRep iPhone IPA" workflow. The PC's "BeyondRep IPA
   Delivery" task copies it to `C:\Users\rober\OneDrive\Desktop\App Builds\BeyondRep`.
