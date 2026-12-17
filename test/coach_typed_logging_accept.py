@@ -32,9 +32,10 @@ async def main():
                 await page.locator("#coachIn").fill(q); await page.locator("#coachIn").press("Enter")
             async def ask(q):
                 # Waits for this message's own reply, so a repeated answer can't satisfy the next check early.
-                before = await page.locator("#chat .msg.a").count()
                 await send(q)
-                await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n", arg=before)
+                await page.wait_for_function("""q=>{const rows=[...document.querySelectorAll('#chat .msg')];
+                  const i=rows.findLastIndex(r=>r.classList.contains('u'));
+                  return i>=0&&rows[i].innerText.trim()===q&&rows.slice(i+1).some(r=>r.classList.contains('a'));}""", arg=q)
             if with_weight:
                 await send("I did 12")
                 review = page.locator("#sheet .sheet")
@@ -65,6 +66,8 @@ async def main():
                     await expect(page.locator("#chat .msg.a").last).to_contain_text(text)
                     if await page.locator("[data-act=coachChangeCancel]").count():
                         await page.locator("[data-act=coachChangeCancel]").last.click()
+                        await expect(page.locator("#chat .msg.a").last).to_contain_text("didn’t change anything")
+                        await expect(page.locator("#coachForm button.pri")).to_be_enabled()
                 assert await page.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"), "the rest keeps running"
                 print("  ok 'pause/skip/resume the timer' mean the lifting rest when it is the only timer")
                 await send("same weight as last time")
@@ -80,6 +83,23 @@ async def main():
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("What weight was that back squat set?")
                 assert await page.evaluate(SETS) == '[[false,"",""],[false,"",""],[false,"",""]]'
                 print("  ok no units needed; no weight anywhere asks and logs nothing")
+                await send("start a 2 minute timer")
+                await expect(page.locator("#sheet .sheet")).to_contain_text("Start a 120-second rest timer?")
+                await page.locator("#sheet [data-act=close]").click()
+                print("  ok 'start a 2 minute timer' reviews a 2-minute rest")
+                for q in ("what did I squat last time","what weight did I use on squats last week"):  # short names read the one matching lift
+                    await ask(q)
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("a logged set for Back squat was 5 reps, 205 lb")
+                await ask("what's my squat PR")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("heaviest logged back squat set is 205 lb for 5 reps")
+                print("  ok 'what did I squat last time' and 'what's my squat PR' answer from the logs on-device")
+                for q in ("what weight should I use","should I go up in weight on squats"):
+                    await ask(q)
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("your heaviest Back squat set was 205 lb for 5 reps. Start there")
+                await ask("what weight should I use for curls")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("“curls” isn’t in today’s workout")
+                assert await page.evaluate(SETS) == '[[false,"",""],[false,"",""],[false,"",""]]', "advice changes nothing"
+                print("  ok 'what weight should I use' answers from the athlete's own logs and changes nothing")
                 await send("same weight as last time")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Set Back squat to 205 pounds")
                 assert await page.evaluate(SETS) == '[[false,"",""],[false,"",""],[false,"",""]]', "nothing saved before confirming"

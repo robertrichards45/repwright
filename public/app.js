@@ -2145,6 +2145,19 @@ function previousExerciseActuals(exId, sessions, accepts=()=>true, active=ACTIVE
   }
   return null;
 }
+// The same load-increase evidence Train shows: two recent sessions at the top of the rep range, RPE 7 or below.
+function workoutProgressionFor(A,exercise){
+  if (A.readiness?.level && A.readiness.level !== "keep") return null;
+  if (exercise.kind !== "strength" || exercise.assisted || exercise.timed || exerciseReportedPain(exercise)) return null;
+  const evidence = RWProgression.suggest(SESS, exercise.exId, exercise.target, A.programId);
+  if (!evidence || evidence[0].basis !== (exercise.loadBasis || "")) return null;
+  const {weight,unit} = evidence[0];
+  const step = stepFor(exercise.exId,unit);
+  const proposed = step ? Math.round((weight + step) * 100) / 100 : null;
+  if (exercise.workoutLoadLimit && (!RWGuided.equipmentLoadLimit(exercise) || proposed === null ||
+      RWGuided.exceedsEquipmentLoadLimit(exercise,proposed,unit))) return null;
+  return {exercise,evidence,step,proposed};
+}
 function prevSetsFor(exId) { return previousExerciseActuals(exId,SESS); }
 function bestOf(exId, before = Infinity) {
   let best = {e1:0};
@@ -3560,20 +3573,7 @@ VIEWS.train = () => {
   // Warm-up opens the workout and cool-down closes it, as cards in the same flow as the exercises.
   const phaseCard = phase => window.RWWorkoutPhases?.renderCard ? RWWorkoutPhases.renderCard(A,phase,sessionCategory(A)||"general",trainingProfile().limits||[],guide.showPhaseNote(),id=>phaseActivityFits(A,id),
     {items:phaseItemsOf(A,phase),html:phaseItemsHtml(A,phase,!RWWorkoutPhases.canChange(A,phase))}) : "";
-  const progression = [];
-  if (!A.readiness?.level || A.readiness.level === "keep") {
-    for (const exercise of busy) {
-      if (exercise.kind !== "strength" || exercise.assisted || exercise.timed || exerciseReportedPain(exercise)) continue;
-      const evidence = RWProgression.suggest(SESS, exercise.exId, exercise.target, A.programId);
-      if (!evidence || evidence[0].basis !== (exercise.loadBasis || "")) continue;
-      const {weight,unit} = evidence[0];
-      const step = stepFor(exercise.exId,unit);
-      const proposed = step ? Math.round((weight + step) * 100) / 100 : null;
-      if (exercise.workoutLoadLimit && (!RWGuided.equipmentLoadLimit(exercise) || proposed === null ||
-          RWGuided.exceedsEquipmentLoadLimit(exercise,proposed,unit))) continue;
-      progression.push({exercise,evidence,step,proposed});
-    }
-  }
+  const progression = busy.map(exercise=>workoutProgressionFor(A,exercise)).filter(Boolean);
   const totalSets = busy.reduce((total, exercise) => total + exercise.sets.length, 0);
   const loggedSets = busy.reduce((total, exercise) => total + exercise.sets.filter(set => set.done).length, 0);
   return `${narrowTrainNext(A,next)}<div class="stack logger">
@@ -7056,8 +7056,19 @@ async function dispatchGuidedAction(action) {
       if(named){
         const exact=RWCoachActions.normalize;
         const key=exact(action.exercise.trim().replace(/^the /i,""));
-        const matches=key?workout.exercises.filter(e=>e?.exId&&[e.name,EXI.get(e.exId)?.n]
+        let matches=key?workout.exercises.filter(e=>e?.exId&&[e.name,EXI.get(e.exId)?.n]
           .some(label=>typeof label==="string"&&exact(label)===key)):[];
+        // Everyday short names ("squat", "bench") read one lift only when exactly one exercise in today's workout,
+        // or else in recent logs, contains that word. The reply names the exercise it read.
+        const word=key&&key.replace(/(?<=[a-z]{3})(?:es|s)$/,"");
+        const contains=label=>typeof label==="string"&&new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}(?:es|s)?\\b`).test(exact(label));
+        if(!matches.length&&word&&word.length>=3)matches=workout.exercises.filter(e=>e?.exId&&[e.name,EXI.get(e.exId)?.n].some(contains));
+        if(!matches.length&&word&&word.length>=3){
+          const seen=new Map();
+          for(const s of (sessions??[]).slice().sort((a,b)=>(b?.start||0)-(a?.start||0)).slice(0,60))
+            for(const e of s?.exercises||[])if(e?.exId&&!seen.has(e.exId)&&[e.name,EXI.get(e.exId)?.n].some(contains))seen.set(e.exId,e);
+          matches=[...seen.values()];
+        }
         if(matches.length!==1)return {ok:false,message:"I couldn’t verify which exercise you meant. Say the exact exercise name shown in Train."};
         target={e:matches[0]};
       }
@@ -14999,6 +15010,42 @@ async function offerCoachLoadValues(q,{exercise,after,when}){
       return {ok:true,message:`${e.name}: ${rows.length===1?"the next set is":`the next ${rows.length} sets are`} now ${after} ${u}.`};
     });
 }
+function coachLoadAdviceRequest(text){
+  const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"");
+  const tail="(?: (?:on|for|with|in) (?:the |my )?([a-z][a-z' -]{1,60}?))?(?: today| next| this set| for my next set| for this set| now)?";
+  const m=new RegExp(`^(?:what|how much) (?:weight |load )?should i (?:use|lift|do|go with|put on|load)${tail}$`).exec(t)||
+    new RegExp(`^should i (?:go up in weight|go up|go heavier|add weight|increase (?:the )?weight)${tail}$`).exec(t)||
+    new RegExp(`^(?:suggest|recommend) (?:a |the )?weight${tail}$`).exec(t);
+  return m?{exercise:m[1]||null}:null;
+}
+function coachLoadAdvice({exercise:wanted}){
+  const workout=ACTIVE;
+  let e=null;
+  if(wanted){
+    const key=RWCoachActions.normalize(wanted).replace(/(?<=[a-z]{3})(?:es|s)$/,"");
+    const hits=workout.exercises.filter(x=>!x.skipped&&x.kind==="strength"&&[x.name,EXI.get(x.exId)?.n].some(l=>typeof l==="string"&&RWCoachActions.normalize(l).includes(key)));
+    if(hits.length!==1)return hits.length?`More than one exercise today matches “${wanted}”. Use the name shown in Train.`:`“${wanted}” isn’t in today’s workout. Ask about an exercise shown in Train.`;
+    e=hits[0];
+  }else e=nextOpenSet()?.e;
+  if(!e)return "There are no unfinished lifting sets in this workout.";
+  if(e.kind!=="strength"||e.timed||e.assisted)return `${e.name} isn’t loaded with weight the usual way. Use the target shown in Train.`;
+  if(exerciseReportedPain(e))return `You reported pain on ${e.name}. Don’t add weight; stop the movement if it hurts.`;
+  if(workout.readiness?.level&&workout.readiness.level!=="keep")return `Today’s check-in eased this workout, so don’t go heavier on ${e.name} today. Use the weight shown in Train or lighter.`;
+  const units=S.settings.units, entered=e.sets.find(z=>!z.done&&z.t!=="w"&&Number(z.w)>0)?.w;
+  const p=workoutProgressionFor(workout,e);
+  if(p){
+    const {evidence,step,proposed}=p, ev=evidence[0];
+    return step?`Try ${proposed} ${ev.unit} on ${e.name}, ${step} ${ev.unit} more than last time. You reached at least ${ev.ceiling} reps on every working set at ${ev.weight} ${ev.unit}, at RPE 7 or below, in your last two sessions.`
+      :`You’ve earned a small increase on ${e.name}: you reached at least ${ev.ceiling} reps on every working set at ${ev.weight} ${ev.unit} in your last two sessions. Add the smallest jump your equipment allows.`;
+  }
+  const prev=previousExerciseActuals(e.exId,SESS);
+  const weights=(prev?.sets||[]).filter(z=>(z.u||units)===units&&Number(z.w)>0);
+  if(weights.length){
+    const top=weights.reduce((a,b)=>Number(b.w)>Number(a.w)?b:a);
+    return `Last time (${fmtDate(prev.s.start)}) your heaviest ${e.name} set was ${Number(top.w)} ${units}${Number(top.r)>0?` for ${Number(top.r)} reps`:""}. Start there${entered?` (Train has ${entered} ${units} entered)`:""}. Go up only when every working set reaches the top of your rep target with a couple of reps to spare.`;
+  }
+  return `There’s no logged ${e.name} weight yet. Pick a load you can lift for the target reps with 2–3 reps left, and log it so I can suggest the next step.`;
+}
 async function offerCoachLoadStep(q,step,note=""){
   const preview=await dispatchGuidedAction({type:"preview_open_load_step",delta:step.delta,unit:step.unit});
   if(!preview.ok)return coachPost(q,preview.message,{movementNoWriteAt:Date.now()});
@@ -19449,6 +19496,9 @@ async function coachChangeTurnInner(q, stage = "all") {
     await coachPost(q,result.message,{movementNoWriteAt:Date.now()});
     return true;
   }
+  // "What weight should I use?" answers from this athlete's own logs on the device. It never changes a load.
+  const loadAdvice=!coachCapture&&stage!=="answers"&&ACTIVE&&coachLoadAdviceRequest(text);
+  if(loadAdvice){await coachPost(q,coachLoadAdvice(loadAdvice),{movementNoWriteAt:Date.now()});return true;}
   // Typed "what's next" / "next set" reads the next open set on this device. Live voice keeps its on-device hint.
   // "Next exercise" alone is ambiguous mid-exercise, so it names both the next open set and the movement after it.
   const typedNext=!coachCapture&&ACTIVE&&!ACTIVE.interval&&!ACTIVE.outdoorRun&&stage!=="answers"&&(parsed.type==="next"?"set":
@@ -22569,7 +22619,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       return;
     }
     // "Give me another 30 seconds" while a lifting rest is counting down means that rest, even without the word.
-    if(coachTextRest.has(command.type) && (/\brest\b/i.test(q) || command.type==="extend_rest_timer" && restEnd > Date.now() && ACTIVE && !ACTIVE.interval && !ACTIVE.phaseTimer)){reviewCoachRest(command,q);return;}
+    if(coachTextRest.has(command.type) && (/\brest\b/i.test(q) || command.type!=="extend_rest_timer"&&/\btimer\b/i.test(q) || command.type==="extend_rest_timer" && restEnd > Date.now() && ACTIVE && !ACTIVE.interval && !ACTIVE.phaseTimer)){reviewCoachRest(command,q);return;}
     if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
       coachBusy=true;
       try {
@@ -23037,7 +23087,7 @@ function coachLocalProgress(question){
       trend:coachStrengthTrend(P,x.id,now).trend?.status, stall:P.strengthStallReview?.(SESS,x.id,now)?.status}));
     return C.describeDeload(rows);
   }
-  const group=ask.kind!=="frequency"&&C.volumeGroup?.(ask.exercise);
+  const group=!["frequency","best"].includes(ask.kind)&&C.volumeGroup?.(ask.exercise);
   if(group){
     const P=window.RWProgression;
     if(!P?.strengthTrend)return "Strength trends aren’t available right now. Open Progress to see your logged sessions.";
@@ -23051,6 +23101,20 @@ function coachLocalProgress(question){
   const name=/^[A-Z][a-z]/.test(ex.n)?ex.n[0].toLowerCase()+ex.n.slice(1):ex.n;
   const withIt=logged.filter(s=>(s.exercises||[]).some(e=>worked(e)&&e.exId===ex.id));
   const inDays=from=>new Set(withIt.filter(s=>s.start>=now-from*DAYMS).map(s=>dayKey(s.start))).size;
+  if(ask.kind==="best"){
+    // The heaviest finished working set per unit, with its reps and date; per-hand and total loads are named as saved.
+    let best=null;
+    for(const s of withIt)for(const e of s.exercises||[])if(worked(e)&&e.exId===ex.id)for(const z of e.sets){
+      const w=Number(z?.w);
+      if(z?.done!==true||z.t==="w"||!(w>0))continue;
+      const u=z.u||S.settings.units;
+      if(u!==S.settings.units)continue;
+      if(!best||w>best.w||w===best.w&&Number(z.r)>Number(best.r))best={w,r:z.r,u,at:s.start,basis:e.loadBasis};
+    }
+    if(!best)return withIt.length?`I don’t see a weighted ${name} set in ${S.settings.units} in your saved workouts.`:`I don’t see ${name} in your saved workouts.`;
+    const reps=Number(best.r)>0?` for ${Number(best.r)} rep${Number(best.r)===1?"":"s"}`:"";
+    return `Your heaviest logged ${name} set is ${best.w} ${best.u}${best.basis==="each"?" each":""}${reps}, on ${fmtDate(best.at)}.`;
+  }
   if(ask.kind==="frequency"){
     const four=inDays(28), twelve=inDays(84);
     if(!twelve)return withIt.length?`You haven’t done ${name} in the last 12 weeks. The last time was ${fmtDate(Math.max(...withIt.map(s=>s.start)))}.`:`I don’t see ${name} in your saved workouts.`;

@@ -3686,3 +3686,12 @@ test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\"
   for (const q of ["lower my calories by 200", "increase my protein by 20", "reduce weight by 5 pounds", "increase Monday's bench by 5",
     "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
 });
+
+test("best-lift questions read the heaviest logged set",()=>{
+  const C=require("../public/coach-actions");
+  for(const [q,exercise] of [["What's my best squat?","squat"],["what is my bench PR","bench"],["whats my max bench","bench"],
+    ["What's my personal record on deadlift?","deadlift"],["what is the most weight I have lifted on bench","bench"]])
+    assert.deepEqual(C.parseProgressQuestion(q),{kind:"best",exercise},q);
+  assert.equal(C.parseProgressQuestion("my best week"),null);
+  assert.equal(C.parseProgressQuestion("set my bench PR to 225"),null);
+});

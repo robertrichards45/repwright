@@ -407,6 +407,14 @@
     [/^(?:actually,? )?(?:that was|it was|make (?:that|it)) (\d+|[a-z]+)(?: reps?)?,? not (?:\d+|[a-z]+)(?: reps?)?$/,(m)=>`that was ${m[1]} reps`],
     [/^actually,? (?:that was |it was |make (?:that|it) )?(\d+|[a-z]+) reps?$/,(m)=>`that was ${m[1]} reps`],
     [/^(?:undo|delete|remove|scratch) (?:that|my|the) last set$/,()=>"undo the last set"],
+    // History of one lift in everyday words ("what did I squat last time", "what weight did I use on bench last week").
+    [/^(?:what|how much)(?: weight)? did i (squat|bench|deadlift|bench press|overhead press|press|row|curl|hip thrust|leg press) (?:last (?:time|week|session|workout)|the last time)$/,(m)=>`what did i do on ${m[1]} last time`],
+    [/^what (?:weight|load) did i (?:use|do|lift|have) (?:on|for) ([a-z][a-z' -]{1,60}?) (?:last (?:time|week|session|workout)|the last time)$/,(m)=>`what did i do on ${m[1]} last time`],
+    [/^(?:what did i do )?last time on ([a-z][a-z' -]{1,60})$/,(m)=>`what did i do on ${m[1]} last time`],
+    // Everyday timer phrasing for a rest of a stated length ("start a 2 minute timer", "set a timer for 90 seconds").
+    [/^(?:start|set) (?:a |my )?(?:rest )?timer for (\d+|[a-z-]+(?: [a-z-]+)?) (seconds?|minutes?)$/,(m)=>`start rest for ${m[1]} ${m[2]}`],
+    [/^(?:start|set) (?:a |an )?(\d+|[a-z-]+(?: [a-z-]+)?)[ -](second|minute) (?:rest(?: timer)?|timer)$/,(m)=>`start rest for ${m[1]} ${m[2]}s`],
+    [/^rest (\d+|[a-z-]+(?: [a-z-]+)?) (seconds?|minutes?)$/,(m)=>`start rest for ${m[1]} ${m[2]}`],
   ];
   function aliasCommand(input){
     const text=String(input||"").trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/,"").replace(/[.!?]+$/,"").replaceAll("’","'");
