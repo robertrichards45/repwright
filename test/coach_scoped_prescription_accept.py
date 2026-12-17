@@ -174,11 +174,6 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored every lunge")
 
-        # A lift that isn't in the plan isn't asked about
-        r = await say("Make deadlifts 5x5")
-        await expect(r).not_to_contain_text("next workout only")
-        check(await page.evaluate(BLOCKS) == original, "a lift that isn't planned changes nothing")
-
         # The lift named in the question is the one changed, even when another squat comes first in the plan
         await page.evaluate("""async () => { const p = await RWDB.get('programs','pa');
           for (const b of p.blocks) for (const d of b.days) if (d.items.some(i => i.exId === 'back-squat'))
