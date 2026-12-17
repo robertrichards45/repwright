@@ -3618,3 +3618,21 @@ test("plan prescriptions: a day said before the lift (\"Friday's curls\") is the
   // Two days, a whole workout, or no change to make are not read as a lift's prescription.
   for (const q of ["change Friday's curls to 4x12 on Saturday", "make Friday's workout 4 sets", "change Friday's bench to 225"]) assert.equal(r(q), null, q);
 });
+
+test("history corrections: a lift's feel said in plain words is a note, and \"duration\" is the workout's length", () => {
+  const H = C.parseHistoryCorrection;
+  assert.deepEqual(H("bench felt easy yesterday"), {daysAgo:1, exercise:"bench", feedback:"felt easy"});
+  assert.deepEqual(H("my bench yesterday felt really heavy"), {daysAgo:1, exercise:"bench", feedback:"felt really heavy"});
+  assert.deepEqual(H("squats felt hard on Monday"), {weekday:1, exercise:"squats", feedback:"felt hard"});
+  assert.deepEqual(H("my knee hurt during squats yesterday"), {daysAgo:1, exercise:"squats", feedback:"knee hurt"});
+  assert.deepEqual(H("my lower back felt tight after deadlifts on Tuesday"), {weekday:2, exercise:"deadlifts", feedback:"lower back felt tight"});
+  assert.deepEqual(H("squats hurt my back yesterday"), {daysAgo:1, exercise:"squats", feedback:"hurt my back"});
+  assert.deepEqual(H("my workout yesterday felt easy"), {daysAgo:1, workoutNote:"felt easy"});
+  // With no day it's about today's workout, and a number or RPE is another kind of correction.
+  for (const q of ["bench felt easy", "it felt easy yesterday", "I felt great yesterday", "my chest felt great yesterday", "I hurt my back yesterday"]) assert.equal(H(q), null, q);
+  assert.equal(H("bench felt like rpe 8 yesterday")?.feedback, undefined);
+  assert.equal(H("the last set of bench yesterday was to failure").rpe, 10);
+  for (const q of ["change yesterday's workout duration to 60 minutes", "change the duration of yesterday's workout to 60 minutes"])
+    assert.deepEqual(H(q), {daysAgo:1, durationMin:60}, q);
+  assert.deepEqual(H("yesterday's workout duration was 50 minutes"), {daysAgo:1, durationMin:50});
+});
