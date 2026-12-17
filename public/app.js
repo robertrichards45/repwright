@@ -54,7 +54,7 @@ const guideOf = x => RW.GUIDES[x.n] || null;
 const kindOf = x => x.p === "cardio" ? "cardio" : x.p === "carry" ? "carry" : (x.p === "core" && /plank|hold|carry/i.test(x.n)) ? "time" : "strength";
 
 /* ================= state ================= */
-const SETTINGS0 = {workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
+const SETTINGS0 = {coachAutoApply:true, workoutDayStart:"00:00",announceRecords:false, intervalCountdown:true, units:"lb", cardioDistanceDefault:"", profileHeightUnit:"", profileWeightUnit:"", bar:45, plates:[45,35,25,15,10,5,2.5], restDefault:90, showRpe:false, sound:true, vibrate:true, notify:false, aiConsent:false, aiConsentProvider:null, liveVoiceConsent:false, coachWakeEnabled:false, aiPass:"", bodyOn:true, nutritionOn:true, voiceCues:true};
 // Public release notes list only behavior available in this build. Change the id for a new edition.
 const PREVIOUS_RELEASE=Object.freeze({
   id:"workout-tools-2026-12-07",
@@ -11536,6 +11536,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
     <label class="f">Coach intensity<select id="coachIntensitySetting">${Object.entries(RWPersonalities.intensityLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.intensityKey(st.coachIntensity) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
     <label class="f">Encouragement frequency<select id="coachFrequencySetting">${Object.entries(RWPersonalities.frequencyLabels).map(([value,label]) => `<option value="${value}" ${RWPersonalities.frequencyKey(st.coachFrequency) === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
   </div><p class="small mute" style="margin:0">Intensity changes energy within the style. Pain, injury and safety talk stays calm at every setting.</p>
+  <label class="row" style="gap:8px;align-items:flex-start"><input type="checkbox" id="coachAutoApplySetting" ${st.coachAutoApply!==false?"checked":""}><span><b>Do routine workout changes without asking</b><br><span class="small mute">Rest timer, a set you state with reps and weight, and small weight steps happen right away with Undo. Plan edits, deleting, finishing a workout and anything unclear still ask first.</span></span></label>
   <label class="f">Your first name (for greetings)<input type="text" id="firstNameSetting" maxlength="40" autocomplete="given-name" value="${esc(S.profile.firstName || "")}"></label>
   <div class="row"><button class="btn sm pri" data-act="previewCoachVoice">Preview this Coach</button><a class="btn sm" href="#coachmemory">What Coach knows about me</a></div>
   <label class="switch"><input id="coachWakeSetting" type="checkbox" ${st.coachWakeEnabled === true ? "checked" : ""} ${coachWakeCanSet() ? "" : "disabled"}> <span id="coachWakeLabel">Hands-free wake phrase: “Hey ${esc(coachWakeName())}”</span></label><p id="coachWakeSettingsStatus" class="small mute" role="status" style="margin:0" ${nativeWakeSettingsMessage()?"":"hidden"}>${esc(nativeWakeSettingsMessage())}</p>
@@ -11721,6 +11722,7 @@ VIEWS.settings.after = () => {
     startCoachWakePolling();
   };
   $("#coachVoiceSetting").onchange = e => { S.voiceEngine = e.target.value; void saveState(); };
+  if($("#coachAutoApplySetting"))$("#coachAutoApplySetting").onchange = e => { S.settings.coachAutoApply = e.target.checked; void saveState(); };
   $("#coachIntensitySetting").onchange = e => { S.settings.coachIntensity = RWPersonalities.intensityKey(e.target.value); void saveState(); };
   $("#firstNameSetting").onchange = e => { S.profile.firstName = e.target.value.trim().slice(0,40); void saveState(); };
   $("#automaticWorkoutReviews").onchange = e => { S.settings.automaticWorkoutReviews = e.target.checked; void saveState(); };
@@ -14188,6 +14190,12 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     typedAssistanceForm:openedWorkout?(words,options)=>liveCoachTypedAssistanceDraft(openedWorkout,words,options):undefined,
     savedPortionForm:!previewOnly&&openedWorkout?(words,{blocked}={})=>trainPanelSavedPortionForm(words,openedWorkout,blocked):undefined,
     changeTurn:previewOnly || !canAsk ? null : async (words,options)=>{
+      // Everyday wording: the intent layer names the action, then the same live rules below apply to that command.
+      if(!options?.confirm&&RWGuided.parse(words).type==="question"){
+        const hit=coachIntentClassify(words);
+        if(hit?.action&&!hit.canonical){const text=await coachIntentActionText(hit);if(text)return {text,saved:false};}
+        if(hit?.canonical)words=hit.canonical;
+      }
       const requestedSetting=parseCoachSettingRequest(words);
       if(requestedSetting&&!options?.confirm)return coachVoiceChange(words,options).then(result=>result?.pending?{...result,text:result.text+" End live voice, then tap Confirm on the local review to save it."}:result);
       if(pendingCoachChange()?.coachSetting||requestedSetting)return {text:"End live voice and confirm the exact setting on the local review. Nothing was saved by this live call.",saved:false};
@@ -14764,6 +14772,7 @@ function coachLocalRead(command,result) {
 }
 const coachTextRest = new Set(["start_rest_timer","extend_rest_timer","invalid_rest"]);
 function reviewCoachRest(command,question) {
+  const shownQuestion=coachShown(question);
   const workout = ACTIVE, target = guidedWorkoutKey(workout);
   if (!workout) return toast("Start a workout in Train before setting a rest timer.");
   if (workout.interval || workout.outdoorRun || workout.phaseTimer)
@@ -14777,6 +14786,8 @@ function reviewCoachRest(command,question) {
   const dialog = sheet(`<h3>${esc(label)}</h3><p class="small mute">This changes only the current workout’s rest timer. It works on this device without AI.</p>
     <div class="row"><button class="btn pri" id="confirmCoachRest">Confirm rest</button><button class="btn" data-act="close">Cancel</button></div>`);
   const confirm = $("#confirmCoachRest",dialog), expires = Date.now()+30000;
+  // Starting or adding to rest is routine: done at once when "without asking" is on.
+  if(S.settings.coachAutoApply!==false)setTimeout(()=>confirm.onclick(),0);
   confirm.onclick = async () => {
     if (confirm.disabled || coachBusy || !dialog.isConnected) return;
     confirm.disabled = true;
@@ -14789,7 +14800,7 @@ function reviewCoachRest(command,question) {
       if (dialog.isConnected) closeSheet();
       if (!result.ok) return toast("Your workout or timer changed. Nothing was applied.");
       const text = result.seconds > 0 ? `Rest is running with ${result.seconds} seconds left.` : "The rest timer has ended.";
-      await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:text,local:true});
+      await chatAppend({role:"user",content:shownQuestion,local:true},{role:"assistant",content:text,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -15321,16 +15332,18 @@ async function offerCoachLoadStep(q,step,note=""){
   if(!preview.ok)return coachPost(q,preview.message,{movementNoWriteAt:Date.now()});
   const u=S.settings.units, word=u==="kg"?"kilograms":"pounds";
   const which=preview.count===1?`set ${preview.firstLabel}`:`the next ${preview.count} sets`;
-  return offerCoachChange(q,{title:`${preview.exercise}: ${preview.base} → ${preview.after} ${u}`,scopeLabel:"Today only",
+  return offerCoachChange(q,{title:`${preview.exercise}: ${preview.base} → ${preview.after} ${u}`,scopeLabel:"Today only",routine:Math.abs(preview.after-preview.base)<=(u==="kg"?5:10),
     rows:[{label:preview.count===1?`Set ${preview.firstLabel}`:`${preview.count} unfinished sets`,before:`${preview.base} ${u}`,after:`${preview.after} ${u}`}],
     reason:`${note?note+" ":""}Finished sets stay as logged. Your plan doesn’t change.`,
     confirm:`Change ${which} of ${preview.exercise} from ${preview.base} to ${preview.after} ${word}? Say yes or no.`},
     async()=>{
+      const before=ACTIVE?.exercises.find(e=>e.uid===preview.exerciseId)?.sets.filter(z=>!z.done&&z.t!=="w").map(z=>({id:z.id,w:z.w}))||[];
       const result=await dispatchGuidedAction({type:"apply_open_load_step",target:preview.target,exercise:preview.exerciseId,base:preview.base,after:preview.after});
-      return result.ok?{ok:true,message:result.message}:{ok:false,stale:true,message:result.message};
+      return result.ok?{ok:true,message:result.message,undo:{type:"openLoad",workout:ACTIVE?.id,exercise:preview.exerciseId,sets:before,after:String(preview.after)}}:{ok:false,stale:true,message:result.message};
     });
 }
-async function reviewCoachSet(question,repeatCommand=null) {
+async function reviewCoachSet(question,repeatCommand=null,{auto=false}={}) {
+  const shownQuestion=coachShown(question);
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
   if(compound&&!feedback)return toast("Use one short effort rating or log the set and feedback separately. Nothing was logged.");
@@ -15365,6 +15378,9 @@ async function reviewCoachSet(question,repeatCommand=null) {
     <p class="small mute">${repeated?"Uses the weight from the previous completed set of this exercise. ":""}Only this unfinished set will change. Rest follows your workout settings.</p>
     <div class="row"><button class="btn pri" id="confirmCoachSet">Confirm set</button><button class="btn" data-act="close">Cancel</button></div>`);
   const confirm = $("#confirmCoachSet",dialog);
+  // A set stated with its reps and weight is routine: logged at once when "without asking" is on.
+  const autoLogged=auto&&!repeated&&!compound&&S.settings.coachAutoApply!==false;
+  if(autoLogged)setTimeout(()=>confirm.onclick(),0);
   confirm.onclick = async () => {
     if (confirm.disabled || coachBusy || !dialog.isConnected) return;
     confirm.disabled = true;
@@ -15377,7 +15393,7 @@ async function reviewCoachSet(question,repeatCommand=null) {
       const result = await dispatchGuidedAction({type:"log_set",target,workoutTarget,values:{w:weight,r:reps,u:unit},...(repeated?{repeatSameLoad:true}:{}),...(feedback?{setEffort:feedback.note}:{})});
       if (dialog.isConnected) closeSheet();
       if (!result.ok) return toast(result.message||(result.reason === "storage" ? "The set couldn’t be saved. Check Train and try again." : "The workout changed. No set was logged."));
-      await chatAppend(...(repeated?[]:[{role:"user",content:question,local:true}]),{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.${result.feedbackSaved?" Saved how it felt too.":""}${result.pain?" Stop that movement if it hurts.":""}`,local:true});
+      await chatAppend(...(repeated?[]:[{role:"user",content:shownQuestion,local:true}]),{role:"assistant",content:`Logged ${showSet}: ${reps} reps at ${amount}.${autoLogged?" Say “undo the last set” to take it back.":""}${result.feedbackSaved?" Saved how it felt too.":""}${result.pain?" Stop that movement if it hurts.":""}`,local:true});
     } catch (error) { warnSave(error); }
     finally { coachBusy=false; render(); }
   };
@@ -17121,6 +17137,59 @@ function coachChangeCard(c, {inlineGuided=false}={}) {
       : `<p class="small cc-status" role="status">${esc(status)}</p>`}
     ${c.status === "saved" && c.undo ? `<button type="button" class="btn sm ghost" data-act="coachChangeUndo" data-id="${esc(c.id)}">Undo</button>` : ""}</div>`;
 }
+// When Coach understood a message by rewording it into a command it already knows (the intent layer), the chat
+// still shows what the athlete actually said.
+let coachSaid=null;
+const coachShown=q=>coachSaid&&q===coachSaid.canonical?coachSaid.original:q;
+// Intent layer glue (public/coach-intent.js). The layer only classifies; these run the result.
+let coachIntentDepth=0, coachBreak=null;
+function coachIntentContext(){
+  const A=ACTIVE;
+  return {active:!!A&&!A.interval&&!A.outdoorRun, resting:!!A&&restEnd>Date.now(), restPaused:!!A&&pausedLiftingRestMs(A)>0,
+    onBreak:!!coachBreak&&coachBreak.workout===A?.id, units:S.settings.units, current:nextOpenSet()?.e?.name||null,
+    exercises:(A?.exercises||[]).filter(e=>!e.skipped).map(e=>e.name)};
+}
+function coachIntentClassify(text){
+  if(!ACTIVE||typeof text!=="string")return null;
+  try{return window.RWCoachIntent?.classify(text,coachIntentContext())||null;}catch{return null;}
+}
+// Break, back-from-break and "ready" have no older command; these are their answers. A break during rest also pauses
+// the rest (through the normal rest command), and coming back resumes it.
+async function coachIntentActionText(hit){
+  const next=async()=>{const line=await readNextSetTarget("identity");return /^Next lifting set:/.test(line)?line:"";};
+  if(hit.action==="break"){
+    coachBreak={at:Date.now(),workout:ACTIVE?.id};
+    return `Take your time.${hit.alsoPausesRest?" Your rest is paused.":""} ${await next()} Say “I’m back” when you’re ready.`.replace(/\s+/g," ").trim();
+  }
+  if(hit.action==="break_already")return "You’re on a break. Say “I’m back” when you’re ready.";
+  if(hit.action==="break_end"){
+    const mins=coachBreak?Math.round((Date.now()-coachBreak.at)/60000):0;
+    coachBreak=null;
+    return `Welcome back${mins>=1?` after ${mins} minute${mins===1?"":"s"}`:""}. ${await next()}`.trim();
+  }
+  if(hit.action==="ready")return `Let’s go. ${await next()}`.trim();
+  return null;
+}
+async function coachIntentTyped(q){
+  const hit=coachIntentClassify(q);
+  if(!hit)return false;
+  if(hit.canonical&&RWCoachActions.normalize(hit.canonical)!==RWCoachActions.normalize(q)){
+    coachSaid={original:q,canonical:hit.canonical};
+    coachIntentDepth++;
+    try{await askUnwatched(hit.canonical);}
+    finally{coachIntentDepth--;coachSaid=null;}
+    if(hit.action==="break"||hit.action==="break_end"){const text=await coachIntentActionText(hit);if(text){await chatAppend({role:"assistant",content:text,local:true});if(route()==="coach")render();}}
+    return true;
+  }
+  if(hit.action){
+    const text=await coachIntentActionText(hit);
+    if(!text)return false;
+    await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:text,local:true});
+    if(route()==="coach")render();
+    return true;
+  }
+  return false;
+}
 let coachReplay = false;
 // Only reviewed active/future workout writers opt in. Even there, omit an
 // entire turn if it appears to include unrelated personal or health details.
@@ -17136,7 +17205,7 @@ async function coachPost(q, content, extra = null) {
   const trace=!coachCapture&&coachChangeHandlers.get(extra?.change?.id)?.workoutTrace&&coachWorkoutTraceText(q)&&coachWorkoutTraceText(content)?
     RWDB.coachTroubleshooting("read").catch(()=>null):null;
   const add = [];
-  if (q != null) add.push({role:"user", content:q, local:true});
+  if (q != null) add.push({role:"user", content:coachShown(q), local:true});
   if (content) add.push({role:"assistant", content, local:true, ...(extra || {})});
   await chatAppend(...add);
   if(trace)void trace.then(snapshot=>snapshot?.enabled&&RWDB.coachTroubleshooting("append",
@@ -17148,7 +17217,19 @@ function coachAsk(q, question, state, choices = null, extra = null) {
   coachChangeQuestion = {...state, choices, at:Date.now()};
   return coachPost(q, question, choices ? {...extra,choices:choices.map(([value, label]) => ({value, label}))} : extra);
 }
-function offerCoachChange(q, proposal, apply, say = null) {
+// Routine, undoable workout changes (rest timer, a stated set, small weight steps) apply at once when the athlete
+// has "Do routine workout changes without asking" on (default). Everything else waits for a yes.
+const coachAutoApplies=proposal=>proposal?.routine===true&&S.settings.coachAutoApply!==false;
+async function offerCoachChange(q, proposal, apply, say = null) {
+  if(coachAutoApplies(proposal)){
+    const posted=await offerCoachChangeCard(q,{...proposal},apply,proposal.title+".");
+    const id=CHAT.findLast(m=>m.change?.status==="pending")?.change?.id;
+    if(id)await confirmCoachChange(id,true);
+    return posted;
+  }
+  return offerCoachChangeCard(q,proposal,apply,say);
+}
+function offerCoachChangeCard(q, proposal, apply, say = null) {
   const id = coachChangeId();
   coachChangeHandlers.set(id, {apply, q:coachReplay ? null : q, decline:proposal.decline,liftReview:proposal.liftReview,workoutTrace:proposal.workoutTrace===true&&coachWorkoutTraceText(q)});
   coachChangeQuestion = null;
@@ -17489,6 +17570,15 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  async openLoad(u) {
+    const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null;
+    const rows=(u.sets||[]).map(b=>({b,z:e?.sets.find(z=>z.id===b.id)}));
+    if(!e||!rows.length||rows.some(({z})=>!z||z.done||String(z.w)!==String(u.after)))return {ok:false,message:"Those sets changed after the weight change. Check Train."};
+    for(const {b,z} of rows)z.w=b.w;
+    try{await saveActive();}catch(error){warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    render();
+    return {ok:true,message:`${e.name}: the weight is back to ${rows[0].b.w||"empty"}${rows[0].b.w?` ${S.settings.units}`:""}.`};
+  },
   async body(u) {
     let after, before;
     try { after = JSON.parse(u.after); before = JSON.parse(u.before); }
@@ -19510,7 +19600,7 @@ async function coachRestTimer(q,type) {
   const active=ACTIVE, review=localRestReview(active,type);
   if(!review.ok)return coachPost(q,review.message,{restNoWriteAt:Date.now()});
   const expires=Date.now()+90000;
-  return offerCoachChange(q,{title:review.title,scopeLabel:"This rest timer only",restTimer:true,
+  return offerCoachChange(q,{title:review.title,scopeLabel:"This rest timer only",restTimer:true,routine:true,
     rows:[{label:"Lifting rest timer",before:review.before,after:review.after}]},async()=>{
       if(ACTIVE!==active||Date.now()>=expires)return {ok:false,stale:true,message:"The rest timer changed or the review expired. Try the current timer instead."};
       const result=await dispatchGuidedAction({type,target:review.target,deadline:review.deadline});
@@ -23001,7 +23091,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       finally {coachBusy=false;render();}
       return;
     }
-    if(coachTextSetLead.test(q.trim())){reviewCoachSet(q);return;}
+    if(coachTextSetLead.test(q.trim())){reviewCoachSet(q,null,{auto:true});return;}
     const oneTime=RWGuided.parseTodayMove?.(q);
     if(oneTime){
       const today=trainingDate();
@@ -23017,7 +23107,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
     const loadStep=coachLoadStep(q);
-    if(ACTIVE&&loadStep){await reviewCoachLoadStep(q,loadStep);return;}
+    if(ACTIVE&&loadStep){if(S.settings.coachAutoApply!==false)await offerCoachLoadStep(q,loadStep);else await reviewCoachLoadStep(q,loadStep);return;}
     const command=RWGuided.parse(q);
     // "I did 12", "I only got six", "8 reps at 135": the set being done now, through the same review as "log 8 reps at 135".
     // With no weight said, the set's own entered or planned weight is used; with none, Coach asks.
@@ -23025,7 +23115,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
       const n=nextOpenSet(), z=n?.e?.sets?.[n.si], unit=command.unit||S.settings.units;
       const weight=command.load>0?command.load:Number(z?.w)>0?Number(z.w):null;
       if(!weight){await coachPost(q,`What weight was that${n?.e?` ${n.e.name.toLowerCase()} set`:" set"}? Say it with the reps, like “I did ${command.reps} at 135.” Nothing was logged.`,{movementNoWriteAt:Date.now()});return;}
-      reviewCoachSet(`log ${command.reps} reps at ${weight} ${unit}`);return;
+      reviewCoachSet(`log ${command.reps} reps at ${weight} ${unit}`,null,{auto:command.load>0});return;
     }
     if(command.type==="workout_editor"){openWorkoutEditor(command.scope);return;}
     if(command.type==="invalid_under_limit_targets"){toast("Give the target weight, its unit, and the reps.");return;}
@@ -23055,6 +23145,9 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     if(await coachChangeTurn(q,"requests"))return;
   }
+  // Words no exact handler knew: the intent layer recognizes the workout action behind them ("give me a minute",
+  // "throw another 10 on", "got eight at one thirty five") and runs the same command, before any AI call.
+  if(!coachIntentDepth&&await coachIntentTyped(q))return;
   // Without AI (offline, paused or not set up), a pain or injury report still gets the safety answer instead of a toast.
   if(!aiReady()&&coachOfflinePainReport(q)){await coachPost(q,presentPainReadOnly+" If the pain is sharp, spreading or doesn’t ease with rest, get it checked by a clinician.",{movementNoWriteAt:Date.now()});return;}
   await askCloudCoach(q);
@@ -25886,7 +25979,7 @@ const guide = RWGuidedSession.install({
     });
     return names.every(Boolean)?{...review,names}:null;
   }, commitSpokenSupersetRound:(review,visible)=>commitSupersetRound(review,visible,true),
-  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, restTimerAlias:coachRestTimerAlias, localQuestionAnswer:coachGuidedLocalAnswer, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,renderInlinePlanReview:id=>{
+  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, restTimerAlias:coachRestTimerAlias, localQuestionAnswer:coachGuidedLocalAnswer, intentClassify:coachIntentClassify, intentActionText:coachIntentActionText, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,renderInlinePlanReview:id=>{
     const card=pendingCoachChange();
     return voicePlanReview()?.id===id?`<section aria-label="Future plan review" data-guided-plan-review>${coachChangeCard(card,{inlineGuided:true})}</section>`:"";
   },groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,

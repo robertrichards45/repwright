@@ -20,7 +20,7 @@ SPEECH = """
 """
 SEED = """async mode=>{
   const s=(await RWDB.get('kv','state'))||window.__rw.state.S;
-  Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideHeartRate:false,
+  Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,guideHeartRate:false,
     guideEffort:false,guidedWarmupOffer:false,coachMicMuted:false,restDefault:120});
   await RWDB.put('kv','state',s);
   const now=Date.now(), workout={id:'rest-fixture-'+mode,name:'Session',start:now-15000,swaps:[],
@@ -33,7 +33,7 @@ SEED = """async mode=>{
     if(mode==='combined'){
       workout.exercises.push({uid:'curl',name:'Dumbbell curl',exId:'dumbbell-curl',kind:'strength',
         target:{sets:1,reps:8,rest:120},sets:[{id:'other',t:'n',done:false,r:'',w:'',u:'lb'}]});
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai'});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai'});
       await RWDB.put('kv','state',s);
     }
   }else if(mode==='warmup'){
@@ -137,9 +137,9 @@ async def natural_rest(browser, scenario='normal'):
     await page.evaluate(SEED,"rest")
     await page.evaluate("""async ([kind,selected])=>{
       const s=await RWDB.get('kv','state');const w=await RWDB.get('kv','active');
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:true,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',deviceVoiceFallback:true,
         deviceRoutineReadback:!selected&&!['optout','wake-handoff'].includes(kind),sound:kind!=='disabled',guideQuiet:false,vibrate:['audio-blocked','media-no-ended'].includes(kind)});
-      if(kind==='wake-handoff')Object.assign(s.settings,{coachWakeEnabled:true,coachName:'Steve'});
+      if(kind==='wake-handoff')Object.assign(s.settings,{coachAutoApply:false,coachWakeEnabled:true,coachName:'Steve'});
       if(selected){s.settings.deviceVoiceFallback=false;s.voiceEngine='coral';s.voiceStyle='calm';}
       if(kind==='offline-selected')s.voiceEngine='coral';
       await RWDB.put('kv','state',s);w.restEnd=Date.now()+25000;await RWDB.put('kv','active',w);
@@ -365,7 +365,7 @@ async def trusted_timer_confirm_releases_capture(browser,interval=False,cancel=F
     pg=await c.new_page();await pg.clock.install();await pg.goto(BASE+"/#train")
     await pg.get_by_role("button",name="Blank workout",exact=True).wait_for()
     await pg.evaluate(SEED,'cardio' if interval else 'rest')
-    await pg.evaluate("""async()=>{const s=(await RWDB.get('kv','state'));Object.assign(s.settings,{sound:false,
+    await pg.evaluate("""async()=>{const s=(await RWDB.get('kv','state'));Object.assign(s.settings,{coachAutoApply:false,sound:false,
           deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true});await RWDB.put('kv','state',s);}""")
     await pg.reload()
     await pg.evaluate("()=>fixtureInstalled=true")
@@ -499,7 +499,7 @@ async def main(combined_only=False, voice_pair=None, rest_lease_only=False):
             if spoken:
                 await page.evaluate("""async value=>{
                   const s=await RWDB.get('kv','state');
-                  Object.assign(s.settings,{deviceRoutineReadback:value,deviceVoiceFallback:true});
+                  Object.assign(s.settings,{coachAutoApply:false,deviceRoutineReadback:value,deviceVoiceFallback:true});
                   await RWDB.put('kv','state',s);
                 }""",routine_phone)
             await page.goto(BASE+"/#train")
