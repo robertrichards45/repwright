@@ -295,3 +295,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - A trusted Add round tap opens a review naming both members. Only a valid, adjacent two-lift group with equal saved targets and exact row identity can append a blank working set to each member in one guarded save.
 - The existing exact next row, clock, and previous History stay unchanged. The review refuses stale or malformed data and cannot follow a closed workout screen. Ungrouped and sided manual controls keep their own behavior.
 - Browser coverage uses proven no-provider rest/sets, real local storage and stale/withdrawn views. No changes to voice, native builds, permissions, or services.
+
+## Dot · deliberate spoken approval for one complete superset round
+
+- During an opted-in installed Workout Coach Check-in, an explicit “add a superset round” can name the verified active pair and ask for a second, fresh named confirmation. Only the selected device voice and a quiet, sufficiently long workout interval are eligible; if the review cannot be spoken safely, keep the existing Add round control in Train. Generic replies and stale or echoed transcripts never approve it.
+- Manual and spoken Train now use one exact atomic writer. The speech policy and unchanged reviewed rows are checked in the write transaction. No extra listening or audio calls over detected workout music, no timer or History changes, and no provider use. Browser tests mock the installed bridge; this is not physical microphone, lock-screen, or headphone proof.

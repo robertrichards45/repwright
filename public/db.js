@@ -925,11 +925,12 @@ window.RWDB = (() => {
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
     guardsSpokenActiveRemovalPolicy:true,
+    guardsDeviceSpokenWorkoutApproval:true,
     guardsRestFeedbackShortcutPolicy: true,
     guardsCompletedDistanceMicPolicy: true,
     guardsInterruptedRecoveryBpmPolicy: true,
     restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy,requireSpokenActiveRemovalPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy,requireSpokenActiveRemovalPolicy,requireDeviceSpokenWorkoutApproval}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -965,11 +966,13 @@ window.RWDB = (() => {
         };
         const verifyShortcutPolicy=()=>{
           if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined&&
-             requireInterruptedRecoveryBpmPolicy===undefined&&requireSpokenActiveRemovalPolicy===undefined)return writeActive();
+             requireInterruptedRecoveryBpmPolicy===undefined&&requireSpokenActiveRemovalPolicy===undefined&&
+             requireDeviceSpokenWorkoutApproval===undefined)return writeActive();
           if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
              requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true||
              requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true||
-             requireSpokenActiveRemovalPolicy!==undefined&&requireSpokenActiveRemovalPolicy!==true&&requireSpokenActiveRemovalPolicy!=="local-file")return resolve(false);
+             requireSpokenActiveRemovalPolicy!==undefined&&requireSpokenActiveRemovalPolicy!==true&&requireSpokenActiveRemovalPolicy!=="local-file"||
+             requireDeviceSpokenWorkoutApproval!==undefined&&requireDeviceSpokenWorkoutApproval!==true)return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
           saved.onsuccess=()=>{
@@ -978,9 +981,9 @@ window.RWDB = (() => {
                requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet)||
                requireInterruptedRecoveryBpmPolicy&&(settings?.guideHeartRate!==true||settings.guideSpoken!==true||
                  settings.coachMicMuted||settings.guideQuiet)||
-               requireSpokenActiveRemovalPolicy&&(settings?.guideSpoken!==true||settings.guideConfirmationMic!==true||
+               (requireSpokenActiveRemovalPolicy||requireDeviceSpokenWorkoutApproval)&&(settings?.guideSpoken!==true||settings.guideConfirmationMic!==true||
                  settings.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||settings.coachMicMuted||settings.guideQuiet||
-                 requireSpokenActiveRemovalPolicy==="local-file"&&saved.result?.voiceEngine!=="device"))return resolve(false);
+                 (requireSpokenActiveRemovalPolicy==="local-file"||requireDeviceSpokenWorkoutApproval)&&saved.result?.voiceEngine!=="device"))return resolve(false);
             writeActive();
           };
         };
