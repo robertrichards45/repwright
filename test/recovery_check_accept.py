@@ -12,7 +12,7 @@ SEED = """async (jump)=>{const DAY=864e5,now=Date.now();
     exercises:[{exId:'back-squat',name:'Back squat',kind:'strength',sets:Array.from({length:n},(_,i)=>({id:'s'+i,t:'n',w:'100',u:'lb',r:'8',done:true}))}],prs:[]});};
   for (const d of [8,10,15,17,22,24]) await add(d,10);
   if (jump) { await add(1,12); await add(2,12); await add(4,12); } else { await add(1,10); await add(3,10); }
-  const st=await RWDB.get('kv','state'); delete st.loadCheckDismissed; await RWDB.put('kv','state',st);}"""
+  const st=await RWDB.get('kv','state'); delete st.loadCheckDismissed; st.settings.coachAutoApply=false; await RWDB.put('kv','state',st);}"""
 
 async def main():
     errors = []

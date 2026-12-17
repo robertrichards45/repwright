@@ -29,7 +29,7 @@ async def private_workout_trace(browser):
     await expect(field).to_be_visible()
     await page.evaluate("""async()=> {
       const now=Date.now(), s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'trace-bench',name:'Workout',start:now-120000,swaps:[],
         equipmentToday:{version:1,available:['bb','db','bn','cb','mc','rk']},
