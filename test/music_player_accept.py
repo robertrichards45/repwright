@@ -16,7 +16,7 @@ window.ReactNativeWebView={postMessage:raw=>{const m=JSON.parse(raw);if(m.type!=
   if(m.action==='playlists')r={ok:true,playlists:['Leg day','Heavy hitters']};
   else if(m.action==='playlist'){L.title='Thunderstruck';L.artist='AC/DC';L.position=0;r={ok:true,...L};}
   else r={ok:true,...L};
-  setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,...r}})),30);}};
+  setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,...r}})),window.delay||30);}};
 """
 
 class Fail(Exception): pass
@@ -59,6 +59,14 @@ async def main():
         await page.evaluate("()=>{window.lib.position=200}"); await page.wait_for_timeout(2300)
         await expect(panel.locator("#rwNowPos")).to_have_text("3:20")
         check(True, "the position keeps updating while the player is open")
+        # A second tap while the music app is still answering the first waits its turn instead of being dropped.
+        await page.evaluate("()=>{window.delay=600}")
+        await panel.get_by_role("button", name="Previous song").click()
+        await panel.get_by_role("button", name="Playlists", exact=True).click()
+        await expect(panel.get_by_role("button", name="Heavy hitters")).to_be_visible()
+        await expect(now).to_contain_text("Lose Yourself")
+        check(True, "a tap during a slow answer still opens the playlists")
+        await page.evaluate("()=>{window.delay=30}")
         check(not errors, f"no page errors {errors}")
         await browser.close()
         print("PASS Workout music player: cover, song, scrub, play/pause, next/previous, shuffle, repeat and playlists")

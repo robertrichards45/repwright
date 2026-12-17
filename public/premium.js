@@ -3049,8 +3049,17 @@ window.RWPremium = (() => {
           const sh=$("#rwNowShuffle",dialog);sh.textContent=r.shuffle==="on"?"Shuffle on":"Shuffle off";sh.setAttribute("aria-pressed",String(r.shuffle==="on"));
           $("#rwNowRepeat",dialog).textContent={off:"Repeat off",one:"Repeat one",all:"Repeat all"}[r.repeat]||"Repeat off";
         };
-        const act=async(action,term="")=>{
-          if(busy||pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
+        // A tap waits for the request already on its way (the 2-second refresh, or the previous tap) instead of being
+        // dropped; only the background refresh is skipped while another request is on its way.
+        let queue=Promise.resolve();
+        const act=(action,term="")=>{
+          if(action==="status"&&busy)return Promise.resolve(null);
+          const next=queue.then(()=>send(action,term));
+          queue=next.catch(()=>{});
+          return next;
+        };
+        const send=async(action,term)=>{
+          if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
           busy=true;
           try{
             const r=await requestAppleMusic(action,{term},panelLife.signal);
