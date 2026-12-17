@@ -15022,6 +15022,18 @@ async function coachGuidedLocalAnswer(text){
   const advice=coachLoadAdviceRequest(t);
   if(advice)return coachLoadAdvice(advice);
   if(RWCoachActions.parseProgressQuestion?.(text)?.kind==="best")return coachLocalProgress(text);
+  const tt=t.replace(/[’‘]/g,"'").replace(/[?.!]+$/,"");
+  let m=/^how many sets (?:do i have |are |have i got )?(?:left|remaining)(?: (?:on|for|in) (?:the |my )?(.+?))?$/.exec(tt);
+  if(m){
+    const target=m[1]?coachWorkoutExercise(m[1]).matches:[nextOpenSet()?.e].filter(Boolean);
+    if(target.length!==1)return m[1]?`“${m[1]}” doesn’t match one exercise in today’s workout.`:"There are no unfinished sets.";
+    const n=target[0].sets.filter(z=>!z.done&&z.t!=="w").length;
+    return `${target[0].name}: ${n} unfinished set${n===1?"":"s"}.`;
+  }
+  if(/^how long (?:have i been (?:working out|training|lifting|at it|here)|has (?:this|my) workout been(?: going)?)$/.test(tt)){
+    const minutes=Math.max(0,Math.round((Date.now()-Number(ACTIVE.start))/60000));
+    return `You’ve been training for ${minutes} minute${minutes===1?"":"s"}.`;
+  }
   if(/^(?:what(?:'s| is) )?(?:my |the )?next (?:exercise|movement)(?: please)?$|^what (?:exercise|movement) (?:is|comes) next$/.test(t.replace(/[’‘]/g,"'"))){
     const setLine=await readNextSetTarget("identity");
     return /^Next lifting set:/.test(setLine)?`${setLine} ${await coachNextMovement("what exercise comes after this one")}`:setLine;
@@ -15040,17 +15052,24 @@ function coachWorkoutExercise(words){
   const fits=l=>typeof l==="string"&&keys.some(key=>RWCoachActions.normalize(l)===key||new RegExp(`\\b${key}(?:es|s)?\\b`).test(RWCoachActions.normalize(l)));
   return {matches:ACTIVE.exercises.filter(e=>!e.skipped&&[e.name,EXI.get(e.exId)?.n].some(fits))};
 }
-async function coachActiveWorkoutTurn(q,text,parsed){
+async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
   const workout=ACTIVE, next=nextOpenSet(), units=S.settings.units, post=msg=>coachPost(q,msg,{movementNoWriteAt:Date.now()});
   const open=e=>e.sets.filter(z=>!z.done&&z.t!=="w");
   let m;
+  // Reads, finishing and set-count reviews stay in typed Coach; live voice gets the yes/no weight and
+  // finish-this-lift changes below.
+  if(voice&&!/^(?:i'm |i am |im )?(?:done|finished|through) with |^(?:finish|end|wrap up|move on from) (?!(?:the |my |this |today's )?(?:workout|session|training)\b)/.test(t)&&
+     !(parsed.type==="effort"&&parsed.easy!==null)&&!/lighter|heavier|too (?:heavy|light)|weight|load/.test(t))return false;
+  if(voice&&(parsed.type==="finish_workout"))return false;
   // Reads
   if((m=/^how many sets (?:do i have |are |have i got )?(?:left|remaining)(?: (?:on|for|in) (?:the |my )?(.+?))?$/.exec(t))){
     const target=m[1]?coachWorkoutExercise(m[1]).matches:null;
     if(target&&target.length!==1)return post(target.length?`More than one exercise today matches “${m[1]}”. Use the name shown in Train.`:`“${m[1]}” isn’t in today’s workout.`),true;
-    if(target){const n=open(target[0]).length;return post(`${target[0].name}: ${n} unfinished set${n===1?"":"s"}.`),true;}
-    return false;
+    const e=target?target[0]:next?.e;
+    if(!e)return post("There are no unfinished sets in this workout."),true;
+    const n=open(e).length, rest=workout.exercises.filter(x=>!x.skipped).reduce((k,x)=>k+open(x).length,0);
+    return post(`${e.name}: ${n} unfinished set${n===1?"":"s"}${target?"":`. ${rest} left in the whole workout`}.`),true;
   }
   if(/^how long (?:have i been (?:working out|training|lifting|at it|here)|has (?:this|my) workout been(?: going)?)$/.test(t)){
     const minutes=Math.max(0,Math.round((Date.now()-Number(workout.start))/60000));
@@ -15093,7 +15112,7 @@ async function coachActiveWorkoutTurn(q,text,parsed){
   }
   // Weight for the current lift: "too heavy" / "make it lighter" / "change the weight to 200".
   const step=next?.e?stepFor(next.e.exId,units)||(units==="kg"?2.5:5):null;
-  if(next?.e&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light))$/.test(t))){
+  if(next?.e&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light)|(?:that|it|this)(?: last set| set)? (?:was|felt|is|feels) (?:way |a bit |a little )?too (?:heavy|light))$/.test(t))){
     const heavier=parsed.type==="effort"?parsed.easy===true:/heavier|too light/.test(t);
     return await offerCoachLoadStep(q,{delta:heavier?step:-step},heavier?"You said it felt easy.":"You said it felt too heavy."),true;
   }
@@ -15109,7 +15128,7 @@ async function coachActiveWorkoutTurn(q,text,parsed){
     return await offerCoachLoadStep(q,{delta:Math.round((Number(m[1])-preview.base)*100)/100}),true;
   }
   // Sets up or down for one lift today: "add 2 sets to lunges", "take a set off squats".
-  if((m=/^(add|remove|drop|take|cut|do) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t))||
+  if(!voice&&(m=/^(add|remove|drop|take|cut|do) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t))||
      (m=(r=>r&&[r[0],"take",r[1],r[2]])(/^take (a|one|two|\d) sets? off (?:the |my )?(.+?)(?: today)?$/.exec(t)))){
     const count=COACH_COUNT[m[2]]??Number(m[2]);
     // "Add a set to back squat" already has its own reviewed card.
@@ -19687,7 +19706,7 @@ async function coachChangeTurnInner(q, stage = "all") {
     return true;
   }
   // "What weight should I use?" answers from this athlete's own logs on the device. It never changes a load.
-  if(!coachCapture&&stage!=="answers"&&ACTIVE&&await coachActiveWorkoutTurn(q,text,parsed))return true;
+  if(stage!=="answers"&&ACTIVE&&await coachActiveWorkoutTurn(q,text,parsed,{voice:!!coachCapture}))return true;
   const loadAdvice=!coachCapture&&stage!=="answers"&&ACTIVE&&coachLoadAdviceRequest(text);
   if(loadAdvice){await coachPost(q,coachLoadAdvice(loadAdvice),{movementNoWriteAt:Date.now()});return true;}
   // Typed "what's next" / "next set" reads the next open set on this device. Live voice keeps its on-device hint.

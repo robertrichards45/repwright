@@ -39,6 +39,8 @@ async def main():
   # Questions the device can answer from the athlete's logs are answered in Guided too, with no AI call.
   await command("what weight should I use")
   await expect(pg.locator("#guidedStatus")).to_contain_text("There’s no logged Barbell bench press weight yet")
+  await command("how many sets do I have left")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("Not marked complete: 2 working sets.")
   await command("what's the next exercise")
   await expect(pg.locator("#guidedStatus")).to_contain_text("Next lifting set: Barbell bench press, set 2")
   # "Pause the timer" names no timer; with only the lifting rest running, Guided treats it as that rest.
