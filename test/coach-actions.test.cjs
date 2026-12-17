@@ -3545,3 +3545,27 @@ test("food diary edits: a time earlier today, a unit written with its number, an
   assert.deepEqual(F("delete my last food entry"), {action:"remove", target:{last:true}});
   assert.deepEqual(F("remove the most recent entry"), {action:"remove", target:{last:true}});
 });
+
+test("food diary edits: a meal beside the food, values said with \"as\", and \"X, not Y\"", () => {
+  const F = C.parseFoodLogEdit;
+  const two = {action:"scale", factor:2/3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}};
+  assert.deepEqual(F("I had 2 eggs for breakfast, not 3"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, for breakfast"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, at breakfast yesterday").target, {name:"eggs", day:"yesterday"});
+  assert.equal(F("I had 2 eggs, not 3, today, at breakfast yesterday"), null);
+  assert.deepEqual(F("the oatmeal for breakfast was 400 calories"), {action:"values", values:{cal:400}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("remove the eggs from breakfast").target, {name:"eggs", day:"today"});
+  // "Another oatmeal for lunch" logs a new portion; it isn't a copy of today's oatmeal.
+  assert.equal(F("I had another oatmeal for lunch"), null);
+  assert.deepEqual(F("log the oatmeal as 350 calories"), {action:"values", values:{cal:350}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("log that as 350 calories"), {action:"values", values:{cal:350}, target:{last:true}});
+  assert.deepEqual(F("change the oatmeal to 350 calories and 12g protein").values, {cal:350, protein:12});
+  assert.equal(F("set my dinner to 600 calories"), null);
+  assert.equal(F("change my calorie goal to 2000 calories"), null);
+  assert.deepEqual(F("I had granola, not oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("I had a banana, not an apple, yesterday"), {action:"swap", food:"Banana", target:{name:"apple", day:"yesterday"}});
+  assert.deepEqual(F("it was granola, not the oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.deepEqual(F("I had 2 eggs, not 3").counts, {ate:2, logged:3});
+  assert.equal(F("it was great, not bad"), null);
+  assert.equal(F("it was yesterday, not today"), null);
+});

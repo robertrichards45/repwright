@@ -4439,9 +4439,12 @@
     if (/\b(?:sets?|reps?|exercises?|workouts?|sessions?|lifts?|cardio|program|plan|weight|pounds|lbs?|kg)\b/.test(t)) return null;
     // A bare "that" or "it" points at food only after "ate" or "had"; "remove it" alone may mean an exercise.
     const LAST = /^(?:(?:that|this) (?:meal|snack|food|entry|item)|the last (?:thing|food|entry|item|one|meal|snack) i (?:just )?(?:logged|ate|had|entered|added)|what i (?:just )?(?:logged|ate|had|entered|added)|the (?:meal|snack|food|thing|entry|item) i (?:just )?(?:logged|ate|had|entered|added)|(?:my|the) (?:last|latest|most recent) (?:entry|meal|snack|food|food entry|diary entry|food log entry|thing i logged))$/;
-    const target = phrase => {
+    const target = (phrase, keepMeal = false) => {
       let p = phrase.trim();
       if (LAST.test(p)) return {last:true};
+      // "The eggs at breakfast", "the oatmeal for lunch yesterday": a meal said beside a food only helps find it, since most
+      // entries don't record a meal. "Another oatmeal for lunch" logs a new portion, so the repeat reader keeps the meal.
+      if (!keepMeal) p = p.replace(/ (?:at|for|from|during|with) (?:my |the )?(?:breakfast|lunch|dinner|supper)(?= (?:today|yesterday)$|$)/, "");
       // "Yesterday's oatmeal" names the day the way "the oatmeal from yesterday" does.
       const own = /^(?:the |my )?(today|yesterday)'s (.+)$/.exec(p);
       if (own) p = `${own[2]} ${own[1]}`;
@@ -4469,11 +4472,13 @@
     // "Two thirds of the oatmeal instead of one" is a fraction, so it goes on to the fraction reader below.
     const COUNT = "(\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)";
     const count = w => /^\d/.test(w) ? Number(w) : /^an?$/.test(w) ? 1 : NUM[w];
-    if ((m = new RegExp(`^(?:i )?(?:only |actually |really )?(?:ate|had|eaten) ${COUNT} (.+?),? (?:not|instead of) ${COUNT}(?:,? (yesterday|today))?$`).exec(t)) && !/^(?:halfs?|halves|thirds?|quarters?|fourths?)\b/.test(m[2])) {
+    if ((m = new RegExp(`^(?:i )?(?:only |actually |really )?(?:ate|had|eaten) ${COUNT} (.+?),? (?:not|instead of) ${COUNT}(?:,? (yesterday|today))?(?:,? (?:at|for|with) (?:breakfast|lunch|dinner|supper)(?: (yesterday|today))?)?$`).exec(t)) && !/^(?:halfs?|halves|thirds?|quarters?|fourths?)\b/.test(m[2])) {
       const ate = count(m[1]), logged = count(m[3]);
       if (!(Number.isInteger(ate) && Number.isInteger(logged) && ate >= 1 && logged >= 1 && ate !== logged && ate <= 20 && logged <= 20)) return null;
       // "I ate 2 eggs, not 3, yesterday": the day said after the counts is the entry's day.
-      const tgt = target(m[4] ? `${m[2]} ${m[4]}` : m[2]);
+      const day = m[4] || m[5];
+      if (m[4] && m[5]) return null;
+      const tgt = target(day ? `${m[2]} ${day}` : m[2]);
       return tgt ? {action:"scale", factor:ate / logged, target:tgt, counts:{ate, logged}} : null;
     }
     // "That was 2 servings, not 1", "the oatmeal was one serving instead of two": servings said against servings logged.
@@ -4528,7 +4533,7 @@
       // "I had the oatmeal yesterday again" doesn't say which day's entry to copy.
       if (/^i /.test(t) && /\b(?:today|yesterday)\b/.test(said)) return null;
       if (/^(?:it|that|this)$/.test(said)) return {action:"repeat", target:{last:true}};
-      const tgt = target(said);
+      const tgt = target(said, true);
       if (!tgt || /^(?:one|serving|portion|meal|snack|thing|helping)$/.test(tgt.name)) return null;
       // A food said without a day is looked for today, then yesterday; the copy always goes in today's diary.
       return {action:"repeat", target:tgt, ...(/\b(?:today|yesterday)\b/.test(said) ? {} : {fallbackDay:"yesterday"})};
@@ -4592,6 +4597,11 @@
       const values = readValues(m[2]), tgt = values && valuesTarget(m[1]);
       return tgt ? {action:"values", values, target:tgt} : null;
     }
+    // "Log the oatmeal as 350 calories", "change my protein bar to 20 g protein": the entry named, then its new values.
+    if ((m = new RegExp(String.raw`^(?:please )?(?:log|record|enter|save|change|update|set|correct|fix|make) ((?:the|my|that|this)(?: .+?)?) (?:as|at|to) ${LIST}$`).exec(t))) {
+      const values = readValues(m[2]), tgt = values && valuesTarget(m[1]);
+      return tgt ? {action:"values", values, target:tgt} : null;
+    }
     if ((m = /^(?:please )?(?:change|set|update|correct|fix|make) (?:the )?(calories|cals|protein|carbs|fat) (?:of|in|for|on) (.+?) to (\d{1,5}(?:\.\d{1,2})?)(?: ?(?:g|grams|kcal|calories))?$/.exec(t))
       || (m = /^(?:please )?(?:change|set|update|correct|fix|make) (.+?)'s (calories|protein|carbs|fat) to (\d{1,5}(?:\.\d{1,2})?)(?: ?(?:g|grams|kcal|calories))?$/.exec(t))) {
       const [field, said] = FIELD(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
@@ -4620,6 +4630,9 @@
     let swap = null;
     if ((m = /^(?:i )?(?:actually |really )?(?:ate|had|drank) (.+?) instead of (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[1], said:m[2], day:m[3], eat:true};
     else if ((m = /^(?:please )?(?:swap|switch|replace) (.+?) (?:for|with) (.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[2], said:m[1], day:m[3]};
+    // "I had granola, not oatmeal", "it was granola, not the oatmeal": the food eaten said first, then the entry logged.
+    else if ((m = /^(?:i )?(?:actually |really )?(?:ate|had|drank) (.+?),? not (?:the |my |an? )?(.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[1], said:m[2], day:m[3], eat:true};
+    else if ((m = /^(?:(yesterday|today),? )?(?:it|that|this) (?:was|were) (?:actually |really )?(.+?),? not (?:the |my |an? )?(.+?)(?:,? (yesterday|today))?$/.exec(t))) swap = {food:m[2], said:m[3], day:m[1] || m[4]};
     // "Yesterday the oatmeal was actually granola": the day said first.
     else if ((m = /^(?:(yesterday|today),? )?(.+?) (?:was|were) actually (.+?)(?:,? not .+)?$/.exec(t))) swap = {food:m[3], said:m[2], day:m[1]};
     if (swap) {
