@@ -3549,6 +3549,40 @@ test("food diary edits: a time earlier today, a unit written with its number, an
   assert.deepEqual(F("remove the most recent entry"), {action:"remove", target:{last:true}});
 });
 
+test("food diary edits: a meal beside the food, values said with \"as\", and \"X, not Y\"", () => {
+  const F = C.parseFoodLogEdit;
+  const two = {action:"scale", factor:2/3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}};
+  assert.deepEqual(F("I had 2 eggs for breakfast, not 3"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, for breakfast"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, at breakfast yesterday").target, {name:"eggs", day:"yesterday"});
+  assert.equal(F("I had 2 eggs, not 3, today, at breakfast yesterday"), null);
+  assert.deepEqual(F("the oatmeal for breakfast was 400 calories"), {action:"values", values:{cal:400}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("remove the eggs from breakfast").target, {name:"eggs", day:"today"});
+  // "Another oatmeal for lunch" logs a new portion; it isn't a copy of today's oatmeal.
+  assert.equal(F("I had another oatmeal for lunch"), null);
+  assert.deepEqual(F("log the oatmeal as 350 calories"), {action:"values", values:{cal:350}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("log that as 350 calories"), {action:"values", values:{cal:350}, target:{last:true}});
+  assert.deepEqual(F("change the oatmeal to 350 calories and 12g protein").values, {cal:350, protein:12});
+  assert.equal(F("set my dinner to 600 calories"), null);
+  assert.equal(F("change my calorie goal to 2000 calories"), null);
+  assert.deepEqual(F("I had granola, not oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("I had a banana, not an apple, yesterday"), {action:"swap", food:"Banana", target:{name:"apple", day:"yesterday"}});
+  assert.deepEqual(F("it was granola, not the oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.deepEqual(F("I had 2 eggs, not 3").counts, {ate:2, logged:3});
+  assert.equal(F("it was great, not bad"), null);
+  assert.equal(F("it was yesterday, not today"), null);
+});
+
+test("plain removals leave the food diary and lasting dislikes to their own readers", () => {
+  assert.equal(C.parseExerciseListChange("remove the turkey sandwich from my food log"), null);
+  assert.equal(C.parseExerciseListChange("delete the eggs from my breakfast"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do lateral raises anymore"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do burpees ever again"), null);
+  assert.deepEqual(C.parseNeverExercise("I don't want to do lateral raises anymore"), {name:"lateral raises"});
+  assert.equal(C.parseExerciseListChange("remove lateral raises from Upper A").dayName, "upper a");
+  assert.equal(C.parseExerciseListChange("I don't want to do lunges today").skip, true);
+});
+
 test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)", () => {
   assert.deepEqual(C.parseExerciseListChange("remove lateral raises from Upper A"), {action:"remove", exercise:"lateral raises", dow:null, scope:null, dayName:"upper a"});
   assert.equal(C.parseExerciseListChange("add curls to upper b").dayName, "upper b");
