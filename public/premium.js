@@ -3049,8 +3049,20 @@ window.RWPremium = (() => {
           const sh=$("#rwNowShuffle",dialog);sh.textContent=r.shuffle==="on"?"Shuffle on":"Shuffle off";sh.setAttribute("aria-pressed",String(r.shuffle==="on"));
           $("#rwNowRepeat",dialog).textContent={off:"Repeat off",one:"Repeat one",all:"Repeat all"}[r.repeat]||"Repeat off";
         };
-        const act=async(action,term="")=>{
-          if(busy||pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
+        // A tap waits for the request already on its way (the 2-second refresh, or the previous tap) instead of being
+        // dropped; only the background refresh is skipped while another request is on its way.
+        let queue=Promise.resolve();
+        const act=(action,term="")=>{
+          if(action==="status"&&busy)return Promise.resolve(null);
+          const next=queue.then(()=>send(action,term));
+          queue=next.catch(()=>{});
+          return next;
+        };
+        const send=async(action,term)=>{
+          if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
+          // Play/pause, shuffle and repeat read the player's state when their turn comes, so two quick taps step twice.
+          if(typeof action==="function")action=action();
+          if(typeof term==="function")term=term();
           busy=true;
           try{
             const r=await requestAppleMusic(action,{term},panelLife.signal);
@@ -3063,9 +3075,9 @@ window.RWPremium = (() => {
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
           if(a==="open"){startPolling();return act("status");}
-          if(a==="toggle")return act(now?.state==="playing"?"pause":"resume");
-          if(a==="shuffle")return act("shuffle",now?.shuffle==="on"?"off":"on");
-          if(a==="repeat")return act("repeat",{off:"all",all:"one",one:"off"}[now?.repeat||"off"]);
+          if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
+          if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
+          if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
           if(a==="playlists"){
             const list=$("#rwPlaylistList",dialog);
             if(!list.hidden){list.hidden=true;return;}
