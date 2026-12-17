@@ -12902,23 +12902,25 @@ function launchFoodPhotoPicker(selector,action){
 }
 async function openMealCamera(action) {
   if (route() !== "fuel" || !S.settings.nutritionOn) return;
-  if (typeof navigator.mediaDevices?.getUserMedia !== "function") {
-    toast("In-app camera unavailable. Choose a photo or log the meal manually.");
-    return;
-  }
+  const picker={primary:"#mealPhoto",retake:"#mealPhotoReplacement",append:"#mealPhotoMorePicker"}[action];
+  if(!picker)return;
   const lease = foodPickerLease(action);
   const dialog = sheet(`<h3>Meal camera</h3>
     <video class="fuel-camera" aria-label="Live meal camera" playsinline autoplay muted></video>
     <p class="small mute" id="fuelCameraStatus" role="status">Opening camera…</p>
-    <div class="row"><button type="button" class="btn pri" id="fuelCameraCapture" disabled>Capture photo</button><button type="button" class="btn" data-act="close">Cancel</button></div>`);
+    <div class="row"><button type="button" class="btn pri" id="fuelCameraCapture" disabled>Capture photo</button><button type="button" class="btn" id="fuelCameraChoose">Choose existing photo</button><button type="button" class="btn" data-act="close">Cancel</button></div>`);
   const video = $("video",dialog), capture = $("#fuelCameraCapture",dialog), status = $("#fuelCameraStatus",dialog);
   let stream, closed = false;
   const current = () => !closed && dialog.isConnected && !document.hidden && ownsFoodPicker(lease,action);
+  function releasePreview() {
+    for(const track of stream?.getTracks()??[]){try{track.stop();}catch{}}
+    stream=undefined;
+    video.srcObject=null;
+  }
   function stop() {
     if (closed) return;
     closed = true;
-    stream?.getTracks().forEach(track=>track.stop());
-    video.srcObject = null;
+    releasePreview();
     capture.disabled = true;
     observer.disconnect();
     window.removeEventListener("hashchange",stop);
@@ -12937,6 +12939,24 @@ async function openMealCamera(action) {
   window.addEventListener("hashchange",stop);
   window.addEventListener("pagehide",stop);
   document.addEventListener("visibilitychange",visibility);
+  $("#fuelCameraChoose",dialog).onclick=event=>{
+    if(!event.isTrusted)return;
+    if(!current()){
+      stop();
+      if(dialog.isConnected){closeSheet();toast("The journal day changed. Choose the photo again.");}
+      return;
+    }
+    stop();
+    closeSheet();
+    launchFoodPhotoPicker(picker,action);
+  };
+  function unavailable() {
+    releasePreview();
+    video.hidden=true;
+    capture.disabled=true;
+    status.textContent="Camera unavailable. Choose an existing photo instead.";
+  }
+  if(typeof navigator.mediaDevices?.getUserMedia!=="function"){unavailable();return;}
   capture.onclick = () => {
     if (!current()) {
       stop();
@@ -12971,8 +12991,8 @@ async function openMealCamera(action) {
     status.textContent = "Frame your meal, then capture a photo to review.";
     capture.disabled = false;
   } catch {
-    if (current()) status.textContent = "Camera unavailable. Allow camera access or choose an existing photo.";
-    stop();
+    if(current())unavailable();
+    else stop();
   }
 }
 function setFoodPhotoViews(draft,views,fingerprints=views.map(view=>view.fingerprint).filter(Boolean)){
