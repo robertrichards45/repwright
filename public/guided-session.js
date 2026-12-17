@@ -731,7 +731,7 @@ window.RWGuidedSession = (() => {
       // and keeps even a typed check-in readable without acquiring speech.
       if(session.conversation||session.quiet&&(!explicit||micMuted())||!session.spoken||session.listening||document.hidden)return;
       const cloudReady = !privateRead && audioReady();
-      const {S} = state(), scope = session, visit = routeEpoch;
+      const {S} = state(), scope = session, visit = routeEpoch, path = window.location?.hash;
       const key = cachedOnly ? clipKey(spokenText,scope) : null;
       // This receipt never generates audio. Cached playback must still match
       // the actual chosen voice, style and consent, including after offline.
@@ -743,8 +743,11 @@ window.RWGuidedSession = (() => {
       if (!cloudReady && !cached && (!(localPhaseFallback || privateRead) || S.settings.deviceVoiceFallback === false)) return;
       silence();
       const controller = request = new AbortController();
-      const owned = () => session===scope && request===controller && !scope.listening &&
-        !document.hidden && (!cachedOnly || cachedStillAllowed());
+      // A delayed cue belongs to the visit that requested it, even if the
+      // same workout is still open after leaving and returning to Train.
+      const owned = () => session===scope && request===controller && !controller.signal.aborted &&
+        routeEpoch===visit && window.location?.hash===path && !scope.listening && !document.hidden &&
+        (!cachedOnly || cachedStillAllowed());
       if (!cloudReady && !cached) {
         // These cues are already built locally. Do not select a network-backed OS voice.
         try { return await speakOnDevice(spokenText, controller.signal, scope.style, true); }
@@ -767,7 +770,7 @@ window.RWGuidedSession = (() => {
           await audio.play();
         }
       } catch {
-        if (session === scope && request === controller && !controller.signal.aborted) status(text + " (Audio unavailable.)");
+        if (owned()) status(text + " (Audio unavailable.)");
       } finally { if(request===controller)finishedRoutineSay=controller; }
     }
     function restPhoneReadbackEnabled() {
@@ -2017,6 +2020,13 @@ window.RWGuidedSession = (() => {
          (prompted?.completedOnly&&prompted.exercise===exercise||session.deferredPrompt?.completedOnly&&session.deferredPrompt.exercise===exercise))return;
       clearPrompt();
       if (finished && session.askEffort) {
+        if (exercise.kind === "strength" && !session.askEachSet && (exercise.feedback?.effort || exercise.feedback?.note)) {
+          // An already answered check-in must not leave the completed lift
+          // as the current cue. Keep the existing rest and pain safeguards.
+          if (!exercise.skipped && exercise.feedback.effort !== "pain" && !state().restEnd &&
+              !session.applying && !suppressFallbackCue) void nextCue();
+          return;
+        }
         if(!session.askEachSet||!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
         return;
       }
@@ -4874,7 +4884,7 @@ window.RWGuidedSession = (() => {
         status(message);
         // Keep numerical readbacks off the voice channel near a timer
         // transition. Never keep speaking them on a different clock.
-        const measuredVoiceClockSafe=lead=>!measuredRead||(state().restEnd===deadline&&
+        const measuredVoiceClockSafe=lead=>!(measuredRead||answer?.stableTempoClock===true)||(state().restEnd===deadline&&
           state().restPaused===restPaused&&(!deadline||restPaused||deadline-Date.now()>=lead));
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
           (!measuredRead&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&

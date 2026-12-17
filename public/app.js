@@ -15332,9 +15332,14 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
       else return uncertain;
     }
     const lead=paused?"After your paused rest, the next lifting set is ":resting?"After your current rest, the next lifting set is ":"Next lifting set: ";
-    const text=`${lead}${name}, ${label}.`;
-    const speech=typeof safeName==="string"&&safeName.length<=75?`${lead}${safeName}, ${label}.`:null;
-    return withSpeech?{text,speech}:text;
+    // The next row and its target were matched against durable storage above.
+    // Only read a canonical working-set prescription, not a generic tip.
+    const planned=e.target?.tempo;
+    const tempo=(z.t==="n"||z.t==="a")&&!e.timed&&typeof planned==="string"&&planned&&planTempo(planned)===planned?planned:"";
+    const text=`${lead}${name}, ${label}.`+(tempo?` Planned tempo: ${tempo}.`:"");
+    const speech=typeof safeName==="string"&&safeName.length<=75?
+      `${lead}${safeName}, ${label}.`+(tempo?` Planned tempo: ${tempo.split("-").join(", ")}.`:""):null;
+    return withSpeech?{text,speech,stableTempoClock:!!tempo}:text;
   }
   if(e.kind!=="strength"||!z||z.t!=="n"||z.side||e.sides||z.at!=null||typeof z.id!=="string"||!z.id||
      rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;
@@ -24135,12 +24140,23 @@ document.addEventListener("click", async e => {
     case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideResume": {
-      if(!A||document.hidden||route()!=="train")break;
-      const reviewed=guidedWorkoutKey(A);
-      const saved=await RWDB.get("kv","active").catch(()=>null);
-      if(ACTIVE!==A||!b.isConnected||document.hidden||route()!=="train"||
-         guidedWorkoutKey(A)!==reviewed||guidedWorkoutKey(saved)!==reviewed||!guide.resume(A))
-        toast("Couldn’t verify the active workout for Guided Coach. Reopen Train and try again.");
+      if(!e.isTrusted||!A||!b.isConnected||!b.closest("#view")||document.hidden||route()!=="train"||$("#sheet"))break;
+      const reviewed=guidedWorkoutKey(A), visit=new AbortController(), path=location.hash;
+      const leave=()=>visit.abort();
+      const options={signal:visit.signal,once:true};
+      window.addEventListener("hashchange",leave,options);
+      window.addEventListener("pagehide",leave,options);
+      document.addEventListener("visibilitychange",leave,options);
+      try {
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(visit.signal.aborted||document.hidden||location.hash!==path||route()!=="train"||$("#sheet"))break;
+        // A benign Train redraw may replace the clicked button. Keep the tap
+        // valid only while the exact workout and a fresh Resume control remain.
+        const controls=$("#view")?.querySelectorAll('[data-act="guideResume"]');
+        if(ACTIVE!==A||controls?.length!==1||controls[0].disabled||!controls[0].getClientRects().length||
+           guidedWorkoutKey(A)!==reviewed||guidedWorkoutKey(saved)!==reviewed||!guide.resume(A))
+          toast("Couldn’t verify the active workout for Guided Coach. Reopen Train and try again.");
+      } finally { visit.abort(); }
       break;
     }
     case "guideListen": guide.listen(e.isTrusted); break;

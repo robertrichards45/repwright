@@ -3591,3 +3591,17 @@ test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)
   for (const q of ["skip today", "skip the last set", "skip leg day", "skip my workout"]) assert.equal(C.parseExerciseListChange(q), null, q);
   assert.equal(C.parseExerciseListChange("delete the lunges from my plan").plan, true);
 });
+
+test("exercise-list requests leave permanent preferences and explicit nutrition diaries to their own routes", () => {
+  for (const q of ["I don't want to do lateral raises anymore.", "I do not want to do lunges ever again"]) {
+    assert.ok(C.parseNeverExercise(q), q);
+    assert.equal(C.parseExerciseListChange(q), null, q);
+  }
+  for (const suffix of ["my food log", "the nutrition diary", "my food journal", "my diary"]) {
+    const q = "remove the turkey sandwich from " + suffix;
+    assert.equal(C.parseFoodLogEdit(q)?.action, "remove", q);
+    assert.equal(C.parseExerciseListChange(q), null, q);
+  }
+  assert.equal(C.parseExerciseListChange("remove curls from Upper A").dayName, "upper a");
+  assert.equal(C.parseExerciseListChange("I don't want to do lunges today").scope, "current");
+});
