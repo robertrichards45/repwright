@@ -22,7 +22,7 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 | CO-§22 | Timer commands and accuracy | P0 | In progress | Guided parser has explicit rest-timer commands; typed "pause/skip/resume the timer" mean the lifting rest when it is the only timer (`coach_typed_logging_accept`), and Guided voice the same (`guided_load_step_accept`) | Live voice keeps the written review; "restart/reset the timer"; custom "start a 2 minute timer" |
 | CO-§23 | Music with Coach | P0 | Not audited | iPhone build 11 native player | Device check of interruptions |
 | CO-§31 | Small screens, fold/unfold keeps place | P0 | Automated tests pass | `foldable_layout_accept`, `train_fold_resume_accept` | Device check (iPhone Duo) |
-| CO-§40 | AI unavailable: workout still usable, nothing typed lost | P0 | In progress | `coach_weekday_swap_accept` (draft kept) | Offline coverage of all local commands |
+| CO-§40 | AI unavailable: workout still usable, nothing typed lost | P0 | In progress | `coach_weekday_swap_accept` (draft kept), `coach_draft_persist_accept` (unsent text survives the app closing) | Offline coverage of all local commands |
 | Others (§7–§11, §16–§19, §21, §24–§30, §32–§39, §41–§45) | | | Not audited | | Audit in priority order (P0 first) |
 
 ## Resume here

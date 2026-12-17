@@ -14285,11 +14285,32 @@ VIEWS.coach = () => {
     <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button>
     <button class="btn sm ghost" data-act="quickIssue">Something went wrong?</button></div></div>`;
 };
-VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
+// An unsent Coach message survives the phone closing the app (switching to music, a call): kept on this device
+// only, for 12 hours, and cleared when sent.
+const COACH_DRAFT_KEY="beyondrep.coachDraft.v1";
+function coachDraftStore(text){
+  try{
+    if(typeof text==="string"&&text.trim())localStorage.setItem(COACH_DRAFT_KEY,JSON.stringify({text:text.slice(0,2000),at:Date.now()}));
+    else localStorage.removeItem(COACH_DRAFT_KEY);
+  }catch{}
+}
+function coachDraftRead(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(COACH_DRAFT_KEY)||"null");
+    if(typeof saved?.text==="string"&&Number.isFinite(saved.at)&&Date.now()-saved.at<12*3600e3)return saved.text;
+    localStorage.removeItem(COACH_DRAFT_KEY);
+  }catch{}
+  return "";
+}
+VIEWS.coach.after = () => {
+  const input=$("#coachIn");
+  if(input&&!input.value){const draft=coachDraftRead();if(draft)input.value=draft;}
+  if(input)input.oninput=()=>coachDraftStore(input.value);
+  $("#coachForm").onsubmit = e => {
   e.preventDefault();
   if(coachBusy)return;
   const field=$("#coachIn"),v=field.value.trim();
-  if(v){field.value="";ask(v,{typedHere:e.isTrusted});}
+  if(v){field.value="";coachDraftStore("");ask(v,{typedHere:e.isTrusted});}
 }; };
 function reviewCoachBuilder(intent){
   const profile=S.profile, allowedMinutes=Array.from({length:23},(_,i)=>10+i*5), allowedDays=[1,2,3,4,5,6,7];
@@ -16591,6 +16612,7 @@ async function askCloudCoach(q) {
     toast(error.message);
   } finally {
     coachBusy = false; render();
+    if (restoreDraft) coachDraftStore(q);
     if (restoreDraft && route()==="coach" && $("#coachIn")) $("#coachIn").value = q;
   }
 }
@@ -24431,7 +24453,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them. Private whole-workout feedback is not included in backups and cannot be restored.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
-    case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
+    case "wipeYes": await RWDB.wipe(); coachDraftStore(""); location.hash = "#today"; location.reload(); break;
     case "sharePlan": {
       const p=PROGS[b.dataset.id];
       if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
@@ -24653,7 +24675,7 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
