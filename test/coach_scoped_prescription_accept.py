@@ -57,7 +57,13 @@ async def main():
         field = page.locator("#coachIn")
         answers = page.locator("#chat .msg.a")
         async def say(text):
+            # Let any reply still arriving (a confirmation's "saved" message) land first, so nth(i) is this reply.
             i = await answers.count()
+            for _ in range(20):
+                await page.wait_for_timeout(150)
+                n = await answers.count()
+                if n == i: break
+                i = n
             await field.fill(text); await field.press("Enter")
             await expect(answers.nth(i)).to_be_visible()
             return answers.nth(i)
