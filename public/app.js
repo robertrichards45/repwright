@@ -1448,7 +1448,7 @@ function workoutPlanLocks(program,day,week){
     control(names.indexOf(name)===names.lastIndexOf(name)?name:`${name} (${sequence})`,index);
   });
   const count=controls.filter(item=>item.locked).length;
-  return `<details class="card stack" ${count?"open":""}><summary>Plan locks${count?` · ${count} locked`:""}</summary>
+  return `<details class="plan-locks stack" ${count?"open":""}><summary>Plan locks${count?` · ${count} locked`:""}</summary>
     <p class="small mute">Locks apply to Week ${week}. A workout lock protects the entire session. An exercise lock keeps that exercise and its targets on this day. You can still start and log the workout.</p>
     <div class="row wrap">${controls.map(item=>item.html).join("")}</div></details>`;
 }
@@ -1503,13 +1503,13 @@ VIEWS.plan = () => {
         <div class="row between plan-session-head"><div><span class="tag">${DOWL[d.dow]}</span><h3>${esc(d.name)}</h3><span class="small mute">${d.items.filter(i=>i.kind!=="warmup").length} exercise${d.items.filter(i=>i.kind!=="warmup").length===1 ? "" : "s"} · about ${estMinutes(d)} min</span></div>
         <div class="row"><a class="btn sm" href="#edit/${wk}:${d.dow}">Edit</a><button class="btn sm pri" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}">Start</button></div></div>
         ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
-        ${workoutPlanLocks(p,d,wk)}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
           const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
           return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
+        ${workoutPlanLocks(p,d,wk)}
       </div>`;}).join("") : '<div class="card empty">No workouts scheduled this week.</div>'}
       <div class="row wrap"><a class="btn sm" href="#balance/${wk}">Check balance</a><a class="btn sm" href="#programscience/${wk}">Scientific program review</a></div>
     </section>
@@ -1790,7 +1790,7 @@ VIEWS.edit = () => {
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">${editBuf.today ? "Edit today’s workout" : "Edit " + esc(d.name)}</h1><p class="small mute">${editBuf.today ? `Changes apply to today’s ${esc(d.name)} only. Other weeks stay as planned, and Start workout uses what you save here.` : "Saved workouts and your active session don’t change."} The original plan and earlier versions stay in Edit history.</p></div>
   ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase (${weekSpan(b.weeks)})</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
   ${!editBuf.today ? (others => others.length ? `<p class="small mute" data-other-phases>${others.map(o => `${esc(o.name)} (${weekSpan(o.weeks)})`).join(", ")} ${others.length === 1 ? "has its own version" : "have their own versions"} of this day. Edit ${others.length === 1 ? "it" : "them"} from ${others.length === 1 ? "that week" : "those weeks"} in Plan.</p>` : "")(p.blocks.filter(o => o !== b && o.weeks.some(w => w > Math.max(...b.weeks)) && o.days.some(x => x.dow === d.dow))) : ""}
-  <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => { const other = i !== D.dow && !editBuf.today && b.days.find(x => x.dow === i); return `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}${other ? ` · swaps with ${esc(other.name)}` : ""}</option>`; }).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
@@ -1945,14 +1945,18 @@ async function persistDayEdit(copy=false) {
     const requested=$("#ed_dow")?.value;
     if(!/^[0-6]$/.test(requested||""))return toast("Choose a valid day of the week.");
     draft.dow=Number(requested);
-    if(block.days.some((day,i)=>i!==index&&day.dow===draft.dow))return toast("That day already has a workout in this phase. Choose a different day.");
+    // Moving onto a day that already has a workout swaps the two days (the day list says so before saving).
+    const swapWith=block.days.findIndex((day,i)=>i!==index&&day.dow===draft.dow);
+    if(swapWith>=0&&edit.today)return toast("That day already has a workout. Choose a different day.");
     draft.name=$("#ed_name")?.value.trim()||draft.name;
     draft.items.forEach(item=>{
       if(typeof item.rest==="string")item.rest=+item.rest||0;
       if(/^\d+$/.test(String(item.sets)))item.sets=+item.sets;
     });
-    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${onlyWeek ? " · week "+wk : ""}`);
-    editBlock().days[index]=draft;
+    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${swapWith>=0?` (swapped with ${block.days[swapWith].name})`:""}${onlyWeek ? " · week "+wk : ""}`);
+    const target=editBlock();
+    if(swapWith>=0)target.days[swapWith]={...target.days[swapWith],dow};
+    target.days[index]=draft;
   }
   const lockConflict=RWDB.programLockConflict(p,next);
   if(lockConflict)return toast(lockConflict);
