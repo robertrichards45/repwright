@@ -19468,7 +19468,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
   const order=C.parseExerciseOrder(q);
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
-  const scopedRx=C.parseScopedPrescription(q);
+  const scopedRx=C.parseScopedPrescription(q,{units:S.settings.units});
   // A running workout gets the handler's own refusal for today, and a bare weekday still gets its question.
   if(scopedRx){await coachScopedPrescription(q,scopedRx);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
