@@ -2017,7 +2017,7 @@ window.RWGuidedSession = (() => {
          (prompted?.completedOnly&&prompted.exercise===exercise||session.deferredPrompt?.completedOnly&&session.deferredPrompt.exercise===exercise))return;
       clearPrompt();
       if (finished && session.askEffort) {
-        if (!session.askEachSet && (exercise.feedback?.effort || exercise.feedback?.note)) {
+        if (exercise.kind === "strength" && !session.askEachSet && (exercise.feedback?.effort || exercise.feedback?.note)) {
           // An already answered check-in must not leave the completed lift
           // as the current cue. Keep the existing rest and pain safeguards.
           if (!exercise.skipped && exercise.feedback.effort !== "pain" && !state().restEnd &&
