@@ -7149,6 +7149,10 @@ async function dispatchGuidedAction(action) {
       const exercise = draft.exercises[next.ei];
       if (action.type === "skip_exercise") exercise.skipped = "busy";
       else {
+        // A single appended row would invalidate an intact pair or leave a side unspecified.
+        if(exercise.group||exercise.sides||exercise.sets.some(row=>row.side))
+          return {ok:false,reason:"invalid",message:exercise.group?"Add a set to both exercises in Train to keep this superset matched. Nothing was added."
+            :"Add the set in Train so both sides stay matched. Nothing was added."};
         if (exercise.sets.length >= 100) return {ok:false, reason:"invalid"};
         const last = exercise.sets.at(-1);
         exercise.sets.push({id:uid(),t:"n",w:last?.w ?? "",u:last?.u || S.settings.units,r:"",rpe:"",min:"",dist:"",done:false});

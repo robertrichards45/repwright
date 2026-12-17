@@ -54,6 +54,43 @@ async def main():
         await expect(page.locator("#elapsed")).to_be_visible()
         print("  ok 466x678 closed Duo dock", round(dock["h"]))
         await ctx.close()
+
+        # A short non-Duo screen must retain the wrapping controls. Test with
+        # a long exercise name and the saved larger-text preference, not just
+        # document overflow: a clipped dock button can still look "visible".
+        for width, size, expected in ((360, "standard", 1), (375, "standard", 1), (360, "largest", 1.3)):
+            ctx = await browser.new_context(viewport={"width":width,"height":678}, is_mobile=True,
+                                            has_touch=True, service_workers="block")
+            await ctx.route("**/*", lb)
+            page = await ctx.new_page()
+            await page.goto(BASE+"/#today")
+            await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+            await page.evaluate("""async size=>{
+              const now=Date.now(), name='Single-arm chest-supported dumbbell row, neutral grip';
+              const settings=__rw.state.S;
+              settings.settings.textSize=size; await RWDB.put('kv','state',settings);
+              await RWDB.put('kv','active',{id:'short-rest',name:'Upper A',start:now-3600000,swaps:[],
+                restEnd:now+90000,restFor:name,restSource:{exercise:'row',set:'first',at:now-1000},
+                exercises:[{uid:'row',exId:'dumbbell-row',name,kind:'strength',target:{sets:2,reps:'8',rest:90},
+                  sets:[{id:'first',t:'n',done:true,w:'35',u:'lb',r:'8',at:now-1000},
+                        {id:'next',t:'n',done:false,w:'35',u:'lb',r:''}]}]});
+            }""", size)
+            await page.reload()
+            await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+            await page.goto(BASE+"/#train")
+            await expect(page.locator("#timer")).to_be_visible()
+            await expect(page.locator(".train-dock .tb-info")).to_contain_text("Entered load: 35 lb")
+            result = await page.evaluate("""()=>{
+              const blocked=[...document.querySelectorAll('.train-dock button, nav.tabs a')].flatMap(button=>{
+                const r=button.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+                return r.width&&(r.left<0||r.right>innerWidth+1||!button.contains(document.elementFromPoint(x,y)))
+                  ?[button.getAttribute('aria-label')||button.textContent.trim()]:[];
+              });
+              return {blocked, scale:Number(getComputedStyle(document.documentElement).getPropertyValue('--ts'))};
+            }""")
+            assert result["scale"]==expected and not result["blocked"], (width,size,result)
+            print(f"  ok {width}x678 {size}: all workout controls reachable")
+            await ctx.close()
         await browser.close()
     print("PASS foldable layouts: opened iPhone Duo uses a side rail; closed and ordinary iPhones keep the bottom bar")
 

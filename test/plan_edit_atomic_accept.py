@@ -24,6 +24,7 @@ async def main():
         }""")
         await page.goto(BASE+"/#edit/1:1");await page.reload()
         d=page.get_by_label("Day of week")
+        # A taken weekday swaps the two workouts on save; name it before any write.
         await expect(d.locator('option[value="3"]')).to_contain_text("swaps with Other fixture")
         await d.select_option("3")
         get=lambda:page.evaluate("()=>RWDB.get('programs','fixture-plan')")
