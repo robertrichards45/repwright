@@ -944,26 +944,36 @@ function reviewSupersetRound(workout,index){
     holdSetEntryDuringAddition();
     const lease=()=>pendingSetAddition===owner&&here()&&workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&
       !guidedWrite&&!equipmentTodayWrite&&!workoutPhaseWrite&&!finishingWorkout;
-    let message="I couldn’t verify the save. Check Train before adding another round.";
+    let message="I couldn’t verify the save. Check Train before adding another round.", refresh=false;
+    async function readBack(){
+      let timeout;
+      try{
+        return await Promise.race([RWDB.get("kv","active"),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})]);
+      }catch{return null;}
+      finally{clearTimeout(timeout);}
+    }
     try{
-      const wrote=await RWDB.compareAndPutActive(expected,draft,{lease,...(clock===null?{}:{restDeadline:clock})});
-      if(!wrote)message="The workout or timer changed. No sets were added.";
+      let wrote;
+      try{wrote=await RWDB.compareAndPutActive(expected,draft,{lease,...(clock===null?{}:{restDeadline:clock})});}catch{}
+      if(wrote===false)message="The workout or timer changed. No sets were added.";
       else {
-        const saved=await RWDB.get("kv","active");
+        // An acknowledgement can be lost after the only write succeeds. Read
+        // again if storage briefly fails, but never replay the mutation.
+        const saved=(await readBack())??(await readBack());
         if(workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&sameJson(saved,draft)){
           for(const {ei} of planned.members){
             const e=workout.exercises[ei], updated=draft.exercises[ei];
             e.sets.push(updated.sets.at(-1));e.target=updated.target;
           }
           message="Added one superset round.";
-        }
+        }else refresh=ACTIVE===workout;
       }
-    }catch{}
-    finally{
+    }finally{
       if(pendingSetAddition===owner)pendingSetAddition=null;
       const show=here();
       if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
       if(route()==="train")render();
+      if(refresh)queueOtherWindowRefresh();
       if(show)toast(message);
     }
   });

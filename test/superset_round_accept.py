@@ -32,7 +32,7 @@ async def scenario(browser, mode):
       if(mode==='invalid')exercises[1].sets.pop();
       if(mode==='finished')for(let i=0;i<2;i++)Object.assign(exercises[i].sets[1],{done:true,r:'8',at:now-6000+i*1000});
       const last=exercises[1].sets[mode==='finished'?1:0];
-      await RWDB.put('kv','active',{id:'workout',name:'Fixture',start:now-180000,swaps:[],restEnd:now+90000,
+      await RWDB.put('kv','active',{id:'workout',name:'Fixture',start:now-180000,swaps:[],restEnd:mode==='paused'?0:now+90000,...(mode==='paused'?{restPausedMs:90000}:{}),
         restFor:'Barbell bent-over row',restSource:{exercise:'B',set:last.id,at:last.at},exercises});
     }""", mode)
     await p.reload();await expect(p.locator("#timer")).to_be_visible()
@@ -80,10 +80,33 @@ async def scenario(browser, mode):
         await expect(p.locator(".toast")).to_contain_text("No sets were added.")
         assert await read()==changed and [len(e["sets"]) for e in changed[0]["exercises"]]==[2,2]
     else:
+        if mode in ("read-failed","ack-lost","unverified"):
+            await p.evaluate("""mode=>{
+              const original=RWDB.compareAndPutActive;
+              RWDB.compareAndPutActive=async(...args)=>{
+                const committed=await original(...args);
+                if(!committed)return committed;
+                if(mode==='ack-lost')throw Error('fixture: write acknowledgement lost');
+                const get=RWDB.get;
+                let failures=mode==='unverified'?2:1;
+                RWDB.get=(...coords)=>{
+                  if(coords[0]==='kv'&&coords[1]==='active'&&failures>0){
+                    if(--failures===0)RWDB.get=get;
+                    return Promise.reject(Error('fixture: read failed after write'));
+                  }
+                  return get(...coords);
+                };
+                return committed;
+              };
+            }""",mode)
         await approve.evaluate("el=>el.click()")
         assert await read()==before and await p.evaluate("()=>roundWrites===0")
         await approve.click()
-        await expect(p.locator(".toast")).to_contain_text("Added one superset round.")
+        if mode=="unverified":
+            await expect(p.locator(".toast")).to_contain_text("I couldn’t verify the save.")
+            await p.wait_for_function("()=>window.__rw.state.ACTIVE.exercises.every(e=>e.sets.length===3)")
+        else:
+            await expect(p.locator(".toast")).to_contain_text("Added one superset round.")
         after=await read()
         assert await p.evaluate("()=>roundWrites===1")
         assert [len(e["sets"]) for e in after[0]["exercises"]]==[3,3]
@@ -107,7 +130,7 @@ async def scenario(browser, mode):
 async def main():
     async with async_playwright() as a:
         b=await a.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        for mode in ("save","finished","stale","cancel","invalid","depart"):
+        for mode in ("save","finished","paused","stale","cancel","invalid","depart","read-failed","ack-lost","unverified"):
             await scenario(b,mode)
         await b.close()
 if __name__=="__main__": asyncio.run(main())
