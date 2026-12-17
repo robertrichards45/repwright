@@ -495,3 +495,8 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 .phase-card .phase-ex:first-of-type{border-top:0}
 .phase-card .phase-ex .nm{display:flex;align-items:center;gap:12px;font-weight:700}
 .phase-card .phase-ex .sets input:disabled,.phase-card .phase-ex .ck:disabled{opacity:.45}
+
+/* Builder: a failed Coach design stays visible with its retry and on-device options (#834). */
+.builder-failure{border:1px solid color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent);border-radius:14px;padding:12px 14px}
+.builder-failure p{margin:0}
+.builder-failure .row{flex-wrap:wrap;gap:8px}
