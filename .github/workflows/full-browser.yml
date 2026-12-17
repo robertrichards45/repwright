@@ -175,6 +175,7 @@ jobs:
             test/coach_compound_today_accept.py \
             test/coach_workout_floor_accept.py \
             test/coach_memory_words_accept.py \
+            test/coach_checkin_reference_accept.py \
             test/guided_load_step_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \

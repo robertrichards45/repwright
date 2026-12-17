@@ -15022,6 +15022,8 @@ async function coachGuidedLocalAnswer(text){
   const advice=coachLoadAdviceRequest(t);
   if(advice)return coachLoadAdvice(advice);
   if(RWCoachActions.parseProgressQuestion?.(text)?.kind==="best")return coachLocalProgress(text);
+  const howTo=coachExerciseReference(text);
+  if(howTo)return howTo;
   const tt=t.replace(/[’‘]/g,"'").replace(/[?.!]+$/,"");
   let m=/^how many sets (?:do i have |are |have i got )?(?:left|remaining)(?: (?:on|for|in) (?:the |my )?(.+?))?$/.exec(tt);
   if(m){
@@ -15044,6 +15046,7 @@ async function coachGuidedLocalAnswer(text){
 // "I'm done with squats", "finish my workout", "that was too heavy", "make it lighter", "change the weight to 200",
 // "add 2 sets to lunges", "take a set off squats"; and reads: "how many sets left on squats", "how long have I been
 // working out". Typed Coach only; returns false when the words are something else.
+const COACH_FEELING=/\b(?:tired|exhausted|fatigued|drained|wiped|beat|no energy|low energy|didn'?t sleep|did not sleep|slept (?:badly|poorly|bad|terribly|like crap)|bad sleep|rough night|(?:really |very |super )?sore|take it easy|go easy|make (?:the rest of )?(?:today|this|it|the workout) easier|easier (?:today|workout|session))\b/;
 const COACH_COUNT={a:1,an:1,one:1,another:1,two:2,three:3,four:4,five:5,couple:2,"a couple":2,"a couple of":2};
 function coachWorkoutExercise(words){
   const raw=RWCoachActions.normalize(String(words||"")).replace(/^(?:the|my|this) /,"").replace(/[^a-z0-9 ]/g,"");
@@ -15111,8 +15114,37 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
   // Reads, finishing and set-count reviews stay in typed Coach; live voice gets the yes/no weight and
   // finish-this-lift changes below.
   if(voice&&!/^(?:i'm |i am |im )?(?:done|finished|through) with |^(?:finish|end|wrap up|move on from) (?!(?:the |my |this |today's )?(?:workout|session|training)\b)/.test(t)&&
-     !(parsed.type==="effort"&&parsed.easy!==null)&&!/lighter|heavier|too (?:heavy|light)|weight|load/.test(t))return false;
+     !(parsed.type==="effort"&&parsed.easy!==null)&&!/lighter|heavier|too (?:heavy|light)|weight|load/.test(t)&&!COACH_FEELING.test(t))return false;
   if(voice&&(parsed.type==="finish_workout"))return false;
+  // "I'm tired", "I didn't sleep well", "take it easy": the same conservative check-in change as before a workout,
+  // applied only to unfinished sets after a yes. It never adds load, sets or intensity.
+  if(COACH_FEELING.test(t)&&!/\?$/.test(q.trim())){
+    const answers=RWAdjust.parseCheckIn(t);
+    if(answers.urgent){await post(RWAdjust.proposeReadiness(workout,answers).advice);return true;}
+    if(workout.readiness?.applied&&workout.readiness.level==="ease"){await post("Today’s workout is already eased from your check-in. Keep the weights shown in Train, and stop a set early if your form slips.");return true;}
+    const proposal=RWAdjust.proposeReadiness(workout,answers,{hardLastSession:false});
+    if(proposal.level==="keep"&&!proposal.advice)return false;
+    const loads=proposal.changes.filter(c=>c.type!=="rest"), rests=proposal.changes.filter(c=>c.type==="rest");
+    if(!proposal.changes.length){await post(proposal.advice||proposal.reasons.join(" "));return true;}
+    await offerCoachChange(q,{title:proposal.title,scopeLabel:"Today only",
+      rows:[...loads.map(c=>({label:c.name,before:"",after:describeReadinessChange(c).replace(`${c.name}: `,"")})),
+        ...(rests.length?[{label:"Rest",before:"",after:`+30 s on ${rests.length} exercise${rests.length===1?"":"s"}`}]:[])],
+      reason:`${proposal.reasons.join(" ")} Logged sets stay as they are. Your plan doesn’t change.${proposal.advice?` ${proposal.advice}`:""}`,
+      confirm:`${proposal.reasons[0]||proposal.title} Make these changes to the rest of today’s workout?`},
+      async()=>{
+        if(ACTIVE!==workout)return {ok:false,stale:true,message:"The workout changed. Ask again."};
+        const fresh=RWAdjust.proposeReadiness(workout,answers,{hardLastSession:false});
+        const {workout:eased}=RWAdjust.applyChanges(workout,fresh.changes);
+        const prior={exercises:workout.exercises,readiness:workout.readiness,adjustLog:workout.adjustLog};
+        workout.exercises=eased.exercises;
+        workout.readiness={...(workout.readiness||{}),at:Date.now(),level:fresh.level,applied:true};
+        workout.adjustLog=[...(workout.adjustLog||[]),{at:Date.now(),title:`Coach: ${fresh.title.toLowerCase()}`,diff:fresh.changes.filter(c=>c.type!=="rest").map(describeReadinessChange)}];
+        try{await saveActive();}catch(error){Object.assign(workout,prior);warnSave(error);return {ok:false,message:"That couldn’t be saved. Check Train."};}
+        render();
+        return {ok:true,message:`Done. ${fresh.title} for the rest of today. Logged sets are unchanged.`};
+      });
+    return true;
+  }
   // Reads
   if((m=/^how many sets (?:do i have |are |have i got )?(?:left|remaining)(?: (?:on|for|in) (?:the |my )?(.+?))?$/.exec(t))){
     const target=m[1]?coachWorkoutExercise(m[1]).matches:null;
@@ -15414,6 +15446,33 @@ function coachProgramEvidence(question) {
     return {text:`${fact} ${science.explain(result,request,item,classify(item)==="resistance",!specialized)}`,link};
   }).catch(()=>({text:"I couldn’t read the saved program. Try again from Plans."}));
 }
+// Form cues and muscles for one exercise, from the app's own exercise guide: "how do I do a squat",
+// "form tips for back squat", "what muscles does this work". "This"/"it" is the lift you're on.
+function coachExerciseReference(q){
+  const t=String(q||"").toLowerCase().replace(/[’‘]/g,"'").replace(/[?!.]+$/,"").trim();
+  let m, kind;
+  if((m=/^(?:how (?:do|should) i (?:do|perform) (?:a |an |the )?|how to (?:do |perform )?(?:a |an |the )?|(?:give me |any )?(?:form )?(?:tips|cues) (?:for|on) (?:a |an |the |my )?|what(?:'s| is) (?:the |good )?form (?:for|on) (?:a |an |the )?)(.{2,60})$/.exec(t)))kind="cues";
+  else if((m=/^what (?:muscles? )?(?:does|do) (.{2,60}) (?:work|target|hit|train)$/.exec(t))||(m=/^what muscles? (?:does|do|is|are) (.{2,60}) (?:working|work|for)$/.exec(t)))kind="muscles";
+  else return null;
+  let name=m[1].replace(/^(?:the |my |a |an )/,"").replace(/ (?:properly|correctly|right|safely)$/,"");
+  let x=null;
+  if(/^(?:this|it|this one|this exercise|this lift|that)$/.test(name)){
+    const e=nextOpenSet()?.e;
+    if(!e)return "There’s no exercise in progress. Name the exercise, like “how do I do a goblet squat”.";
+    x=exOf(e.exId);
+  }else{
+    const today=ACTIVE?coachWorkoutExercise(name).matches:[];
+    x=today.length===1?exOf(today[0].exId):RWCoachActions.matchExercise(name,coachKnownExercises(),ACTIVE?ACTIVE.exercises.map(e=>e.exId):[]);
+  }
+  if(!x?.n)return null;
+  if(kind==="muscles"){
+    if(!x.m)return `I don’t have muscle details for ${x.n}. Open its guide in the exercise library.`;
+    return `${x.n} mainly works ${x.m}${x.s?`, and also ${x.s}`:""}.`;
+  }
+  const g=guideOf(x), cues=(g?g.cues:(RW.CUE_OVERRIDE[x.n]||RW.CUES[x.p]||[])).slice(0,4);
+  if(!cues.length)return `I don’t have form cues for ${x.n} yet. Open its guide in the exercise library for the steps.`;
+  return `${x.n}: ${cues.join(". ")}. The full guide is in the exercise library.`;
+}
 function coachLocalReference(question) {
   if(question.length>100)return null;
   const transition=coachLocalTransitionPreview(question);
@@ -15424,6 +15483,8 @@ function coachLocalReference(question) {
     const term=(definition[1]||definition[2]).replace(/^warm up set$/,"warm-up set");
     if(Object.hasOwn(coachGlossary,term))return coachGlossary[term];
   }
+  const howTo=coachExerciseReference(q);
+  if(howTo)return howTo;
   if(restReadbackQuestion(q))return liftingRestReadback();
   if(/^(?:how long (?:has my|has the) workout been running|how long (?:since i started|have i been in) (?:my|this|the) workout|elapsed workout time)$/.test(q)){
     if(!ACTIVE||!Number.isFinite(ACTIVE.start))return "There isn’t an active workout with an elapsed time to show.";
@@ -19760,6 +19821,12 @@ async function coachChangeTurnInner(q, stage = "all") {
     return true;
   }
   // "What weight should I use?" answers from this athlete's own logs on the device. It never changes a load.
+  // Warning signs (dizziness, chest pain, trouble breathing, numbness) get the stop-and-get-help answer on the device
+  // first, with or without AI, and nothing changes.
+  if(stage!=="answers"&&String(q).length<=200&&RWAdjust.parseCheckIn(q).urgent){
+    await coachPost(q,RWAdjust.proposeReadiness({exercises:[]},{urgent:true}).advice,{movementNoWriteAt:Date.now()});
+    return true;
+  }
   if(stage!=="answers"&&await coachMemoryTurn(q,text,parsed))return true;
   if(stage!=="answers"&&ACTIVE&&await coachActiveWorkoutTurn(q,text,parsed,{voice:!!coachCapture}))return true;
   const loadAdvice=!coachCapture&&stage!=="answers"&&ACTIVE&&coachLoadAdviceRequest(text);
