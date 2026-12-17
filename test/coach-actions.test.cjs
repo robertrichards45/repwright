@@ -3706,7 +3706,7 @@ test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\"
   assert.deepEqual(read("increase bench by 500"), {exercise:"bench", scope:null, invalid:true});
   // Food targets, body weight, a day, sets, a second lift and questions are left to other readers.
   for (const q of ["lower my calories by 200", "increase my protein by 20", "reduce weight by 5 pounds", "increase Monday's bench by 5",
-    "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
+    "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
 });
 
 test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "take a rep off squats every week" read the lift and the signed reps', () => {
@@ -3721,6 +3721,20 @@ test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "ta
   assert.deepEqual(read("add 20 reps to bench"), {exercise:"bench", scope:null, reps:true, invalid:true});
   for (const q of ["do I add reps to bench", "should I add 2 reps to bench", "add 2 reps to all my lifts", "add a rep to Monday bench"])
     assert.equal(C.parseRelativeLoad(q), null, q);
+});
+
+test('relative sets: "add 2 sets to bench", "do one more set of squats every week" and "remove 2 sets from curls next time"; "all my lifts" is left alone', () => {
+  const read = q => JSON.parse(JSON.stringify(C.parseRelativeLoad(q)));
+  assert.deepEqual(read("add 2 sets to bench"), {exercise:"bench", setDelta:2, scope:null});
+  assert.deepEqual(read("do one more set of squats every week"), {exercise:"squats", setDelta:1, scope:"program"});
+  assert.deepEqual(read("remove 2 sets from curls next time"), {exercise:"curls", setDelta:-2, scope:"occurrence"});
+  assert.deepEqual(read("increase bench by 2 sets"), {exercise:"bench", setDelta:2, scope:null});
+  assert.deepEqual(read("add 9 sets to bench"), {exercise:"bench", scope:null, sets:true, invalid:true});
+  for (const q of ["increase all my weights by 5 lb", "add 5 lb to all my lifts", "add 2 sets to all lifts", "do I add sets to bench"])
+    assert.equal(C.parseRelativeLoad(q), null, q);
+  // "Every week" or "each week" on a single-set change is every workout.
+  assert.equal(C.parseSetTargetChange("take one set off of squats every week").scope, "program");
+  assert.deepEqual(JSON.parse(JSON.stringify(C.parseSetTargetChange("drop a set from curls each week"))), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"});
 });
 
 test("best-lift questions read the heaviest logged set",()=>{
