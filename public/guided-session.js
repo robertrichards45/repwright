@@ -3838,6 +3838,7 @@ window.RWGuidedSession = (() => {
         if (["workout_load_limit","under_limit_targets"].includes(old.command.type)) return say(result.message,true,false,true);
         if (old.command.type === "apply_exercise_substitution") return say(`Swapped to ${result.exercise} for today.`,true);
         if (old.command.type === "defer_exercise") return say(`Moved ${result.exercise} to the end.${result.next ? ` Next up: ${result.next}.` : ""}`,true);
+        if (old.command.type === "apply_open_load_step") return say(result.message,true);
         if (old.command.type === "undo_last_set") return say(`Unmarked your last set of ${result.exercise}.`,true);
         if(old.command.type==="update_set_pair")return say("Both the reps and weight were corrected. Rest and feedback stayed unchanged.",true,false,true);
         if (old.command.type === "update_set" || old.command.type === "update_set_load" || old.command.type.startsWith("record_")) {
@@ -5449,6 +5450,14 @@ window.RWGuidedSession = (() => {
           result.min && `${result.min} minutes`, result.hr && `average heart rate ${result.hr} BPM`
         ].filter(Boolean).join(", ");
         return readHistory(`Last time you logged ${result.name}, on ${result.date}, your first recorded working set was ${details}.`);
+      }
+      if(command.type==="adjust_open_load"){
+        const result=await dispatchAction({type:"preview_open_load_step",delta:command.delta,unit:command.unit});
+        if(!available())return;
+        if(!result.ok)return say(result.message,true);
+        const unitWord=S.settings.units==="kg"?"kilograms":"pounds";
+        return propose({kind:"action",command:{type:"apply_open_load_step",target:result.target,exercise:result.exerciseId,base:result.base,after:result.after}},
+          `Change ${result.count===1?"the next set":`the next ${result.count} sets`} of ${result.exercise} from ${result.base} to ${result.after} ${unitWord}? Confirm or cancel.`);
       }
       if(command.type==="invalid_update_set_pair")return say("Give both exact values, like 8 reps at 135 pounds. Nothing changed.",true,false,true);
       if(command.type==="update_set_pair"){

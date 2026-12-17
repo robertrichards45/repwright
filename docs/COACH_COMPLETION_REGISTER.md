@@ -1,0 +1,33 @@
+# Coach completion register
+
+Owner assignment (2026-12-17): **Claude temporarily owns the whole AI Coach** (typed, voice, Guided, Live, editing,
+logging, timers, music coordination, memory). Dot works on non-Coach features during this assignment. Codex keeps
+backend/sync; coordinate server changes in `live-coach.js` / AI routes with Codex.
+
+The owner's directive is private; this register uses its section numbers only (CO-§n).
+
+Status words: Not audited · In progress · Implemented · Automated tests pass · Integration verified ·
+Device verification pending · Fully verified · Blocked. Nothing here is "Fully verified" until checked on the
+owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not device.
+
+| ID | Requirement (short) | Pri | Status | Evidence / tests | Remaining |
+|---|---|---|---|---|---|
+| CO-§5 | Natural phrasing for changes and questions | P1 | In progress | `coach_plain_change_accept`, `coach_remove_accept`, `coach_weekday_swap_accept` | Battery of directive example phrases with AI mocked; multi-instruction sentences |
+| CO-§6 | Typed and voice share one execution path; no false "done" | P0 | In progress | `coach_change_accept` (claimed-change guard), `coach_typed_logging_accept` | Route remaining Guided workout commands (skip rest, add/remove weight) through typed chat; voice parity audit |
+| CO-§12 | Weight/rep logging from everyday words | P0 | In progress | `guided-coach.test.cjs` (aliases), `coach_typed_logging_accept`, `coach_local_set_accept` | Weight steps done in typed and Guided voice (`guided_load_step_accept`); "same weight as last time" typed; partial/unilateral |
+| CO-§13 | End-of-exercise feedback carried forward | P1 | Automated tests pass | `feedback_carryover_accept` | Device check |
+| CO-§14 | Edit active/upcoming workout (add/remove/replace/sets/reps) | P0 | In progress | `coach_remove_accept`, `coach_plain_change_accept`, `coach_scoped_prescription_accept` | Compound instructions in one sentence; reorder; tempo via Coach |
+| CO-§15 | Temporary vs permanent program edits, undo | P1 | Automated tests pass | scope questions + Edit history; `plan_day_swap_accept` | "Never give me X again" end to end with Builder |
+| CO-§20 | Warm-up/cool-down as tracked rows | P1 | Automated tests pass | `phase_items_accept` | Coach guidance through each row (Guided) |
+| CO-§22 | Timer commands and accuracy | P0 | Not audited | Guided parser has explicit rest-timer commands | Typed parity; "the timer" disambiguation by what is running |
+| CO-§23 | Music with Coach | P0 | Not audited | iPhone build 11 native player | Device check of interruptions |
+| CO-§31 | Small screens, fold/unfold keeps place | P0 | Automated tests pass | `foldable_layout_accept`, `train_fold_resume_accept` | Device check (iPhone Duo) |
+| CO-§40 | AI unavailable: workout still usable, nothing typed lost | P0 | In progress | `coach_weekday_swap_accept` (draft kept) | Offline coverage of all local commands |
+| Others (§7–§11, §16–§19, §21, §24–§30, §32–§39, §41–§45) | | | Not audited | | Audit in priority order (P0 first) |
+
+## Resume here
+
+1. Run the directive phrase battery against an active workout with AI off and AI mocked (`/tmp`-style probe: type
+   each phrase, print the reply and the saved workout); fix the first failing P0 phrase, add it to a browser test.
+2. Next P0: typed rest-timer commands that name the timer; Live (realtime) Coach tool for weight steps.
+3. Keep this table honest: move a row only with a test name or device note.

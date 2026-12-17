@@ -2349,3 +2349,25 @@ test("paired round preview fails closed for malformed, unsafe and full pairs",()
   assert.equal(RWGuided.pairedRoundAddition([member("a",2),{...member("b",2),feedback:{effort:"pain"}}],0),null);
   assert.equal(RWGuided.pairedRoundAddition([member("a",2),member("b",2),member("c",2)],0),null);
 });
+
+test("everyday workout phrasings map to the exact commands (AI Coach directive, logging)", () => {
+  for (const [input, want] of [
+    ["log 5 reps at 225", {type:"set", reps:5, load:225}], ["Log 225 for 5", {type:"set", reps:5, load:225}],
+    ["I only got six", {type:"set", reps:6}], ["got 8", {type:"set", reps:8}],
+    ["Actually that was 12, not 10", {type:"update_set", value:"12"}], ["actually 12 reps", {type:"update_set", value:"12"}],
+    ["undo that last set", {type:"undo_last_set"}], ["Undo my last set", {type:"undo_last_set"}],
+  ]) {
+    const got = RWGuided.parse(input);
+    for (const [k, v] of Object.entries(want)) assert.equal(got[k], v, `${input}: ${k}`);
+  }
+  // Deliberately unmapped: which timer, or the rest of the workout.
+  for (const input of ["Skip the timer", "Pause the timer", "Skip the rest"]) assert.ok(!/rest_timer$/.test(RWGuided.parse(input).type), input);
+});
+
+test("weight steps for the current lift (voice and typed)", () => {
+  for (const [input, delta, unit] of [["add five pounds",5,"lb"],["Put another five pounds on there",5,"lb"],["take 10 pounds off",-10,"lb"],
+    ["Hey coach, add 2.5 kg",2.5,"kg"],["drop five",-5,null],["add ten more pounds",10,"lb"]])
+    assert.deepEqual(RWGuided.parse(input), {type:"adjust_open_load", delta, unit}, input);
+  for (const input of ["add five pounds each side","add a set","add five minutes of cardio","add 5 reps"])
+    assert.notEqual(RWGuided.parse(input).type, "adjust_open_load", input);
+});

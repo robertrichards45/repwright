@@ -5628,7 +5628,7 @@ async def main():
             {"text":"Open the exact workout review before making a change.","quiet":True}
         ],live_result
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==original
-        await send("Log 8 reps", "Include reps, weight and units")
+        await send("Log 8 reps", "Include reps and weight")
         await send("Log 201 reps at 135 lb", "Use 1 to 200 reps")
         await send("Log 8 reps at 60 kg", "This workout uses lb")
         await send("Log set: 8 reps at 135 lb", "Review set to log")
