@@ -30,6 +30,10 @@ const PASS = process.env.APP_PASSCODE || "";
 const TEST_PASS_HASH = /^[0-9a-f]{64}$/.test(process.env.TEST_PASSCODE_SHA256 || "") ? Buffer.from(process.env.TEST_PASSCODE_SHA256, "hex") : null;
 const TEST_DAILY_CAP = Math.max(0, Math.min(2000, Number(process.env.TEST_AI_DAILY_REQUESTS) || 150));
 const testUse = {day:"", count:0};
+// The real-AI test workflow can also sign in with a GitHub OIDC token (no stored secret; see test-oidc.js).
+// Off unless TEST_OIDC_REPOSITORY is set; it shares the test credential's daily cap.
+const { createGithubOidcVerifier } = require("./test-oidc.js");
+const testOidc = createGithubOidcVerifier({repository:process.env.TEST_OIDC_REPOSITORY || "", workflowPath:".github/workflows/real-ai-coach.yml"});
 function testCredential(header) {
   if (!TEST_PASS_HASH || typeof header !== "string" || header.length < 32 || header.length > 256) return false;
   return timingSafeEqual(createHash("sha256").update(header).digest(), TEST_PASS_HASH);
@@ -297,7 +301,8 @@ const server = http.createServer(async (req, res) => {
       const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
       const expected = Buffer.from(PASS);
       const appPass = supplied.length === expected.length && timingSafeEqual(supplied, expected);
-      const testPass = !appPass && testCredential(String(req.headers["x-rw-pass"] || ""));
+      const passHeader = String(req.headers["x-rw-pass"] || "");
+      const testPass = !appPass && (testCredential(passHeader) || (!!testOidc && passHeader.startsWith("eyJ") && !!(await testOidc(passHeader))));
       if (!appPass && !testPass) {
         return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
