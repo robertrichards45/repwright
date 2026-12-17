@@ -1534,6 +1534,23 @@ function workoutPlanLocks(program,day,week){
     <p class="small mute">Locks apply to Week ${week}. A workout lock protects the entire session. An exercise lock keeps that exercise and its targets on this day. You can still start and log the workout.</p>
     <div class="row wrap">${controls.map(item=>item.html).join("")}</div></details>`;
 }
+// After the last week a plan keeps repeating its final week. Say so, and offer the next step: a new plan built from
+// the person's log, or the same plan again from week 1 (the start date moves to this Monday; history is kept).
+function planFinished(p = prog()) {
+  if (!p || S.pause || !S.startDate) return null;
+  const week = programWeekAt(trainingDate());
+  if (week <= (p.weeksTotal || 12)) return null;
+  const ended = mondayOf(parseYmd(S.startDate)); ended.setDate(ended.getDate() + (p.weeksTotal || 12) * 7 - 1);
+  return {weeksOver: week - (p.weeksTotal || 12), ended};
+}
+function planFinishedCard(p) {
+  const done = planFinished(p);
+  if (!done) return "";
+  return `<section class="card stack plan-finished" role="status" aria-label="Plan finished"><h2>You finished ${esc(p.name)}</h2>
+    <p class="mute">All ${p.weeksTotal} weeks ended ${esc(fmtDate(done.ended))}. Until you choose what's next, workouts repeat the final week.</p>
+    <div class="row wrap"><a class="btn pri" href="#build">Build my next plan</a><button class="btn" data-act="restartPlan">Run it again from week 1</button></div>
+    <p class="small mute">Your history, records and last weights carry over either way.</p></section>`;
+}
 VIEWS.plan = () => {
   const p = prog(), library = Object.values(PROGS);
   const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
@@ -1559,12 +1576,13 @@ VIEWS.plan = () => {
   const current = curWeek(), wk = planWeek || current, block = blockFor(p,wk);
   const days = block.days.slice().sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
   return `<div class="stack plan-view">
+    ${planFinishedCard(p)}
     <section class="card plan-overview" aria-label="Active plan">
       <span class="tag ok">Active plan</span>
       <h1>${esc(p.name)}</h1>
       ${p.desc ? `<p class="mute">${esc(p.desc)}</p>` : ""}
       <div class="row plan-overview-actions"><a class="btn sm pri" href="#build">${ic("plus",16)} New plan</a><button class="btn sm" id="showSavedPlans">Saved plans · ${plans.length}</button>
-      <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(p.id)}" aria-label="Share ${esc(p.name)}">Share plan</button></div>
+      <button class="btn sm ghost" data-act="sharePlan" data-id="${esc(p.id)}" aria-label="Share ${esc(p.name)}">Share</button></div>
     </section>
     <section class="card studio-entry" aria-label="Plan studio">
       <div><h2>Plan studio</h2><p class="mute">Review changes from your workout logs or rebuild upcoming workouts around your locks.</p></div>
@@ -1886,7 +1904,7 @@ VIEWS.edit = () => {
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
   ${window.RWWorkoutPhases?["warmup","cooldown"].map(phase=>`<details class="card stack" data-plan-phase-routine="${phase}" ${editBuf.phaseRoutineValues?.[phase]?"open":""}><summary>Optional ${phase==="warmup"?"warm-up":"cool-down"} activity sequence</summary><p class="small mute">Choose 2 or 3 different easy activities, up to 15 minutes total. This replaces the suggested opening on the selected day without changing the phase timer or logging activity.</p>${RWWorkoutPhases.routineFields(editBuf.phaseRoutineValues?.[phase]||RWWorkoutPhases.phaseRoutine(D,phase)||[],id=>plannedPhaseActivityFits(id,p))}</details>`).join(""):""}
-  ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Duplicate ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
+  ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Copy ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
     ${it.kind!=="cardio"&&exOf(it.exId)?.p!=="cardio"?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
@@ -8638,6 +8656,15 @@ function workoutEntryCounts(session) {
   if(total!==null&&represented!==total)return fallback;
   return {breakdown:true,strength,cardio,other};
 }
+// History rows: the workout's heaviest finished working set, so progress shows at a glance ("Back squat 230 lb × 6").
+function historyTopSet(session) {
+  let best = null;
+  for (const e of session?.exercises || []) for (const z of e.sets || []) {
+    if (z?.done !== true || z.t === "w" || !(Number(z.w) > 0) || !(Number(z.r) > 0)) continue;
+    if (!best || Number(z.w) > best.w) best = {w:Number(z.w), r:Number(z.r), u:z.u || S.settings.units, name:e.name};
+  }
+  return best ? `${best.name} ${best.w} ${best.u} × ${best.r}` : "";
+}
 function workoutRecapLoggedWork(session) {
   const work=workoutEntryCounts(session);
   if(!work.breakdown)return work.total>0?`${work.total} entr${work.total===1?"y":"ies"} (no detailed breakdown)`:"";
@@ -9268,7 +9295,7 @@ VIEWS.progress = () => {
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
-  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:calc(18px * var(--ts,1))">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
@@ -9309,14 +9336,14 @@ VIEWS.history = () => {
       ${[...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,sessions]) => {
         const label = date === trainingDay() ? "Today" : fmtDate(parseYmd(date));
         return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
-          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2><span class="small mute">${sessions.length} workout${sessions.length === 1 ? "" : "s"}</span></div>
-            <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share workouts from ${esc(label)}">Share day</button>
+          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2>${sessions.length > 1 ? `<span class="small mute">${sessions.length} workouts</span>` : ""}</div>
+            <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share day, ${esc(label)}">Share day</button>
           </div>
           <div class="list fp-hist">${sessions.map(session => {
             const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
             const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
             return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
-              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span></span>
+              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span>${historyTopSet(session) ? `<span class="small history-top" data-history-top>${esc(historyTopSet(session))}</span>` : ""}</span>
               ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
           }).join("")}</div>
         </section>`;
@@ -23769,6 +23796,8 @@ document.addEventListener("click", async e => {
       toast(`${PROGS[plan.id].name} is active.`);
       break;
     }
+    case "restartPlan": { if (!planFinished()) break; const before = S.startDate; S.startDate = ymd(mondayOf(new Date())); planWeek = null; await saveState();
+      toast(`Week 1 starts this week. The old start date was ${fmtDate(parseYmd(before))}; change it in Program settings if needed.`); render(); break; }
     case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
     case "reviewArchiveActive": {
       const saved=prog();
