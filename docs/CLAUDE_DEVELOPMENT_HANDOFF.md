@@ -47,7 +47,8 @@ Last updated: 2026-12-15 (America/New_York).
   name (dc46bc7, `test/coach_remove_accept.py`); #794 one-sided exercises never show a two-sided picture and small
   previews show exact matches only (d792b02, closed); #834 Builder AI failure stays recoverable with retry and
   on-device build, no duplicate requests (ea2b893, `test/builder_ai_failure_accept.py`; provider-vs-proxy cause
-  left for Codex).
+  left for Codex). Manual tempo per lift in the day editor, carried into workouts (f32919e,
+  `test/plan_tempo_accept.py`).
 - iPhone build 10 (version 1.5.1) packaged by the "BeyondRep iPhone IPA" workflow. The PC's "BeyondRep IPA
   Delivery" task copies it to `C:\Users\rober\OneDrive\Desktop\App Builds\BeyondRep`.
 
@@ -148,8 +149,8 @@ evidence tool has a `migration` phase.
   approval.
 - Native Apple Health reads (weight, sleep, calories) need a native build. Coordinate with the native lane.
 
-- Next in queue (directive cb5d4492): manual editing gaps (tempo, copy/move a workout, per-week edits) reusing the
-  Plan Studio contracts; Builder personalization from logged history; premium pass on Today, Plan and History.
+- Next in queue (directive cb5d4492): manual editing review (copy/move/per-week already exist; check discoverability and
+  scope labels) reusing the Plan Studio contracts; Builder personalization from logged history; premium pass on Today, Plan and History.
 
 ## Physical-device verification still required
 
