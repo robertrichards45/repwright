@@ -19457,7 +19457,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   // "Make squats 5x5" with no day or "from now on": ask whether it's the next workout or every one.
   const openLift=!ACTIVE&&coachFutureLiftRequest(q,{unscoped:true});
-  if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift))return true;
+  // It answers with its own message once it has read the lift; only false means the words were left for other readers.
+  if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift)!==false)return true;
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
