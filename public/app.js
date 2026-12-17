@@ -9003,7 +9003,7 @@ function milestonesCard() {
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
-    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
     : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
   return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
     <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
@@ -9141,7 +9141,7 @@ VIEWS.progress = () => {
   const monthKey = ymd(now).slice(0,7);
   const monthN = SESS.filter(x => workoutRecordDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
-  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div></section>
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Records set</span></div></div></section>
   ${milestonesCard()}
   ${trainingLoadCard()}
   ${workoutTargetsCard(new Date())}
