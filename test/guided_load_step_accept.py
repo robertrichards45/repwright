@@ -36,8 +36,20 @@ async def main():
   await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).exercises[0].sets[2].w==='190'""")
   assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',await pg.evaluate(SETS)
   await expect(pg.locator("#guidedStatus")).to_contain_text("now 190 lb (was 185)")
+  # "Pause the timer" names no timer; with only the lifting rest running, Guided treats it as that rest.
+  await pg.evaluate("""async()=>{const a=await RWDB.get('kv','active'),now=Date.now();a.exercises[0].sets[1].done=true;a.exercises[0].sets[1].at=now-500;
+    a.restEnd=now+90000;a.restSource={exercise:'lift',set:'b',at:now-500};await RWDB.put('kv','active',a);}""")
+  await pg.reload()
+  if await pg.get_by_role("button",name="Start guided workout",exact=True).count()==0:
+   await pg.get_by_role("button",name="Guided Coach",exact=True).click()
+  if await pg.get_by_role("button",name="Start guided workout",exact=True).count():
+   await pg.get_by_role("button",name="Start guided workout",exact=True).click()
+  await command("pause the timer")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("Pause the current rest timer? Confirm or cancel.")
+  await command("cancel")
+  assert await pg.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"),"cancel leaves the rest running"
   assert not errors,errors
-  print("PASS Guided weight step: proposed, confirmed, only unfinished sets changed")
+  print("PASS Guided weight step: proposed, confirmed, only unfinished sets changed; 'pause the timer' reviews the lifting rest")
   await b.close()
 if __name__=="__main__":
  asyncio.run(main())
