@@ -3060,6 +3060,9 @@ window.RWPremium = (() => {
         };
         const send=async(action,term)=>{
           if(pending||document.hidden||!dialog.isConnected||panelLife.signal.aborted)return null;
+          // Play/pause, shuffle and repeat read the player's state when their turn comes, so two quick taps step twice.
+          if(typeof action==="function")action=action();
+          if(typeof term==="function")term=term();
           busy=true;
           try{
             const r=await requestAppleMusic(action,{term},panelLife.signal);
@@ -3072,9 +3075,9 @@ window.RWPremium = (() => {
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
           if(a==="open"){startPolling();return act("status");}
-          if(a==="toggle")return act(now?.state==="playing"?"pause":"resume");
-          if(a==="shuffle")return act("shuffle",now?.shuffle==="on"?"off":"on");
-          if(a==="repeat")return act("repeat",{off:"all",all:"one",one:"off"}[now?.repeat||"off"]);
+          if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
+          if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
+          if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
           if(a==="playlists"){
             const list=$("#rwPlaylistList",dialog);
             if(!list.hidden){list.hidden=true;return;}

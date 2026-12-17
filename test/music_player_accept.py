@@ -66,6 +66,12 @@ async def main():
         await expect(panel.get_by_role("button", name="Heavy hitters")).to_be_visible()
         await expect(now).to_contain_text("Lose Yourself")
         check(True, "a tap during a slow answer still opens the playlists")
+        # Two quick Repeat taps step twice (one, then off, then all), each from the state the first one left.
+        await expect(panel.locator("#rwNowRepeat")).to_have_text("Repeat one")
+        await panel.locator("#rwNowRepeat").click(); await panel.locator("#rwNowRepeat").click()
+        await expect(panel.locator("#rwNowRepeat")).to_have_text("Repeat all")
+        repeats = [m["term"] for m in await page.evaluate("()=>sent") if m["action"] == "repeat"]
+        check(repeats[-2:] == ["off", "all"], f"two quick Repeat taps send off, then all {repeats}")
         await page.evaluate("()=>{window.delay=30}")
         check(not errors, f"no page errors {errors}")
         await browser.close()
