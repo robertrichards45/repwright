@@ -14285,11 +14285,32 @@ VIEWS.coach = () => {
     <button class="btn sm ghost" data-act="reportProblem" data-screen="coach" data-cat="guidance">Report a problem</button>
     <button class="btn sm ghost" data-act="quickIssue">Something went wrong?</button></div></div>`;
 };
-VIEWS.coach.after = () => { $("#coachForm").onsubmit = e => {
+// An unsent Coach message survives the phone closing the app (switching to music, a call): kept on this device
+// only, for 12 hours, and cleared when sent.
+const COACH_DRAFT_KEY="beyondrep.coachDraft.v1";
+function coachDraftStore(text){
+  try{
+    if(typeof text==="string"&&text.trim())localStorage.setItem(COACH_DRAFT_KEY,JSON.stringify({text:text.slice(0,2000),at:Date.now()}));
+    else localStorage.removeItem(COACH_DRAFT_KEY);
+  }catch{}
+}
+function coachDraftRead(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(COACH_DRAFT_KEY)||"null");
+    if(typeof saved?.text==="string"&&Number.isFinite(saved.at)&&Date.now()-saved.at<12*3600e3)return saved.text;
+    localStorage.removeItem(COACH_DRAFT_KEY);
+  }catch{}
+  return "";
+}
+VIEWS.coach.after = () => {
+  const input=$("#coachIn");
+  if(input&&!input.value){const draft=coachDraftRead();if(draft)input.value=draft;}
+  if(input)input.oninput=()=>coachDraftStore(input.value);
+  $("#coachForm").onsubmit = e => {
   e.preventDefault();
   if(coachBusy)return;
   const field=$("#coachIn"),v=field.value.trim();
-  if(v){field.value="";ask(v,{typedHere:e.isTrusted});}
+  if(v){field.value="";coachDraftStore("");ask(v,{typedHere:e.isTrusted});}
 }; };
 function reviewCoachBuilder(intent){
   const profile=S.profile, allowedMinutes=Array.from({length:23},(_,i)=>10+i*5), allowedDays=[1,2,3,4,5,6,7];
@@ -16591,6 +16612,7 @@ async function askCloudCoach(q) {
     toast(error.message);
   } finally {
     coachBusy = false; render();
+    if (restoreDraft) coachDraftStore(q);
     if (restoreDraft && route()==="coach" && $("#coachIn")) $("#coachIn").value = q;
   }
 }
@@ -19106,6 +19128,18 @@ function recentRestNoWriteReply(words,parsed=RWGuided.parse(words)){
   const at=latest?.restNoWriteAt, now=Date.now();
   return latest?.local===true&&Number.isFinite(at)&&now>=at&&now-at<90000?at:null;
 }
+function coachRestTimerAlias(q){
+  const workout=ACTIVE;
+  if(!workout||workout.interval||workout.outdoorRun||workout.phaseTimer)return null;
+  const paused=pausedLiftingRestMs(workout)>0, running=restEnd>Date.now();
+  if(!paused&&!running)return null;
+  const t=String(q||"").trim().toLowerCase().replace(/[’‘]/g,"'").replace(/^(?:(?:hey |ok |okay )?coach[,:]? +)?(?:please +)?/,"").replace(/(?:,? please)?[.!]*$/,"");
+  const timer="(?:the |my |this )?(?:rest )?timer";
+  if(new RegExp(`^(?:pause|hold|freeze) ${timer}$`).test(t))return running?"pause_rest_timer":"already_paused";
+  if(new RegExp(`^(?:resume|unpause|continue|start) ${timer}(?: again)?$|^unpause(?: it)?$`).test(t))return paused?"resume_rest_timer":"already_running";
+  if(new RegExp(`^(?:skip|stop|cancel|end|kill|clear) ${timer}$`).test(t))return "skip_rest_timer";
+  return null;
+}
 const restTimerEditIntent=type=>["skip_rest_timer","pause_rest_timer","resume_rest_timer"].includes(type);
 function localRestReview(workout,type){
   const left=pausedLiftingRestMs(workout), deadline=restEnd;
@@ -19285,6 +19319,11 @@ async function coachChangeTurnInner(q, stage = "all") {
   // Before any pending review reads it as an answer, so "undo that" never cancels a review it can't undo.
   if(coachUndoWords(q)){await coachUndoTurn(q);return true;}
   if(await handleSingleSetRefusal(q,stage))return true;
+  // "Pause/skip the timer" names no timer; when the lifting rest is the only timer, typed Coach means that one.
+  const timerAlias=!coachCapture&&stage!=="answers"&&coachRestTimerAlias(q);
+  if(timerAlias==="already_paused"){await coachPost(q,"The rest timer is already paused. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  if(timerAlias==="already_running"){await coachPost(q,"The rest timer is already running. "+await liftingRestReadback(),{restNoWriteAt:Date.now()});return true;}
+  if(timerAlias){await coachRestTimer(q,timerAlias);return true;}
   const settingRequest=parseCoachSettingRequest(q);
   if(settingRequest)return coachSettingTurn(q,settingRequest);
   const settingsPending=stage!=="requests"?pendingCoachChange():null;
@@ -24428,7 +24467,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "wipe": sheet(`<h3>Delete all BeyondRep data on this device?</h3><p>Workouts, programs, food logs and clips are permanently deleted. Export a backup first if you might want them. Private whole-workout feedback is not included in backups and cannot be restored.</p><div class="row"><button class="btn pri" data-act="wipeYes" style="background:var(--acc)">Delete everything</button><button class="btn" data-act="close">Cancel</button></div>`); break;
-    case "wipeYes": await RWDB.wipe(); location.hash = "#today"; location.reload(); break;
+    case "wipeYes": await RWDB.wipe(); coachDraftStore(""); location.hash = "#today"; location.reload(); break;
     case "sharePlan": {
       const p=PROGS[b.dataset.id];
       if(p)shareTextSheet(p.name,planText(p),null,window.RWPlanImport?.privateShareCsv?.(p,pastedPlanExercise)??null);
@@ -24650,7 +24689,7 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
@@ -25371,7 +25410,7 @@ const guide = RWGuidedSession.install({
     });
     return names.every(Boolean)?{...review,names}:null;
   }, commitSpokenSupersetRound:(review,visible)=>commitSupersetRound(review,visible,true),
-  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,renderInlinePlanReview:id=>{
+  activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, restTimerAlias:coachRestTimerAlias, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,renderInlinePlanReview:id=>{
     const card=pendingCoachChange();
     return voicePlanReview()?.id===id?`<section aria-label="Future plan review" data-guided-plan-review>${coachChangeCard(card,{inlineGuided:true})}</section>`:"";
   },groundedSwapTurn:coachGroundedGuidedSwap,temporaryGymTurn:(words,temporaryGym)=>coachVoiceChange(words,{temporaryGym}),musicTurn:coachMusicTurn,noteReportedCoachCutoff,intervalNextRead:text=>coachNextMovement(text,{describeInterval:true,withSpeech:true}),intervalRoundsRead:coachIntervalRoundsLeft,intervalRoundsAudioReady:coachRemainingAudioWindow,intervalSwapAudioReady:coachRemainingAudioWindow,restFollowingTurn:coachRestAndFollowingRead,typedReviewHint:text=>isExactSidedHistoryLead(text)?exactSidedHistoryTextHint:coachNumberedSideLead.test(text.trim())?coachNumberedSideHint:coachRestFoodRequest(text)?combinedRestFoodHint:null,briefTurn:text=>coachResumeActiveWorkout(text,()=>route()==="train")?.then(result=>result.text)??coachIntakeVoiceReply(text)??(coachOverallFeedbackRequested(text)?coachPrivateFeedbackHint:coachSetNoteRequested(text)?"Type that request in Coach chat to open the private note on screen.":coachLocalWorkoutRecap(text)??coachLocalFoodLog(text)??coachLocalMachineDistance(text)??(coachWorkoutBriefRequested(text)||coachUpcomingWorkoutBriefRequest(text)||coachWorkoutRemainingRequested(text)||RWGuided.nextMovementQuestion?.(text)?coachLocalSchedule(text,{includePlanNote:false}):null)),phaseGuideTurn:coachPhaseGuideTurn,captureAuthoredPhaseStep:focused=>phaseGuideController?.captureShortcutStep(focused),prepareSpokenNumberedSide:(words,visible)=>draftCoachNumberedSide(words,ACTIVE,visible,true),prepareSpokenAmrap:(command,visible)=>draftSpokenAmrap(ACTIVE,command,visible),captureBrowserGpsShortcut:()=>browserGpsController?.capture(),startCompletedRecapVoice:()=>completedRecapVoice?.start()===true,openRecoveredRestFeedback:target=>liveCoach(false,false,target),restFeedbackPolicyWriter:true,interruptedRecoveryBpmWriter:window.RWDB?.guardsInterruptedRecoveryBpmPolicy===true,
