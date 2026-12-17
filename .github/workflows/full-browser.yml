@@ -172,6 +172,8 @@ jobs:
             test/coach_weekday_swap_accept.py \
             test/coach_typed_logging_accept.py \
             test/coach_draft_persist_accept.py \
+            test/coach_compound_today_accept.py \
+            test/coach_workout_floor_accept.py \
             test/guided_load_step_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
