@@ -846,7 +846,9 @@ function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
     const W = el.clientWidth, Hh = el.clientHeight; if (!W) return;
     if (pts.length < 2) { el.innerHTML = `<p class="mute small" style="padding:12px">Not enough data yet — this chart needs at least 2 sessions.</p>`; return; }
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
+    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // A flat or nearly flat line gets a sensible range (at least 8% of the value) so the axis doesn't read 284, 285, 286.
+    const minSpan = Math.max(4, Math.abs(y1) * .08); if (y1 - y0 < minSpan) { const mid = (y0 + y1) / 2; y0 = mid - minSpan / 2; y1 = mid + minSpan / 2; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
     const L = 46, R = 12, T = 10, B = 24;
     const X = x => L + (x - x0) / ((x1 - x0) || 1) * (W - L - R), Y = y => T + (1 - (y - y0) / ((y1 - y0) || 1)) * (Hh - T - B);
     const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
