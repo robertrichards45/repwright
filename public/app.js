@@ -22414,7 +22414,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
       else openWorkoutLoadLimit(ACTIVE,n.e,command);
       return;
     }
-    if(coachTextRest.has(command.type) && /\brest\b/i.test(q)){reviewCoachRest(command,q);return;}
+    // "Give me another 30 seconds" while a lifting rest is counting down means that rest, even without the word.
+    if(coachTextRest.has(command.type) && (/\brest\b/i.test(q) || command.type==="extend_rest_timer" && restEnd > Date.now() && ACTIVE && !ACTIVE.interval && !ACTIVE.phaseTimer)){reviewCoachRest(command,q);return;}
     if(ACTIVE && (command.type==="get_current_workout" || command.type==="get_exercise_history")){
       coachBusy=true;
       try {
