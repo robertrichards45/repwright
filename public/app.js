@@ -16485,6 +16485,8 @@ async function askCloudCoach(q) {
     } else await run();
   } catch (error) {
     if (CHAT === pending) CHAT = initial;
+    // The question goes back in the box so nothing typed is lost when Coach can't be reached.
+    restoreDraft = true;
     toast(error.message);
   } finally {
     coachBusy = false; render();
@@ -17332,7 +17334,7 @@ function coachPlanTarget(scope, q) {
     const m = /\b(sun|mon|tues|wednes|thurs|fri|satur)day\b/.exec(t);
     const dow = m ? ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1]) : now.getDay();
     const d = addDays(now, (dow - now.getDay() + 7) % 7 || 7);
-    return {scope:"date", week:coachWeekFor(d), dow, label:`${DOWL[dow]} ${fmtDate(d)} only`};
+    return {scope:"date", week:coachWeekFor(d), dow, label:`${DOWL[dow]}, ${fmtDate(d).replace(/^[A-Z][a-z]{2}, /,"")} only`};
   }
   if (scope === "current") return {scope:"week", week:curWeek(), dow:now.getDay(), label:"Today’s planned workout only"};
   if (scope === "week") { const next = /\bnext week\b/.test(t); const w = Math.min(curWeek() + (next ? 1 : 0), prog()?.weeksTotal || 99);
@@ -17349,13 +17351,13 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
   const notes = coachProgrammingNotes(p, blocks);
   if (notes.length) reason = `${reason || ""}${reason ? " " : ""}Review note: ${notes.join(" ")}`;
   return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,workoutTrace:true,
-    confirm:confirm || `${title} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`},
+    confirm:confirm || `${title} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
       if(revalidate&&!await revalidate())return {ok:false,stale:!revalidateFailure,message:revalidateFailure||"The schedule changed. Check the new scope before confirming."};
       const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${name}`,scheduleGuard,evidenceGuard);
       if (!r.ok) return r;
       if (["plan","today","train"].includes(route())) render();
-      return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${label.toLowerCase()}). You can undo it here or in Edit history.`,
+      return {ok:true, message:`Saved to your plan: ${name.charAt(0).toLowerCase() + name.slice(1)} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,
         undo:{type:"program", programId:p.id, after:JSON.stringify(r.stored), at:r.stored.revisions[0].at}};
     });
 }
@@ -18644,7 +18646,7 @@ function coachCloudChange(text) {
     const r = await coachProgramWrite(p.id, expected, blocks, `Coach: ${title}`);
     if (!r.ok) return r;
     if (["plan","today","train"].includes(route())) render();
-    return {ok:true, message:`Saved to your plan: ${title} (${label.toLowerCase()}). You can undo it here or in Edit history.`,
+    return {ok:true, message:`Saved to your plan: ${title} (${scopeInSentence(label)}). You can undo it here or in Edit history.`,
       undo:{type:"program", programId:p.id, after:JSON.stringify(r.stored), at:r.stored.revisions[0].at}};
   }});
   coachChangeQuestion = null;
@@ -20103,6 +20105,14 @@ async function coachHistory(q, request, {onScreenOnly=false}={}) {
       undo:{type:"session", sessionId:P.sessionId, before:P.expected, after:JSON.stringify(stored)}};
   }, `I’ll save this on ${P.exerciseName}${P.setIndex == null ? "" : ", " + P.rows[0].label.toLowerCase()}: “${P.value}”. Save it?`);
 }
+// "Monday Mon, Dec 21 only" -> "The workout on Monday, Dec 21"
+// A scope label inside a sentence: "All future workouts" -> "all future workouts", but weekdays keep their capital.
+function scopeInSentence(label){ const t=String(label||""); return /^(?:Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day\b/.test(t)?t:t.charAt(0).toLowerCase()+t.slice(1); }
+function coachDayLabel(label){
+  const plain=String(label||"").replace(/ only.*$/,"");
+  const m=/^((?:Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day),? (?:[A-Z][a-z]{2}, )?(.+)$/.exec(plain);
+  return m?`The workout on ${m[1]}, ${m[2]}`:`${plain}’s workout`;
+}
 async function coachReplace(q, request, scope) {
   const p = prog(), lib = coachKnownExercises();
   const context = [...(ACTIVE?.exercises || []).map(e => e.exId), ...(p ? p.blocks.flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))) : [])];
@@ -20118,6 +20128,11 @@ async function coachReplace(q, request, scope) {
     const days=[...new Set(p.blocks.flatMap(b=>b.days.map(d=>RWCoachActions.normalize(d.name))))].sort((a,b)=>b.length-a.length);
     const target=RWCoachActions.normalize(request.to),day=days.find(d=>target.endsWith(" on "+d)||target.endsWith(" for "+d)||target.endsWith(" in "+d));
     if(day)to=RWCoachActions.matchExercise(target.slice(0,target.length-day.length).replace(/ (?:on|for|in)$/,""),lib,context);
+  }
+  // "…for dumbbell press on Monday" / "…every Friday": a weekday at the end isn't part of the exercise name either.
+  if(!to){
+    const bare=RWCoachActions.normalize(request.to).replace(/(?:,? (?:on|for|in|this|next|every|each))? (?:sun|mon|tues|wednes|thurs|fri|satur)days?(?:'s (?:workout|session))?$/,"").trim();
+    if(bare&&bare!==RWCoachActions.normalize(request.to))to=RWCoachActions.matchExercise(bare,lib,context);
   }
   const activeMatches=activeOnly?exactActive:ACTIVE?.exercises.filter(e=>e?.exId===from?.id&&!e?.skipped)||[];
   const refuse=message=>typedCurrent?refusedNamedActiveReplacement(q,message):coachPost(q,message);
@@ -20144,11 +20159,12 @@ async function coachReplace(q, request, scope) {
   const plan = RWCoachActions.planReplace(p, {fromId:from.id, toId:to.id, scope:target.scope, currentWeek:curWeek(), week:target.week, dow:target.dow}, lib);
   if (plan.invalid && target.dow != null) {
     const day = blockFor(p, target.week)?.days.find(d => d.dow === target.dow);
-    return coachPost(q, day ? `${target.label.replace(/ only.*$/, "")}’s workout is ${day.name}, which doesn’t include ${from.n}. Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
+    const elsewhere = [...new Set((blockFor(p, target.week)?.days || []).filter(d => d.items.some(i => i.exId === from.id)).map(d => `${d.name} (${DOWL[d.dow]})`))];
+    return coachPost(q, day ? `${coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
   }
   return offerProgramPlan(q, plan, {title:`Replace ${from.n} with ${to.n}`, label:target.label, major:target.scope !== "week",
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
-    confirm:`I’ll replace ${from.n} with ${to.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"} (${target.label.toLowerCase()}). Sets and reps stay; the old weight isn’t copied. Save it?`});
+    confirm:`I’ll replace ${from.n} with ${to.n} in ${plan.count || 0} planned ${plan.count === 1 ? "workout" : "workouts"} (${scopeInSentence(target.label)}). Sets and reps stay; the old weight isn’t copied. Save it?`});
 }
 // One planned set: "make the second set of bench 10 reps tomorrow", "add a warm-up set to squats".
 // Uses the same reviewed, compare-and-put, read-back plan write as every other Coach plan change.
@@ -20185,7 +20201,7 @@ async function coachSetTarget(q,request){
     request.action==="remove"?`Remove the ${which} ${kind} of ${ex.n}`:`Change the ${which} ${kind} of ${ex.n}`;
   return offerProgramPlan(q,plan,{title,label:target.label,major:target.scope!=="week",
     reason:"Only that set changes. The other sets and your completed workouts stay as they are. Starting the workout uses these exact sets.",
-    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${target.label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(target.label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Add face pulls to Thursday", "remove lunges from my plan": one exercise in or out of
 // planned days, through the same review card, read-back and undo as other plan changes.
@@ -20235,7 +20251,7 @@ async function coachExerciseList(q,request){
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date"].includes(target.scope),
     reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
-    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // A plan day said by name ("Upper A", "push day"): an exact name first, then the start of a name, then the kind of day.
 function coachPlanDayByName(words){
@@ -20294,7 +20310,7 @@ async function coachExerciseMove(q,request){
   const title=`Move ${ex.n} to ${DOWL[to]}`;
   return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
     reason:"Its sets, reps and weights move with it. Your other exercises and completed workouts stay as they are.",
-    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Do face pulls first on Thursday", "put curls after rows": one exercise's place within its
 // workout, through the same review card, read-back and undo.
@@ -20327,7 +20343,7 @@ async function coachExerciseOrder(q,request){
   const title=request.where==="first"?`Do ${ex.n} first`:request.where==="last"?`Do ${ex.n} last`:`Do ${ex.n} ${request.where} ${other.n}`;
   return offerProgramPlan(q,plan,{title,label,major:!["week","tomorrow","date","current"].includes(target.scope),
     reason:"Only the order changes. Sets, reps, weights and your completed workouts stay as they are.",
-    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb
 // tomorrow": one exercise's sets, reps, weight or rest for one day or week, with review and undo.
@@ -20415,7 +20431,7 @@ async function coachDayRemove(q,request){
   const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
   return offerProgramPlan(q,plan,{title:`Make ${name} a rest day`,label,major:scope!=="week",
     reason:`The ${name} workout comes off your plan, and your other days stay as they are.${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change, and Edit history keeps the earlier version.`,
-    confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`,
+    confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
 }
@@ -20467,7 +20483,7 @@ async function coachDayMove(q,request){
   const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;
   return offerProgramPlan(q,plan,{title,label,major:scope!=="week",
     reason:`${replace?`Your ${DOWL[to]} workout is replaced by a copy of ${DOWL[from]}’s, with every exercise, set and weight. Your ${DOWL[from]} workout stays as it is.`:copy?`Every exercise, set and weight is copied, and your ${DOWL[from]} workout stays as it is.`:"Every exercise, set and weight goes with the workout."}${skipped?` This week stays as it is because ${why[skipped]}.`:""} Completed workouts don’t change.`,
-    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`,
+    confirm:`${title} in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
 }
@@ -20530,7 +20546,7 @@ async function coachScopedPrescription(q,request){
   const title=`Change ${ex.n} to ${parts.join(", ")}`;
   return offerProgramPlan(q,plan,{title,label,scheduleGuard,scheduledPlan:!!scheduleGuard,major:["program","phase"].includes(request.scope),
     reason:"Only that exercise changes, in only those workouts. Completed workouts stay as they are."+(c.reps!=null||c.load?" Any per-set targets for it follow the new numbers.":""),
-    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 const rankedDelegationWords=q=>/^(?:whatever you think(?: is best)?|you (?:choose|pick)|pick the best substitute)[.!]?$/i.test(q.trim());
 const rankedSubstituteNoWrite=(q,message)=>coachPost(q,message+" Nothing changed.",{rankedSubstituteNoWrite:true});

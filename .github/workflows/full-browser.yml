@@ -169,6 +169,7 @@ jobs:
             test/builder_leg_recovery_accept.py \
             test/plan_day_swap_accept.py \
             test/plan_finished_accept.py \
+            test/coach_weekday_swap_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
             test/feedback_carryover_accept.py \
