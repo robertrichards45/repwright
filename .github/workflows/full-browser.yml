@@ -167,6 +167,7 @@ jobs:
             test/builder_history_accept.py \
             test/foldable_layout_accept.py \
             test/builder_leg_recovery_accept.py \
+            test/plan_day_swap_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
             test/feedback_carryover_accept.py \

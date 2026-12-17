@@ -1790,7 +1790,7 @@ VIEWS.edit = () => {
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">${editBuf.today ? "Edit today’s workout" : "Edit " + esc(d.name)}</h1><p class="small mute">${editBuf.today ? `Changes apply to today’s ${esc(d.name)} only. Other weeks stay as planned, and Start workout uses what you save here.` : "Saved workouts and your active session don’t change."} The original plan and earlier versions stay in Edit history.</p></div>
   ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase (${weekSpan(b.weeks)})</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
   ${!editBuf.today ? (others => others.length ? `<p class="small mute" data-other-phases>${others.map(o => `${esc(o.name)} (${weekSpan(o.weeks)})`).join(", ")} ${others.length === 1 ? "has its own version" : "have their own versions"} of this day. Edit ${others.length === 1 ? "it" : "them"} from ${others.length === 1 ? "that week" : "those weeks"} in Plan.</p>` : "")(p.blocks.filter(o => o !== b && o.weeks.some(w => w > Math.max(...b.weeks)) && o.days.some(x => x.dow === d.dow))) : ""}
-  <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+  <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => { const other = i !== D.dow && !editBuf.today && b.days.find(x => x.dow === i); return `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}${other ? ` · swaps with ${esc(other.name)}` : ""}</option>`; }).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
   ${window.RWWorkoutPhases?.phaseSequenceFields(D,editBuf.phaseSequenceValue)||""}
@@ -1945,14 +1945,18 @@ async function persistDayEdit(copy=false) {
     const requested=$("#ed_dow")?.value;
     if(!/^[0-6]$/.test(requested||""))return toast("Choose a valid day of the week.");
     draft.dow=Number(requested);
-    if(block.days.some((day,i)=>i!==index&&day.dow===draft.dow))return toast("That day already has a workout in this phase. Choose a different day.");
+    // Moving onto a day that already has a workout swaps the two days (the day list says so before saving).
+    const swapWith=block.days.findIndex((day,i)=>i!==index&&day.dow===draft.dow);
+    if(swapWith>=0&&edit.today)return toast("That day already has a workout. Choose a different day.");
     draft.name=$("#ed_name")?.value.trim()||draft.name;
     draft.items.forEach(item=>{
       if(typeof item.rest==="string")item.rest=+item.rest||0;
       if(/^\d+$/.test(String(item.sets)))item.sets=+item.sets;
     });
-    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${onlyWeek ? " · week "+wk : ""}`);
-    editBlock().days[index]=draft;
+    snapshot(next,`edit ${block.name} · ${DOWL[dow]} ${block.days[index].name}${swapWith>=0?` (swapped with ${block.days[swapWith].name})`:""}${onlyWeek ? " · week "+wk : ""}`);
+    const target=editBlock();
+    if(swapWith>=0)target.days[swapWith]={...target.days[swapWith],dow};
+    target.days[index]=draft;
   }
   const lockConflict=RWDB.programLockConflict(p,next);
   if(lockConflict)return toast(lockConflict);
