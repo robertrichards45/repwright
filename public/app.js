@@ -899,6 +899,75 @@ function holdSetEntryDuringAddition() {
       field.textContent="Adding set…";
   }
 }
+function reviewSupersetRound(workout,index){
+  if(workout!==ACTIVE||route()!=="train"||document.hidden||pendingSetAddition||guidedWrite||equipmentTodayWrite||
+     workoutPhaseWrite||finishingWorkout)return;
+  const planned=RWGuided.pairedRoundAddition(workout.exercises,index);
+  if(!planned||workout.interval||workout.outdoorRun||window.RWWorkoutPhases?.timer(workout))
+    return toast("This superset can’t be extended here. No sets were added.");
+  const expected=guidedWorkoutKey(workout), mayPresent=captureWorkoutScreenVisit();
+  const exercises=planned.members.map(({ei})=>workout.exercises[ei]);
+  const dialog=sheet(`<h3>Add a superset round?</h3><p>Add one blank set to <b>${esc(exercises[0].name)}</b> and <b>${esc(exercises[1].name)}</b>. ${planned.rounds} → ${planned.after} rounds. Your current set and timer stay the same.</p>
+    <div class="row"><button class="btn pri" id="confirmSupersetRound">Add one round</button><button class="btn" data-act="close">Cancel</button></div>`);
+  dialog.firstElementChild.classList.add("superset-round-sheet");
+  const approve=dialog.querySelector("#confirmSupersetRound");
+  approve.addEventListener("click",async event=>{
+    if(!event.isTrusted||approve.disabled)return;
+    const here=()=>mayPresent()&&route()==="train"&&dialog.isConnected&&$("#sheet")===dialog;
+    if(!here()||workout!==ACTIVE||guidedWorkoutKey(workout)!==expected||pendingSetAddition||guidedWrite||
+       equipmentTodayWrite||workoutPhaseWrite||finishingWorkout){
+      if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+      if(route()==="train"&&!document.hidden)toast("The workout changed. No sets were added.");
+      return;
+    }
+    const clock=workout.restEnd>0?workout.restEnd:null;
+    if(clock!==null&&(clock!==restEnd||clock<=Date.now())){
+      closeSheet();return toast("The rest timer changed. No sets were added.");
+    }
+    if(RWDB.guardsActiveWriteLease!==true){
+      closeSheet();return toast("Reload BeyondRep before adding a superset round. No sets were added.");
+    }
+    const draft=JSON.parse(expected);
+    for(const {ei} of planned.members){
+      const exercise=draft.exercises[ei],unit=exercise.sets.at(-1).u;
+      exercise.sets.push(blankSet(unit==="kg"||unit==="lb"?unit:S.settings.units));
+      exercise.target={...exercise.target,sets:planned.after};
+    }
+    const verified=RWGuided.resolvePairedGuidedSet(draft.exercises,index), first=planned.members[0];
+    const expectedNext=planned.next??{exercise:first.uid,set:draft.exercises[first.ei].sets.at(-1).id};
+    if(!verified||draft.exercises[verified.ei].uid!==expectedNext.exercise||
+       draft.exercises[verified.ei].sets[verified.si].id!==expectedNext.set){
+      closeSheet();return toast("I couldn’t verify the new round. No sets were added.");
+    }
+    const owner=pendingSetAddition={workout,exercise:workout.exercises[index]};
+    approve.disabled=true;
+    holdSetEntryDuringAddition();
+    const lease=()=>pendingSetAddition===owner&&here()&&workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&
+      !guidedWrite&&!equipmentTodayWrite&&!workoutPhaseWrite&&!finishingWorkout;
+    let message="I couldn’t verify the save. Check Train before adding another round.";
+    try{
+      const wrote=await RWDB.compareAndPutActive(expected,draft,{lease,...(clock===null?{}:{restDeadline:clock})});
+      if(!wrote)message="The workout or timer changed. No sets were added.";
+      else {
+        const saved=await RWDB.get("kv","active");
+        if(workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&sameJson(saved,draft)){
+          for(const {ei} of planned.members){
+            const e=workout.exercises[ei], updated=draft.exercises[ei];
+            e.sets.push(updated.sets.at(-1));e.target=updated.target;
+          }
+          message="Added one superset round.";
+        }
+      }
+    }catch{}
+    finally{
+      if(pendingSetAddition===owner)pendingSetAddition=null;
+      const show=here();
+      if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+      if(route()==="train")render();
+      if(show)toast(message);
+    }
+  });
+}
 function render() {
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
@@ -4116,7 +4185,7 @@ function exCard(e, ei) {
     ${e.kind === "cardio" ? healthHeartRate()
       ? `<p class="small mute hr-health" data-hr-health>${ic("heart",14)} ${e.sets.some(z => z.hr) ? e.sets.map((z, si) => z.hr ? `Set ${labs[si]}: ${esc(z.hr)} bpm` : "").filter(Boolean).join(" · ") + " from Apple Health." : "Heart rate comes from Apple Health after you log each set."}</p>`
       : `<div class="stack">${e.sets.map((z, si) => `<label class="f">Avg. heart rate · Set ${labs[si]} (bpm)${z.hrSource === "health" && z.hr ? " · from Apple Health" : ""}<input inputmode="numeric" type="text" maxlength="3" value="${esc(z.hr || "")}" data-in="hr" data-ei="${ei}" data-si="${si}"></label>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
+    <div class="row"><button class="btn sm" data-act="exerciseFeedback" data-ei="${ei}">${e.feedback ? "Edit feedback" : "How it felt"}</button><button class="btn sm ghost" data-act="addSet" data-ei="${ei}">${ic("plus",16)} ${e.group ? "Add round" : e.sides ? "Add pair" : "Add set"}</button>${e.sets.some(z=>!recordedSet(e,z))? `<button class="btn sm ghost" data-act="swapEx" data-ei="${ei}">Swap exercise</button>`:""}<button class="btn sm ghost" data-act="exerciseRest" data-ei="${ei}">${e.kind==="cardio"?"Cardio setup":"Rest timer"}</button>${e.kind === "strength" ? `<button class="btn sm ghost" data-act="setOptions" data-ei="${ei}">Set options</button>` : ""}${e.kind === "strength" ? `<button class="btn sm ghost" data-act="warmups" data-ei="${ei}">Warm-ups</button>` : ""}<button class="btn sm ghost" data-act="platesFor" data-ei="${ei}">${ic("calc",16)} Weight calculator</button><button class="btn sm ghost" data-act="busy" data-ei="${ei}">Equipment busy</button>${["bodyweight-squat","push-up","plank","barbell-bench-press","conventional-deadlift"].includes(e.exId) ? `<a class="btn sm ghost" href="#camera/${esc(e.exId)}">${ic("camera",16)} Check my form</a>` : ""}</div>
   </div>`;
 }
 function runClock(seconds) {
@@ -7151,7 +7220,7 @@ async function dispatchGuidedAction(action) {
       else {
         // A single appended row would invalidate an intact pair or leave a side unspecified.
         if(exercise.group||exercise.sides||exercise.sets.some(row=>row.side))
-          return {ok:false,reason:"invalid",message:exercise.group?"Add a set to both exercises in Train to keep this superset matched. Nothing was added."
+          return {ok:false,reason:"invalid",message:exercise.group?"Use Add round in Train to add a set to both exercises. Nothing was added."
             :"Add the set in Train so both sides stay matched. Nothing was added."};
         if (exercise.sets.length >= 100) return {ok:false, reason:"invalid"};
         const last = exercise.sets.at(-1);
@@ -8881,11 +8950,11 @@ let workoutFinishVisit = 0;
 window.addEventListener("hashchange",()=>{workoutFinishVisit++;});
 window.addEventListener("pagehide",()=>{workoutFinishVisit++;});
 document.addEventListener("visibilitychange",()=>{if(document.hidden)workoutFinishVisit++;});
-function captureWorkoutFinishPresentation(){
+function captureWorkoutScreenVisit(){
   const path=location.hash, visit=workoutFinishVisit, visible=!document.hidden;
   return ()=>visible&&!document.hidden&&path===location.hash&&visit===workoutFinishVisit;
 }
-async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorkoutFinishPresentation()}={}) {
+async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorkoutScreenVisit()}={}) {
   const A = ACTIVE, end = Date.now();
   if (!A || guidedWorkoutKey(A)!==expected || !hasFinishableWorkoutLog(A,{allowFeedbackOnly:true}) ||
       A.interval || A.outdoorRun || window.RWWorkoutPhases?.timer(A) || pendingSetFeedbackDrafts().length ||
@@ -23427,6 +23496,9 @@ const armAudioOnInteraction=event=>{
   if((event.key==="Escape"&&$("#sheet .exercise-guide-sheet"))||
      panel?.querySelector(".exercise-guide-sheet")||target?.closest?.('[data-act="exDetail"]')||
      target?.closest?.('[data-act="exMenu"]'))return;
+  const addSet=target?.closest?.('[data-act="addSet"]');
+  if((event.key==="Escape"&&$("#sheet .superset-round-sheet"))||panel?.querySelector(".superset-round-sheet")||
+     (addSet&&ACTIVE?.exercises[Number(addSet.dataset.ei)]?.group))return;
   if(panel?.querySelector("#liveCoachAudio, #rwMusicStatus, #rwAppleStatus")||
      target?.closest?.(separateAudio)||label?.querySelector("#coachWakeSetting, #browserMusicPrioritySetting, #workoutMusicSourceSetting"))return;
   // The elapsed rest alarm owns the sound. Don't take audio focus before
@@ -23847,6 +23919,7 @@ document.addEventListener("click", async e => {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
       if(pendingSetAddition||guidedWrite||equipmentTodayWrite)return;
+      if(e2.group){if(e.isTrusted)reviewSupersetRound(A,ei);return;}
       const owner=pendingSetAddition={workout:A,exercise:e2};
       // The saved add will replace these rows. Don't accept a weight into
       // a field that's about to be detached or overwrite a newer input.
@@ -23899,7 +23972,7 @@ document.addEventListener("click", async e => {
       closeSheet(); const e=newManualExercise(b.dataset.ex); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
-      const mayPresent=captureWorkoutFinishPresentation();
+      const mayPresent=captureWorkoutScreenVisit();
       if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) await tickIntervals(Date.now());

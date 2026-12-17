@@ -289,3 +289,9 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - The ordinary Guided “add another set” action must not add a row to only one superset member or append a side-less row to a sided lift. Before review and at the durable write boundary it now refuses these shapes and directs users to add the matching rows in Train.
 - Ordinary ungrouped set additions still save exactly one row. Browser tests prove the refusal leaves History, other rows and timer unchanged, and all original A1/B1/A2/B2 rows still log in order. No change to manual editing, native audio or device testing.
+
+## Dot · add a reviewed superset round in Train
+
+- A trusted Add round tap opens a review naming both members. Only a valid, adjacent two-lift group with equal saved targets and exact row identity can append a blank working set to each member in one guarded save.
+- The existing exact next row, clock, and previous History stay unchanged. The review refuses stale or malformed data and cannot follow a closed workout screen. Ungrouped and sided manual controls keep their own behavior.
+- Browser coverage uses proven no-provider rest/sets, real local storage and stale/withdrawn views. No changes to voice, native builds, permissions, or services.

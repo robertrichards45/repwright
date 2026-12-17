@@ -949,6 +949,22 @@
 
   const resolvePairedGuidedSet=(exercises,index)=>resolvePairedGuidedSets(exercises,index)?.[0]??null;
 
+  // Preview one additional round without mutating either member. The caller
+  // still has to prove the reviewed workout at the durable write boundary.
+  function pairedRoundAddition(exercises,index){
+    const pending=resolvePairedGuidedSets(exercises,index);
+    if(!pending)return null;
+    const group=exercises[index].group;
+    const members=exercises.flatMap((e,ei)=>e?.group===group?[{ei,uid:e.uid}]:[]);
+    const rounds=exercises[index].sets.length;
+    const advertised=target=>typeof target?.sets==="number"?target.sets:
+      typeof target?.sets==="string"&&/^[1-9][0-9]{0,2}$/.test(target.sets)?Number(target.sets):null;
+    if(rounds>=100||members.some(({ei})=>advertised(exercises[ei].target)!==rounds))return null;
+    const following=pending[0];
+    return {group,members,rounds,after:rounds+1,
+      next:following?{exercise:exercises[following.ei].uid,set:exercises[following.ei].sets[following.si].id}:null};
+  }
+
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
   const styleVoices = P.autoVoices;
   const styleLabels = P.labels;
@@ -979,7 +995,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, pairedRoundAddition, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

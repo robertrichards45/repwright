@@ -5446,7 +5446,7 @@ window.RWGuidedSession = (() => {
           session.pending=null;
           if(previous&&currentPrompt()&&prompted.type==="confirmation")clearPrompt();
           if(previous)render();
-          return reply(n.e.group?"To keep this superset matched, add a set to both exercises in Train. Nothing was added."
+          return reply(n.e.group?"Use Add round in Train to add a set to both exercises. Nothing was added."
             :"Add the set in Train so both sides stay matched. Nothing was added.",true);
         }
         const prompt = command.type === "add_set" ? `Add a set to ${n.e.name}?`
