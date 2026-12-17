@@ -15,6 +15,12 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 
 Codex owns the progression and planned-duration regression work. [#737](https://github.com/robertrichards45/repwright/pull/737) covers compatible regeneration and equipment-cap rep progression in Plan Studio. The duration branch covers the shared planned-workout estimate and Coach's shortening proposal. Claude owns the Builder experience. Dot owns live voice, Guided workout state, phase-timer operation and music. [Program Builder release register](PROGRAM_BUILDER_REGISTER.md)
 
+## Codex · trusted-device AI access · 2026-12-17
+
+- Owner reported the Talk to Coach sheet requiring the shared passcode during TestFlight. The current server uses `APP_PASSCODE`, and Apple/TestFlight identity is not yet a verified BeyondRep account. This beta repair adds one-time operator-approved trusted-device access, a private revocable session store on the existing Railway volume, automatic migration of previously authorized devices, and a Settings/Coach connection action. It does not alter workout data or provider request budgets.
+- Scope: `ai-device-access.js`, authorization and new access routes in `server.js`, health/access controls in `public/app.js`, link and status copy in `public/live-coach.js` and `public/premium.js`, and isolated no-provider fixtures. No native changes, no public secrets or open AI route. Existing Coach parsing/phase/voice execution stays with Claude and Dot. Full customer identity and subscription entitlements remain a separate release gate.
+- Operator activation uses `RW_AI_ACCESS_FILE` on the existing private volume and a dedicated high-entropy `RW_AI_ACCESS_ADMIN_KEY`. Use the admin list and approve routes with the protected operator credential and the exact request ID shown by the requesting device. Revoke a lost device from the admin route. Do not put credentials in logs, the repository, device backups or support messages. The trusted-device store keeps random-token hashes, expiration and device labels only. Browser fixtures prove an approved client can reach a protected AI route, an unapproved client cannot, and access persists and can be revoked. Physical device approval and deployed verification remain open.
+
 ## Current work · 2026-12-11 UTC
 
 | Lead / lane | Scope and files | Handoff / status |
