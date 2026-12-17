@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb"), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -198,6 +198,41 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the back squat")
+
+        # A weight said as a change ("increase bench by 5 lb") starts from the planned weight
+        LOADS = """async (id) => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === id).map(i => [b.weeks, d.dow, i.load])))"""
+        r = await say("Increase bench by 5 pounds")
+        await expect(r).to_contain_text("planned at 185 lb")
+        await expect(r).to_contain_text("190 lb")
+        check(await page.evaluate(BLOCKS) == original, "the relative-weight question saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text="Every workout from now on").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'barbell-bench-press' && i.load === '190 lb')))")
+        bench = await page.evaluate(LOADS, "barbell-bench-press")
+        check(all(x[2] == "190 lb" for x in bench if 4 in x[0]), f"later bench is 190 lb {bench}")
+        check(all(x[2] == "225 lb" for x in await page.evaluate(LOADS, "back-squat")), "squats keep 225 lb")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the bench weight")
+
+        card = await say("add 10 lb to my squat next time")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await expect(card).to_contain_text("235 lb")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(LOADS, "back-squat")
+        check(len([x for x in squats if x[2] == "235 lb"]) == 1 and all(x[2] in ("225 lb", "235 lb") for x in squats), f"only the next back squat is 235 lb {squats}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the next squat weight")
+
+        r = await say("Increase bench by 5 kg")
+        await expect(r).to_contain_text("Your weights are in lb")
+        r = await say("go 5 lb heavier on lateral raises")
+        await expect(r).to_contain_text("don’t have a weight")
+        check(await page.evaluate(BLOCKS) == original, "a wrong unit or no starting weight changes nothing")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()

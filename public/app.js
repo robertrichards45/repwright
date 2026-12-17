@@ -19457,7 +19457,10 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
   // "Make squats 5x5" with no day or "from now on": ask whether it's the next workout or every one.
   const openLift=!ACTIVE&&coachFutureLiftRequest(q,{unscoped:true});
-  if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift))return true;
+  // Each answers with its own message once it has read the lift; only false means the words were left for other readers.
+  if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift)!==false)return true;
+  const relativeLoad=!ACTIVE&&C.parseRelativeLoad(q);
+  if(relativeLoad&&await coachRelativeLoad(q,relativeLoad)!==false)return true;
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
@@ -21023,6 +21026,51 @@ async function coachOpenLiftTargets(q,request){
   if(c.rest!=null)parts.push(c.rest>=60&&c.rest%60===0?`${c.rest/60} min rest`:`${c.rest}s rest`);
   await coachAsk(q,`Should I change ${name} to ${parts.join(", ")} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
+  return true;
+}
+// "Increase bench by 5 lb": the new weight is the next planned weight, or else the heaviest working set of the
+// last time the lift was done, changed by that amount. Returns false when no saved plan lists the lift.
+async function coachRelativeLoad(q,request){
+  const program=prog();
+  if(!program)return false;
+  const available=coachFutureLiftMatches(program,{name:request.exercise});
+  if(!available.size){
+    // "Bench" is a short name for the plan's barbell bench press.
+    const context=program.blocks.flatMap(b=>b.days.flatMap(d=>d.items.filter(plannedLiftRow).map(i=>i.exId)));
+    const ex=RWCoachActions.matchExercise(request.exercise,coachKnownExercises(),context);
+    if(!ex||!context.includes(ex.id))return false;
+    available.set(ex.id,ex.n);
+  }
+  if(available.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...available.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
+  const [[exId,name]]=available, units=S.settings.units;
+  if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
+  if(request.unit&&request.unit!==units)return coachPost(q,`Your weights are in ${units}. Say the change in ${units}, for example “increase ${name.toLowerCase()} by ${units==="kg"?"2.5 kg":"5 lb"}.” Nothing changed.`);
+  // The weight it changes from: the next planned workout's own weight when it has one.
+  let from=null, source="";
+  const today=trainingDate(new Date());
+  for(let offset=0;offset<14&&!from;offset++){
+    const date=addDays(today,offset), scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
+    const matching=scheduled?.day.items.filter(item=>item.exId===exId)||[];
+    if(!matching.length)continue;
+    const load=/^\s*(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)\s*$/i.exec(String(matching[0].load??""));
+    if(matching.length===1&&load&&load[2].toLowerCase()===units){from=Number(load[1]);source=`Your next ${name} is planned at ${from} ${units}`;}
+    break;
+  }
+  if(!from){
+    const last=SESS.filter(session=>!session.completionOnly&&session.exercises?.some(e=>e.exId===exId))
+      .sort((a,b)=>b.start-a.start)[0];
+    const weights=(last?.exercises.find(e=>e.exId===exId)?.sets||[])
+      .filter(set=>set.done&&set.t==="n"&&set.u===units&&Number(set.w)>0).map(set=>Number(set.w));
+    if(weights.length){from=Math.max(...weights);source=`You last did ${name} at ${from} ${units} on ${fmtDate(last.start)}`;}
+  }
+  if(!from)return coachPost(q,`I don’t have a weight for ${name} yet to change from. Say the weight you want, for example “make ${name.toLowerCase()} ${units==="kg"?"60 kg":"135 lb"} next workout.” Nothing changed.`);
+  const weight=Number((from+request.delta).toFixed(2));
+  if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
+  const load=`${weight} ${units}`, changes={load};
+  if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
+  await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
+    {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
 async function coachFutureLiftTargets(q,request){
