@@ -57,7 +57,8 @@ Last updated: 2026-12-15 (America/New_York).
   (2b08141, `test/foldable_layout_accept.py`); sheets already center there. TestFlight now builds on xcode-27
   (#879; signed upload run 49979763691). Builder: no heavy leg pattern on back-to-back days (eec0817), no-equipment
   back exercises (6a4281a), fat-loss weeks get cardio (38d7d7e). Matrix quality averages now 95.5-99.6 by goal;
-  remaining warnings are equipment-limited bodyweight profiles. Manual tempo per lift in the day editor, carried into workouts (f32919e,
+  remaining warnings are equipment-limited bodyweight profiles. Closed-Duo compact dock (f7c4010, #842 comment),
+  plan locks below each day (74f4569), day editor swaps onto a taken day (e281afb, `test/plan_day_swap_accept.py`). Manual tempo per lift in the day editor, carried into workouts (f32919e,
   `test/plan_tempo_accept.py`).
 - iPhone build 10 (version 1.5.1) packaged by the "BeyondRep iPhone IPA" workflow. The PC's "BeyondRep IPA
   Delivery" task copies it to `C:\Users\rober\OneDrive\Desktop\App Builds\BeyondRep`.
