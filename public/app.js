@@ -15193,6 +15193,58 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
       });
     return true;
   }
+  if(!voice){
+    if(/^(?:what|which) set am i on$|^where am i(?: in (?:my|this|the) workout)?$/.test(t))return post(await readNextSetTarget("identity")),true;
+    if(/^what (?:weight|load) (?:is|for|on) (?:my |the )?next set$|^what (?:weight|load) (?:am i|should i be) (?:using|lifting|doing) (?:on|for) (?:my |the )?next set$/.test(t))return post(await readNextSetTarget("load")),true;
+    if(/^how much rest (?:do i have|is left|have i got|left)(?: left)?$/.test(t))return post(await liftingRestReadback()),true;
+    // "How am I doing?": today's logged work against the last time for each lift, from the device's own records.
+    if(/^how (?:am i doing|is (?:my|this|today's) workout going|is it going)(?: today| so far)?$|^how does (?:today|this workout) compare(?: to (?:last time|my last workout|last week))?$/.test(t)){
+      const done=workout.exercises.reduce((n,e)=>n+e.sets.filter(z=>z.done&&z.t!=="w").length,0);
+      const total=done+workout.exercises.filter(e=>!e.skipped).reduce((n,e)=>n+open(e).length,0);
+      const minutes=Math.max(0,Math.round((Date.now()-Number(workout.start))/60000));
+      const lines=[];
+      for(const e of workout.exercises){
+        if(e.kind!=="strength"||e.timed||e.assisted)continue;
+        const sets=e.sets.filter(z=>z.done&&z.t!=="w"&&Number(z.w)>0&&(z.u||units)===units);
+        if(!sets.length)continue;
+        const top=sets.reduce((a,b)=>Number(b.w)>Number(a.w)||Number(b.w)===Number(a.w)&&Number(b.r)>Number(a.r)?b:a);
+        const prev=(previousExerciseActuals(e.exId,SESS)?.sets||[]).filter(z=>Number(z.w)>0&&(z.u||units)===units);
+        const ptop=prev.length?prev.reduce((a,b)=>Number(b.w)>Number(a.w)||Number(b.w)===Number(a.w)&&Number(b.r)>Number(a.r)?b:a):null;
+        const now=`${Number(top.w)} ${units}${Number(top.r)>0?` × ${Number(top.r)}`:""}`;
+        if(!ptop){lines.push(`${e.name}: top set ${now} (first time logged).`);continue;}
+        const was=`${Number(ptop.w)} ${units}${Number(ptop.r)>0?` × ${Number(ptop.r)}`:""}`;
+        const dir=Number(top.w)>Number(ptop.w)||Number(top.w)===Number(ptop.w)&&Number(top.r)>Number(ptop.r)?"up from":Number(top.w)===Number(ptop.w)&&Number(top.r)===Number(ptop.r)?"matching":"below";
+        lines.push(`${e.name}: top set ${now}, ${dir} ${was} last time.`);
+      }
+      return post(`${done} of ${total} working sets logged in ${minutes} minute${minutes===1?"":"s"}.${lines.length?" "+lines.slice(0,4).join(" "):" No weighted sets logged yet to compare."}`),true;
+    }
+    // "Start my rest": the planned rest of the lift you just did, through the same rest review.
+    if(/^(?:start|begin) (?:my |the )?rest(?: timer)?(?: now)?$/.test(t)){
+      const recent=workout.exercises.flatMap(e=>e.sets.filter(z=>z.done&&Number.isFinite(z.at)).map(z=>({e,z}))).sort((a,b)=>b.z.at-a.z.at)[0];
+      const seconds=Math.max(5,Math.min(300,Math.round(Number((recent?.e||next?.e)?.target?.rest)||90)));
+      reviewCoachRest({type:"start_rest_timer",seconds},q);
+      return true;
+    }
+    // "Same as last set": the next set of the same lift with the last set's reps and weight, through the set review.
+    if(/^(?:same as (?:the |my )?last (?:set|one)|(?:i did |log )?the same(?: (?:again|as before|as last time))?|log (?:it|that) (?:again|the same)|repeat (?:the |my )?last set)$/.test(t)){
+      const e=next?.e, prev=e?[...e.sets].reverse().find(z=>z.done&&z.t!=="w"):null;
+      if(!e||!prev||!(Number(prev.r)>0)||!(Number(prev.w)>0))return post(`I don’t have a finished ${e?e.name+" ":""}set with reps and weight to repeat. Say the reps and weight, like “log 8 reps at 135”.`),true;
+      reviewCoachSet(`log ${Number(prev.r)} reps at ${Number(prev.w)} ${prev.u||units}`);
+      return true;
+    }
+    // "Do lunges next", "switch to lunges": an unstarted exercise moves up to be next, through the Adjust-today review.
+    if((m=/^(?:do|switch to|go to|let's do|i want to do|move) (?:the |my )?(.+?)(?: (?:next|now|first|instead))?(?: up)?$/.exec(t))&&/\b(?:next|now|first|switch to|go to|move)\b/.test(t)&&!/\b(?:sets?|reps?|weight|lb|kg|minutes?|seconds?)\b/.test(m[1])){
+      const hits=coachWorkoutExercise(m[1]).matches;
+      if(hits.length===1){
+        const e=hits[0];
+        if(next?.e===e)return post(`You’re already on ${e.name}.`),true;
+        if(e.sets.some(z=>z.done))return post(`${e.name} already has logged sets. Finish the current exercise, or skip it, and ${e.name} comes back up in order.`),true;
+        const shown=showTodayChanges(workout,[{op:"move_next",exercise:e.name,why:"you asked"}],"Only today’s order changes.",null,"Change today’s order");
+        await post(shown?.diff?.length?"Review the new order and tap Accept to apply it.":`I couldn’t move ${e.name}${shown?.rejected?.length?`: ${shown.rejected[0]}`:""}. Nothing changed.`);
+        return true;
+      }
+    }
+  }
   // Weight for the current lift: "too heavy" / "make it lighter" / "change the weight to 200".
   const step=next?.e?stepFor(next.e.exId,units)||(units==="kg"?2.5:5):null;
   if(next?.e&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light)|(?:that|it|this)(?: last set| set)? (?:was|felt|is|feels) (?:way |a bit |a little )?too (?:heavy|light))$/.test(t))){
@@ -23886,6 +23938,7 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
+    else if (c.op === "move_next") { const cur = exs.find(x => !x.skipped && x !== e && x.sets.some(z => !z.done)); const at = cur ? exs.indexOf(cur) : -1; if (!cur || at > exs.indexOf(e)) { rejected.push(`${e.name} is already next`); continue; } exs.splice(exs.indexOf(e), 1); exs.splice(at, 0, e); diff.push(`Do ${e.name} next, before ${cur.name} — ${c.why || "you asked"}`); }
     else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
     else rejected.push(`unknown change "${c.op}"`);
   }

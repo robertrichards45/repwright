@@ -70,6 +70,12 @@ async def main():
                         await expect(page.locator("#coachForm button.pri")).to_be_enabled()
                 assert await page.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"), "the rest keeps running"
                 print("  ok 'pause/skip/resume the timer' mean the lifting rest when it is the only timer")
+                await page.evaluate("async()=>{const a=await RWDB.get('kv','active');a.restEnd=0;delete a.restSource;await RWDB.put('kv','active',a);}")
+                await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()"); await page.goto(BASE+"/#coach")
+                await send("8 reps")
+                await expect(page.locator("#sheet .sheet")).to_contain_text("8 reps at 190 lb")
+                await page.locator("#sheet [data-act=close]").click()
+                print("  ok a bare '8 reps' reviews the next set at its entered weight")
                 await send("same weight as last time")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Change the next 2 sets of Back squat from 190 to 205 pounds?")
                 await page.locator("[data-act=coachChangeCancel]").last.click()

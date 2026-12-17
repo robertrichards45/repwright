@@ -36,6 +36,11 @@ async def main():
   await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).exercises[0].sets[2].w==='190'""")
   assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',await pg.evaluate(SETS)
   await expect(pg.locator("#guidedStatus")).to_contain_text("now 190 lb (was 185)")
+  # Everyday workout-floor requests go through the shared Coach engine in Guided too.
+  await command("change the weight to 200")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("from 190 to 200 pounds?")
+  await command("cancel")
+  assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',"cancel changes nothing"
   # Questions the device can answer from the athlete's logs are answered in Guided too, with no AI call.
   await command("what weight should I use")
   await expect(pg.locator("#guidedStatus")).to_contain_text("There’s no logged Barbell bench press weight yet")

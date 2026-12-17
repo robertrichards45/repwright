@@ -404,6 +404,8 @@
     [/^log (\d+|[a-z]+) reps? (?:at|with|@) (\d+(?:\.\d+)?)(\s*(?:pounds?|lbs?|kg|kilograms?))?$/,(m)=>`I did ${m[1]} reps at ${m[2]}${m[3]||""}`],
     [/^log (\d+(?:\.\d+)?)(\s*(?:pounds?|lbs?|kg|kilograms?))? (?:for|x|times) (\d+|[a-z]+)(?: reps?)?$/,(m)=>`I did ${m[3]} reps at ${m[1]}${m[2]||""}`],
     [/^(?:i )?(?:only )?got (\d+|[a-z]+)(?: reps?)?$/,(m)=>`I did ${m[1]}`],
+    // A bare rep count right after a set: "8 reps", "twelve reps".
+    [/^(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty) reps?$/,(m)=>`I did ${m[1]}`],
     [/^(?:actually,? )?(?:that was|it was|make (?:that|it)) (\d+|[a-z]+)(?: reps?)?,? not (?:\d+|[a-z]+)(?: reps?)?$/,(m)=>`that was ${m[1]} reps`],
     [/^actually,? (?:that was |it was |make (?:that|it) )?(\d+|[a-z]+) reps?$/,(m)=>`that was ${m[1]} reps`],
     [/^(?:undo|delete|remove|scratch) (?:that|my|the) last set$/,()=>"undo the last set"],

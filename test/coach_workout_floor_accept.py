@@ -8,6 +8,8 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 SEED = """async()=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
  Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false,restDefault:0});await RWDB.put('kv','state',s);
+ await RWDB.put('sessions','prev-wf',{id:'prev-wf',source:'repwright',name:'Lower A',start:now-4*864e5,end:now-4*864e5+3600e3,swaps:[],
+  exercises:[{uid:'p1',exId:'back-squat',name:'Back squat',kind:'strength',sets:[{id:'p1',t:'n',w:'180',u:'lb',r:'5',done:true,at:now-4*864e5}]}]});
  await RWDB.put('kv','active',{id:'wf',name:'Lower A',start:now-25*60e3,swaps:[],
  exercises:[{uid:'a1',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:3,reps:'5',rest:0},
    sets:[{id:'s1',t:'n',w:'185',u:'lb',r:'5',done:true,at:now-60e3},{id:'s2',t:'n',w:'185',u:'lb',r:'',done:false},{id:'s3',t:'n',w:'185',u:'lb',r:'',done:false}]},
@@ -44,6 +46,15 @@ async def main():
         await expect(await ask("how long have I been working out")).to_contain_text("You’ve been training for 25 minutes, with 1 working set logged.")
         await expect(await ask("how many sets do I have left")).to_contain_text("Not marked complete: 5 working sets. Back squat (2 sets)")
         print("  ok sets-left and time-in-workout are on-device reads")
+        await expect(await ask("how am I doing")).to_contain_text("Back squat: top set 185 lb × 5, up from 180 lb × 5 last time.")
+        await page.locator("#coachIn").fill("same as last set"); await page.locator("#coachIn").press("Enter")
+        await expect(page.locator("#sheet .sheet")).to_contain_text("5 reps at 185 lb")
+        await page.locator("#sheet [data-act=close]").click()
+        await ask("switch to lunges")
+        await expect(page.locator("#sheet")).to_contain_text("Do Dumbbell walking lunge next, before Back squat")
+        await page.locator("#sheet [data-act=close]").click()
+        assert await page.evaluate(EX) == '[["","x185 .185 .185"],["",". . ."]]', "declined reviews change nothing"
+        print("  ok 'how am I doing' compares with last time; 'same as last set' and 'switch to lunges' open reviews")
 
         await expect(await ask("that was too heavy")).to_contain_text("Change the next 2 sets of Back squat from 185 to 180 pounds?")
         assert await page.evaluate(EX) == '[["","x185 .185 .185"],["",". . ."]]', "nothing saved before confirming"
