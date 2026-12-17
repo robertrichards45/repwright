@@ -1335,6 +1335,20 @@ async def main():
         await tool("beyondrep_review_feedback","existing-feedback","Save my last set feedback: Change that to easy")
         await expect(page.locator("#liveCoachStatus")).to_contain_text("already has feedback")
         assert (await sets())[0]["feedback"]["note"]=="Hard after the seventh rep"
+        # A spoken weight step uses the same validated preview as typed Coach.
+        # The model's request only stages it; the athlete's yes applies it.
+        async def output(call_id):
+            await page.wait_for_function("id=>fixtureCoachEvents.some(e=>e.item?.call_id===id)",arg=call_id)
+            return await page.evaluate("id=>JSON.parse(fixtureCoachEvents.find(e=>e.item?.call_id===id).item.output)",call_id)
+        await tool("beyondrep_change","load-step","Put another five pounds on there")
+        staged=await output("load-step")
+        assert "from 135 to 140 pounds" in staged["say"] and staged["saved"] is False and staged["awaitingAnswer"] is True,staged
+        assert (await sets())[1]["w"]==""
+        await tool("beyondrep_confirm","load-step-yes","yes","heard")
+        applied=await output("load-step-yes")
+        assert applied["saved"] is True and "now 140 lb" in applied["say"],applied
+        assert (await sets())[1]["w"]=="140" and (await sets())[0]["w"]=="135" and not (await sets())[1]["done"]
+        await page.evaluate("""async()=>{const e=await RWDB.get('kv','active');e.exercises[0].sets[1].w='';await RWDB.put('kv','active',e);}""")
         saved_workout = await page.evaluate("()=>RWDB.get('kv','active')")
         # The answer comes from the current saved log, not the conversation's
         # opening snapshot or a copy of the earlier staged set.
