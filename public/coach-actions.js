@@ -644,9 +644,32 @@
         (m, day, rest) => `${rest}${day ? " " + day.replace(/,? $/, "") : ""} was rpe 10`);
     return / was rpe 10$/.test(out) ? out : t;
   }
+  // "Bench felt easy yesterday", "my knee hurt during squats on Monday", "squats hurt my back yesterday": how a logged lift
+  // felt, said in plain words, is a note on that lift. A day must be said, since without one it's about today's workout.
+  function feelAsNote(t) {
+    if (/:|\d|\b(?:rpe|note|notes|feedback|failure)\b/.test(t)) return t;
+    const DAY = String.raw`(?:yesterday|(?:on |last )(?:sun|mon|tues|wednes|thurs|fri|satur)day)`;
+    const NAME = String.raw`(?!(?:i|it|that|this|everything|all|them|those|my|the)\b)([a-z][a-z' -]*?)`;
+    const said = (name, d1, d2, words) => {
+      const day = d1 || d2;
+      if (!day || (d1 && d2) || name.split(" ").length > 4 || words.split(" ").length > 6) return t;
+      return `note for ${name} ${day}: ${words}`;
+    };
+    let m = new RegExp(String.raw`^(?:my |the )?${NAME}(?: (${DAY}))? felt ((?:really |very |super |pretty |a (?:bit|little) |kind of |too |way too )?[a-z][a-z' -]*?)(?: (${DAY}))?$`).exec(t);
+    const BODY = "(knees?|back|lower back|upper back|shoulders?|elbows?|wrists?|hips?|ankles?|neck|hamstrings?|quads?|calf|calves|groin|chest|biceps?|triceps?|forearms?|glutes?)";
+    // "My lower back felt tight after deadlifts" is about the body, which the next reader takes.
+    if (m && !/^(?:like|as|the|it|that|good about|bad about)\b/.test(m[3]) && !new RegExp(`^${BODY}$`).test(m[1])) return said(m[1], m[2], m[4], `felt ${m[3]}`);
+    const HURT = "(hurt|ached|was sore|felt sore|felt tight|was tight|was bothering me|bothered me|felt off|was off|twinged|was achy|felt achy|popped)";
+    m = new RegExp(String.raw`^(?:(${DAY}),? )?my ${BODY} ${HURT} (?:during|on|in|while doing|doing|with|after) (?:my |the )?${NAME}(?: (${DAY}))?$`).exec(t);
+    if (m) return said(m[4], m[1], m[5], `${m[2]} ${m[3]}`);
+    m = new RegExp(String.raw`^(?:(${DAY}),? )?(?:my |the )?${NAME}(?: (${DAY}))? (hurt|bothered|tweaked|irritated|aggravated) my ${BODY}(?: (${DAY}))?$`).exec(t);
+    if (m) { const d = [m[1], m[3], m[6]].filter(Boolean); return d.length === 1 ? said(m[2], d[0], null, `${m[4]} my ${m[5]}`) : t; }
+    return t;
+  }
   function parseHistoryCorrectionBody(text) {
     if (text != null && forgotToLog(normalize(text)) !== normalize(text)) text = forgotToLog(normalize(text));
     if (text != null && failureAsEffort(normalize(text)) !== normalize(text)) text = failureAsEffort(normalize(text));
+    if (text != null && feelAsNote(normalize(text)) !== normalize(text)) text = feelAsNote(normalize(text));
     if (text != null) {
       // Only the request names the workout: a note after a colon keeps the words and capitals the user gave it.
       const raw = String(text), colon = raw.indexOf(":"), head = colon >= 0 ? raw.slice(0, colon) : raw;
@@ -1020,8 +1043,9 @@
     if (effort) out.rpe = Number(effort[1]);
     // "Yesterday's workout took 45 minutes", "my last session was an hour and 10 minutes, not 2 hours": the whole workout's length.
     const lengthWords = String.raw`(an hour and a half|half an hour|an hour(?: and (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:hours?|hrs?)(?: and)?(?: (\d+) ?(?:minutes?|mins?))?|(\d+(?:\.\d+)?) ?(?:minutes?|mins?))`;
-    const length = new RegExp(String.raw`\b(?:workout|session|training|gym session)(?: time| length)?(?: ${WHEN})? (?:was|took|lasted|went|ran)(?: for)?(?: about| around| only| just)? ${lengthWords}`).exec(t)
-      || new RegExp(String.raw`\b(?:change|fix|correct|update|set|make) (?:my |the )?(?:${WHEN}'s )?(?:workout|session)(?: time| length)?(?: ${WHEN})? to ${lengthWords}`).exec(t);
+    const length = new RegExp(String.raw`\b(?:workout|session|training|gym session)(?: time| length| duration)?(?: ${WHEN})? (?:was|took|lasted|went|ran)(?: for)?(?: about| around| only| just)? ${lengthWords}`).exec(t)
+      || new RegExp(String.raw`\b(?:change|fix|correct|update|set|make) (?:my |the )?(?:${WHEN}'s )?(?:workout|session)(?: time| length| duration)?(?: ${WHEN})? to ${lengthWords}`).exec(t)
+      || new RegExp(String.raw`\b(?:change|fix|correct|update|set|make) the (?:duration|length) of (?:my |the )?(?:${WHEN}'s )?(?:workout|session)(?: ${WHEN})? to ${lengthWords}`).exec(t);
     if (length) {
       const [, words, anHourPlus, hours, hourMinutes, minutes] = length;
       const total = words === "an hour and a half" ? 90 : words === "half an hour" ? 30 : /^an hour/.test(words) ? 60 + (Number(anHourPlus) || 0)
