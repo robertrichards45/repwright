@@ -449,6 +449,27 @@ test('opening and leaving the exercise guide do not arm workout audio',()=>{
   assert.equal(count,1);
 });
 
+test('opening, accepting and leaving the paired-round review do not arm workout audio',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0,open=false;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{
+    ACTIVE:{exercises:[{group:"A"},{}]},
+    $:selector=>open&&selector==="#sheet .superset-round-sheet"?{}:null,
+    armWorkoutAudio(){count++;}
+  });
+  const target=(index,panel)=>({closest(s){
+    if(s==="#sheet"&&panel)return {querySelector:q=>q===".superset-round-sheet"?{}:null};
+    if(s==='[data-act="addSet"]'&&Number.isInteger(index))return {dataset:{ei:String(index)}};
+    return null;
+  }});
+  route({isTrusted:true,target:target(0,false)});
+  route({isTrusted:true,target:target(null,true)});
+  open=true;route({isTrusted:true,key:"Escape",target:target(null,false)});
+  assert.equal(count,0);
+  route({isTrusted:true,target:target(1,false)});
+  assert.equal(count,1,"ordinary Add set retains its prior gesture behavior");
+});
+
 test('logging a set does not acquire workout audio over observed iPhone music',()=>{
   const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
   let count=0,playing=true,aged=false;

@@ -2301,3 +2301,38 @@ test("future weight-only decoder requires one bounded word quantity and exact un
   for(const bad of ["135 lb","zero lb","one hundred and lb","two hundred or fifty lb","fifty","fifty lb and eight reps","fifty kg today","fifty lb or sixty lb"])
     assert.equal(parse(bad),null,bad);
 });
+
+
+test("paired round preview proves two equal members and preserves the next exact row",()=>{
+  const row=id=>({id,t:"n",done:false,w:"",u:"lb"});
+  const a={uid:"a",group:"g",kind:"strength",target:{sets:2},sets:[row("a1"),row("a2")]};
+  const b={uid:"b",group:"g",kind:"strength",target:{sets:"2"},sets:[row("b1"),row("b2")]};
+  const other={uid:"other",kind:"strength",sets:[row("other1")]};
+  const members=[{ei:1,uid:"a"},{ei:2,uid:"b"}], exercises=[other,a,b];
+  Object.assign(a.sets[0],{done:true,at:100});
+  Object.assign(b.sets[0],{done:true,at:200});
+  const snapshot=JSON.stringify(exercises);
+  assert.deepEqual(RWGuided.pairedRoundAddition(exercises,2),
+    {group:"g",members,rounds:2,after:3,next:{exercise:"a",set:"a2"}});
+  assert.equal(JSON.stringify(exercises),snapshot);
+  Object.assign(a.sets[1],{done:true,at:300});
+  Object.assign(b.sets[1],{done:true,at:400});
+  assert.deepEqual(RWGuided.pairedRoundAddition(exercises,1),
+    {group:"g",members,rounds:2,after:3,next:null});
+  b.target.sets=1;
+  assert.equal(RWGuided.pairedRoundAddition(exercises,1),null,"mismatched saved target");
+  b.target.sets=2;
+  assert.equal(RWGuided.pairedRoundAddition(exercises,0),null,"not a pair member");
+  b.sets[0].id="a1";
+  assert.equal(RWGuided.pairedRoundAddition(exercises,1),null,"duplicate row identity");
+});
+
+test("paired round preview fails closed for malformed, unsafe and full pairs",()=>{
+  const member=(uid,len)=>({uid,kind:"strength",group:"g",target:{sets:len},
+    sets:Array.from({length:len},(_,i)=>({id:uid+i,t:"n",done:false}))});
+  assert.equal(RWGuided.pairedRoundAddition([member("a",100),member("b",100)],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",3),member("b",2)],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),{...member("b",2),sides:true}],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),{...member("b",2),feedback:{effort:"pain"}}],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),member("b",2),member("c",2)],0),null);
+});
