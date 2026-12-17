@@ -165,6 +165,7 @@ jobs:
             test/builder_ai_failure_accept.py \
             test/plan_tempo_accept.py \
             test/builder_history_accept.py \
+            test/foldable_layout_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
             test/feedback_carryover_accept.py \
