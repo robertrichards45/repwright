@@ -1,6 +1,7 @@
-"""Coach logs sets from everyday typed words (AI Coach directive, logging): with a workout open, "I did 12" uses the
+"""Coach logs sets and weight changes from everyday typed words (AI Coach directive, logging): with a workout open, "I did 12" uses the
 set's entered weight, "log 5 reps at 225" needs no units (the workout's units), and both go through the same review
-before anything saves; "I only got six" with no weight anywhere asks for it and logs nothing. On-device, no AI."""
+before anything saves; "put another five pounds on there" / "take 10 pounds off" change the unfinished sets after a
+review; "I only got six" with no weight anywhere asks for it and logs nothing. On-device, no AI."""
 import asyncio, os
 from playwright.async_api import async_playwright, expect
 
@@ -35,8 +36,18 @@ async def main():
                 await page.locator("#confirmCoachSet").click()
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Logged Back squat, set 1: 12 reps at 185 lb")
                 assert (await page.evaluate(SETS)).startswith('[[true,"185","12"]'), await page.evaluate(SETS)
-                await page.evaluate("()=>window.__rw?.skipRest?.()")
                 print("  ok 'I did 12' uses the entered weight, reviewed then logged")
+                await send("put another five pounds on there")
+                review = page.locator("#sheet .sheet")
+                await expect(review).to_contain_text("185 → 190 lb for the 2 unfinished sets")
+                await page.locator("#confirmCoachLoad").click()
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("the next 2 sets are now 190 lb (was 185)")
+                assert await page.evaluate(SETS) == '[[true,"185","12"],[false,"190",""],[false,"190",""]]', await page.evaluate(SETS)
+                await send("take 10 pounds off")
+                await expect(page.locator("#sheet .sheet")).to_contain_text("190 → 180 lb")
+                await page.locator("#sheet [data-act=close]").click()
+                assert await page.evaluate(SETS) == '[[true,"185","12"],[false,"190",""],[false,"190",""]]', "cancel changes nothing"
+                print("  ok 'put another five pounds on there' / 'take 10 pounds off' reviewed, finished set untouched")
             else:
                 await send("log 5 reps at 225")
                 await expect(page.locator("#sheet .sheet")).to_contain_text("5 reps at 225 lb")
