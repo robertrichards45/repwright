@@ -275,3 +275,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Delayed Guided cue audio and playback errors stay within the screen visit that requested them. Leaving, returning, or a page hide invalidates the old cue without changing workout or timer state. The same uninterrupted visit still receives its cue. Already-playing audio and native hardware behavior are outside this change.
 - The Phase 2 regression uses mocked audio and a held response. No provider calls, native build, or physical-device claim.
+
+## Dot · durable finish and recap screen ownership
+
+- A confirmed Finish still saves the exact workout once when the user leaves during storage. Automatic recap and optional spoken record stay on the original visible workout visit. History still shows the saved session; no native or AI review policy changes. Phase 2 uses a held local commit with a same-screen control and away, return, and page-hide cases.
