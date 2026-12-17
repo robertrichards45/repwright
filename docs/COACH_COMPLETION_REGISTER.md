@@ -38,6 +38,16 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   one at a time; "make back squat 4 sets of 8" / "change back squat to 6 reps" during a workout open the reviewed
   Adjust-today sheet (new `reps` change), instead of refusing; unscoped means today only when that lift is running.
 
+- 2026-12-17 batch B2 (workout floor, on-device, `coach_workout_floor_accept`): "I'm done with squats" (skips the
+  current lift's unfinished sets after a yes), "finish my workout" (asks, then the normal finish), "that was too heavy" /
+  "make it lighter" / "change the weight to 200" (unfinished sets of the current lift), "add 2 sets to lunges" /
+  "take a set off squats" (Adjust-today review), "how many sets left on lunges", "how long have I been working out".
+
+## Coordination
+
+- Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
+  3x5 at 225 on Friday"). This session keeps to the running workout, logging, timers and voice to avoid overlap.
+
 ## Efficiency notes
 
 - Long suites (`coach_local_set_accept`, `coach_change_accept`) exceed ship's per-suite timeout: run them standalone once

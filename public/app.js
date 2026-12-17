@@ -14998,8 +14998,8 @@ async function offerCoachLoadValues(q,{exercise,after,when}){
   if(!open.length||exercise.kind!=="strength"||exercise.timed||exercise.assisted)return coachPost(q,`Enter the weight for ${exercise.name} in Train. Nothing changed.`,{movementNoWriteAt:Date.now()});
   return offerCoachChange(q,{title:`${exercise.name}: ${after} ${u}`,scopeLabel:"Today only",
     rows:[{label:`${open.length} unfinished set${open.length===1?"":"s"}`,before:"No weight",after:`${after} ${u}`}],
-    reason:`Same as ${when}. Finished sets stay as logged. Your plan doesn’t change.`,
-    confirm:`Set ${exercise.name} to ${after} ${u==="kg"?"kilograms":"pounds"}, the same as ${when}? Say yes or no.`},
+    reason:`${when?`Same as ${when}. `:""}Finished sets stay as logged. Your plan doesn’t change.`,
+    confirm:`Set ${exercise.name} to ${after} ${u==="kg"?"kilograms":"pounds"}${when?`, the same as ${when}`:""}? Say yes or no.`},
     async()=>{
       const e=ACTIVE===workout&&guidedWorkoutKey(workout)===target?workout.exercises.find(x=>x.uid===uid):null;
       const rows=e?.sets.filter(z=>!z.done&&z.t!=="w")||[];
@@ -15022,6 +15022,102 @@ async function coachGuidedLocalAnswer(text){
     return /^Next lifting set:/.test(setLine)?`${setLine} ${await coachNextMovement("what exercise comes after this one")}`:setLine;
   }
   return null;
+}
+// Everyday workout-floor requests that act on the running workout, each reviewed before anything saves:
+// "I'm done with squats", "finish my workout", "that was too heavy", "make it lighter", "change the weight to 200",
+// "add 2 sets to lunges", "take a set off squats"; and reads: "how many sets left on squats", "how long have I been
+// working out". Typed Coach only; returns false when the words are something else.
+const COACH_COUNT={a:1,an:1,one:1,another:1,two:2,three:3,four:4,five:5,couple:2,"a couple":2,"a couple of":2};
+function coachWorkoutExercise(words){
+  const raw=RWCoachActions.normalize(String(words||"")).replace(/^(?:the|my|this) /,"").replace(/[^a-z0-9 ]/g,"");
+  const keys=[...new Set([raw,raw.replace(/(?<=[a-z]{3})s$/,""),raw.replace(/(?<=[a-z]{3})es$/,"")])].filter(k=>k.length>=3);
+  if(!keys.length)return {matches:[]};
+  const fits=l=>typeof l==="string"&&keys.some(key=>RWCoachActions.normalize(l)===key||new RegExp(`\\b${key}(?:es|s)?\\b`).test(RWCoachActions.normalize(l)));
+  return {matches:ACTIVE.exercises.filter(e=>!e.skipped&&[e.name,EXI.get(e.exId)?.n].some(fits))};
+}
+async function coachActiveWorkoutTurn(q,text,parsed){
+  const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
+  const workout=ACTIVE, next=nextOpenSet(), units=S.settings.units, post=msg=>coachPost(q,msg,{movementNoWriteAt:Date.now()});
+  const open=e=>e.sets.filter(z=>!z.done&&z.t!=="w");
+  let m;
+  // Reads
+  if((m=/^how many sets (?:do i have |are |have i got )?(?:left|remaining)(?: (?:on|for|in) (?:the |my )?(.+?))?$/.exec(t))){
+    const target=m[1]?coachWorkoutExercise(m[1]).matches:null;
+    if(target&&target.length!==1)return post(target.length?`More than one exercise today matches “${m[1]}”. Use the name shown in Train.`:`“${m[1]}” isn’t in today’s workout.`),true;
+    if(target){const n=open(target[0]).length;return post(`${target[0].name}: ${n} unfinished set${n===1?"":"s"}.`),true;}
+    return false;
+  }
+  if(/^how long (?:have i been (?:working out|training|lifting|at it|here)|has (?:this|my) workout been(?: going)?)$/.test(t)){
+    const minutes=Math.max(0,Math.round((Date.now()-Number(workout.start))/60000));
+    const done=workout.exercises.reduce((n,e)=>n+e.sets.filter(z=>z.done&&z.t!=="w").length,0);
+    return post(`You’ve been training for ${minutes<60?`${minutes} minute${minutes===1?"":"s"}`:`${Math.floor(minutes/60)} h ${minutes%60} min`}, with ${done} working set${done===1?"":"s"} logged.`),true;
+  }
+  // Finish the whole workout: reviewed, then the same Finish as Train.
+  if(parsed.type==="finish_workout"||/^(?:end|finish|wrap up|close out|stop) (?:the |my |this |today's )?(?:workout|session|training)(?: now| for today)?$/.test(t)){
+    const done=workout.exercises.reduce((n,e)=>n+e.sets.filter(z=>z.done&&z.t!=="w").length,0);
+    const total=done+workout.exercises.filter(e=>!e.skipped).reduce((n,e)=>n+e.sets.filter(z=>!z.done&&z.t!=="w").length,0);
+    await offerCoachChange(q,{title:"Finish today’s workout",scopeLabel:"This workout",
+      rows:[{label:"Working sets logged",before:"",after:`${done} of ${total}`}],reason:"Unfinished sets aren’t saved. You’ll see the workout summary next.",
+      confirm:`Finish the workout now? ${done} of ${total} working sets are logged.`},
+      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>document.querySelector('[data-act="finishW"]')?.click(),60);}}
+        :{ok:false,stale:true,message:"The workout changed. Ask again."});
+    return true;
+  }
+  // Done with one exercise: the unfinished sets of the current lift are skipped; logged sets stay.
+  if((m=/^(?:i'm |i am |im )?(?:done|finished|through) with (?:the |my )?(.+?)(?: for today| now)?$|^(?:finish|end|wrap up|move on from) (?:the |my )?(.+?)(?: for today| now)?$/.exec(t))){
+    const name=m[1]||m[2];
+    if(/^(?:workout|session|training|today|it|this|that|everything|all)$/.test(name))return false;
+    const hits=coachWorkoutExercise(name).matches;
+    if(hits.length!==1)return post(hits.length?`More than one exercise today matches “${name}”. Use the name shown in Train.`:`“${name}” isn’t in today’s workout. Nothing changed.`),true;
+    const e=hits[0];
+    if(next?.e!==e)return post(open(e).length?`${e.name} isn’t the exercise you’re on. To drop it, say “skip ${e.name.toLowerCase()}”.`:`${e.name} has no unfinished sets. Nothing changed.`),true;
+    const set=e.sets[next.si], left=open(e).length;
+    await offerCoachChange(q,{title:`Finish ${e.name}`,scopeLabel:"Today only",
+      rows:[{label:"Unfinished sets",before:String(left),after:"Skipped"}],reason:"Logged sets stay as they are. Your plan doesn’t change.",
+      confirm:`Finish ${e.name} and skip the ${left===1?"last set":`${left} unfinished sets`}?`},
+      async()=>{
+        const live=ACTIVE===workout?workout.exercises.find(x=>x.uid===e.uid):null;
+        if(!live||live.skipped||nextOpenSet()?.e!==live||!live.sets.some(z=>z.id===set.id&&!z.done))return {ok:false,stale:true,message:"The workout changed. Ask again."};
+        live.skipped="busy";
+        try{await saveActive();}catch(error){warnSave(error);delete live.skipped;return {ok:false,message:"That couldn’t be saved. Check Train."};}
+        render();
+        const after=nextOpenSet();
+        return {ok:true,message:`${e.name} is finished. ${after?`Next: ${after.e.name}.`:"No unfinished sets are left."}`};
+      });
+    return true;
+  }
+  // Weight for the current lift: "too heavy" / "make it lighter" / "change the weight to 200".
+  const step=next?.e?stepFor(next.e.exId,units)||(units==="kg"?2.5:5):null;
+  if(next?.e&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light))$/.test(t))){
+    const heavier=parsed.type==="effort"?parsed.easy===true:/heavier|too light/.test(t);
+    return await offerCoachLoadStep(q,{delta:heavier?step:-step},heavier?"You said it felt easy.":"You said it felt too heavy."),true;
+  }
+  if(next?.e&&(m=/^(?:change|set|make|put) (?:the |my )?(?:weight|load|it|that)(?: (?:on|for) (?:the |my )?(?:next (?:sets?|set)|this(?: lift| exercise)?))? (?:to|at) (\d{1,4}(?:\.\d{1,2})?)(?: ?(lbs?|pounds?|kg|kilos?|kilograms?))?$/.exec(t))){
+    const unit=m[2]?(/^k/.test(m[2])?"kg":"lb"):units;
+    if(unit!==units)return post(`This workout uses ${units}. Say the weight in ${units}. Nothing changed.`),true;
+    const preview=await dispatchGuidedAction({type:"preview_open_load_step",delta:0});
+    if(!preview.ok){
+      if(/What weight are you using/.test(preview.message||""))return await offerCoachLoadValues(q,{exercise:next.e,after:Number(m[1]),when:null}),true;
+      return post(preview.message),true;
+    }
+    if(preview.base===Number(m[1]))return post(`${preview.exercise} is already set to ${preview.base} ${units}. Nothing changed.`),true;
+    return await offerCoachLoadStep(q,{delta:Math.round((Number(m[1])-preview.base)*100)/100}),true;
+  }
+  // Sets up or down for one lift today: "add 2 sets to lunges", "take a set off squats".
+  if((m=/^(add|remove|drop|take|cut|do) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t))||
+     (m=(r=>r&&[r[0],"take",r[1],r[2]])(/^take (a|one|two|\d) sets? off (?:the |my )?(.+?)(?: today)?$/.exec(t)))){
+    const count=COACH_COUNT[m[2]]??Number(m[2]);
+    // "Add a set to back squat" already has its own reviewed card.
+    if(!(count>=1&&count<=5)||RWCoachActions.parseSetTargetChange?.(q))return false;
+    if(/\b(?:plan|program|every|always|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)\b/.test(m[3]))return false;
+    const hits=coachWorkoutExercise(m[3]).matches;
+    if(hits.length!==1)return false;
+    const e=hits[0], sets=e.sets.filter(z=>z.t!=="w").length, after=/^(?:add|do)$/.test(m[1])?sets+count:sets-count;
+    const shown=showTodayChanges(workout,[{op:"sets",exercise:e.name,sets:after,why:"today only"}],"Only today’s workout changes. Finished sets stay as logged.",null,"Change today’s workout");
+    await post(shown?.diff?.length?"Review the change for today’s workout and tap Accept to apply it.":`I couldn’t change that in today’s workout${shown?.rejected?.length?`: ${shown.rejected.slice(0,2).join("; ")}`:""}. Nothing changed.`);
+    return true;
+  }
+  return false;
 }
 function coachLoadAdviceRequest(text){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"");
@@ -19583,6 +19679,7 @@ async function coachChangeTurnInner(q, stage = "all") {
     return true;
   }
   // "What weight should I use?" answers from this athlete's own logs on the device. It never changes a load.
+  if(!coachCapture&&stage!=="answers"&&ACTIVE&&await coachActiveWorkoutTurn(q,text,parsed))return true;
   const loadAdvice=!coachCapture&&stage!=="answers"&&ACTIVE&&coachLoadAdviceRequest(text);
   if(loadAdvice){await coachPost(q,coachLoadAdvice(loadAdvice),{movementNoWriteAt:Date.now()});return true;}
   // Typed "what's next" / "next set" reads the next open set on this device. Live voice keeps its on-device hint.
