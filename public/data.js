@@ -224,6 +224,10 @@ RW.EX_RAW = [
 ["Landmine T-bar row (standing)","back","lats","lm","hpull",3,""],
 ["Meadows row","lats","back","lm","hpull",2,""],
 ["Inverted row","back","biceps","bb+rk|tr","hpull",1,"B"],
+// Bodyweight back work with no equipment: hold a sturdy door frame and lean back (lean further back to make it harder).
+["Doorway row","back","biceps, rear delts","bw","hpull",0,"B"],
+["Towel doorway row","back","biceps, grip","bw","hpull",0,"B"],
+["Reverse snow angel","rear delts","traps","bw","reardelt",0,"BX"],
 ["Kroc row","lats","back, grip","db","hpull",2,""],
 ["Half-kneeling single-arm cable row","lats","core","cb","hpull",0,""],
 // ---- VERTICAL PULL

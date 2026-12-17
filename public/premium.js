@@ -1580,6 +1580,19 @@ window.RWPremium = (() => {
             // Legs get a day between heavy patterns: the day after one that squatted, hinged, pressed or lunged picks other leg work when it can.
             const prev=baseDays[baseDays.length-1], prevLowerHeavy=prev&&(dow-prev.dow+7)%7===1?[...new Set(prev.items.filter(i=>i.kind==="strength").map(i=>exOf(i.exId)?.p).filter(p=>LOWER_HEAVY.includes(p)))]:[];
             const day=splitCardioDay(offlineDay(candidates,{...budget,prevDayIds,prevLowerHeavy},dow,index,0,variation),candidates,budget); baseDays.push(day); prevDayIds=day.items.map(i=>i.exId); });
+          // Fat loss: a week with no cardio at all gets a short block on its last day, in place of the last accessory if needed.
+          if(cfg.goal==="fatloss"&&baseDays.length&&!baseDays.some(day=>day.items.some(i=>i.kind==="cardio"))){
+            const day=baseDays[baseDays.length-1], limit=Number(budget.minutes);
+            const options=[...candidates.filter(x=>x.p==="cardio"&&timedIntervals(x)),...candidates.filter(x=>x.p==="cardio"&&!timedIntervals(x))];
+            for(const x of options){
+              const item=movementFor(x,budget,0), lifts=day.items.filter(i=>i.kind==="strength");
+              // Make room by taking out mobility first, then accessory lifts after the first two.
+              const removable=[...day.items.filter(i=>i.kind==="mobility"),...lifts.slice(2).reverse()];
+              let kept=[...day.items];
+              while(estMinutes({items:[...kept,item]})>limit&&removable.length){const out=removable.shift();kept=kept.filter(i=>i!==out);}
+              if(estMinutes({items:[...kept,item]})<=limit){day.items.splice(0,day.items.length,...kept,item);break;}
+            }
+          }
           const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
           return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
           note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
