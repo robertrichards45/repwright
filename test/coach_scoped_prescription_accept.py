@@ -122,6 +122,22 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the lunges")
 
+        # The weekday said before the lift ("Friday's lunges") asks the same question, and "next only" changes one workout
+        r = await say(f"Make {DOWL[nxt]}'s lunges 3x8")
+        await expect(r).to_contain_text(f"every {DOWL[nxt]}")
+        check(await page.evaluate(BLOCKS) == original, "the weekday question saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text=f"Next {DOWL[nxt]} only").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-walking-lunge")
+        changed = [x for x in rows if x[3] == "8"]
+        check(len(changed) == 1 and changed[0][1] == nxt and len(changed[0][0]) == 1, f"only next {DOWL[nxt]}'s lunges changed {rows}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the possessive-day lunges")
+
         # Out-of-range numbers change nothing
         r = await say("Make barbell bench press 12 sets this week")
         await expect(r).to_contain_text("1 to 10 sets")
