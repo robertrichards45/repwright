@@ -4296,7 +4296,7 @@
   function coachWorkoutRemainingRequested(words){
     if(typeof words!=="string"||words.length>105)return false;
     const q=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
-    return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
+    return /^(?:what(?:'s| is) (?:still )?(?:left|remaining)|what do i (?:still )?have left|how many (?:exercises|lifts|movements) (?:are |do i have )?left(?: in (?:my |this |the |today's )?(?:workout|session))?|what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
   }
 
   // Guided's typed check-in permits exactly one diary preview plus a

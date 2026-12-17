@@ -56,6 +56,13 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   always get the stop-and-get-help answer first, with or without AI; "how do I do lunges" / "what muscles does this work"
   answer from the exercise guide (typed and Guided).
 
+- 2026-12-17 batch B3 (workout floor 2, `coach_workout_floor_accept`, `coach_typed_logging_accept`,
+  `guided_load_step_accept`): "8 reps" logs the next set at its entered weight (review); "same as last set" repeats the
+  last set's reps and weight (review); "start my rest" starts the lift's planned rest (review); "switch to lunges" / "do
+  lunges next" move an unstarted lift up (Adjust-today review); "what set am I on", "what weight is my next set", "how
+  much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
+  with last time per lift. Guided's shared engine gets "change the weight to 200".
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
