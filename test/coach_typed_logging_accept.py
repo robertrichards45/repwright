@@ -8,6 +8,8 @@ from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ACTIVE = """async(withWeight)=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
  Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
+ await RWDB.put('sessions','prev-sq',{id:'prev-sq',source:'repwright',name:'Lower A',start:now-3*864e5,end:now-3*864e5+3600e3,swaps:[],
+  exercises:[{uid:'p1',exId:'back-squat',name:'Back squat',kind:'strength',sets:[205,205,195].map((w,i)=>({id:'p'+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now-3*864e5+i*6e4}))}]});
  await RWDB.put('kv','active',{id:'wt',name:'Lower A',start:now-120e3,swaps:[],
  exercises:[{uid:'a1',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:3,reps:'5',rest:150},sets:[1,2,3].map(n=>({id:'s'+n,t:'n',w:withWeight?'185':'',u:'lb',r:'',done:false}))}]});}"""
 SETS = "async()=>JSON.stringify((await RWDB.get('kv','active')).exercises[0].sets.map(z=>[z.done,z.w,z.r]))"
@@ -52,6 +54,11 @@ async def main():
                 await expect(page.locator("#sheet .sheet")).to_contain_text("Add 30 seconds to rest?")
                 await page.locator("#sheet [data-act=close]").click()
                 print("  ok 'give me another 30 seconds' during rest reviews the rest timer")
+                await send("same weight as last time")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("Change the next 2 sets of Back squat from 190 to 205 pounds?")
+                await page.locator("[data-act=coachChangeCancel]").last.click()
+                assert await page.evaluate(SETS) == '[[true,"185","12"],[false,"190",""],[false,"190",""]]', "cancel changes nothing"
+                print("  ok 'same weight as last time' offers last session's weight as a reviewed change")
             else:
                 await send("log 5 reps at 225")
                 await expect(page.locator("#sheet .sheet")).to_contain_text("5 reps at 225 lb")
@@ -60,6 +67,17 @@ async def main():
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("What weight was that back squat set?")
                 assert await page.evaluate(SETS) == '[[false,"",""],[false,"",""],[false,"",""]]'
                 print("  ok no units needed; no weight anywhere asks and logs nothing")
+                await send("same weight as last time")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("Set Back squat to 205 pounds")
+                assert await page.evaluate(SETS) == '[[false,"",""],[false,"",""],[false,"",""]]', "nothing saved before confirming"
+                await page.locator("[data-act=coachChangeConfirm]").last.click()
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("the next 3 sets are now 205 lb")
+                assert await page.evaluate(SETS) == '[[false,"205",""],[false,"205",""],[false,"205",""]]', await page.evaluate(SETS)
+                await send("What's the next exercise?")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("Next lifting set: Back squat, set 1.")
+                await send("what's next")
+                await expect(page.locator("#chat .msg.a").last).to_contain_text("Next lifting set: Back squat, set 1.")
+                print("  ok empty weights fill from last time after a yes; 'what's next' / 'next exercise' answer on-device")
             await ctx.close()
         assert not errors, errors
         await browser.close()

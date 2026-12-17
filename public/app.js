@@ -14959,14 +14959,54 @@ async function reviewCoachLoadStep(question,step){
     render();
   };
 }
-async function offerCoachLoadStep(q,step){
+// "Same weight as last time": the next lift's unfinished sets take the weight from its last logged session.
+const coachPreviousLoadRequest=text=>/^(?:(?:use|go with|do|keep it at|put it at|set it to|give me|load) )?(?:the )?same (?:weight|load) (?:as|from) (?:last time|last week|last session|(?:my |the )?last workout)(?: please)?$|^(?:use )?(?:last time's|last week's|last session's) (?:weight|load)(?: please)?$/
+  .test(String(text||"").replace(/[’‘]/g,"'"));
+async function offerCoachPreviousLoad(q){
+  const preview=await dispatchGuidedAction({type:"preview_open_load_step",delta:0});
+  const exercise=nextOpenSet()?.e;
+  if(!preview.ok&&!/What weight are you using/.test(preview.message||""))return coachPost(q,preview.message,{movementNoWriteAt:Date.now()});
+  const prev=exercise&&previousExerciseActuals(exercise.exId,SESS);
+  const u=S.settings.units;
+  const weights=(prev?.sets||[]).filter(z=>(z.u||u)===u&&Number(z.w)>0).map(z=>Number(z.w));
+  if(!weights.length)return coachPost(q,`I couldn’t find a logged ${u} weight for ${exercise?.name||"this lift"} from an earlier workout. Enter the weight in Train. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  // The weight used most often last time; ties go to the heavier one.
+  const counts=new Map();for(const w of weights)counts.set(w,(counts.get(w)||0)+1);
+  const after=[...counts].sort((a,b)=>b[1]-a[1]||b[0]-a[0])[0][0];
+  const when=new Date(prev.s.start).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  if(!preview.ok){
+    // No weight entered yet: fill the open sets from last time, still reviewed first.
+    return offerCoachLoadValues(q,{exercise,after,when});
+  }
+  if(preview.base===after)return coachPost(q,`${preview.exercise} is already set to ${after} ${u}, the same as ${when}. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  return offerCoachLoadStep(q,{delta:Math.round((after-preview.base)*100)/100},`Same as ${when}.`);
+}
+async function offerCoachLoadValues(q,{exercise,after,when}){
+  const workout=ACTIVE, target=guidedWorkoutKey(workout), uid=exercise.uid, u=S.settings.units;
+  const open=exercise.sets.filter(z=>!z.done&&z.t!=="w");
+  if(!open.length||exercise.kind!=="strength"||exercise.timed||exercise.assisted)return coachPost(q,`Enter the weight for ${exercise.name} in Train. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  return offerCoachChange(q,{title:`${exercise.name}: ${after} ${u}`,scopeLabel:"Today only",
+    rows:[{label:`${open.length} unfinished set${open.length===1?"":"s"}`,before:"No weight",after:`${after} ${u}`}],
+    reason:`Same as ${when}. Finished sets stay as logged. Your plan doesn’t change.`,
+    confirm:`Set ${exercise.name} to ${after} ${u==="kg"?"kilograms":"pounds"}, the same as ${when}? Say yes or no.`},
+    async()=>{
+      const e=ACTIVE===workout&&guidedWorkoutKey(workout)===target?workout.exercises.find(x=>x.uid===uid):null;
+      const rows=e?.sets.filter(z=>!z.done&&z.t!=="w")||[];
+      if(!e||!rows.length||rows.some(z=>Number(z.w)>0))return {ok:false,stale:true,message:"The workout changed. Ask again to review the weight."};
+      for(const z of rows)z.w=String(after);
+      try{await saveActive();}catch(error){warnSave(error);return {ok:false,message:"The weight couldn’t be saved. Check Train."};}
+      render();
+      return {ok:true,message:`${e.name}: ${rows.length===1?"the next set is":`the next ${rows.length} sets are`} now ${after} ${u}.`};
+    });
+}
+async function offerCoachLoadStep(q,step,note=""){
   const preview=await dispatchGuidedAction({type:"preview_open_load_step",delta:step.delta,unit:step.unit});
   if(!preview.ok)return coachPost(q,preview.message,{movementNoWriteAt:Date.now()});
   const u=S.settings.units, word=u==="kg"?"kilograms":"pounds";
   const which=preview.count===1?`set ${preview.firstLabel}`:`the next ${preview.count} sets`;
   return offerCoachChange(q,{title:`${preview.exercise}: ${preview.base} → ${preview.after} ${u}`,scopeLabel:"Today only",
     rows:[{label:preview.count===1?`Set ${preview.firstLabel}`:`${preview.count} unfinished sets`,before:`${preview.base} ${u}`,after:`${preview.after} ${u}`}],
-    reason:"Finished sets stay as logged. Your plan doesn’t change.",
+    reason:`${note?note+" ":""}Finished sets stay as logged. Your plan doesn’t change.`,
     confirm:`Change ${which} of ${preview.exercise} from ${preview.base} to ${preview.after} ${word}? Say yes or no.`},
     async()=>{
       const result=await dispatchGuidedAction({type:"apply_open_load_step",target:preview.target,exercise:preview.exerciseId,base:preview.base,after:preview.after});
@@ -19284,6 +19324,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   // A weight step ("put five more pounds on") from typed review answers or the live voice Coach: the same validated
   // preview and apply as the typed review sheet, offered as a yes/no change so a voice answer can confirm it.
   if(stage!=="answers"&&parsed.type==="adjust_open_load"&&ACTIVE){await offerCoachLoadStep(q,parsed);return true;}
+  if(stage!=="answers"&&ACTIVE&&coachPreviousLoadRequest(text)){await offerCoachPreviousLoad(q);return true;}
   // "Clear today's food diary" asked again after the diary changed under its review gets a fresh review here too.
   const wholeDiary = stage !== "answers" ? C.parseBulkRemoval(q) : null;
   if (wholeDiary?.whole && wholeDiary.scope === "food") { await coachBulkRemovalAnswer(q, wholeDiary); return true; }
@@ -19388,6 +19429,16 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(parsed.type==="workout_phase_receipt"){
     const result=await savedWorkoutPhaseReceipt(parsed.phase);
     await coachPost(q,result.message,{movementNoWriteAt:Date.now()});
+    return true;
+  }
+  // Typed "what's next" / "next set" reads the next open set on this device. Live voice keeps its on-device hint.
+  // "Next exercise" alone is ambiguous mid-exercise, so it names both the next open set and the movement after it.
+  const typedNext=!coachCapture&&ACTIVE&&!ACTIVE.interval&&!ACTIVE.outdoorRun&&stage!=="answers"&&(parsed.type==="next"?"set":
+    /^(?:what(?:'s| is) )?(?:my |the )?next (?:exercise|movement)(?: please)?$|^what (?:exercise|movement) (?:is|comes) next$/.test(text.replace(/[’‘]/g,"'"))?"both":null);
+  if(typedNext){
+    const setLine=await readNextSetTarget("identity");
+    const after=typedNext==="both"&&/^Next lifting set:/.test(setLine)?await coachNextMovement("what exercise comes after this one"):"";
+    await coachPost(q,[setLine,after].filter(Boolean).join(" "),{movementNoWriteAt:Date.now()});
     return true;
   }
   const privateSetRead=privateSetStatusRequested(q);
