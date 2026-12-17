@@ -73,3 +73,13 @@ test("small previews use exact matches only; the detail view labels a close matc
   const premium = fs.readFileSync(path.join(__dirname, "../public/premium.js"), "utf8");
   assert.match(premium, /!window\.RW_EXERCISE_ART\?\.similar\?\.\[item\.ex\]&&window\.RW_EXERCISE_ART\?\.map/);
 });
+
+test("bodyweight-only training has back work: no-equipment rows exist (builder quality, 2026-12-17)", () => {
+  const bwOnly = RW.EX_RAW.filter(r => r[3] === "bw");
+  for (const name of ["Doorway row", "Towel doorway row"]) {
+    const row = bwOnly.find(r => r[0] === name);
+    assert.ok(row, `${name} is a bodyweight-only exercise`);
+    assert.equal(row[4], "hpull"); assert.equal(row[1], "back");
+  }
+  assert.ok(bwOnly.some(r => r[0] === "Reverse snow angel" && r[4] === "reardelt" && r[6].includes("X")));
+});
