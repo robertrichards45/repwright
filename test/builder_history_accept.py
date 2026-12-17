@@ -41,12 +41,14 @@ async def main():
                 assert "Your log shows 4 workouts in the last 8 weeks" in text, text[:600]
                 assert "40 days ago, so the plan starts with fewer sets" in text
                 assert all(n in text for n in ("Arnold press","Hammer curl","Goblet squat")), "regularly logged exercises are favored"
+                assert "Last time: 60 lb × 10 reps" in text, "the preview shows the last logged set"
             elif history:
                 assert "You mentioned shift work, so recovery is treated as limited" in text, text[:800]
                 assert "Start of workout day" in text and "couldn't turn what you wrote" not in text
                 assert "2 ×" in text and "3 ×" not in text, "limited recovery keeps two sets per exercise"
             else:
                 assert "Your log shows" not in text and "days ago" not in text, "no history, no history lines"
+                assert "Last time:" not in text
                 assert not any(n in text for n in ("Arnold press","Hammer curl","Goblet squat")), "the same build without a log picks the defaults"
             print("  ok", "returning client" if with_log else "shift work" if history else "no log")
             await ctx.close()
