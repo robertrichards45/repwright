@@ -1506,7 +1506,7 @@ VIEWS.plan = () => {
         ${workoutPlanLocks(p,d,wk)}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
-          const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.note].filter(Boolean).join(" · ");
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
           return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
@@ -1798,6 +1798,7 @@ VIEWS.edit = () => {
   ${D.items.map((it, i) => `<div class="card stack" style="gap:8px"><div class="row between"><b>${i + 1}. ${esc(it.ex)}</b><div class="row"><button class="btn sm" data-act="edMove" data-i="${i}" data-d="-1" aria-label="Move up">↑</button><button class="btn sm" data-act="edMove" data-i="${i}" data-d="1" aria-label="Move down">↓</button><button class="btn sm" data-act="edSwap" data-i="${i}">Swap</button><button class="btn sm" data-act="edDupEx" data-i="${i}" aria-label="Duplicate ${esc(it.ex)}">Copy</button><button class="btn sm ghost" data-act="edDel" data-i="${i}" aria-label="Remove">✕</button></div></div>
     <div class="grid4"><label class="f">Sets<input type="text" data-ed="${i}" data-k="sets" value="${esc(plannedSetRows(it)?.length??it.sets)}" ${plannedSetRows(it)?'disabled title="Follows the individual sets below"':""}></label><label class="f">Reps<input type="text" data-ed="${i}" data-k="reps" value="${esc(it.reps)}"></label><label class="f">Rest (s)<input type="text" inputmode="numeric" data-ed="${i}" data-k="rest" value="${esc(it.rest)}"></label><label class="f">Superset<select data-ed="${i}" data-k="group"><option value="">—</option>${["A","B","C"].map(g => `<option ${it.group === g ? "selected" : ""}>${g}</option>`).join("")}</select></label></div>
     <label class="f">Effort / load<input type="text" data-ed="${i}" data-k="load" value="${esc(it.load)}"></label><label class="f">Note<input type="text" data-ed="${i}" data-k="note" value="${esc(it.note)}"></label>
+    ${it.kind!=="cardio"&&exOf(it.exId)?.p!=="cardio"?`<label class="f">Tempo <span class="small mute">(optional, e.g. 3-1-1-0: down, pause, up, pause in seconds)</span><input type="text" data-ed="${i}" data-k="tempo" maxlength="24" autocomplete="off" value="${esc(it.tempo||"")}"></label>`:""}
     ${plannedSetEditor(it,i)}
     ${window.RWWorkoutPhases?.exercisePhaseRoutineFields&&plannedLiftPhaseAllowed(it)?`<details><summary>Optional lift steps</summary><div class="row wrap">
       ${["warmup","cooldown"].map(phase=>{const rows=RWWorkoutPhases.exercisePhaseRoutine(it,phase);return `<button class="btn sm" data-act="edLiftPhase" data-i="${i}" data-phase="${phase}">${rows?"Edit":"Add"} lift ${liftPhaseLabel(phase)} steps</button>`;}).join("")}</div></details>`:""}</div>`).join("")}
@@ -1853,6 +1854,15 @@ function plannedSetInput(t){
   if(!row||!["t","r","w"].includes(t.dataset.k))return false;
   row[t.dataset.k]=t.dataset.k==="t"?(t.value==="w"?"w":"n"):t.value.trim();
   return true;
+}
+// Tempo is written the usual way: seconds down, pause, up, pause ("3-1-1-0"), with X for "as fast as you can".
+// Returns the tidy value, "" when blank, or false when it can't be read.
+function planTempo(raw){
+  const text=String(raw??"").trim();
+  if(!text)return "";
+  const parts=/^[0-9x]{3,4}$/i.test(text)?[...text]:text.split(/\s*[-–—/ ]\s*/).filter(Boolean);
+  if(text.length>24||parts.length<3||parts.length>4||parts.some(part=>!/^(?:\d{1,2}|x)$/i.test(part)))return false;
+  return parts.map(part=>part.toUpperCase()).join("-");
 }
 async function persistDayEdit(copy=false) {
   const p=prog(),edit=editBuf;
@@ -1918,6 +1928,11 @@ async function persistDayEdit(copy=false) {
       if(!setEngine?.storeSetTargets?.(target,rows,S.settings.units))
         return toast(`Check ${item.ex}’s individual sets: reps 1–100, weight up to 2000, and at least one working set.`);
     }else if(target.setTargets&&!setEngine?.activeSetTargets?.(target,S.settings.units))delete target.setTargets;
+  }
+  for(const item of draft.items){
+    const tempo=planTempo(item.tempo);
+    if(tempo===false)return toast(`Check ${item.ex}’s tempo: three or four numbers or X, like 3-1-1-0 or 2-0-X-1.`);
+    if(tempo)item.tempo=tempo;else delete item.tempo;
   }
   if(copy){
     const free=[0,1,2,3,4,5,6].find(day=>!block.days.some(x=>x.dow===day));
@@ -2178,7 +2193,7 @@ function timedHoldLogLabel(exercise,set,unit="s"){
 function makeExercise(item) {
   const x = exOf(item.exId || item.ex); const k = item.kind === "cardio" ? "cardio" : kindOf(x);
   const n = typeof item.sets === "number" ? item.sets : 3;
-  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || ""}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
+  const out = {uid:uid(), exId:x.id, name:x.n, kind:k, role:item.kind === "main" ? "main" : "", group:item.group || "", target:{sets:item.sets, reps:item.reps, load:item.load, rest:typeof item.rest === "number" ? item.rest : S.settings.restDefault, note:item.note || "", ...(item.tempo ? {tempo:item.tempo} : {})}, planned:item.exId || x.id, loadBasis:k === "strength" ? loadBasisFor(x) || undefined : undefined,
     sets:Array.from({length:Math.max(1, n)}, () => ({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}))};
   if(k==="cardio"){
     const unit=newMachineDistanceUnit(x,S.settings.cardioDistanceDefault);
@@ -4055,7 +4070,7 @@ function exCard(e, ei) {
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
-    <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
+    <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
@@ -9711,7 +9726,10 @@ function libUsage() {
 }
 const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
 // Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
-const exerciseArt = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
+// Small previews (workout cards, plans, the library list) show exact matches only, since they have no room to say a
+// picture is of a similar movement; the exercise detail shows a close match with that note.
+const exerciseArtAny = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
+const exerciseArt = x => exerciseArtAny(x) && !window.RW_EXERCISE_ART?.similar?.[x.n] ? exerciseArtAny(x) : null;
 function libTile(x, size = "") {
   const art = exerciseArt(x);
   if (art) return `<span class="lib-mark lib-art${size}" aria-hidden="true"><img src="exercise-art/${art}/1.webp" alt="" loading="lazy" decoding="async" width="56" height="56"></span>`;
@@ -9720,7 +9738,7 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArt(x); if (!art) return "";
+  const art = exerciseArtAny(x); if (!art) return "";
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
@@ -19086,7 +19104,24 @@ async function coachChangeTurnInner(q, stage = "all") {
   const pastSet=setTarget?.scope==="history"&&C.parseHistoryCorrection(q);
   if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
-  const listChange=C.parseExerciseListChange(q);
+  let listChange=C.parseExerciseListChange(q);
+  if(listChange?.dayName){
+    // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
+    const hit=coachPlanDayByName(listChange.dayName);
+    if(!hit){
+      const names=prog()?[...new Set((blockFor(prog(),curWeek())?.days||[]).map(d=>d.name))]:[];
+      await coachPost(q,prog()?`I couldn’t find a day called “${listChange.dayName}” in your plan.${names.length?` Your days are ${names.join(", ")}.`:""} Which one did you mean? Nothing changed.`
+        :"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+      return true;
+    }
+    if(hit.ambiguous){await coachPost(q,`More than one day matches “${listChange.dayName}”: ${hit.ambiguous.map(d=>`${d.name} (${DOWL[d.dow]})`).join(", ")}. Which one? Nothing changed.`);return true;}
+    const {dayName,...rest}=listChange;
+    listChange={...rest,dow:hit.dow,scope:"program"};
+  }
+  // With a workout open, "get rid of the lunges" or "take lunges out of today" means the workout being done now.
+  if(listChange&&ACTIVE&&listChange.action==="remove"&&!listChange.plan&&(listChange.scope==null||listChange.scope==="current")){
+    if(await coachActiveRemove(q,listChange))return true;
+  }
   if(listChange&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(listChange.scope))){await coachExerciseList(q,listChange);return true;}
   const move=C.parseExerciseMove(q);
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
@@ -20053,6 +20088,38 @@ async function coachExerciseList(q,request){
     reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+}
+// A plan day said by name ("Upper A", "push day"): an exact name first, then the start of a name, then the kind of day.
+function coachPlanDayByName(words){
+  const p=prog(); if(!p)return null;
+  const days=blockFor(p,curWeek())?.days||[], norm=v=>RWCoachActions.normalize(String(v||"")).replace(/\s(?:workouts?|sessions?|days?)$/,"").trim();
+  const want=norm(words), uniq=list=>list.filter((d,i)=>list.findIndex(x=>x.dow===d.dow)===i).map(d=>({dow:d.dow,name:d.name}));
+  for(const test of [d=>norm(d.name)===want,d=>norm(d.name).startsWith(want+" ")||norm(d.name).startsWith(want),d=>norm(d.name).includes(want)]){
+    const found=uniq(days.filter(test));
+    if(found.length===1)return found[0];
+    if(found.length>1)return {ambiguous:found};
+  }
+  return RWCoachActions.namedPlanDay(p,want,curWeek());
+}
+// "Get rid of the lunges" during a workout: that exercise comes out of the open workout after a review. Asked for by
+// name, a main lift can come out too. Returns false when the exercise isn't in the open workout and no day was said,
+// so the request goes on to the plan.
+async function coachActiveRemove(q,request){
+  const P0=ACTIVE, lib=coachKnownExercises(), open=P0.exercises.filter(e=>!e.skipped);
+  const named=RWCoachActions.matchExercise(request.exercise,lib,open.map(e=>e.exId));
+  const want=RWCoachActions.normalize(request.exercise).replace(/s$/,"");
+  const hits=open.filter(e=>named&&e.exId===named.id||RWCoachActions.normalize(e.name).includes(want));
+  if(!hits.length){
+    if(request.scope!=="current")return false;
+    await coachPost(q,`${request.exercise[0].toUpperCase()+request.exercise.slice(1)} isn’t in the workout you’re doing now (${open.map(e=>e.name).join(", ")}). Which one should come out? Nothing changed.`);
+    return true;
+  }
+  if(hits.length>1){await coachPost(q,`More than one exercise matches: ${hits.map(e=>e.name).join(", ")}. Which one should come out? Nothing changed.`);return true;}
+  const e=hits[0];
+  if(started(e)){await coachPost(q,`${e.name} already has logged sets, so I kept it in this workout. You can leave its remaining sets unticked. Nothing changed.`);return true;}
+  await coachPost(q,`Here’s ${P0.name||"your workout"} without ${e.name}. Tap Accept to take it out of this workout; your plan stays the same.`,{movementNoWriteAt:Date.now()});
+  if(route()==="coach"||coachCapture)showTodayChanges(P0,[{op:"remove",exercise:e.name,why:"you asked to take it out",explicit:true}],`${e.name} comes out of this workout only.`,null,`Remove ${e.name} from this workout`);
+  return true;
 }
 // "Move curls to Friday": one exercise, with its sets, reps and weights, from the day that
 // has it to another weekday, through the same review card, read-back and undo.
@@ -22917,7 +22984,7 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && c.op !== "sets") { rejected.push(`${e.name} already has logged sets`); continue; }
-    if (c.op === "remove") { if (e.role === "main") { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
+    if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }

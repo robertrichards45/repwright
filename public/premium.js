@@ -491,6 +491,8 @@ window.RWPremium = (() => {
       }
     }
 
+    // A failed Coach design stays on screen with a retry and an on-device alternative until the next build (#834).
+    let buildFailure = null;
     let planDraft = null, builder = null, manualDays = null, builderProfile = null, pendingFitnessSetup=null, pendingCoachSetup=null,draftPhaseValues={};
     // Quick Build: the full form folds under "Customize" once the profile can drive a plan on its own.
     let customizeOpen = null, builderProfileSig = "";
@@ -667,7 +669,8 @@ window.RWPremium = (() => {
       </section>
       </div></details>
       <section class="card stack builder-section builder-build"><h2 id="rwBuildActions" tabindex="-1">${manual ? "Design your sessions" : "Create your preview"}</h2><div class="row">${manual ? btn("manualDraft","Set up my workout days") : aiReady() ? btn("buildAI","Design with Coach") + btn("buildRules",planDraft ? "Build another version offline" : "Build offline") : btn("buildRules",planDraft ? "Build another version offline" : "Build offline")}</div>
-        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}</section>
+        ${!manual && !aiReady() ? `<p class="small mute">AI design needs an online connection and an available coach server. You can still build offline or manually.</p>` : ""}
+        ${!manual && buildFailure ? `<div class="builder-failure stack" role="alert" data-build-failure><p><b>Coach couldn’t design this plan.</b> ${esc(buildFailure.message)}</p><p class="small mute">Your choices are kept${prog() ? " and your current plan is unchanged" : ""}. Nothing was saved.</p><div class="row">${buildFailure.retryable && aiReady() ? btn("buildAI","Try again with Coach") : ""}${btn("buildRules","Build on this device instead")}</div></div>` : ""}</section>
         ${manual && manualDays ? manualPanel() : ""}
         </div>`;
     };
@@ -726,7 +729,7 @@ window.RWPremium = (() => {
         ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>{const art=window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between" data-ex="${esc(item.exId||"")}" data-kind="${esc(item.kind||"")}"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
+          ${day.items.map(item=>{const art=!window.RW_EXERCISE_ART?.similar?.[item.ex]&&window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between" data-ex="${esc(item.exId||"")}" data-kind="${esc(item.kind||"")}"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>
@@ -3181,9 +3184,29 @@ window.RWPremium = (() => {
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
-          button.disabled = true;
-          try { await generatePlan(action === "buildAI"); }
-          finally { button.disabled = false; }
+          const ai = action === "buildAI", section = button.closest?.(".builder-build"), others = [...(section?.querySelectorAll("[data-premium=buildAI],[data-premium=buildRules]") || [])];
+          if (section?.dataset.building) return;
+          // One build at a time: every build button waits, and a slow Coach design says so instead of looking stuck.
+          if (section) section.dataset.building = "1";
+          for (const b of [button, ...others]) b.disabled = true;
+          button.setAttribute?.("aria-busy","true");
+          const old = section?.querySelector("[data-build-failure]"); if (old) old.hidden = true;
+          let status = null;
+          if (ai && section) { status = document.createElement("p"); status.className = "small"; status.setAttribute("role","status"); status.dataset.buildStatus = "";
+            status.textContent = "Coach is designing your plan. This can take up to a minute; your choices are kept."; section.append(status); }
+          try { await generatePlan(ai); buildFailure = null; $("[data-build-failure]")?.remove?.(); }
+          catch (error) {
+            // Only a failed request to the AI service stays on screen; a setting to fix keeps its usual message.
+            if (!ai || error?.status === undefined) { if (old) old.hidden = false; throw error; }
+            buildFailure = {message:String(error?.message || "Something went wrong.").slice(0,300), retryable:error.retryable === true};
+            try { window.RWDiagRecord?.("builder.ai_failed", {op:"generate", outcome:error?.status ? `http-${error.status}` : "error", class:error?.retryable ? "recoverable" : "confirmed"}); } catch {}
+            render();
+            $("[data-build-failure]")?.scrollIntoView?.({block:"nearest"});
+          }
+          finally {
+            status?.remove(); button.removeAttribute?.("aria-busy");
+            button.disabled = false; if (section?.isConnected) { delete section.dataset.building; for (const b of others) b.disabled = false; }
+          }
           return;
         }
         if (action === "applyPlan" || action === "savePlanLater" || action === "reviewRebuiltPlan") {
