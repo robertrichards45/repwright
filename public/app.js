@@ -21147,10 +21147,17 @@ async function coachBulkLiftTargets(q,request){
 }
 
 function coachFutureLiftRequest(words,{unscoped=false}={}){
-  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/, "");
+  let text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna|would like to|'d like to) |let'?s )?/, "");
+  // "Do 4 sets of 8 on bench" and "bench should be 4x8" say the same as "make bench 4x8", the lift and target in the other order.
+  const reworded=/^do\s+(.+?)\s+(?:on|for)\s+(?:my |the )?(.+?)((?:\s+(?:going forward|from now on|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good))?)$/.exec(text)
+    ||(m=>m&&[m[0],m[2],m[1],m[3]])(/^(?:my |the )?(.+?)\s+should\s+(?:always\s+)?be\s+(.+?)((?:\s+(?:going forward|from now on|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good))?)$/.exec(text));
+  if(reworded){
+    if(!coachReadLiftTargetClause(reworded[1])||/\b(?:yesterday|tonight|last|next|this|sets?|reps?|goal|target|body|calories|protein|carbs|fat|water|steps|cardio|day|week|workouts?|sessions?|program|plan|(?:sun|mon|tues|wednes|thurs|fri|satur)days?)\b/.test(reworded[2]))return null;
+    text=`make ${reworded[2]} ${reworded[1]}${reworded[3]}`;
+  }
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
   if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
-  const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts)$/.exec(text);
+  const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good)$/.exec(text);
   const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
   let m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m){
@@ -21161,7 +21168,8 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
       if(coachReadLiftTargetClause(value))m=[target,head[1],parts.slice(0,i).join(" "),value];
     }
   }
-  if(!m||/\bcardio\b/.test(m[2]))return null;
+  // A weekday belongs to that day's prescription, which this whole-program reader can't keep to one day.
+  if(!m||/\b(?:cardio|(?:sun|mon|tues|wednes|thurs|fri|satur)days?(?:'s)?|yesterday(?:'s)?)\b/.test(m[2]))return null;
   // With no "from now on" or "every", the caller asks whether the change is for the next workout or every one.
   const open=!m[1]&&!suffix;
   if(open&&!unscoped)return null;
@@ -21201,7 +21209,8 @@ function coachFutureLiftParts(m,future){
 }
 function coachReadLiftTargetClause(value){
   const setWords="(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)",repWords="(\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
-  const weight="(?:\\s+(?:at|using|with)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(lb|kg))?$";
+  // "at 225" with no unit is a weight in the person's own units; "with" or "using" still need one.
+  const weight="(?:\\s+(?:at|using|with)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(lb|kg)|\\s+at\\s+(\\d{1,4}(?:\\.\\d{1,2})?))?$";
   // "5 sets of 5", and the shorthand "5x5", "3 x 8-10" or "4 by 8".
   const prescription=new RegExp("^"+setWords+"\\s+sets?(?:\\s+of\\s+"+repWords+"(?:\\s+reps?)?)?"+weight).exec(value)||
     new RegExp("^"+setWords+"\\s*(?:x|×|by)\\s*"+repWords+"(?:\\s+reps?)?"+weight).exec(value);
@@ -21228,7 +21237,8 @@ function coachReadLiftTargetClause(value){
     }
     return null;
   }
-  const [,set,reps,load,unit]=prescription;
+  const [,set,reps,unitLoad,givenUnit,bareLoad]=prescription;
+  const load=unitLoad||bareLoad, unit=givenUnit||(typeof S!=="undefined"&&S?.settings?.units==="kg"?"kg":"lb");
   const count=number(set), repCount=reps?number(reps):null;
   return {changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&(typeof repCount==="number"&&repCount<1))||(load&&(Number(load)<=0||Number(load)>2000))};
@@ -21274,7 +21284,7 @@ function coachFutureLiftMatches(program,request){
 async function coachOpenLiftTargets(q,request){
   const program=prog();
   if(!program)return false;
-  const available=coachFutureLiftMatches(program,request);
+  const available=coachPlanLiftMatches(program,request);
   if(!available.size)return false;
   if(request.invalid)return coachFutureLiftTargets(q,request);
   if(available.size>1)return coachFutureLiftTargets(q,request);
@@ -21287,19 +21297,23 @@ async function coachOpenLiftTargets(q,request){
     {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
+// The plan's lifts that a spoken name fits. "Bench" is a short name for the plan's barbell bench press, so a name
+// no plan label ends with is matched against the exercise library among the planned lifts only.
+function coachPlanLiftMatches(program,request){
+  const available=coachFutureLiftMatches(program,request);
+  if(available.size||request.reviewContext)return available;
+  const context=program.blocks.flatMap(b=>b.days.flatMap(d=>d.items.filter(plannedLiftRow).map(i=>i.exId)));
+  const ex=RWCoachActions.matchExercise(request.name,coachKnownExercises(),context);
+  if(ex&&context.includes(ex.id))available.set(ex.id,ex.n);
+  return available;
+}
 // "Increase bench by 5 lb": the new weight is the next planned weight, or else the heaviest working set of the
 // last time the lift was done, changed by that amount. Returns false when no saved plan lists the lift.
 async function coachRelativeLoad(q,request){
   const program=prog();
   if(!program)return false;
-  const available=coachFutureLiftMatches(program,{name:request.exercise});
-  if(!available.size){
-    // "Bench" is a short name for the plan's barbell bench press.
-    const context=program.blocks.flatMap(b=>b.days.flatMap(d=>d.items.filter(plannedLiftRow).map(i=>i.exId)));
-    const ex=RWCoachActions.matchExercise(request.exercise,coachKnownExercises(),context);
-    if(!ex||!context.includes(ex.id))return false;
-    available.set(ex.id,ex.n);
-  }
+  const available=coachPlanLiftMatches(program,{name:request.exercise});
+  if(!available.size)return false;
   if(available.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...available.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
   const [[exId,name]]=available, units=S.settings.units;
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
@@ -21336,7 +21350,7 @@ async function coachFutureLiftTargets(q,request){
   if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
-  const available=coachFutureLiftMatches(program,request);
+  const available=coachPlanLiftMatches(program,request);
   if(available.size!==1)return scopedCardioNoWrite(q,available.size>1
     ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
     :"I couldn’t match that lift in your saved plan. Use its exercise name from Plan.");
