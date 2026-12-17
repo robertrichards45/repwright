@@ -29,7 +29,7 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 
 - 2026-12-17 batch B (hands-free reliability, on-device): Live weight steps; "same weight as last time"; "what's next" /
   "next exercise"; offline pain safety reply; "pause/skip/resume the timer" (typed + Guided); timed-rest phrasing;
-  unsent-draft persistence; one-lift history in everyday words ("what did I squat last time"); best-lift reads
+  unsent-draft persistence; Guided voice answers best-lift, load-advice and next-exercise questions on-device; one-lift history in everyday words ("what did I squat last time"); best-lift reads
   ("what's my squat PR"); load advice from the athlete's own logs ("what weight should I use", "should I go up on
   squats", same evidence as Train's progression card, never changes a load). All answered without an AI call (lower operating cost). Evidence: `coach_typed_logging_accept`,
   `guided_load_step_accept`, `coach_live_handoff_accept`, `coach_draft_persist_accept`, unit tests. Device check pending.
