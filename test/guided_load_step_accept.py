@@ -14,7 +14,7 @@ async def main():
   await pg.goto(BASE+"/#train"); await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!__rw.state.S")
   await pg.evaluate("""async()=>{
     const now=Date.now(),s=__rw.state.S;
-    s.imported=true;s.welcomeDismissed=true;Object.assign(s.settings,{units:"lb",guideSpoken:false,guideEffort:false,guideAutoStart:false,
+    s.imported=true;s.welcomeDismissed=true;Object.assign(s.settings,{coachAutoApply:false,units:"lb",guideSpoken:false,guideEffort:false,guideAutoStart:false,
       aiConsent:false,readinessCheckIn:false,guidedWarmupOffer:false});
     await RWDB.put("kv","state",s);
     await RWDB.put("kv","active",{id:"step",name:"Step fixture",start:now-120000,swaps:[],
@@ -60,6 +60,10 @@ async def main():
   await expect(pg.locator("#guidedStatus")).to_contain_text("Pause the current rest timer? Confirm or cancel.")
   await command("cancel")
   assert await pg.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"),"cancel leaves the rest running"
+  # Everyday wording reaches the same command through the shared intent layer.
+  await command("hold on a second")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("Pause the current rest timer? Confirm or cancel.")
+  await command("cancel")
   assert not errors,errors
   print("PASS Guided weight step: proposed, confirmed, only unfinished sets changed; 'pause the timer' reviews the lifting rest")
   await b.close()

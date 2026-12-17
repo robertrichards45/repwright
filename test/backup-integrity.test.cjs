@@ -88,3 +88,22 @@ test('restore refuses unreadable meal rows but accepts dates with older record s
   assert.equal(await verify(older,digest),"legacy");
   assert.equal(await verify(await add(older,digest),digest),"checked");
 });
+
+test('unreadable active and finished exercise or set rows fail before restore',async()=>{
+  for(const exercise of [null,[],3,{sets:"not rows"},{sets:[null]},{sets:[2]},{sets:[[]]}]){
+    for(const area of ["active","sessions"]){
+      const draft=record(), workout={id:"bad",exercises:[exercise]};
+      if(area==="active")draft.active=workout;
+      else draft.sessions.push(workout);
+      for(const backup of [draft,await add(draft,digest)]){
+        const before=JSON.stringify(backup);
+        await assert.rejects(verify(backup,digest),/invalid workout entries. No records changed/);
+        assert.equal(JSON.stringify(backup),before);
+      }
+    }
+  }
+  const legacy=record();
+  legacy.sessions[0].exercises=[{name:"Phase"},{sets:null,olderFlag:true},{sets:[{r:"8"}]}];
+  assert.equal(await verify(legacy,digest),"legacy");
+  assert.equal(await verify(await add(legacy,digest),digest),"checked");
+});

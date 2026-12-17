@@ -33,7 +33,7 @@ async def next_set_load_readback(browser, mode):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';s.volumeBasisVersion=1;
-      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
         guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       const lift={uid:'lift',name:'Barbell bench press',exId:'barbell-bench-press',kind:'strength',
@@ -133,7 +133,7 @@ async def next_set_prescription_readback(browser,mode="individual"):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
         guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false,
         restDefault:mode==='no-default-rest'?0:75,restDefaultExplicit:true});
       await RWDB.put('kv','state',s);
@@ -228,7 +228,7 @@ async def current_lift_sets_readback(browser,mode="rest"):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,aiConsent:false,sound:false,guideEffort:false,
         guideSpoken:true,deviceVoiceFallback:true,deviceRoutineReadback:true,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       const lift={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -321,7 +321,7 @@ async def phase_receipt_readback(browser,mode="expired"):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
         deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false,guideEffort:false,sound:false});
       await RWDB.put('kv','state',s);
       const done=mode==="skipped";
@@ -402,7 +402,7 @@ async def short_workout_clock(browser,mode="rest"):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,guideSpoken:true,deviceRoutineReadback:true,
         deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false,guideEffort:false,sound:false,guideHeartRate:false});
       await RWDB.put('kv','state',s);
       const lift={uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -582,7 +582,7 @@ async def short_cardio_readback(browser,mode="steady"):
     await page.evaluate("""async mode=>{
       const t=Date.now(),s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{guideAutoStart:false,guideSpoken:true,guideHeartRate:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,guideSpoken:true,guideHeartRate:false,guideEffort:false,
         deviceRoutineReadback:true,deviceVoiceFallback:true,coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
       const spin={uid:'spin',exId:'spin-bike-intervals',name:'Spin bike — intervals',kind:'cardio',
@@ -755,7 +755,7 @@ async def next_set_plate_readback(browser, mode="ready"):
     await page.evaluate("""async mode=>{
       const s=window.__rw.state.S;
       s.voiceEngine='device';
-      Object.assign(s.settings,{bar:45,plates:[45,25,10,5,2.5],units:'lb',guideSpoken:true,
+      Object.assign(s.settings,{coachAutoApply:false,bar:45,plates:[45,25,10,5,2.5],units:'lb',guideSpoken:true,
         guideAutoStart:false,guideEffort:false,guidedWarmupOffer:false,deviceVoiceFallback:true,
         deviceRoutineReadback:true,coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
@@ -923,6 +923,8 @@ async def main():
         await editor.get_by_role("button",name="Cancel",exact=True).click()
         assert await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")==prior
         assert not paid
+        # This part checks the rest review itself, so routine changes ask first here.
+        await page.evaluate("async()=>{const s=await RWDB.get('kv','state');if(s){s.settings.coachAutoApply=false;await RWDB.put('kv','state',s);}if(window.__rw?.state?.S)window.__rw.state.S.settings.coachAutoApply=false;}")
         confirm=page.get_by_role("button",name="Confirm rest")
         await ask("Start rest for 2 seconds", "Choose a rest change from 5 seconds to 5 minutes.")
         await ask("Start rest for 30 seconds", "Start a 30-second rest timer?")

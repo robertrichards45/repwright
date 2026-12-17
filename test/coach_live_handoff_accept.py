@@ -94,7 +94,7 @@ async def selected_reply_voice_outage(browser):
         await page.wait_for_function("()=>!!window.__rw?.state.S")
         await page.evaluate("""async()=>{
           const s=window.__rw.state.S;s.voiceEngine='cedar';
-          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
               guideAutoStart:false,deviceRoutineReadback:false});
           await RWDB.put('kv','state',s);
         }""")
@@ -258,7 +258,7 @@ async def live_emergency_pause(browser,mode):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,
         guideSpoken:false,guideEffort:false,guideAutoStart:false,coachMicMuted:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'budget-workout',name:'Keep the workout',start:now-60000,restEnd:0,swaps:[],
@@ -580,7 +580,7 @@ async def typed_timed_hold_in_talk(browser,*,stale=False,spoken=False):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const now=Date.now(), s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'talk-hold',start:now-3000,name:'Exact timed hold',swaps:[],
         exercises:[{uid:'hold',exId:'front-plank',name:'Front plank',kind:'time',
@@ -670,7 +670,7 @@ async def numbered_pair_in_talk(browser,*,stale=False):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const now=Date.now(), s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'talk-sides',start:now-3000,name:'Exact numbered sides',swaps:[],
         exercises:[{uid:'sides',exId:'one-arm-dumbbell-row',name:'One-arm dumbbell row',kind:'strength',sides:true,loadBasis:null,
@@ -761,7 +761,7 @@ async def atomic_set_rest_in_talk(browser,*,stale=False,effort=False,spoken=Fals
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const now=Date.now(), s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideEffort:false,guideSpoken:false,guideAutoStart:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'talk-set-rest',start:now-3000,name:'Exact set and rest',swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -875,7 +875,7 @@ async def exact_named_swap_in_talk(browser,*,stale=False,closed_before_write=Fal
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async anotherFirst=>{
       const now=Date.now(),s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideEffort:false,guideSpoken:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,guideEffort:false,guideSpoken:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('programs','named-swap-plan',{id:'named-swap-plan',name:'Keep this plan',blocks:[]});
       const workout={id:'talk-swap',start:now-10000,name:'Exact swap fixture',swaps:[],
@@ -989,7 +989,7 @@ async def workout_guided_switch(browser):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const now=Date.now(),s=window.__rw.state.S;
-      Object.assign(s.settings,{guideAutoStart:true,guideSpoken:true,coachMicMuted:true,coachWakeEnabled:false});
+      Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:true,guideSpoken:true,coachMicMuted:true,coachWakeEnabled:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'guide-toggle',name:'Workout',start:now-20000,guidanceOff:true,
         restEnd:now+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'first',at:now-5000},
@@ -1140,7 +1140,7 @@ async def main():
         await page.get_by_role("button", name="Start blank workout", exact=True).wait_for()
         await page.evaluate("""async () => {
           const s = window.__rw.state.S;
-          Object.assign(s.settings,{aiConsent:true, aiConsentProvider:'openai', liveVoiceConsent:true,restDefault:30});
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:true, aiConsentProvider:'openai', liveVoiceConsent:true,restDefault:30});
           await RWDB.put('kv','state',s);
         }""")
         await page.reload()
@@ -1452,7 +1452,7 @@ async def main():
         # in Train. Neither the tool nor the Confirm set button changes order.
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
-          Object.assign(s.settings,{guideAutoStart:false,restDefault:30,guideEffort:false});
+          Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,restDefault:30,guideEffort:false});
           await RWDB.put('kv','state',s);
           const station=(uid,name,exId,kind,reps,rest)=>({uid,name,exId,kind,
             target:{sets:1,reps,rest},sets:[{id:uid+'-set',t:'n',done:false,w:'',r:'',u:'lb'}]});
@@ -1504,7 +1504,7 @@ async def main():
         await page.goto(BASE+"/#train")
         await page.evaluate("""async()=>{
           const now=Date.now(), s=await RWDB.get('kv','state');
-          Object.assign(s.settings,{guideAutoStart:false,guideEffort:false,restDefault:120});
+          Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,guideEffort:false,restDefault:120});
           await RWDB.put('kv','state',s);
           await RWDB.put('kv','active',{id:'live-explicit-whole-set',name:'One exact review',start:now-10000,swaps:[],
             exercises:[{uid:'bench',exId:'barbell-bench-press',kind:'strength',name:'Barbell bench press',
@@ -1616,7 +1616,7 @@ async def disconnected_typed_rest_and_following(browser):
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,n=Date.now();
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'typed-talk-rest-following',name:'Exact local workout',start:n-15000,swaps:[],
        restEnd:n+120000,restFor:'Barbell bench press',restSource:{exercise:'bench',set:'logged',at:n-5000},
@@ -1692,7 +1692,7 @@ async def disconnected_typed_assisted_set(browser, spoken=False):
     await page.wait_for_function("()=>window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',liveVoiceConsent:false,guideAutoStart:false,
         guideEffort:false,guideSpoken:false,units:'lb',restDefault:120,automaticWorkoutReviews:false,announceRecords:false});
       await RWDB.put('kv','state',s);
       const row=id=>({id,t:'n',done:false,w:'',r:'',u:'lb'});
@@ -1872,7 +1872,7 @@ async def retry_local_set_with_effort(browser):
     for mode in ("retry","stale","uncertain"):
         await page.evaluate("""async mode=>{
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
-          Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,deviceRoutineReadback:false,
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,deviceRoutineReadback:false,
             guideAutoStart:false,guideEffort:false,guidedWarmupOffer:false,coachMicMuted:false,
             restDefault:90,units:'lb'});
           await RWDB.put('kv','state',s);
@@ -1987,7 +1987,7 @@ async def recover_explicit_live_set_feedback(browser,mode):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,guideSpoken:false,
         guideEffort:false,deviceRoutineReadback:false,automaticWorkoutReviews:false,restDefault:0});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'standalone-live-feedback-recovery',name:'Live feedback recovery',start:now-120000,swaps:[],
@@ -2238,7 +2238,7 @@ async def automatic_feedback(browser,assisted_only=False):
             await blank.wait_for()
             await page.evaluate("""async cache=>{
               const s=window.__rw.state.S;
-              Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',
+              Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',
                 liveVoiceConsent:false,guidedWarmupOffer:false,deviceRoutineReadback:cache==='phone'});
               s.voiceEngine='cedar';
               await RWDB.put('kv','state',s);

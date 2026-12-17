@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ACTIVE = """async(withWeight)=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
- Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
+ Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
  await RWDB.put('sessions','prev-sq',{id:'prev-sq',source:'repwright',name:'Lower A',start:now-3*864e5,end:now-3*864e5+3600e3,swaps:[],
   exercises:[{uid:'p1',exId:'back-squat',name:'Back squat',kind:'strength',sets:[205,205,195].map((w,i)=>({id:'p'+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now-3*864e5+i*6e4}))}]});
  await RWDB.put('kv','active',{id:'wt',name:'Lower A',start:now-120e3,swaps:[],

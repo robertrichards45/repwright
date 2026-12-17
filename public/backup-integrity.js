@@ -35,14 +35,25 @@
       ids.add(record.id);
     }
   }
+  const recordRow=row=>!!row&&typeof row==="object"&&!Array.isArray(row);
+  function hasUnreadableWorkoutRows(workout){
+    return Array.isArray(workout?.exercises)&&workout.exercises.some(exercise=>
+      !recordRow(exercise)||(exercise.sets!=null&&
+        (!Array.isArray(exercise.sets)||exercise.sets.some(set=>!recordRow(set)))));
+  }
   function verifyRestoreRecords(payload){
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Do not import sparse or damaged workout rows that Train or History
+    // cannot render. Keep optional sets and unfamiliar older fields intact.
+    if(hasUnreadableWorkoutRows(payload.active)||
+       Array.isArray(payload.sessions)&&payload.sessions.some(hasUnreadableWorkoutRows))
+      throw Error("Backup contains invalid workout entries. No records changed.");
     // Restore only imports dated meal arrays. Keep older entry fields intact,
     // but never stage a row that the Nutrition diary cannot read as a record.
     for(const [day,rows] of Object.entries(payload.meals||{})){
-      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(rows)&&rows.some(row=>!row||typeof row!=="object"||Array.isArray(row)))
+      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(rows)&&rows.some(row=>!recordRow(row)))
         throw Error("Backup contains invalid meal log entries. No records changed.");
     }
   }

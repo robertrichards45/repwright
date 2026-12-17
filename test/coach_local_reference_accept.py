@@ -159,7 +159,7 @@ async def main():
         await ask("Rest timer status", "No rest timer is running.")
         await page.locator("#coachIn").fill("Start rest for 3 minutes")
         await page.get_by_role("button",name="Send",exact=True).click()
-        await page.get_by_role("button",name="Confirm rest").click()
+        # Starting a rest is routine: with "without asking" on (the default) it starts at once.
         await expect(page.locator("#chat .msg.a").last).to_contain_text("Rest is running")
         before=await page.evaluate("async()=>RWDB.get('kv','active')")
         await ask("How long is left on the rest timer?", re.compile(r"Rest timer: [1-9][0-9]{0,2} seconds? remaining"))

@@ -1,0 +1,196 @@
+// BeyondRep Coach intent layer. Turns everyday workout-floor speech or typing into one of a small set of workout
+// intents, with the entities it needs (reps, weight, unit, seconds, exercise), using the live workout state for
+// context ("ready" while resting means end the rest; "pause" with a rest running pauses it). It never executes
+// anything: it returns a canonical command that the existing, tested Coach handlers already understand, or a
+// structured action for the app to run. When it is not confident it returns null and Coach falls back to AI.
+(function (root) {
+  "use strict";
+
+  const UNITS = {lb:"lb", lbs:"lb", pound:"lb", pounds:"lb", kg:"kg", kgs:"kg", kilo:"kg", kilos:"kg", kilogram:"kg", kilograms:"kg"};
+  const SMALL = {zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12,
+    thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19};
+  const TENS = {twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90};
+
+  // Spoken numbers to digits: "one hundred thirty five" -> 135, "a hundred and five" -> 105, "forty-five" -> 45.
+  function digits(text) {
+    const words = text.split(" "), out = [];
+    for (let i = 0; i < words.length; i++) {
+      let w = words[i], value = null, j = i;
+      const take = k => { const x = words[k]; if (x in SMALL) return SMALL[x]; if (x in TENS) return TENS[x]; return null; };
+      if ((w === "a" || w === "one") && words[i + 1] === "hundred") { value = 100; j = i + 1; }
+      else if (take(i) != null) {
+        value = take(i);
+        if (TENS[w] != null && SMALL[words[i + 1]] != null && SMALL[words[i + 1]] < 10) { value += SMALL[words[i + 1]]; j = i + 1; }
+        if (words[j + 1] === "hundred" && value < 10) { value *= 100; j++; }
+      }
+      if (value != null && value >= 100 && value % 100 === 0) {
+        let k = j + 1;
+        if (words[k] === "and") k++;
+        const t = take(k);
+        if (t != null) {
+          let rest = t, m = k;
+          if (TENS[words[k]] != null && SMALL[words[k + 1]] != null && SMALL[words[k + 1]] < 10) { rest += SMALL[words[k + 1]]; m = k + 1; }
+          value += rest; j = m;
+        }
+      }
+      if (value != null) { out.push(String(value)); i = j; } else out.push(w);
+    }
+    return out.join(" ");
+  }
+
+  function normalize(input) {
+    let t = String(input || "").normalize("NFKC").toLowerCase().replace(/[’‘`]/g, "'").replace(/[“”]/g, "\"");
+    t = t.replace(/(\d)-(\d)/g, "$1 $2").replace(/([a-z])-([a-z])/g, "$1 $2");
+    t = t.replace(/[^a-z0-9.' ]+/g, " ").replace(/\.(?!\d)/g, " ").replace(/\s+/g, " ").trim();
+    const contractions = [[/\bi'm\b/g,"i am"],[/\bim\b/g,"i am"],[/\bcan't\b/g,"cannot"],[/\bdon't\b/g,"do not"],[/\bdidn't\b/g,"did not"],
+      [/\blet's\b/g,"let us"],[/\blets\b/g,"let us"],[/\bthat's\b/g,"that is"],[/\bit's\b/g,"it is"],[/\bwhat's\b/g,"what is"],
+      [/\bwhats\b/g,"what is"],[/\bgimme\b/g,"give me"],[/\bgonna\b/g,"going to"],[/\bwanna\b/g,"want to"],[/\bgotta\b/g,"got to"],
+      [/\bi'll\b/g,"i will"],[/\bi've\b/g,"i have"],[/\bi'd\b/g,"i would"],[/\byou're\b/g,"you are"],[/\bhow's\b/g,"how is"],
+      [/\bthere's\b/g,"there is"],[/\bsec\b/g,"second"],[/\bsecs\b/g,"seconds"],[/\bmins?\b/g,"minute"],[/\breps\b/g,"reps"]];
+    for (const [a, b] of contractions) t = t.replace(a, b);
+    t = digits(t).replace(/'/g, "");
+    // "at one thirty five" is 135 and "two twenty five" is 225 when it follows a word that introduces a weight.
+    t = t.replace(/\b(at|with|to|using|for) ([1-9]) ([2-9][0-9]|[1-9]0)\b/g, (x, w, a, b) => `${w} ${Number(a) * 100 + Number(b)}`)
+      .replace(/^([1-9]) ([2-9][0-9]|[1-9]0)(?= for\b| x\b)/, (x, a, b) => String(Number(a) * 100 + Number(b)));
+    // Fillers and politeness carry no intent.
+    for (let k = 0; k < 4; k++) {
+      t = t.replace(/^(?:hey|ok|okay|alright|all right|so|um|uh|yo|well|right|coach|yeah|yes)\b ?/, "")
+        .replace(/^(?:please|can you|could you|would you|will you|go ahead and|i want you to|i need you to|i would like you to|can we|could we)\b ?/, "")
+        .replace(/ (?:please|thanks|thank you|for me|real quick|coach)$/, "");
+    }
+    return t.trim();
+  }
+
+  const has = (t, re) => re.test(t);
+  const WEIGHT_UNIT = "(lb|lbs|pounds?|kg|kgs|kilos?|kilograms?)";
+
+  function seconds(t) {
+    if (/\bhalf (?:a|an) minute\b/.test(t)) return 30;
+    if (/\b(?:a|an|1|another) minute and a half\b|\bminute and a half\b/.test(t)) return 90;
+    if (/\b(?:a|1|another|extra) (?:minute|min)\b/.test(t)) return 60;
+    if (/\b(?:a )?couple (?:of )?minutes\b/.test(t)) return 120;
+    if (/\b(?:a )?(?:few|couple of|couple) seconds\b/.test(t)) return 30;
+    const m = /\b(\d{1,3}(?:\.\d)?) ?(second|seconds|s|minute|minutes|m)\b/.exec(t);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return /^m/.test(m[2]) ? Math.round(n * 60) : Math.round(n);
+  }
+
+  function exerciseIn(t, ctx) {
+    if (/\b(?:this|it|this one|this exercise|this lift|that one|current)\b/.test(t) && ctx.current) return ctx.current;
+    let best = null;
+    for (const name of ctx.exercises || []) {
+      const n = normalize(name);
+      const words = n.split(" ").filter(w => w.length >= 3 && !/^(?:dumbbell|barbell|machine|cable|walking|seated|standing|single|incline|decline)$/.test(w));
+      const hit = t.includes(n) ? 3 : words.filter(w => new RegExp(`\\b${w.replace(/s$/, "")}(?:s|es)?\\b`).test(t)).length;
+      if (hit && (!best || hit > best.hit)) best = {name, hit, tie:false};
+      else if (hit && best && hit === best.hit) best.tie = true;
+    }
+    return best && !best.tie ? best.name : null;
+  }
+
+  // Each intent: a test on normalized words and the workout context, and what to return.
+  function classify(input, ctx = {}) {
+    const t = normalize(input);
+    if (!t || t.length > 140) return null;
+    const unit = ctx.units === "kg" ? "kg" : "lb";
+    const question = /\?\s*$/.test(String(input || "")) || /^(?:what|how|when|why|where|which|who|is|are|do|does|should|can|could|will|am)\b/.test(t);
+    const resting = !!ctx.resting, paused = !!ctx.restPaused, onBreak = !!ctx.onBreak;
+    // A real question ("why does a longer warm-up…", "should I take a break this week") is never turned into an
+    // action; only the two read intents answer questions.
+    const asks = /^(?:what|why|how|when|where|which|who|is|are|does|do i|do you|should|would|am i|will)\b/.test(t) && !/^(?:what is next|what now|what next|how (?:much|long))\b/.test(t);
+    const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
+
+    // Safety words are never reinterpreted here.
+    if (/\b(?:hurt|hurts|pain|injur|dizzy|chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
+
+    // Break / pause the workout: many ways to say "hold on".
+    const breakWords = /\b(?:pause(?: (?:my|the|this))? (?:workout|session|training|everything|it)|pause$|^pause\b|hold on|hang on|give me (?:a|1|another) (?:second|sec|minute|moment|min)|^1 (?:second|moment|minute)$|just a (?:second|minute|moment|sec)|wait (?:a|1) (?:second|minute|moment|sec)|^wait$|hold up|water break|bathroom break|restroom break|need a (?:break|breather|second|minute)|take a (?:break|breather|quick break)|catch my breath|breather|time ?out|stop (?:the |my )?(?:timer|clock|workout|everything) for (?:a|1) (?:second|minute|moment|sec)|be right back|brb)\b/;
+    if (breakWords.test(t) && !/\b(?:skip|end|finish|cancel|over)\b/.test(t) && !/^(?:should|why|how|what|when|is it|do i|does)\b|\b(?:this week|next week|from training|from the gym|days? off)\b/.test(t)) {
+      if (resting && !paused) return out("break_start", "pause my rest timer", {action:"break", alsoPausesRest:true});
+      if (onBreak || paused) return out("break_start", null, {action:"break_already"});
+      return out("break_start", null, {action:"break"});
+    }
+    // Back from a break / ready to go.
+    const backWords = /^(?:i am back|back|i am ready|ready|ready to go|let us go|let us do (?:it|this)|let us keep going|keep going|continue|resume|unpause|go|ok go|good to go|i am good|i am good to go|all set|i am all set|lets go|here we go|back to it|let us get back to it|i am back now|ok i am back|all good)(?: now| again)?$/;
+    if (backWords.test(t) || /\b(?:resume|unpause|restart) (?:the |my )?(?:workout|session|timer|rest|clock)\b/.test(t)) {
+      if (paused) return out("break_end", "resume my rest timer", {action:"break_end"});
+      if (onBreak) return out("break_end", null, {action:"break_end"});
+      if (resting) return out("rest_skip", "skip rest");
+      return out("break_end", null, {action:"ready"});
+    }
+    // Rest.
+    if (/\b(?:skip|end|stop|cut|kill|cancel|done with|over with|no more|forget)\b(?: (?:the|my|this))? ?(?:rest|resting|timer|break)\b|\bdo not need (?:the |any |more )?rest\b|\brest is over\b|\bdone resting\b|\bno rest\b/.test(t))
+      return resting || paused ? out("rest_skip", "skip rest") : null;
+    if (/\b(?:more|another|extra|longer|extend|add)\b/.test(t) && /\b(?:rest|time|seconds?|minute|break)\b/.test(t) && !/\b(?:set|sets|reps?|weight|pounds?|lb|kg|exercise)\b/.test(t)) {
+      const s = seconds(t) || 30;
+      if (s < 5 || s > 300) return null;
+      return resting ? out("rest_more", `add ${s} seconds to my rest`, {seconds:s}) : out("rest_start", `start rest for ${s} seconds`, {seconds:s});
+    }
+    if (/\b(?:how (?:much|long)|time)\b.*\b(?:rest|left|remaining|to go)\b|\bwhen (?:is|does) (?:my |the )?rest (?:end|over|done)\b/.test(t) && !/\b(?:workout|session|sets?|exercises?)\b/.test(t))
+      return out("rest_left", "how much rest is left");
+    if (/^(?:start|begin|set|put on|run)\b.*\b(?:rest|timer|clock)\b|^rest(?: for)? \d/.test(t) && !question) {
+      const s = seconds(t);
+      if (s != null) return s >= 5 && s <= 300 ? out("rest_start", `start rest for ${s} seconds`, {seconds:s}) : null;
+      return /\b(?:rest|timer)\b/.test(t) && !/\d/.test(t) ? out("rest_start", "start my rest") : null;
+    }
+
+    // A finished set: reps with or without weight.
+    const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(t)
+      || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(t));
+    if (repsWeight) {
+      const reps = Number(repsWeight[1]), weight = Number(repsWeight[2]), u = repsWeight[3] ? UNITS[repsWeight[3]] : unit;
+      if (reps >= 1 && reps <= 60 && weight > 0 && weight <= 2000) return out("log_set", `log ${reps} reps at ${weight} ${u}`, {reps, weight, unit:u});
+    }
+    const repsOnly = /^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|only got|only did|that was|it was|i think i (?:did|got))? ?(\d{1,2})(?: reps?| times| that time| on that one)?(?: that time| on that set| this time)?$/.exec(t);
+    if (repsOnly && ctx.active && !resting) {
+      const reps = Number(repsOnly[1]);
+      if (reps >= 1 && reps <= 60 && (/\b(?:did|got|hit|completed|finished|made|managed|out|reps?|times|was)\b/.test(t))) return out("log_set", `I did ${reps}`, {reps});
+    }
+
+    // Weight changes for the current lift.
+    const delta = new RegExp(`\\b(add|put on|put|throw on|throw|slap on|bump (?:it|that|up)?(?: up)?|go up|increase|raise|take off|take|drop|lower|reduce|strip off|strip|knock off|go down|decrease)\\b(?: (?:it|that|the weight|by|another|an extra|an additional))* (\\d{1,3}(?:\\.\\d{1,2})?)(?: more)? ?${WEIGHT_UNIT}?(?: more)?(?: (?:on|off|to|from) (?:it|that|the bar|there|each side))?(?: more| off| on)?$`).exec(t);
+    if (delta && !/\beach side\b/.test(t) && !/\b(?:sets?|reps?|seconds?|minutes?)\b/.test(t)) {
+      const down = /^(?:take|drop|lower|reduce|strip|knock|go down|decrease)/.test(delta[1]);
+      const n = Number(delta[2]), u = delta[3] ? UNITS[delta[3]] : unit;
+      if (n > 0 && n <= 100) return out(down ? "weight_down" : "weight_up", down ? `take ${n} ${u === "kg" ? "kg" : "pounds"} off` : `add ${n} ${u === "kg" ? "kg" : "pounds"}`, {delta:down ? -n : n, unit:u});
+    }
+    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|for the next sets?|on the next sets?|for the rest))?$`).exec(t);
+    if (absolute && !question) {
+      const w = Number(absolute[1]), u = absolute[2] ? UNITS[absolute[2]] : unit;
+      if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
+    }
+    if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question)
+      return out("weight_feel", "that was too heavy", {heavier:false});
+    if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question)
+      return out("weight_feel", "that was easy", {heavier:true});
+    if (/^(?:make it|go|let us go|i want to go|i need to go|put more|more)? ?(?:heavier|lighter)(?: please| now| next set| on the next set)?$|^(?:go|let us go) (?:up|down) (?:in|on) weight$/.test(t))
+      return out("weight_feel", /heavier|up/.test(t) ? "make it heavier" : "make it lighter", {heavier:/heavier|up/.test(t)});
+
+    // Navigation and finishing.
+    if (/^(?:what is next|what now|what am i doing next|what is coming up|what is up next|whats next|next|what next|what do i do now|what do i do next|now what)$/.test(t))
+      return out("next_info", "what's next");
+    if (/^(?:i am |we are )?(?:all )?(?:done|finished|through) for (?:today|the day)$|^(?:i am |we are )all (?:done|finished)$|^(?:that is|that will be) (?:it|all)(?: for (?:today|the day|me))?$|^(?:wrap|let us wrap) (?:it|this|things) up$|^(?:call it|let us call it) (?:a day|quits)$|^(?:end|finish|stop) (?:the |my |this )?(?:workout|session|training)(?: now| for today)?$|^i am out$/.test(t))
+      return ctx.active && !/\?\s*$/.test(String(input || "")) ? out("finish_workout", "finish my workout") : null;
+    let m = /^(?:i am |we are )?(?:done|finished|through) with (?:the |my |this )?(.+?)(?: for today| now)?$|^(?:move on|let us move on|next exercise|on to the next(?: 1| one| exercise)?|moving on)(?: from (?:the |this )?(.+?))?$/.exec(t);
+    if (m && ctx.active) {
+      const named = m[1] || m[2] ? exerciseIn(m[1] || m[2], ctx) : ctx.current;
+      if (named) return out("finish_exercise", `I'm done with ${named}`, {exercise:named});
+    }
+    m = /^(?:let us |i want to |i am going to |i will |just )?(?:skip|pass on|do not want to do|i do not want to do|i am skipping|drop|ditch|no) (?:the |my |this )?(.+?)(?: today| this time)?$/.exec(t);
+    if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1])) {
+      const named = exerciseIn(m[1], ctx);
+      if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
+    }
+    // Undo and corrections.
+    if (/^(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|go back)$/.test(t))
+      return out("undo", "undo that");
+    m = /^(?:no |actually |wait |sorry )?(?:it was|that was|make (?:it|that)|i meant|i actually did|i did|correction) (\d{1,2})(?: reps?)?(?: not \d{1,2})?$/.exec(t);
+    if (m && /^(?:no|actually|wait|sorry|i meant|correction|make)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
+    return null;
+  }
+
+  const api = Object.freeze({normalize, classify, digits});
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RWCoachIntent = api;
+})(typeof window !== "undefined" ? window : globalThis);

@@ -33,7 +33,7 @@ async def built_in_front_plank(browser):
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     legacy=await page.evaluate("""async()=>{
       const now=Date.now(), s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
         readinessCheckIn:false,guidedWarmupOffer:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       const record={id:'legacy-time-plank',name:'Legacy plank workout',start:now-172800000,end:now-172740000,
@@ -209,7 +209,7 @@ async def scheduled_hollow_hold(browser):
           items:[{exId:'hollow-body-hold',ex:'Hollow body hold',kind:'acc',sets:2,reps:'30 sec',rest:0}]}]}]};
       const s=window.__rw.state.S;
       Object.assign(s,{activeProgramId:plan.id,startDate:'2026-12-07'});
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,guideSpoken:false,
         readinessCheckIn:false,restDefault:0,guidedWarmupOffer:false,automaticWorkoutReviews:false});
       await RWDB.put('programs',plan.id,plan);
       await RWDB.put('kv','state',s);
@@ -330,7 +330,7 @@ async def named_earlier_set_shortcut(browser, *, mode="saved"):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async shortRest=>{
       const s=window.__rw.state.S, n=Date.now();
-      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
       await RWDB.put('kv','state',s);
       const first={id:'bench-first',t:'n',done:true,at:n-30000,r:'7',w:'125',u:'lb',rir:0,
@@ -520,7 +520,7 @@ async def spoken_occupied_substitute(browser, *, mode="saved"):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
       const s=window.__rw.state.S,n=Date.now();
-      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
       await RWDB.put('kv','state',s);
       const done={id:'saved',t:'n',done:true,at:n-10000,w:'135',u:'lb',r:'8',feedback:{note:'Keep test note'}};
@@ -629,7 +629,7 @@ async def plate_calculator_both_modes(browser,*,train_below_only=False):
     await expect(page.get_by_role("heading",name="Plates & warm-ups")).to_be_visible()
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{units:'lb',bar:45,plates:[45,35,25,1.25],
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',bar:45,plates:[45,35,25,1.25],
         aiConsent:false,guideAutoStart:false,guideEffort:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'plate-workout',name:'Keep workout',start:now-30000,swaps:[],exercises:[
@@ -796,7 +796,7 @@ async def warmup_ramp_shortcut(browser, *, mode="saved"):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
       const s=window.__rw.state.S,n=Date.now();
-      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,guidedWarmupOffer:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
       if(mode==='music-device')s.voiceEngine='device';
       if(mode==='music')s.voiceEngine='coral';
@@ -956,7 +956,7 @@ async def inferred_next_set_skip_shortcut(browser, *, mode="saved"):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async mode=>{
       const s=window.__rw.state.S,n=Date.now();
-      Object.assign(s.settings,{units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideSpoken:true,guideAutoStart:false,guideEffort:false,
         guideConfirmationMic:false,deviceVoiceFallback:true,deviceRoutineReadback:true});
       await RWDB.put('kv','state',s);
       const done={id:'logged',t:'n',done:true,at:n-30000,r:'7',w:'125',u:'lb',feedback:{note:'keep this note'}};
@@ -1164,7 +1164,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
           if(mode.startsWith("music")){s.voiceEngine="device";s.settings.deviceRoutineReadback=true;s.settings.deviceVoiceFallback=true;}
           if(mode.startsWith("selected")){s.voiceEngine="coral";s.voiceStyle="calm";}
-          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
             guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
           await RWDB.put('kv','state',s);
           const now=Date.now(), card={uid:'bike',exId:'spin-bike-intervals',kind:'cardio',name:'Spin bike',
@@ -3766,7 +3766,7 @@ async def same_weight_review(browser):
         await expect(field).to_be_visible()
         await page.evaluate("""async mode=>{
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
-          Object.assign(s.settings,{units:'lb',aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
+          Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,
             guideHeartRate:false,guideEffort:false,coachMicMuted:false,guidedWarmupOffer:false});
           await RWDB.put('kv','state',s);
           const now=Date.now(), row=(id,done,w,u='lb')=>({id,t:'n',done,w,u,r:done?'8':'',...(done?{at:now-10000}:{})});
@@ -4191,7 +4191,7 @@ async def timed_guided_review(browser):
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
         guideConfirmationMic:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'timed-positive',name:'Timed practice',start:Date.now()-1000,swaps:[],
@@ -4339,7 +4339,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
         guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'voice-timed-hold',name:'Timed hold fixture',start:now-600000,swaps:[],
@@ -4483,7 +4483,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.get_by_role("button",name="Start blank workout",exact=True).wait_for()
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
         guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
@@ -4816,7 +4816,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     # rows, muted mic or rest into the four-part approved action.
     await page.evaluate("""async workout=>{
       const s=await RWDB.get('kv','state');
-      Object.assign(s.settings,{guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
+      Object.assign(s.settings,{coachAutoApply:false,guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{...workout,id:'numbered-set-with-effort-reserve-and-rest'});
     }""",baseline[0])
@@ -4887,7 +4887,7 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideSpoken:false,guideEffort:false,guideAutoStart:false,guidedWarmupOffer:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideSpoken:false,guideEffort:false,guideAutoStart:false,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       const now=Date.now();
       await RWDB.put('kv','active',{id:'current-pain-target',name:'Local check-in fixture',start:now-300000,swaps:[],
@@ -4973,7 +4973,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S,now=Date.now();
-      Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',units:'lb',guideAutoStart:false,
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',units:'lb',guideAutoStart:false,
         guideSpoken:false,guideEffort:false,guideConfirmationMic:false,automaticWorkoutReviews:false,
         readinessCheckIn:false,guidedWarmupOffer:false,announceRecords:false});
       await RWDB.put('kv','state',s);
@@ -5134,10 +5134,10 @@ async def guided_superset_set_order(browser, voice_case=None):
     async def setup(out_of_order=False, shape="paired"):
         await page.evaluate("""async ([invalid,voiceCase,shape])=>{
           const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
-          Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
             guidedWarmupOffer:false,guideConfirmationMic:!!voiceCase,deviceRoutineReadback:voiceCase&&voiceCase!=="off",deviceVoiceFallback:voiceCase!=="off"});
           if(voiceCase==='selected-failure'){
-            Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',deviceRoutineReadback:false,deviceVoiceFallback:true});
+            Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',deviceRoutineReadback:false,deviceVoiceFallback:true});
             s.voiceEngine='coral';
           }
           await RWDB.put('kv','state',s);
@@ -5505,7 +5505,7 @@ async def written_preview_is_not_spoken_echo(browser):
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
-      Object.assign(s.settings,{units:'lb',aiConsent:true,aiConsentProvider:'openai',
+      Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:true,aiConsentProvider:'openai',
         guideAutoStart:false,guideSpoken:false,guideEffort:false,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'written-echo',name:'Silent Coach',start:Date.now()-60000,swaps:[],
@@ -5597,6 +5597,8 @@ async def main():
         await page.locator('#pickList [data-pick="barbell-bench-press"]').first.click()
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.goto(BASE+"/#coach")
+        # This part checks the set and rest reviews themselves, so routine changes ask first here.
+        await page.evaluate("async()=>{const s=await RWDB.get('kv','state');if(s){s.settings.coachAutoApply=false;await RWDB.put('kv','state',s);}if(window.__rw?.state?.S)window.__rw.state.S.settings.coachAutoApply=false;}")
         original=await page.evaluate("async()=>[await RWDB.get('kv','active'),await RWDB.all('sessions')]")
         assert len(original[0]["exercises"][0]["sets"])>1
         async def send(text,seen):
@@ -5692,7 +5694,7 @@ async def main():
         await ctx.set_offline(False)
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
-          Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:true,aiConsentProvider:'openai',
             guideAutoStart:false,coachMicMuted:false,guidedWarmupOffer:false});
           await RWDB.put('kv','state',s);
           const active=await RWDB.get('kv','active');
@@ -5782,7 +5784,7 @@ async def main():
         """)
         await page.evaluate("""async()=>{
           const s=await RWDB.get('kv','state');
-          Object.assign(s.settings,{guideAutoStart:false,guideSpoken:false,guideEffort:false,guidedWarmupOffer:false});
+          Object.assign(s.settings,{coachAutoApply:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,guidedWarmupOffer:false});
           await RWDB.put('kv','state',s);
           const now=Date.now();
           await RWDB.put('kv','active',{id:'timed-set-guard',name:'Timed plank fixture',start:now-1000,swaps:[],
