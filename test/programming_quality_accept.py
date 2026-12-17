@@ -69,6 +69,7 @@ async def main():
         check("different movements" in why and "day between" in why, "Why this plan explains movement variety and leg recovery")
         # AI drafts: a mocked Coach draft with cardio first and three chest presses gets the same corrections.
         ai = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+        balance_request = False
         async def route(r):
             url = r.request.url
             if not url.startswith(BASE + "/"): return await r.abort()
@@ -78,7 +79,12 @@ async def main():
                 pick = lambda pats, n: [i for i, p in allowed if p in pats][:n]
                 cardio = [i for i, p in allowed if p == "cardio" and "interval" not in i and "circuit" not in i][:1]
                 lift = lambda i: {"id": i, "sets": 3, "repsMin": 6, "repsMax": 10, "restSeconds": 90, "rir": 2}
-                items = [{"id": cardio[0], "minutes": 12}] + [lift(i) for i in pick({"hpush", "ipush"}, 3) + pick({"hpull"}, 1) + pick({"vpush"}, 1)]
+                if balance_request:
+                    assert not any(i.startswith("supported-balance") for i, _ in allowed)
+                    items = [{"id": i, "sets": 2, "repsMin": 8, "repsMax": 10, "restSeconds": 90, "rir": 4}
+                             for i in pick({"squat"}, 1) + pick({"hpush"}, 1) + pick({"hpull"}, 1)]
+                else:
+                    items = [{"id": cardio[0], "minutes": 12}] + [lift(i) for i in pick({"hpush", "ipush"}, 3) + pick({"hpull"}, 1) + pick({"vpush"}, 1)]
                 return await r.fulfill(json={"json": {"blocks": [{"name": "x", "note": "", "days": [{"name": "x", "items": items}]}]}, "research": {"status": "baseline", "sources": []}})
             if "/api/" in url: return await r.abort()
             await r.continue_()
@@ -99,6 +105,32 @@ async def main():
         check(kinds[-1] == "cardio", f"AI draft: lifting moved ahead of cardio ({kinds})")
         hard = await apage.evaluate(ISSUES, [adays, "muscle"])
         check(not any("chest presses" in h for h in hard), f"AI draft: repeated chest presses removed ({[i['name'] for i in adays[0]['items']]})")
+        # The same deterministic balance allocation applies to a valid mocked AI draft.
+        balance_request = True
+        await apage.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,
+          settings:{...s.settings,readinessCheckIn:false,guideAutoStart:false},
+          profile:{...s.profile,age:72,goals:['general'],experience:'returning',limits:['impact'],
+            outcome:'Improve balance and walking confidence',sessionMin:45}});}""")
+        await apage.reload(); await apage.wait_for_selector("#rwBuildCustomize")
+        await apage.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
+        await apage.locator("#rwBuildWeeks").select_option("4")
+        await apage.get_by_role("button", name="Design with Coach", exact=True).click()
+        await expect(apage.get_by_role("heading", name="Review your plan")).to_be_visible()
+        balance_day = (await apage.evaluate(READ))[0]["items"]
+        check(sum(i["id"].startswith("supported-balance") for i in balance_day)==1, "AI draft includes a supported balance drill")
+        check(sum(i["kind"]=="strength" for i in balance_day)==3, "AI balance allocation retains the three strength movements")
+        await expect(apage.locator(".builder-answers")).to_contain_text("Supported balance practice is included")
+        await apage.get_by_role("button",name="Save & start plan",exact=True).click()
+        await apage.wait_for_function("""async()=> (await RWDB.all('programs')).some(([,p])=>p.blocks?.some(b=>
+          b.days.some(d=>d.items.some(i=>i.exId.startsWith('supported-balance')&&i.note.includes('support')))))""")
+        await apage.wait_for_url("**/#today")
+        await apage.goto(BASE+"/#plan")
+        await apage.locator('[data-act="startDay"]').first.click()
+        await apage.wait_for_url("**/#train")
+        active = await apage.evaluate("()=>RWDB.get('kv','active')")
+        balance = next(e for e in active["exercises"] if e["exId"].startswith("supported-balance"))
+        check(balance["target"]["reps"]=="10 steps total" and "support" in balance["target"]["note"] and
+              all(row["w"]=="" for row in balance["sets"]), "Train starts the supported drill with its exact steps, instructions and no weight")
         await ai.close()
         check(not errors, "no page errors: %s" % errors)
         await browser.close()
