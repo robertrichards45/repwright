@@ -24140,12 +24140,23 @@ document.addEventListener("click", async e => {
     case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideResume": {
-      if(!A||document.hidden||route()!=="train")break;
-      const reviewed=guidedWorkoutKey(A);
-      const saved=await RWDB.get("kv","active").catch(()=>null);
-      if(ACTIVE!==A||!b.isConnected||document.hidden||route()!=="train"||
-         guidedWorkoutKey(A)!==reviewed||guidedWorkoutKey(saved)!==reviewed||!guide.resume(A))
-        toast("Couldn’t verify the active workout for Guided Coach. Reopen Train and try again.");
+      if(!e.isTrusted||!A||!b.isConnected||!b.closest("#view")||document.hidden||route()!=="train"||$("#sheet"))break;
+      const reviewed=guidedWorkoutKey(A), visit=new AbortController(), path=location.hash;
+      const leave=()=>visit.abort();
+      const options={signal:visit.signal,once:true};
+      window.addEventListener("hashchange",leave,options);
+      window.addEventListener("pagehide",leave,options);
+      document.addEventListener("visibilitychange",leave,options);
+      try {
+        const saved=await RWDB.get("kv","active").catch(()=>null);
+        if(visit.signal.aborted||document.hidden||location.hash!==path||route()!=="train"||$("#sheet"))break;
+        // A benign Train redraw may replace the clicked button. Keep the tap
+        // valid only while the exact workout and a fresh Resume control remain.
+        const controls=$("#view")?.querySelectorAll('[data-act="guideResume"]');
+        if(ACTIVE!==A||controls?.length!==1||controls[0].disabled||!controls[0].getClientRects().length||
+           guidedWorkoutKey(A)!==reviewed||guidedWorkoutKey(saved)!==reviewed||!guide.resume(A))
+          toast("Couldn’t verify the active workout for Guided Coach. Reopen Train and try again.");
+      } finally { visit.abort(); }
       break;
     }
     case "guideListen": guide.listen(e.isTrusted); break;

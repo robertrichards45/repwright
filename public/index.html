@@ -66,7 +66,9 @@ nav.tabs a svg{width:24px;height:24px}
 :root[data-ts-large] main .row.between{flex-wrap:wrap;row-gap:8px}
 :root[data-ts-large] main .row.between>.btn{flex-shrink:0;max-width:100%}
 nav.tabs a.on{color:var(--acc)}
-@media(min-width:900px){
+/* The side rail: wide screens, and wide-and-short ones such as an opened iPhone Duo (about 890 × 626 points),
+   where a bottom bar would take too much of the height. */
+@media(min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){
  .app{grid-template-columns:96px 1fr;grid-template-rows:auto 1fr}
  header.top{grid-column:1/3}
  nav.tabs{position:sticky;top:64px;grid-row:2;height:calc(100dvh - 64px);grid-template-columns:1fr;align-content:start;gap:6px;border-top:0;border-right:1px solid var(--line);padding:16px 8px}
@@ -226,7 +228,7 @@ background:radial-gradient(120% 80% at 50% 0%,rgba(210,15,42,.28),rgba(11,11,12,
 #timer .t-wrap,#intervalTimer .t-wrap{min-width:min(100%,calc(75px * var(--ts,1)))}
 #timer button,#intervalTimer button{min-width:44px}
 @media(max-width:390px){#timer,#intervalTimer{gap:6px}#timer button,#intervalTimer button{padding-inline:9px}}
-@media(min-width:900px){.timer{bottom:20px}}
+@media(min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){.timer{bottom:20px}}
 .chatlog{display:grid;gap:10px}
 .cc-card{margin-top:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0));display:grid;gap:8px;white-space:normal}
 .cc-card.major{border-color:rgba(227,24,47,.55);box-shadow:inset 3px 0 0 #e3182f}
@@ -280,7 +282,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 .train-dock-tools{gap:2px 8px}
 .train-dock-tools>.row{gap:2px}
 .train-dock .tb-main{border-top:1px solid var(--line);padding-top:6px}
-@media(min-width:900px){.train-dock{padding-inline:max(16px,calc((100% - 1060px)/2))}}
+@media(min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){.train-dock{padding-inline:max(16px,calc((100% - 1060px)/2))}}
 
 .sets .pv{background:none;border:0;color:var(--mute);font-size:calc(13px * var(--ts,1));cursor:pointer;min-height:36px;padding:0 4px}.sets .pv:disabled{cursor:default}
 .sets .typ.w{color:var(--warn)}.sets .typ.d{color:var(--gold)}
@@ -295,7 +297,7 @@ label.radio,label.switch{display:flex;align-items:center;gap:10px;min-height:40p
 /* Large text (Text size Largest or big iPhone sizes): name gets the full width, buttons get their own row. */
 :root[data-ts-large] .thumbbar .tb-main{flex-wrap:wrap}:root[data-ts-large] .thumbbar .tb-info{flex:1 1 100%}:root[data-ts-large] .thumbbar .tb-main .btn{flex:1 1 0;padding-inline:8px}
 .thumbbar .btn{flex-shrink:0;min-height:44px}
-@media(min-width:900px){.thumbbar{left:96px;bottom:0}}
+@media(min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){.thumbbar{left:96px;bottom:0}}
 .thumbbar .timer{position:static;transform:none;width:auto;box-shadow:none}
 .timer .t-wrap{display:grid;flex:1;line-height:1.1}.timer .t-wrap .small{opacity:.75}
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;text-align:center}
@@ -377,7 +379,7 @@ nav.tabs{background:light-dark(rgba(246,247,248,.94),rgba(11,11,12,.94));border-
 nav.tabs a{position:relative;color:light-dark(#6a7078,#8a9099)}
 nav.tabs a.on{color:light-dark(#a20a21,#ff6a7b);background:light-dark(#f9e4e8,#2e161d)}
 nav.tabs a.on::before{content:"";position:absolute;top:-6px;left:30%;right:30%;height:2px;border-radius:2px;background:var(--acc);box-shadow:0 0 10px rgba(210,15,42,.7)}
-@media(min-width:900px){nav.tabs a.on::before{top:20%;bottom:20%;left:-8px;right:auto;width:2px;height:auto}}
+@media(min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){nav.tabs a.on::before{top:20%;bottom:20%;left:-8px;right:auto;width:2px;height:auto}}
 /* Today hero */
 .fp-hero{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;
  margin:calc(-16px - var(--hdr-h,64px)) calc(-1 * max(16px,env(safe-area-inset-left))) 0;padding:calc(var(--hdr-h,64px) + 2px) 16px 26px;min-height:calc(var(--hdr-h,64px) + 154px);

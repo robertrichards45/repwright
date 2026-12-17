@@ -3183,6 +3183,7 @@
     }
     // "Skip lunges today", "I don't want to do lunges": one exercise left out. Sets, whole workouts and days are other requests.
     if ((m = /^(?:skip|i (?:don't|do not|dont) (?:want to|wanna) do|i'?m not doing) (.+?)(?: (today|tomorrow|this time))?$/.exec(t))) {
+      if (parseNeverExercise(t)) return null; // Permanent preferences are not one-workout removals.
       const exercise = cleanName(m[1]);
       if (!exercise || /\b(?:sets?|workouts?|sessions?|days?|rest|today|tomorrow|warm ?ups?|cool ?downs?|cardio|it|this|that)\b/.test(exercise)) return null;
       return {action:"remove", exercise, dow:m[2] === "tomorrow" ? "tomorrow" : m[2] ? "today" : null, scope:m[2] === "tomorrow" ? "tomorrow" : m[2] ? "current" : null, skip:true};
@@ -3192,6 +3193,8 @@
   // "Upper A", "my leg day workout": a plan day said by its name rather than a weekday.
   function listPlanDayName(raw) {
     const d = String(raw || "").trim().replace(/^(?:all of |all )?(?:my |the |our |every |each )/, "").replace(/\s(?:workouts?|sessions?|days?)$/, "").trim();
+    // Explicit diary destinations belong to Nutrition, not named plan days.
+    if (/^(?:(?:(?:food|nutrition|meal) )?(?:logs?|diar(?:y|ies)|journals?)|nutrition|food|meals?)$/.test(d)) return null;
     return d.length >= 2 && d.length <= 30 && d.split(" ").length <= 4 && /^[a-z0-9][a-z0-9 '-]*$/.test(d)
       && !/\b(?:workouts?|plan|program|routine|schedule|training|split|today|tomorrow|week|it|this|that)\b/.test(d) ? d : null;
   }

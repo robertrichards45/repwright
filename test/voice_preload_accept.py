@@ -72,6 +72,9 @@ async def main():
         await quiet_live_handoff(browser,resume_mode="cancel")
         for mode in ("same", "changed", "held-change"):
             await quiet_live_handoff(browser,resume_mode="recover",native_receipt=mode)
+        await quiet_live_handoff(browser,resume_mode="recover",native_receipt="same",resume_interleave="redraw")
+        for displacement in ("away","changed"):
+            await quiet_live_handoff(browser,resume_mode="recover",resume_interleave=displacement)
         await failed_checkin_voice(browser)
         for mode in ("denied", "cold-success", "device", "device-busy", "device-write-denied", "denied-final", "denied-offline"):
             await selected_heart_checkin(browser,mode)
@@ -353,7 +356,7 @@ async def final_effort_never_generates_audio(browser,*,after_offline=None,panel_
         assert not errors,errors
         await ctx.close()
 
-async def quiet_live_handoff(browser,*,resume_mode=None,native_receipt=None):
+async def quiet_live_handoff(browser,*,resume_mode=None,native_receipt=None,resume_interleave=None):
     # No native speech bridge: use normal browser controls, stubbed WebRTC
     # microphone, and Audio playback that records only the chosen clip bytes.
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,
@@ -437,7 +440,52 @@ async def quiet_live_handoff(browser,*,resume_mode=None,native_receipt=None):
         await expect(page.get_by_role("button",name="End guidance",exact=True)).to_be_visible()
         await page.reload()
         active=await page.evaluate("()=>RWDB.get('kv','active')")
-        await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
+        resume=page.get_by_role("button",name="Resume Guided Coach",exact=True)
+        await resume.wait_for()
+        if resume_interleave:
+            await page.wait_for_function("()=>window.__brLaunch?.isReady()===true")
+            await page.evaluate("""()=>{
+              const old=RWDB.get, snapshot=JSON.stringify(window.__rw.state.ACTIVE);
+              const resume=document.querySelector('[data-act=guideResume]');
+              const gate=new Promise(resolve=>window.releaseResume=resolve);
+              RWDB.get=async function(store,key){
+                if(store==='kv'&&key==='active'){
+                  RWDB.get=old;
+                  window.resumeReadStarted=true;
+                  await gate;
+                }
+                return old.apply(this,arguments);
+              };
+              window.checkResume=()=>[resume.isConnected,snapshot===JSON.stringify(window.__rw.state.ACTIVE)];
+            }""")
+        await resume.click()
+        if resume_interleave:
+            await page.wait_for_function("()=>window.resumeReadStarted===true")
+            if resume_interleave=="away":
+                # Even a return to the same Train URL does not revive this tap.
+                await page.evaluate("()=>{location.hash='today'}")
+                await page.wait_for_function("()=>location.hash==='#today'&&!document.querySelector('[data-act=guideResume]')")
+                await page.evaluate("()=>{location.hash='train'}")
+                await resume.wait_for()
+            else:
+                await page.evaluate("()=>render()")
+            assert await page.evaluate("()=>checkResume()")==[False,True]
+            expected=active
+            if resume_interleave=="changed":
+                expected={**active,"name":"Different saved workout revision"}
+                await page.evaluate("(row)=>RWDB.put('kv','active',row)",expected)
+            await page.evaluate("()=>releaseResume()")
+            if resume_interleave in ("away","changed"):
+                if resume_interleave=="changed":
+                    await expect(page.get_by_text("Couldn’t verify the active workout for Guided Coach.",exact=False)).to_be_visible()
+                await page.clock.run_for(500)
+                await expect(page.locator("#guidedStatus")).to_have_count(0)
+                assert await page.evaluate("()=>RWDB.get('kv','active')")==expected
+                assert await page.evaluate("()=>[voiceClips,phoneWords,micCalls]")==[[],[],0]
+                assert not requested and not handshakes and not unexpected and not errors
+                await ctx.close()
+                print(f"PASS stale Guided Resume tap does not start guidance: {resume_interleave}")
+                return
         await expect(page.locator("#guidedStatus")).to_contain_text("Your rest timer is running")
         await page.clock.fast_forward(1000)
         assert not requested and not handshakes and not unexpected
