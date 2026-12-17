@@ -93,7 +93,7 @@ async def main():
                 await ask("what's my squat PR")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("heaviest logged back squat set is 205 lb for 5 reps")
                 print("  ok 'what did I squat last time' and 'what's my squat PR' answer from the logs on-device")
-                for q in ("what weight should I use","should I go up in weight on squats"):
+                for q in ("what weight should I use","should I go up in weight on squats","how much weight should I use for my next lift"):
                     await ask(q)
                     await expect(page.locator("#chat .msg.a").last).to_contain_text("your heaviest Back squat set was 205 lb for 5 reps. Start there")
                 await ask("what weight should I use for curls")

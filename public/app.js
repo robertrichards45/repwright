@@ -15125,7 +15125,9 @@ function coachLoadAdviceRequest(text){
   const m=new RegExp(`^(?:what|how much) (?:weight |load )?should i (?:use|lift|do|go with|put on|load)${tail}$`).exec(t)||
     new RegExp(`^should i (?:go up in weight|go up|go heavier|add weight|increase (?:the )?weight)${tail}$`).exec(t)||
     new RegExp(`^(?:suggest|recommend) (?:a |the )?weight${tail}$`).exec(t);
-  return m?{exercise:m[1]||null}:null;
+  if(!m)return null;
+  // "My next lift / set / exercise" is the current lift, not a name.
+  return {exercise:m[1]&&!/^(?:(?:my |the )?next (?:lift|set|exercise|movement)|this(?: lift| set| exercise)?|it)$/.test(m[1])?m[1]:null};
 }
 function coachLoadAdvice({exercise:wanted}){
   const workout=ACTIVE;
@@ -19486,7 +19488,8 @@ const COACH_EDIT_VERB="(?:remove|drop|take out|add|swap|replace|switch|change|ma
 function splitCoachCompound(q){
   const t=String(q||"").trim().replace(/[.!]+$/,"");
   if(t.length>300||!new RegExp(`^(?:(?:please|can you|could you)\\s+)?${COACH_EDIT_VERB}\\b`,"i").test(t))return null;
-  const parts=t.split(new RegExp(`\\s*(?:,\\s*|;\\s*|\\.\\s+|\\s+)(?:(?:and then|and also|and|then|also|plus)\\s+)?(?=${COACH_EDIT_VERB}\\b)`,"i"))
+  // A new part starts only after "and"/"then"/"also"/"plus" or a comma, semicolon or full stop, never at any verb.
+  const parts=t.split(new RegExp(`\\s*[,;.]\\s*(?:(?:and then|and also|and|then|also|plus)\\s+)?(?=${COACH_EDIT_VERB}\\b)|\\s+(?:and then|and also|and|then|also|plus)\\s+(?=${COACH_EDIT_VERB}\\b)`,"i"))
     .map(x=>x.trim().replace(/^(?:and|then|also|plus)\s+/i,"").replace(/[,;]+$/,"")).filter(Boolean);
   if(parts.length<2||parts.length>5||parts.some(x=>x.split(/\s+/).length<2))return null;
   // "It"/"them" in a later part means the exercise named in the part before it, when that is clear.
