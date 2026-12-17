@@ -46,6 +46,10 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 - Live voice: "that felt too heavy" / "change the weight to 200" / "I'm done with squats" stage the same yes/no change
   (`coach_live_handoff_accept`); reads and Adjust-today sheets stay in typed Coach. Guided answers "how many sets left".
 
+- 2026-12-17 batch D1 (client memory, on-device, `coach_memory_words_accept`): "remember that I hate lunges" / "I prefer
+  dumbbells" save a Coach memory note after a yes (typed and voice); "forget that …" deletes one matching note after a
+  yes; "what do you know about me" reads goals, schedule and notes. All coach + Guided suites pass after this batch.
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats

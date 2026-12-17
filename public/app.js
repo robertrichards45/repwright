@@ -15126,6 +15126,57 @@ function coachWorkoutExercise(words){
   const fits=l=>typeof l==="string"&&keys.some(key=>RWCoachActions.normalize(l)===key||new RegExp(`\\b${key}(?:es|s)?\\b`).test(RWCoachActions.normalize(l)));
   return {matches:ACTIVE.exercises.filter(e=>!e.skipped&&[e.name,EXI.get(e.exId)?.n].some(fits))};
 }
+// Coach memory in plain words: "remember that I hate lunges", "I prefer dumbbells", "forget that I hate lunges",
+// "what do you know about me". Saving or deleting a note is reviewed first; notes stay on this device (Coach memory
+// in Settings shows and edits them).
+async function coachMemoryTurn(q,text,parsed){
+  const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
+  if(parsed.type==="remember"&&parsed.text){
+    const entries=RWMemory.normalize(S.coachMemory);
+    if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
+    if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
+    await offerCoachChange(q,{title:"Save to Coach memory",scopeLabel:"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text}],
+      reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
+      confirm:`Save “${parsed.text}” to Coach memory?`},
+      async()=>{
+        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach"});
+        if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
+        const before=S.coachMemory;S.coachMemory=r.list;
+        try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”.`};
+      });
+    return true;
+  }
+  let m=/^(?:forget|delete|remove|drop) (?:that |the (?:note|memory) (?:that |about )?|my note (?:that |about )?)(.{3,120})$/.exec(t);
+  if(m&&!/(?:set|sets|reps?|exercise|workout|plan|from|in today|today)/.test(m[1])){
+    const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just)$/.test(w));
+    const entries=RWMemory.normalize(S.coachMemory);
+    const hits=entries.filter(e=>{const k=RWCoachActions.normalize(e.text);return words.length&&words.every(w=>k.includes(w.replace(/(?<=[a-z]{3})s$/,"")));});
+    if(hits.length!==1){await coachPost(q,hits.length?`More than one Coach memory note matches. Open Settings → Coach memory to choose. Nothing was deleted.`:`I don’t have a Coach memory note matching “${m[1]}”. Nothing was deleted.`);return true;}
+    const note=hits[0];
+    await offerCoachChange(q,{title:"Delete from Coach memory",scopeLabel:"Coach memory",rows:[{label:"Note",before:note.text,after:"Deleted"}],
+      confirm:`Delete “${note.text}” from Coach memory?`},
+      async()=>{
+        if(!RWMemory.normalize(S.coachMemory).some(e=>e.id===note.id))return {ok:false,stale:true,message:"That note changed. Ask again."};
+        const before=S.coachMemory;S.coachMemory=RWMemory.remove(S.coachMemory,note.id);
+        try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be deleted."};}
+        return {ok:true,message:`Deleted from Coach memory: “${note.text}”.`};
+      });
+    return true;
+  }
+  if(!coachCapture&&/^(?:what do you (?:know|remember) about me|what(?:'s| is) in (?:your|coach) memory|what have you (?:saved|remembered) about me|show (?:me )?(?:my |your )?(?:coach )?memory)$/.test(t)){
+    const entries=RWMemory.normalize(S.coachMemory), P=S.profile||{};
+    const goals=(P.goals||[]).map(g=>RW.FITNESS_GOALS?.[g]||g).filter(Boolean);
+    const lines=[];
+    if(goals.length)lines.push(`Goals: ${goals.join(", ")}.`);
+    if(Number(P.daysPerWeek))lines.push(`Training ${P.daysPerWeek} days a week${Number(P.sessionMin)?`, about ${P.sessionMin} minutes`:""}.`);
+    if(entries.length)lines.push(`Coach memory: ${entries.slice(-8).map(e=>e.text).join("; ")}${entries.length>8?` (and ${entries.length-8} more)`:""}.`);
+    await coachPost(q,lines.length?`${lines.join(" ")} You can edit all of it in Settings → Coach memory and your profile.`:
+      "I don’t have any Coach memory notes yet. Say “remember that…” to add one, or add notes in Settings → Coach memory.");
+    return true;
+  }
+  return false;
+}
 async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
   const t=String(text||"").replace(/[’‘]/g,"'").replace(/[?.!]+$/,"").replace(/^(?:ok |okay |hey )?(?:coach[,:]? )?(?:please )?/,"");
   const workout=ACTIVE, next=nextOpenSet(), units=S.settings.units, post=msg=>coachPost(q,msg,{movementNoWriteAt:Date.now()});
@@ -19780,6 +19831,7 @@ async function coachChangeTurnInner(q, stage = "all") {
     return true;
   }
   // "What weight should I use?" answers from this athlete's own logs on the device. It never changes a load.
+  if(stage!=="answers"&&await coachMemoryTurn(q,text,parsed))return true;
   if(stage!=="answers"&&ACTIVE&&await coachActiveWorkoutTurn(q,text,parsed,{voice:!!coachCapture}))return true;
   const loadAdvice=!coachCapture&&stage!=="answers"&&ACTIVE&&coachLoadAdviceRequest(text);
   if(loadAdvice){await coachPost(q,coachLoadAdvice(loadAdvice),{movementNoWriteAt:Date.now()});return true;}
