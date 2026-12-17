@@ -48,6 +48,12 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 - Regression: `test/coach_change_accept.py` covers actual review/confirm, cancel and undo, retained running and paused timers, and one correct post-expiry target. `test/coach-edit-rest-handoff.test.cjs` covers the exact callback deadline edge.
 - Data continuity: `test/populated_migration_accept.py` verifies exported/restored warm-up-only and cooldown history, exact saved sets, and no duplicate history on reimport. This is software evidence, not iPhone audio or TestFlight install verification.
 
+## Dot · interrupted Guided questions and exact prior sets
+
+- `public/guided-session.js`: a pending general Guided question no longer owns a reply after leaving Train, page hide, or backgrounding. A fresh question still works without reopening the microphone automatically. Mocked browser responses exercise the real typed check-in path; no provider or installed iPhone verification.
+- `public/app.js`: compact Train and Quick Log match ordinary previous working loads to verified original set numbers where available. A workout whose first set was unlogged cannot fill that gap from a later recorded set. Historical records and saved programming remain unchanged.
+- Browser coverage: `test/guided_question_lifecycle_accept.py` and `test/coach_local_reference_accept.py`. Keep native dictation readiness and phase timer ownership separate.
+
 ## Recent verified handoff
 
 - [#537](https://github.com/robertrichards45/repwright/pull/537): automatic next-exercise cue after warm-up and installed bridge token compatibility. Live on the web deployment at `22916d8`. Physical-device audio and lock-screen behavior are not verified.

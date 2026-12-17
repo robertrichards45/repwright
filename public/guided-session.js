@@ -3203,7 +3203,15 @@ window.RWGuidedSession = (() => {
       remainingPeerEpoch++;
       remainingVoice?.abort();
     });
+    function cancelDepartedQuestion() {
+      const scope = session, pending = scope?.question;
+      if (!pending) return;
+      delete scope.question;
+      pending.abort();
+      if (scope.status === "Thinking…") status("That question was interrupted. Ask again when you’re ready.");
+    }
     window.addEventListener("hashchange",event=>{
+      cancelDepartedQuestion();
       clearPhysicalReadback();
       phaseCueVisitStarted=Date.now();
       routeEpoch++;
@@ -3219,6 +3227,7 @@ window.RWGuidedSession = (() => {
       }
     });
     window.addEventListener("pagehide",()=>{
+      cancelDepartedQuestion();
       clearPhysicalReadback();
       routeEpoch++;
       if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
@@ -3227,7 +3236,10 @@ window.RWGuidedSession = (() => {
     });
     document.addEventListener("visibilitychange", () => {
       phaseCueVisitStarted=Date.now();
-      if(document.hidden)clearPhysicalReadback();
+      if(document.hidden){
+        cancelDepartedQuestion();
+        clearPhysicalReadback();
+      }
       if (!document.hidden) {
         if(session?.interruptedRecoveryBpm?.valid()&&!currentPrompt())
           status("Heart rate wasn’t saved. Check in again and say your BPM for this interval.");
@@ -5500,6 +5512,8 @@ window.RWGuidedSession = (() => {
         return reply(answer.text);
       } catch {
         if (session === scope && available() && !controller.signal.aborted) status("The coach couldn’t answer that right now.");
+      } finally {
+        if (scope.question === controller) delete scope.question;
       }
     }
     function reviewCamera(exercise, set, summary) {
