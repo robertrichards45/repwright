@@ -1788,7 +1788,8 @@ VIEWS.edit = () => {
     editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d)),scope:scope==="week"||scope==="today"?"week":"phase",today:scope==="today"};
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">${editBuf.today ? "Edit today’s workout" : "Edit " + esc(d.name)}</h1><p class="small mute">${editBuf.today ? `Changes apply to today’s ${esc(d.name)} only. Other weeks stay as planned, and Start workout uses what you save here.` : "Saved workouts and your active session don’t change."} The original plan and earlier versions stay in Edit history.</p></div>
-  ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
+  ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase (${weekSpan(b.weeks)})</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
+  ${!editBuf.today ? (others => others.length ? `<p class="small mute" data-other-phases>${others.map(o => `${esc(o.name)} (${weekSpan(o.weeks)})`).join(", ")} ${others.length === 1 ? "has its own version" : "have their own versions"} of this day. Edit ${others.length === 1 ? "it" : "them"} from ${others.length === 1 ? "that week" : "those weeks"} in Plan.</p>` : "")(p.blocks.filter(o => o !== b && o.weeks.some(w => w > Math.max(...b.weeks)) && o.days.some(x => x.dow === d.dow))) : ""}
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
@@ -1863,6 +1864,8 @@ function planTempo(raw){
   if(text.length>24||parts.length<3||parts.length>4||parts.some(part=>!/^(?:\d{1,2}|x)$/i.test(part)))return false;
   return parts.map(part=>part.toUpperCase()).join("-");
 }
+// "weeks 1–2", "week 3"
+const weekSpan = weeks => { const w = [...weeks].sort((a, b) => a - b); return w.length > 1 ? `weeks ${w[0]}–${w[w.length - 1]}` : `week ${w[0]}`; };
 async function persistDayEdit(copy=false) {
   const p=prog(),edit=editBuf;
   if(planEditSaving||!edit)return;
