@@ -21058,10 +21058,17 @@ async function coachBulkLiftTargets(q,request){
 }
 
 function coachFutureLiftRequest(words,{unscoped=false}={}){
-  const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/, "");
+  let text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna|would like to|'d like to) |let'?s )?/, "");
+  // "Do 4 sets of 8 on bench" and "bench should be 4x8" say the same as "make bench 4x8", the lift and target in the other order.
+  const reworded=/^do\s+(.+?)\s+(?:on|for)\s+(?:my |the )?(.+?)((?:\s+(?:going forward|from now on|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good))?)$/.exec(text)
+    ||(m=>m&&[m[0],m[2],m[1],m[3]])(/^(?:my |the )?(.+?)\s+should\s+(?:always\s+)?be\s+(.+?)((?:\s+(?:going forward|from now on|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good))?)$/.exec(text));
+  if(reworded){
+    if(!coachReadLiftTargetClause(reworded[1])||/\b(?:yesterday|tonight|last|next|this|sets?|reps?|goal|target|body|calories|protein|carbs|fat|water|steps|cardio|day|week|workouts?|sessions?|program|plan|(?:sun|mon|tues|wednes|thurs|fri|satur)days?)\b/.test(reworded[2]))return null;
+    text=`make ${reworded[2]} ${reworded[1]}${reworded[3]}`;
+  }
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
   if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
-  const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts)$/.exec(text);
+  const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts|every week|each week|every workout|each workout|in every workout|for every workout|every time|permanently|for good)$/.exec(text);
   const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
   let m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
   if(!m){
@@ -21072,7 +21079,8 @@ function coachFutureLiftRequest(words,{unscoped=false}={}){
       if(coachReadLiftTargetClause(value))m=[target,head[1],parts.slice(0,i).join(" "),value];
     }
   }
-  if(!m||/\bcardio\b/.test(m[2]))return null;
+  // A weekday belongs to that day's prescription, which this whole-program reader can't keep to one day.
+  if(!m||/\b(?:cardio|(?:sun|mon|tues|wednes|thurs|fri|satur)days?(?:'s)?|yesterday(?:'s)?)\b/.test(m[2]))return null;
   // With no "from now on" or "every", the caller asks whether the change is for the next workout or every one.
   const open=!m[1]&&!suffix;
   if(open&&!unscoped)return null;
@@ -21112,7 +21120,8 @@ function coachFutureLiftParts(m,future){
 }
 function coachReadLiftTargetClause(value){
   const setWords="(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)",repWords="(\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
-  const weight="(?:\\s+(?:at|using|with)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(lb|kg))?$";
+  // "at 225" with no unit is a weight in the person's own units; "with" or "using" still need one.
+  const weight="(?:\\s+(?:at|using|with)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(lb|kg)|\\s+at\\s+(\\d{1,4}(?:\\.\\d{1,2})?))?$";
   // "5 sets of 5", and the shorthand "5x5", "3 x 8-10" or "4 by 8".
   const prescription=new RegExp("^"+setWords+"\\s+sets?(?:\\s+of\\s+"+repWords+"(?:\\s+reps?)?)?"+weight).exec(value)||
     new RegExp("^"+setWords+"\\s*(?:x|×|by)\\s*"+repWords+"(?:\\s+reps?)?"+weight).exec(value);
@@ -21139,7 +21148,8 @@ function coachReadLiftTargetClause(value){
     }
     return null;
   }
-  const [,set,reps,load,unit]=prescription;
+  const [,set,reps,unitLoad,givenUnit,bareLoad]=prescription;
+  const load=unitLoad||bareLoad, unit=givenUnit||(typeof S!=="undefined"&&S?.settings?.units==="kg"?"kg":"lb");
   const count=number(set), repCount=reps?number(reps):null;
   return {changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
     invalid:count<1||count>10||(reps&&(typeof repCount==="number"&&repCount<1))||(load&&(Number(load)<=0||Number(load)>2000))};

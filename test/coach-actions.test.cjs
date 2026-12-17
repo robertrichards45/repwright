@@ -2054,12 +2054,12 @@ test("reads one-day and one-week prescription changes and leaves open-ended ones
 });
 
 // The future-lift reader lives in app.js; load just its three functions.
-function futureLiftReader() {
+function futureLiftReader(units) {
   const src = require("node:fs").readFileSync(require.resolve("../public/app.js"), "utf8");
   const grab = name => src.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}`, "m"))?.[0];
   const code = ["coachReadLiftTargetClause", "coachFutureLiftParts", "coachFutureLiftRequest"].map(grab);
   assert.ok(code.every(Boolean));
-  const env = {RWCoachActions: C, RWGuided: {}};
+  const env = {RWCoachActions: C, RWGuided: {}, ...(units ? {S: {settings: {units}}} : {})};
   require("node:vm").runInNewContext(code.join("\n"), env);
   return (...args) => JSON.parse(JSON.stringify(env.coachFutureLiftRequest(...args)));
 }
@@ -2084,6 +2084,21 @@ test("future lift targets: with no day or \"from now on\" the request is marked 
   assert.equal(F("change bench to 4 sets of 8", {unscoped:true}).unscoped, true);
   assert.equal(F("make squats 5x5 from now on", {unscoped:true}).unscoped, undefined);
   for (const q of ["make squats 5x5 tomorrow", "set the timer to 5 minutes", "make my workouts easier"])
+    assert.equal(F(q, {unscoped:true}), null, q);
+});
+
+test("future lift targets: \"every week\", a weight with no unit, \"do 4x8 on bench\" and \"bench should be 4x8\"", () => {
+  const F = futureLiftReader("lb");
+  assert.deepEqual(F("make squats 3x5 at 225 every week"), {name:"squats", changes:{sets:3, reps:"5", load:"225 lb"}, invalid:false});
+  assert.deepEqual(futureLiftReader("kg")("make squats 3x5 at 100 from now on").changes.load, "100 kg", "a bare weight is in the person's own units");
+  assert.deepEqual(F("make squats 3x5 at 225", {unscoped:true}).unscoped, true);
+  for (const q of ["bench should be 4x8 from now on", "do 4 sets of 8 on bench from now on", "do 4x8 for bench every workout"])
+    assert.deepEqual(F(q), {name:"bench", changes:{sets:4, reps:"8"}}, q);
+  for (const q of ["my bench should be 4x8", "I want to do 4x8 on bench", "let's do 4x8 on bench"])
+    assert.deepEqual(F(q, {unscoped:true}), {name:"bench", changes:{sets:4, reps:"8"}, unscoped:true}, q);
+  assert.equal(F("change bench to 4x8 with 185", {unscoped:true}), null, "only \"at\" takes a weight with no unit");
+  for (const q of ["make Friday's curls 4x12 every week", "bench yesterday should be 3x8", "the oatmeal should be 2 servings",
+    "my goal weight should be 180 lb", "do 5x5 on squats today", "my workout should be 45 minutes", "do 3 sets on Monday"])
     assert.equal(F(q, {unscoped:true}), null, q);
 });
 
