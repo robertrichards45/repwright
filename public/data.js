@@ -361,11 +361,15 @@ RW.EX_RAW = [
 ["Doorway pec stretch","mobility","","bw","mobility",0,"B"],
 ["Hamstring floss (lying)","mobility","","bw","mobility",0,"B"],
 ["Child's pose","mobility","","bw","mobility",1,"FB"],
-["World's greatest stretch","mobility","","bw","mobility",1,"B"]
+["World's greatest stretch","mobility","","bw","mobility",1,"B"],
+["Supported balance — side steps","mobility","","bw","mobility",0,"KB"],
+["Supported balance — heel-to-toe walk","mobility","","bw","mobility",0,"KB"]
 ];
 
 /* Special cues for key exercises */
 RW.CUE_OVERRIDE = {
+  "Supported balance — side steps":["Keep both hands on a fixed rail or counter as needed","Take small steps sideways and bring your feet together","Keep looking forward and avoid rushing","Stop if you cannot stay steady with support"],
+  "Supported balance — heel-to-toe walk":["Stand beside a fixed rail or counter","Place the heel just ahead of the other toes; shorten the step if needed","Keep your eyes forward and use the support throughout","Stop if you cannot stay steady with support"],
   "Suitcase carry (one dumbbell)":["Hold one heavy dumbbell at your side","Walk tall—don't lean toward or away","Short, controlled steps","Switch hands each set"],
   "Weighted dead bug":["Lie on your back, knees and hips at 90°","Hold one dumbbell over your chest with both hands","Lower one leg slowly while the dumbbell stays still","Lower back stays pressed into the floor"],
   "Half-kneeling landmine press":["Bar end wedged in a corner on a towel, or in a landmine","Kneel on the knee on the same side as the pressing arm","Squeeze that glute so the back doesn't arch","Press up and forward along the bar's arc"],

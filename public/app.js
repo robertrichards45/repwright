@@ -19597,7 +19597,10 @@ async function coachRunCompoundNext(){
 }
 async function coachChangeTurn(q, stage = "all") {
   const parts=!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
-  if(!parts)return coachChangeTurnWithFallback(q, stage);
+  // The paired phase editors already review and commit both routines together.
+  // Keep that transaction intact when the generic multi-change splitter recognizes its wording.
+  if(!parts||RWCoachActions.parseActivePhaseRoutineBundle(q)||RWCoachActions.parseFuturePhaseRoutineBundle(q)||
+     RWCoachActions.parseUnscopedPhaseRoutineBundle(q))return coachChangeTurnWithFallback(q, stage);
   coachCompound={rest:parts.slice(1),at:Date.now()};
   await chatAppend({role:"user",content:q,local:true});
   await coachPost(null,`That’s ${parts.length} changes. I’ll review them one at a time, starting with “${parts[0]}”.`);

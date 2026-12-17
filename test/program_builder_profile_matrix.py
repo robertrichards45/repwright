@@ -137,6 +137,7 @@ INSTALL = r"""() => {
       }
       if(fixture.mustRefuse)problems.push(['outside-approved-scope',fixture.mustRefuse]);
       if(fixture.trainer){
+        const balanceIds=new Set(["supported-balance-side-steps","supported-balance-heel-to-toe-walk"]);
         for(const block of proposed.blocks){
           const items=block.days.flatMap(day=>day.items);
           if(fixture.id==="trainer-weight-loss"&&(!items.some(row=>row.kind==="strength")||
@@ -148,6 +149,15 @@ INSTALL = r"""() => {
             problems.push(['beginner-exercise-complexity',block.name]);
           if(fixture.id==="trainer-limited-equipment"&&items.some(row=>highSkill.includes(row.exId)))
             problems.push(['unverified-exercise-proficiency',block.name]);
+          const balanceDays=block.days.filter(day=>day.items.some(row=>balanceIds.has(row.exId)));
+          if(fixture.balanceMode==="required"&&(balanceDays.length<Math.min(3,fixture.sessions)||
+            balanceDays.some(day=>!day.items.some(row=>row.kind==="strength"))||
+            items.some(row=>balanceIds.has(row.exId)&&(row.kind!=="mobility"||!row.note.includes("support")))))
+            problems.push(['functional-balance-coverage',block.name,balanceDays.length]);
+          if(fixture.balanceMode==="excluded"&&(balanceDays.length||!proposed.answers.some(line=>line.includes("balance practice is unavailable"))))
+            problems.push(['functional-balance-exclusions',block.name]);
+          if(fixture.balanceMode==="declined"&&balanceDays.length)
+            problems.push(['functional-balance-declined',block.name]);
         }
       }
       const unique=[...new Map(problems.map(problem=>[JSON.stringify(problem),problem])).values()];
@@ -229,7 +239,11 @@ def trainer_scenarios(base):
         dict(common, id="trainer-athletic", goal="strength", outcome="Improve sprint acceleration, jumping power and agility"),
         dict(common, id="trainer-beginner", goal="general", experience="new", minutes=30, recovery="limited"),
         dict(common, id="trainer-older-adult", goal="general", age=72, experience="returning", minutes=30,
-             limits=["impact"], outcome="Improve balance and walking confidence"),
+             limits=["impact"], outcome="Improve balance and walking confidence", balanceMode="required"),
+        dict(common, id="trainer-balance-goal", goal="general", age=40, outcome="Improve my balance", balanceMode="required"),
+        dict(common, id="trainer-balance-excluded", goal="general", age=72, activities=["cycling"],
+             onlyActivities=True, gear=["bw","bk"], outcome="Improve balance", balanceMode="excluded"),
+        dict(common, id="trainer-balance-declined", goal="general", age=72, outcome="No balance exercises", balanceMode="declined"),
         dict(common, id="trainer-limited-equipment", goal="strength", gear=["bw","bd"]),
         dict(common, id="trainer-back-restriction", goal="strength", limitNotes="I have back problems.",
              prefer="conventional deadlift, back squat, leg press", backRestriction=True),
@@ -267,7 +281,7 @@ def main():
     parser.add_argument("--report-only",action="store_true",help="Show current findings without a failing command status")
     parser.add_argument("--quality",action="store_true",default=os.environ.get("REPWRIGHT_QA_QUALITY")=="1",
                         help="Include an internal diagnostic and preference cases")
-    parser.add_argument("--trainer-review",action="store_true",help="Print ten representative prescriptions with their evidence")
+    parser.add_argument("--trainer-review",action="store_true",help="Print representative prescriptions with their evidence")
     args=parser.parse_args()
     if urlparse(args.base).hostname not in {"127.0.0.1","localhost","::1"}:
         parser.error("This synthetic test must use a loopback instance")
