@@ -111,3 +111,12 @@ test("this/that means the lift you're on", () => {
   assert.equal(canon("Remove that exercise"), "skip Barbell bench press");
   assert.equal(canon("Use 30 pounds instead"), "change the weight to 30");
 });
+
+test("found in the first real-AI run: undo paraphrases, rest words, time limits", () => {
+  for (const s of ["Actually, go back to what I was doing before.", "put it back", "change it back", "revert that", "back to how it was"])
+    assert.equal(canon(s), "undo that", s);
+  assert.equal(canon("give me another minute of rest"), "start rest for 60 seconds");
+  assert.equal(canon("give me another minute of rest", RESTING), "add 60 seconds to my rest");
+  for (const [s, n] of [["I'm running behind. Get me out of here in 20 minutes.", 20], ["I need to be done in 25 minutes", 25], ["I've only got 30 minutes", 30]])
+    assert.equal(canon(s), `I only have ${n} minutes`, s);
+});

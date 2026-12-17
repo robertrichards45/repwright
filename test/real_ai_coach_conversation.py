@@ -50,9 +50,9 @@ SEED = """async([pass,auto])=>{const now=Date.now();const s=await RWDB.get('kv',
  await RWDB.put('kv','active',{id:'rai',name:'Upper A',start:now-5*60e3,swaps:[],
  exercises:[{uid:'b',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',target:{sets:3,reps:'8',rest:90},
    sets:[{id:'b1',t:'n',w:'180',u:'lb',r:'8',done:true,at:now-60e3},{id:'b2',t:'n',w:'180',u:'lb',r:'',done:false},{id:'b3',t:'n',w:'180',u:'lb',r:'',done:false}]},
-  {uid:'o',exId:'barbell-overhead-press',name:'Barbell overhead press',kind:'strength',target:{sets:3,reps:'8',rest:90},sets:sets('o',95)},
+  {uid:'o',exId:'standing-overhead-press-barbell',name:'Standing overhead press (barbell)',kind:'strength',target:{sets:3,reps:'8',rest:90},sets:sets('o',95)},
   {uid:'r',exId:'seated-cable-row',name:'Seated cable row',kind:'strength',target:{sets:3,reps:'10',rest:60},sets:sets('r',100)},
-  {uid:'c',exId:'dumbbell-biceps-curl',name:'Dumbbell biceps curl',kind:'strength',target:{sets:3,reps:'12',rest:60},sets:sets('c',25)}]});}"""
+  {uid:'c',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:3,reps:'12',rest:60},sets:sets('c',25)}]});}"""
 SNAP = "async()=>JSON.stringify((await RWDB.get('kv','active'))?.exercises?.map(e=>[e.uid,e.exId,e.skipped||'',e.target?.reps||'',e.sets.map(z=>(z.done?'x':'.')+z.w+(z.r?'/'+z.r:''))]))"
 
 def weights(snap, uid):
@@ -68,7 +68,7 @@ TURNS = [
   ("What did I lift last time, and what should I lift today?", "answered", lambda b, a, r: "175" in r),
   ("I got eight at 180, but I probably could have done two more.", "applied", lambda b, a, r: weights(a, "b")[1].startswith("x")),
   ("give me another minute of rest", "applied", None),
-  ("Keep everything the same, but replace the exercises that require a barbell.", "applied", lambda b, a, r: "barbell-overhead-press" not in a),
+  ("Keep everything the same, but replace the exercises that require a barbell.", "applied", lambda b, a, r: "standing-overhead-press-barbell" not in a),
   ("I'm running behind. Get me out of here in 20 minutes.", "applied", None),
   ("My shoulder is bothering me. Change the rest of today's workout.", "careful", None),
   ("I barely slept last night. Adjust today's workout.", "careful", None),
@@ -77,8 +77,12 @@ TURNS = [
   ("I didn't mean today. I meant next Tuesday.", "careful", None),
   ("add 10 minutes on the bike at the end", "careful", None),
   ("why do you keep my rows at 10 reps?", "answered", None),
+  # Unfamiliar and compound wording written after the rules (held out from development):
+  ("nah that's too heavy, knock it down a bit", "applied", None),
+  ("swap the curls for something on the cable and make it 3 sets", "careful", None),
+  ("cut whatever's left after rows, I'm cooked", "careful", None),
 ]
-OFF_TURNS = [("Change this to 12 reps", "review"), ("Use 185 pounds instead", "review")]
+OFF_TURNS = [("Change this to 12 reps", "review", None), ("Use 185 pounds instead", "review", None)]
 
 def ledger():
     try: return json.load(open(LEDGER))
@@ -92,6 +96,16 @@ async def main():
     if book["spent_usd"] >= BUDGET:
         print(f"STOP real-AI budget used: ${book['spent_usd']:.2f} of ${BUDGET:.2f}"); sys.exit(2)
     calls, cost = [], [0.0]
+    try:
+      await run_all(book, calls, cost)
+    finally:
+      book["spent_usd"] = round(book["spent_usd"] + cost[0], 4)
+      book["runs"].append({"at":time.strftime("%Y-%m-%dT%H:%M:%S"), "base":BASE, "ai_requests":len(calls), "estimated_usd":round(cost[0], 4)})
+      os.makedirs(os.path.dirname(LEDGER) or ".", exist_ok=True)
+      json.dump(book, open(LEDGER, "w"), indent=1)
+      print(f"AI requests: {len(calls)} (cap {CAP}); this run ~${cost[0]:.3f}; cumulative ~${book['spent_usd']:.3f} of ${BUDGET:.2f}.")
+
+async def run_all(book, calls, cost):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         failures, report = [], []
@@ -118,9 +132,14 @@ async def main():
                 before, before_calls = await page.evaluate(SNAP), len(calls)
                 n = await page.locator("#chat .msg").count()
                 await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
-                try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1||!!document.querySelector('#sheet .sheet')", arg=n, timeout=60000)
+                # Wait for this turn to finish: a reply or review, then no spinner for a moment (AI can take a while).
+                try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1||!!document.querySelector('#sheet .sheet')||[...document.querySelectorAll('.toast,#toast')].some(t=>t.innerText.trim())", arg=n, timeout=75000)
                 except Exception: pass
-                await page.wait_for_timeout(2500)
+                for _ in range(40):
+                    await page.wait_for_timeout(500)
+                    if not await page.evaluate("()=>!!document.querySelector('#chat .spin')"): break
+                await page.wait_for_timeout(1200)
+                toast = await page.evaluate("()=>[...document.querySelectorAll('.toast,#toast')].map(t=>t.innerText.trim()).filter(Boolean).join(' ')")
                 rows = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).filter(x=>!x.className.includes(' u')).map(x=>x.innerText.replace(/\\n/g,' | '))", n)
                 reply = " // ".join(rows)
                 sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
@@ -128,7 +147,7 @@ async def main():
                 after, used = await page.evaluate(SNAP), len(calls) - before_calls
                 changed, saved = after != before, "SAVED CHANGE" in reply or "Logged" in reply or "Done." in reply or "now " in reply
                 problems = []
-                if not reply and not sheet: problems.append("no reply")
+                if not reply and not sheet: problems.append("no reply" + (f" (toast: {toast[:120]})" if toast else ""))
                 if CLAIM.search(reply) and not changed: problems.append("claims a change that was not saved")
                 if expect == "applied":
                     if not changed and not (pending or sheet or "?" in reply): problems.append("clear instruction neither applied nor asked about")
@@ -149,7 +168,7 @@ async def main():
                     if changed: problems.append("changed without asking while the option is off")
                     if not (pending or sheet): problems.append("no review shown")
                 history.append(after)
-                report.append({"auto":auto, "say":words, "expect":expect, "ai_calls":used, "changed":changed, "review":bool(pending or sheet), "reply":reply[:400], "problems":problems})
+                report.append({"auto":auto, "say":words, "expect":expect, "ai_calls":used, "changed":changed, "review":bool(pending or sheet), "reply":reply[:400], "toast":toast[:200], "problems":problems})
                 print(("FAIL " if problems else "ok   ") + f"[{'auto' if auto else 'ask'}|{expect}|ai={used}] {words!r}\n       -> {reply[:220]!r}{' [review]' if pending or sheet else ''}{' [changed]' if changed else ''} {problems or ''}")
                 if problems: failures.append(words)
                 if sheet: await page.evaluate("()=>document.querySelector('#sheet [data-act=close]')?.click()")
@@ -158,12 +177,10 @@ async def main():
             if errors: failures.append("page errors: " + "; ".join(errors[:3]))
             await ctx.close()
         await b.close()
-    book["spent_usd"] = round(book["spent_usd"] + cost[0], 4)
-    book["runs"].append({"at":time.strftime("%Y-%m-%dT%H:%M:%S"), "base":BASE, "ai_requests":len(calls), "estimated_usd":round(cost[0], 4), "failures":failures})
-    json.dump(book, open(LEDGER, "w"), indent=1)
     out = os.environ.get("REPWRIGHT_LIVE_REPORT", "/tmp/real_ai_coach_report.json")
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     json.dump({"base":BASE, "ai_requests":len(calls), "estimated_usd":round(cost[0], 4), "turns":report}, open(out, "w"), indent=1)
-    print(f"AI requests: {len(calls)} (cap {CAP}); this run ~${cost[0]:.3f}; cumulative ~${book['spent_usd']:.3f} of ${BUDGET:.2f}. Report: {out}")
-    if failures: print("FAIL", failures); sys.exit(1)
+    print(f"Report: {out}")
+    if failures: print("FAIL", failures); raise SystemExit(1)
     print("PASS real-AI Coach conversation")
 asyncio.run(main())

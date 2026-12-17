@@ -14280,7 +14280,7 @@ VIEWS.coach = () => {
     <div class="row between"><h2 id="coachConversationTitle">Conversation</h2>
       ${CHAT.length ? '<button class="btn sm ghost" data-act="clearChat">New chat</button>' : ""}</div>
   <div class="chatlog" id="chat" aria-label="Coach conversation" ${CHAT.length ? 'tabindex="0"' : ""}>${CHAT.length ? "" : '<p class="small mute coach-empty">Ask about your training, plan, or recent workouts.</p>'}${CHAT.map((m, i) => `<div class="msg ${m.role === "user" ? "u" : "a"}">${m.local === true && m.role === "assistant" ? '<span class="small mute">On-device answer</span><br>' : ""}${esc(m.content)}${m.local&&m.programScience?.id&&Number.isInteger(m.programScience.week) ? `<div><a class="fp-link" href="#programscience/${m.programScience.week}/${encodeURIComponent(m.programScience.id)}">Scientific program review</a></div>` : ""}${m.change ? coachChangeCard(m.change) : ""}${m.choices && i === CHAT.length - 1 && coachChangeQuestion ? `<div class="cc-choices">${m.choices.map(c => `<button type="button" class="btn sm" data-act="coachChoice" data-q="${esc(c.label)}">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>`).join("")}</div>
-  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "disabled" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
+  <form id="coachForm" class="row composer"><input type="text" id="coachIn" placeholder="Ask ${cname}" autocomplete="off" aria-label="Message"><button class="btn pri" ${coachBusy ? "aria-busy=\"true\"" : ""}>Send</button><button class="btn" type="button" data-act="liveCoach" aria-label="Talk to Coach">${ic("mic",18)}</button></form>
   </section>
   ${CHAT.length ? "" : `<section class="coach-quick"><h2>Quick coaching</h2><div class="fp-quick">${quick.map(([i,t,q]) => `<button class="fp-qa" data-act="ask" data-q="${esc(q)}">${ic(i,20)}<b>${t}</b></button>`).join("")}</div></section>`}
   <section class="card coach-tools"><h2>Training tools</h2>
@@ -14332,8 +14332,11 @@ VIEWS.coach.after = () => {
   if(input)input.oninput=()=>coachDraftStore(input.value);
   $("#coachForm").onsubmit = e => {
   e.preventDefault();
-  if(coachBusy)return;
   const field=$("#coachIn"),v=field.value.trim();
+  if(coachBusy){
+    if(v&&coachTypedQueue.length<3){coachTypedQueue.push({q:v,options:{typedHere:e.isTrusted}});field.value="";coachDraftStore("");toast("Got it. I’ll answer that next.");}
+    return;
+  }
   if(v){field.value="";coachDraftStore("");ask(v,{typedHere:e.isTrusted});}
 }; };
 function reviewCoachBuilder(intent){
@@ -15251,8 +15254,9 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     const without=new RegExp(`^(?:keep everything (?:else )?the same(?: but| and)? )?(?:replace|swap|switch|change|sub|substitute) (?:out )?(?:all )?(?:the |my |of the )?(${gearWords}) (?:exercises|lifts|movements|stuff|work)(?: (?:with|for|to) .+)?$|^(?:keep everything (?:else )?the same(?: but| and)? )?(?:replace|swap) (?:out )?(?:all )?(?:the )?(?:exercises|lifts|movements) that (?:need|require|use|take) (?:a |the )?(${gearWords})$|^(?:there is |there are |i have )?no (${gearWords})(?: today| available| here)?$|^(?:the |all the )?(${gearWords}) (?:is|are) (?:all )?(?:taken|busy|in use|occupied|broken|out of order)(?: today)?$`).exec(t.replace(/\bkeep everything the same\b,?/,"keep everything the same"));
     if(without){
       const key=kinds[without[1]||without[2]||without[3]||without[4]];
-      const have=[...new Set([...(workout.equipmentToday?.available||equipFor(S.activeEquip||"home")),...workoutEquipment(workout.exercises),"bw"])].filter(k=>k!==key);
-      const P={...proposeEquip([],"custom",have),title:`Today without the ${RW.EQUIP[key].toLowerCase().split(" /")[0]}`};
+      const P={...proposeEquip([key],"without"),title:`Today without the ${RW.EQUIP[key].toLowerCase().split(" /")[0]}`};
+      const kept=workout.exercises.filter(e=>!e.skipped&&started(e)&&!hasEquip(exOf(e.exId).e,workoutEquipment(workout.exercises).filter(k=>k!==key)));
+      if(kept.length)P.rejected=[...(P.rejected||[]),...kept.map(e=>`${e.name} already has logged sets, so it stays as it is`)];
       if(!P?.diff?.length)return post(`Nothing left in today’s workout uses ${RW.EQUIP[key].toLowerCase()}. Nothing changed.`),true;
       if(S.settings.coachAutoApply!==false)return await offerActiveP(q,{...P,expectedWorkout:JSON.stringify(workout)},`Swapping the ${RW.EQUIP[key].toLowerCase()} exercises for today.`),true;
       await post(`Here’s this workout without ${RW.EQUIP[key].toLowerCase()}. Review it; nothing changes until you accept.`);
@@ -17194,7 +17198,32 @@ async function coachIntentActionText(hit){
   if(hit.action==="ready")return `Let’s go. ${await next()}`.trim();
   return null;
 }
+// One read-only question answered from the device, or null. Shared by compound questions.
+async function coachLocalReadOnly(part){
+  const parsed=RWGuided.parse(part);
+  if(ACTIVE&&parsed.type==="get_exercise_history"){
+    const result=await dispatchGuidedAction(parsed).catch(()=>null);
+    return result?coachLocalRead(parsed,result):null;
+  }
+  if(ACTIVE&&parsed.type==="next")return readNextSetTarget("identity");
+  const guided=await coachGuidedLocalAnswer(part).catch(()=>null);
+  if(guided)return guided;
+  if(RWCoachActions.parseProgressQuestion?.(part))return coachLocalProgress(part);
+  return null;
+}
+// "What did I lift last time, and what should I lift today?": two questions the device can each answer get one
+// combined answer. If any part needs reasoning, the whole message goes on to AI as written.
+async function coachCompoundRead(q){
+  const parts=String(q||"").split(/\?\s*|,?\s+and\s+(?=(?:what|how|should|when|which|is|am|do|can)\b)|;\s*/i).map(x=>x.trim()).filter(x=>x.split(/\s+/).length>=2);
+  if(parts.length<2||parts.length>3)return false;
+  const answers=[];
+  for(const part of parts){const a=await coachLocalReadOnly(part);if(!a)return false;answers.push(a);}
+  await chatAppend({role:"user",content:q,local:true},{role:"assistant",content:answers.join(" "),local:true});
+  if(route()==="coach")render();
+  return true;
+}
 async function coachIntentTyped(q){
+  if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.canonical&&RWCoachActions.normalize(hit.canonical)!==RWCoachActions.normalize(q)){
@@ -18586,7 +18615,14 @@ function offerActiveP(q, P, say, label = "This workout only") {
   if(typeof P.expectedWorkout!=="string"||guidedWorkoutKey(ACTIVE)!==P.expectedWorkout)
     return coachPost(q,"The workout changed before this review. Nothing was changed.");
   return offerCoachChange(q, {title:P.title, rows:P.diff.map(d => ({label:"Today", before:"", after:d})), reason:P.explain || "", scopeLabel:label, major:false, workoutTrace:true, confirm:say, routine:P.routine!==false},
-    async () => { const r = await coachActiveWrite(P); return r.ok ? {...r, message:"Done. I updated today’s workout and will coach you from the new plan.", after:() => coachResumeGuided()} : r; });
+    async () => {
+      const r = await coachActiveWrite(P);
+      // Say exactly what changed and what didn't, never a generic "done".
+      const changed = P.diff.filter(d => !/^Equipment for this workout:/.test(d)).map(d => d.replace(/ — .*$/, ""));
+      const notChanged = (P.rejected || []).slice(0, 3);
+      const message = `${changed.length ? `Done: ${changed.slice(0, 4).join("; ")}.` : "Updated today’s equipment."}${notChanged.length ? ` Not changed: ${notChanged.join("; ")}.` : ""} Say “undo that” to put it back.`;
+      return r.ok ? {...r, message, after:() => coachResumeGuided()} : r;
+    });
 }
 
 // Voice (guided and live) uses the same engine. Returns what to say, or null when it isn't a change request.
@@ -22953,7 +22989,14 @@ async function coachFromFeedback(q, want) {
   return true;
 }
 
-async function ask(q,options={}) { return diagWatchCoach(q, () => askUnwatched(q, options)); }
+// Messages typed while Coach is still answering wait their turn instead of being dropped.
+const coachTypedQueue=[];
+async function ask(q,options={}) {
+  try { return await diagWatchCoach(q, () => askUnwatched(q, options)); }
+  finally {
+    if(!coachBusy&&coachTypedQueue.length){const next=coachTypedQueue.shift();setTimeout(()=>{void ask(next.q,next.options);},0);}
+  }
+}
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"){

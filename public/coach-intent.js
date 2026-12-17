@@ -106,7 +106,7 @@
 
     // Break / pause the workout: many ways to say "hold on".
     const breakWords = /\b(?:pause(?: (?:my|the|this))? (?:workout|session|training|everything|it)|pause$|^pause\b|hold on|hang on|give me (?:a|1|another) (?:second|sec|minute|moment|min)|^1 (?:second|moment|minute)$|just a (?:second|minute|moment|sec)|wait (?:a|1) (?:second|minute|moment|sec)|^wait$|hold up|water break|bathroom break|restroom break|need a (?:break|breather|second|minute)|take a (?:break|breather|quick break)|catch my breath|breather|time ?out|stop (?:the |my )?(?:timer|clock|workout|everything) for (?:a|1) (?:second|minute|moment|sec)|be right back|brb)\b/;
-    if (breakWords.test(t) && !/\b(?:skip|end|finish|cancel|over)\b/.test(t) && !/^(?:should|why|how|what|when|is it|do i|does)\b|\b(?:this week|next week|from training|from the gym|days? off)\b/.test(t)) {
+    if (breakWords.test(t) && !/\b(?:rest|resting)\b/.test(t) && !/\b(?:skip|end|finish|cancel|over)\b/.test(t) && !/^(?:should|why|how|what|when|is it|do i|does)\b|\b(?:this week|next week|from training|from the gym|days? off)\b/.test(t)) {
       if (resting && !paused) return out("break_start", "pause my rest timer", {action:"break", alsoPausesRest:true});
       if (onBreak || paused) return out("break_start", null, {action:"break_already"});
       return out("break_start", null, {action:"break"});
@@ -167,6 +167,9 @@
     if (/^(?:make it|go|let us go|i want to go|i need to go|put more|more)? ?(?:heavier|lighter)(?: please| now| next set| on the next set)?$|^(?:go|let us go) (?:up|down) (?:in|on) weight$/.test(t))
       return out("weight_feel", /heavier|up/.test(t) ? "make it heavier" : "make it lighter", {heavier:/heavier|up/.test(t)});
 
+    // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
+    const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));
+    if (tl && ctx.active && !asks) { const n = Number(tl[1]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }
     // Navigation and finishing.
     if (/^(?:what is next|what now|what am i doing next|what is coming up|what is up next|whats next|next|what next|what do i do now|what do i do next|now what)$/.test(t))
       return out("next_info", "what's next");
@@ -189,7 +192,7 @@
     if (/^(?:remove|delete|drop|cut|ditch|get rid of|take out|lose) (?:this|that|the current)(?: exercise| lift| one| movement)?$/.test(t) && ctx.active && ctx.current)
       return out("skip_exercise", `skip ${ctx.current}`, {exercise:ctx.current});
     // Undo and corrections.
-    if (/^(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|go back)$/.test(t))
+    if (/^(?:actually |no |wait |hmm |nah )?(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|revert(?: that| it)?|go back|put it back|change it back|switch it back|set it back|back to (?:how|the way) it was|go back to (?:what|how) (?:i|it|we) (?:was|were|had)(?: doing| it)?(?: before)?|go back to (?:the way|how) it was(?: before)?|leave it (?:like|as) it was|i liked it better before)$/.test(t))
       return out("undo", "undo that");
     m = /^(?:no |actually |wait |sorry )?(?:it was|that was|make (?:it|that)|i meant|i actually did|i did|correction) (\d{1,2})(?: reps?)?(?: not \d{1,2})?$/.exec(t);
     if (m && /^(?:no|actually|wait|sorry|i meant|correction|make)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
