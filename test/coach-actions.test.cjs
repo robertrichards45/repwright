@@ -2053,6 +2053,40 @@ test("reads one-day and one-week prescription changes and leaves open-ended ones
     assert.equal(r(q), null, q);
 });
 
+// The future-lift reader lives in app.js; load just its three functions.
+function futureLiftReader() {
+  const src = require("node:fs").readFileSync(require.resolve("../public/app.js"), "utf8");
+  const grab = name => src.match(new RegExp(`^function ${name}\\([\\s\\S]*?^\\}`, "m"))?.[0];
+  const code = ["coachReadLiftTargetClause", "coachFutureLiftParts", "coachFutureLiftRequest"].map(grab);
+  assert.ok(code.every(Boolean));
+  const env = {RWCoachActions: C, RWGuided: {}};
+  require("node:vm").runInNewContext(code.join("\n"), env);
+  return (...args) => JSON.parse(JSON.stringify(env.coachFutureLiftRequest(...args)));
+}
+
+test("future lift targets: \"5x5\" shorthand, rep ranges and no \"to\" read the same as the long form", () => {
+  const F = futureLiftReader();
+  const long = F("change squats to 5 sets of 5 from now on");
+  assert.deepEqual(long.changes, {sets:5, reps:"5"});
+  for (const q of ["change squats to 5x5 from now on", "make squats 5x5 from now on", "make squats 5 x 5 going forward"])
+    assert.deepEqual(F(q).changes, long.changes, q);
+  assert.equal(F("make squats 5x5 from now on").name, "squats");
+  assert.deepEqual(F("make leg press 3x12 going forward"), {name:"leg press", changes:{sets:3, reps:"12"}});
+  assert.deepEqual(F("change bench to 4x8 at 185 lb from now on").changes, {sets:4, reps:"8", load:"185 lb"});
+  assert.equal(F("change squats to 3x8-10 from now on").changes.reps, "8-10");
+  assert.equal(F("change bench to 3x10-8 from now on").invalid, true, "a range that runs backwards is refused");
+});
+
+test("future lift targets: with no day or \"from now on\" the request is marked open so Coach can ask", () => {
+  const F = futureLiftReader();
+  assert.equal(F("make squats 5x5"), null, "the future-lift editor alone still needs \"from now on\"");
+  assert.deepEqual(F("make squats 5x5", {unscoped:true}), {name:"squats", changes:{sets:5, reps:"5"}, unscoped:true});
+  assert.equal(F("change bench to 4 sets of 8", {unscoped:true}).unscoped, true);
+  assert.equal(F("make squats 5x5 from now on", {unscoped:true}).unscoped, undefined);
+  for (const q of ["make squats 5x5 tomorrow", "set the timer to 5 minutes", "make my workouts easier"])
+    assert.equal(F(q, {unscoped:true}), null, q);
+});
+
 test("a one-day prescription change touches only that weekday in that week", () => {
   const p = program();
   const r = C.planPrescription(p, {exId:"back-squat", changes:{sets:5, reps:"2"}, scope:"week", currentWeek:1, week:2, dow:4}, LIB);

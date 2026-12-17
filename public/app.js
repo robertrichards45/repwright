@@ -19455,6 +19455,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(bulkLift){await coachBulkLiftTargets(q,bulkLift);return true;}
   const liftTargets=coachFutureLiftRequest(q);
   if(liftTargets){await coachFutureLiftTargets(q,liftTargets);return true;}
+  // "Make squats 5x5" with no day or "from now on": ask whether it's the next workout or every one.
+  const openLift=!ACTIVE&&coachFutureLiftRequest(q,{unscoped:true});
+  if(openLift?.unscoped&&await coachOpenLiftTargets(q,openLift))return true;
   const bulkCardio=coachBulkCardioRequest(q);
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
@@ -19684,6 +19687,9 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
+  if (asked.kind === "openLiftTargets") return scope === "occurrence"
+    ? coachScopedPrescription(q, {exercise:asked.request.name, changes:asked.request.changes, dow:null, scope:"occurrence"})
+    : coachFutureLiftTargets(q, asked.request);
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
     if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
@@ -20877,18 +20883,33 @@ async function coachBulkLiftTargets(q,request){
     reason:"Only the reviewed set counts change. Reductions keep at least one set per lift."});
 }
 
-function coachFutureLiftRequest(words){
+function coachFutureLiftRequest(words,{unscoped=false}={}){
   const text=RWCoachActions.normalize(words).replace(/^(?:(?:hey |okay |ok )?coach\s*[:,]?\s+)?(?:(?:can|could|would) you )?(?:please )?(?:i (?:want to|wanna) )?/, "");
   const lead=/^(?:change|set|make|adjust|update)\s+/.exec(text);
   if(!lead||/\b(?:today|tomorrow|this week|except|excluding|instead of|without|last week)\b/.test(text))return null;
   const suffix=/\s+(?:going forward|from now on|in (?:all )?future workouts|for (?:all )?future workouts)$/.exec(text);
   const target=(suffix?text.slice(0,suffix.index):text).slice(lead[0].length);
-  const m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
-  if(!m||(!m[1]&&!suffix)||/\bcardio\b/.test(m[2]))return null;
+  let m=/^(?:(all|every)\s+)?(?:my |the )?(.+?)\s+to\s+(.+)$/.exec(target);
+  if(!m){
+    // "Make squats 5x5 from now on" says the target straight after the lift, with no "to".
+    const head=/^(?:(all|every)\s+)?(?:my |the )?(.+)$/.exec(target), parts=head[2].split(/\s+/);
+    for(let i=1;i<parts.length&&!m;i++){
+      const value=parts.slice(i).join(" ");
+      if(coachReadLiftTargetClause(value))m=[target,head[1],parts.slice(0,i).join(" "),value];
+    }
+  }
+  if(!m||/\bcardio\b/.test(m[2]))return null;
+  // With no "from now on" or "every", the caller asks whether the change is for the next workout or every one.
+  const open=!m[1]&&!suffix;
+  if(open&&!unscoped)return null;
+  const request=coachFutureLiftParts(m,!!suffix);
+  return request&&open?{...request,unscoped:true}:request;
+}
+function coachFutureLiftParts(m,future){
   const name=m[2].replace(/\s+(?:working\s+)?(?:reps|weight|load|rest)$/,"");
   // A single dictated weight can contain “and” inside its spelled quantity.
   // Keep this addition limited to an explicitly future-scoped weight-only request.
-  const spokenLoad=suffix&&RWGuided.parseExactSpokenWeightWords?.(m[3]);
+  const spokenLoad=future&&RWGuided.parseExactSpokenWeightWords?.(m[3]);
   if(spokenLoad)return {name,changes:{load:spokenLoad},invalid:false};
   const clauses=m[3].split(/\s+and\s+/);
   if(clauses.length===1){
@@ -20916,9 +20937,17 @@ function coachFutureLiftRequest(words){
   return {name,changes,invalid:false};
 }
 function coachReadLiftTargetClause(value){
-  const prescription=/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+sets?(?:\s+of\s+(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+reps?)?)?(?:\s+(?:at|using)\s+(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg))?$/.exec(value);
+  const setWords="(\\d+|one|two|three|four|five|six|seven|eight|nine|ten)",repWords="(\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+  const weight="(?:\\s+(?:at|using|with)\\s+(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(lb|kg))?$";
+  // "5 sets of 5", and the shorthand "5x5", "3 x 8-10" or "4 by 8".
+  const prescription=new RegExp("^"+setWords+"\\s+sets?(?:\\s+of\\s+"+repWords+"(?:\\s+reps?)?)?"+weight).exec(value)||
+    new RegExp("^"+setWords+"\\s*(?:x|×|by)\\s*"+repWords+"(?:\\s+reps?)?"+weight).exec(value);
   const number=value=>{
     const words=["","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"];
+    if(/^\d{1,3}\s*[-–]\s*\d{1,3}$/.test(value)){
+      const [low,high]=value.split(/\s*[-–]\s*/).map(Number);
+      return low>=1&&low<=high&&high<=100?low+"-"+high:-1;
+    }
     return Number(value)||words.indexOf(value);
   };
   if(!prescription){
@@ -20939,7 +20968,7 @@ function coachReadLiftTargetClause(value){
   const [,set,reps,load,unit]=prescription;
   const count=number(set), repCount=reps?number(reps):null;
   return {changes:{sets:count,...(reps?{reps:String(repCount)}:{}),...(load?{load:load+" "+unit}:{})},
-    invalid:count<1||count>10||(reps&&repCount<1)||(load&&(Number(load)<=0||Number(load)>2000))};
+    invalid:count<1||count>10||(reps&&(typeof repCount==="number"&&repCount<1))||(load&&(Number(load)<=0||Number(load)>2000))};
 }
 function coachLiftReviewRevision(words){
   const pending=pendingCoachChange();
@@ -20965,10 +20994,7 @@ async function reviseCoachFutureLift(q,revision){
     return scopedCardioNoWrite(q,"Your saved plan changed while we were reviewing it. Ask for the lift change again.");
   return coachFutureLiftTargets(q,request);
 }
-async function coachFutureLiftTargets(q,request){
-  if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
-  const program=prog();
-  if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
+function coachFutureLiftMatches(program,request){
   const key=value=>RWCoachActions.normalize(value).replace(/\bpresses\b/g,"press").replace(/\b(squat|deadlift|curl|row|lunge|raise)s\b/g,"$1");
   const requested=key(request.name);
   const available=new Map();
@@ -20978,6 +21004,31 @@ async function coachFutureLiftTargets(q,request){
     if(request.reviewContext?item.exId===request.reviewContext.exerciseId:label===requested||label.endsWith(" "+requested))
       available.set(item.exId,item.ex||EXI.get(item.exId)?.n);
   }
+  return available;
+}
+// A lift's new sets, reps or weight said with no day and no "from now on". Returns false when the words don't
+// name one lift in the saved plan, so other readers and the Coach can still answer them.
+async function coachOpenLiftTargets(q,request){
+  const program=prog();
+  if(!program)return false;
+  const available=coachFutureLiftMatches(program,request);
+  if(!available.size)return false;
+  if(request.invalid)return coachFutureLiftTargets(q,request);
+  if(available.size>1)return coachFutureLiftTargets(q,request);
+  const [[,name]]=available, c=request.changes, parts=[];
+  if(c.sets!=null)parts.push(c.reps!=null?`${c.sets}×${c.reps}`:`${c.sets} ${c.sets===1?"set":"sets"}`);
+  else if(c.reps!=null)parts.push(`${c.reps} reps`);
+  if(c.load)parts.push(c.load);
+  if(c.rest!=null)parts.push(c.rest>=60&&c.rest%60===0?`${c.rest/60} min rest`:`${c.rest}s rest`);
+  await coachAsk(q,`Should I change ${name} to ${parts.join(", ")} for your next workout only, or in every workout from now on?`,
+    {kind:"openLiftTargets",request:{name:request.name,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
+  return true;
+}
+async function coachFutureLiftTargets(q,request){
+  if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
+  const program=prog();
+  if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
+  const available=coachFutureLiftMatches(program,request);
   if(available.size!==1)return scopedCardioNoWrite(q,available.size>1
     ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
     :"I couldn’t match that lift in your saved plan. Use its exercise name from Plan.");
