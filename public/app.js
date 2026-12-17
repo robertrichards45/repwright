@@ -21195,7 +21195,7 @@ function coachFutureLiftMatches(program,request){
 async function coachOpenLiftTargets(q,request){
   const program=prog();
   if(!program)return false;
-  const available=coachFutureLiftMatches(program,request);
+  const available=coachPlanLiftMatches(program,request);
   if(!available.size)return false;
   if(request.invalid)return coachFutureLiftTargets(q,request);
   if(available.size>1)return coachFutureLiftTargets(q,request);
@@ -21208,19 +21208,23 @@ async function coachOpenLiftTargets(q,request){
     {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
+// The plan's lifts that a spoken name fits. "Bench" is a short name for the plan's barbell bench press, so a name
+// no plan label ends with is matched against the exercise library among the planned lifts only.
+function coachPlanLiftMatches(program,request){
+  const available=coachFutureLiftMatches(program,request);
+  if(available.size||request.reviewContext)return available;
+  const context=program.blocks.flatMap(b=>b.days.flatMap(d=>d.items.filter(plannedLiftRow).map(i=>i.exId)));
+  const ex=RWCoachActions.matchExercise(request.name,coachKnownExercises(),context);
+  if(ex&&context.includes(ex.id))available.set(ex.id,ex.n);
+  return available;
+}
 // "Increase bench by 5 lb": the new weight is the next planned weight, or else the heaviest working set of the
 // last time the lift was done, changed by that amount. Returns false when no saved plan lists the lift.
 async function coachRelativeLoad(q,request){
   const program=prog();
   if(!program)return false;
-  const available=coachFutureLiftMatches(program,{name:request.exercise});
-  if(!available.size){
-    // "Bench" is a short name for the plan's barbell bench press.
-    const context=program.blocks.flatMap(b=>b.days.flatMap(d=>d.items.filter(plannedLiftRow).map(i=>i.exId)));
-    const ex=RWCoachActions.matchExercise(request.exercise,coachKnownExercises(),context);
-    if(!ex||!context.includes(ex.id))return false;
-    available.set(ex.id,ex.n);
-  }
+  const available=coachPlanLiftMatches(program,{name:request.exercise});
+  if(!available.size)return false;
   if(available.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...available.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
   const [[exId,name]]=available, units=S.settings.units;
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
@@ -21257,7 +21261,7 @@ async function coachFutureLiftTargets(q,request){
   if(request.invalid)return scopedCardioNoWrite(q,"Give each target once, such as “three sets of eight at 185 lb and 90 seconds rest.”");
   const program=prog();
   if(!program)return scopedCardioNoWrite(q,"Open the saved plan you want to edit.");
-  const available=coachFutureLiftMatches(program,request);
+  const available=coachPlanLiftMatches(program,request);
   if(available.size!==1)return scopedCardioNoWrite(q,available.size>1
     ?"More than one exercise matches: "+[...available.values()].join(", ")+". Tell me which one to change."
     :"I couldn’t match that lift in your saved plan. Use its exercise name from Plan.");
