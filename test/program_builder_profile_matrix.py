@@ -240,6 +240,14 @@ def main():
             assert scenarios["quality-locked-preference"]["preference_coverage"]==1, scenarios
             assert scenarios["quality-hybrid-strength"]["goal_coverage"]==1, scenarios
         print(json.dumps({"quality":report},sort_keys=True))
+        # Quality floors (2026-12-17 baseline: goal averages 95.3-99.6, weakest plan 83). A drop below these is a
+        # regression in the on-device builder, not noise: the matrix is deterministic.
+        goal_floor=float(os.environ.get("REPWRIGHT_QA_GOAL_FLOOR","94")); plan_floor=float(os.environ.get("REPWRIGHT_QA_PLAN_FLOOR","75"))
+        weak_goals={goal:row["average"] for goal,row in report["by_goal"].items() if row["average"]<goal_floor}
+        weak_plans=[row for row in report["lowest"] if row["score"]<plan_floor]
+        if weak_goals or weak_plans:
+            print(json.dumps({"quality_floor":{"goals":weak_goals,"plans":weak_plans,"goal_floor":goal_floor,"plan_floor":plan_floor}}))
+            if not args.report_only: raise SystemExit(1)
     examples={}
     for row in findings:
         for problem in row.get("problems",[[row["status"]]]):
