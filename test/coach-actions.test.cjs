@@ -3605,3 +3605,16 @@ test("exercise-list requests leave permanent preferences and explicit nutrition 
   assert.equal(C.parseExerciseListChange("remove curls from Upper A").dayName, "upper a");
   assert.equal(C.parseExerciseListChange("I don't want to do lunges today").scope, "current");
 });
+
+test("plan prescriptions: a day said before the lift (\"Friday's curls\") is the same as one said after it", () => {
+  const r = C.parseScopedPrescription;
+  assert.deepEqual(r("make Friday's curls 4 sets of 12"), r("make curls 4 sets of 12 on Friday"));
+  assert.deepEqual(r("change Friday's curls to 4x12"), {exercise:"curls", changes:{sets:4, reps:"12"}, dow:5, scope:null});
+  assert.deepEqual(r("set Friday's squat rest to 2 minutes").changes, {rest:120});
+  assert.equal(r("make tomorrow's squats 5x5").scope, "tomorrow");
+  assert.equal(r("make my Monday's bench 3 sets of 8").dow, 1);
+  const week = r("make Friday's curls 4x12 this week");
+  assert.equal(week.exercise, "curls"); assert.equal(week.dow, 5); assert.equal(week.scope, "week");
+  // Two days, a whole workout, or no change to make are not read as a lift's prescription.
+  for (const q of ["change Friday's curls to 4x12 on Saturday", "make Friday's workout 4 sets", "change Friday's bench to 225"]) assert.equal(r(q), null, q);
+});
