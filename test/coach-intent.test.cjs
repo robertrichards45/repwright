@@ -104,3 +104,10 @@ test("held-out phrasings", () => {
   for (const [s, ctx, want] of cases) if (intent(s, ctx) === want) right++;
   assert.ok(right / cases.length >= 0.85, `held-out accuracy ${right}/${cases.length}`);
 });
+
+test("this/that means the lift you're on", () => {
+  assert.equal(canon("Change this to 15 reps"), "change Barbell bench press to 15 reps");
+  assert.equal(canon("make it 4 sets"), "change Barbell bench press to 4 sets");
+  assert.equal(canon("Remove that exercise"), "skip Barbell bench press");
+  assert.equal(canon("Use 30 pounds instead"), "change the weight to 30");
+});

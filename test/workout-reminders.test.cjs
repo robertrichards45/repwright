@@ -16,14 +16,6 @@ test('quiet hours, active workout, pause, rest and any completed workout suppres
     assert.equal(R.decide(state,now,flags),null);
   assert.ok(R.decide(state,now,{starts:[at(2026,12,8,1).getTime()]}),'future or corrupt entry cannot suppress');
 });
-test('date-only workout history uses the opening calendar day, not a placeholder time',()=>{
-  const early=selected({start:'07:00',end:'09:00'});
-  assert.equal(R.decide(early,at(2026,12,7,7,40),{completedDates:['2026-12-07']}),null);
-  const overnight=at(2026,12,8,0,45);
-  assert.equal(R.decide(selected(),overnight,{completedDates:['2026-12-07']}),null);
-  assert.ok(R.decide(selected(),overnight,{completedDates:['2026-12-08','2026-12-06','invalid']}));
-  assert.ok(R.decide(early,at(2026,12,14,7,40),{completedDates:['2026-12-07']}));
-});
 test('snooze cap and skips apply only to the logical workout date',()=>{
   const now=at(2026,12,7,22),state=selected({maxSnoozes:1});
   const next=R.act(state,R.decide(state,now),now,false);

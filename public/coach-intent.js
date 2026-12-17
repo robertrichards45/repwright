@@ -182,6 +182,12 @@
       const named = exerciseIn(m[1], ctx);
       if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
     }
+    // Sets or reps for the lift you're on: "change this to 15 reps", "make it 4 sets".
+    m = /^(?:change|make|set|switch|do|bump|drop|put) (?:this|it|that)(?: exercise| lift| one)? (?:to |at )?(\d{1,2}) (reps?|sets?)(?: (?:instead|today|now))?$/.exec(t);
+    if (m && ctx.active && ctx.current) return out("prescribe", `change ${ctx.current} to ${Number(m[1])} ${/^r/.test(m[2]) ? "reps" : "sets"}`, {exercise:ctx.current});
+    // "Remove that exercise" / "get rid of this one": the lift you're on.
+    if (/^(?:remove|delete|drop|cut|ditch|get rid of|take out|lose) (?:this|that|the current)(?: exercise| lift| one| movement)?$/.test(t) && ctx.active && ctx.current)
+      return out("skip_exercise", `skip ${ctx.current}`, {exercise:ctx.current});
     // Undo and corrections.
     if (/^(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|go back)$/.test(t))
       return out("undo", "undo that");

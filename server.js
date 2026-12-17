@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { timingSafeEqual } = require("node:crypto");
+const { timingSafeEqual, createHash } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
@@ -24,6 +24,23 @@ const fitnessReferenceStatus=createReferenceStatus();
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
+// Owner-approved test credential for automated real-AI tests (2026-12-17). Railway stores only its SHA-256
+// (TEST_PASSCODE_SHA256), never the credential. It works only on the AI routes below, needs at least 32 characters,
+// has its own daily request cap (TEST_AI_DAILY_REQUESTS, default 150) and never replaces the app passcode.
+const TEST_PASS_HASH = /^[0-9a-f]{64}$/.test(process.env.TEST_PASSCODE_SHA256 || "") ? Buffer.from(process.env.TEST_PASSCODE_SHA256, "hex") : null;
+const TEST_DAILY_CAP = Math.max(0, Math.min(2000, Number(process.env.TEST_AI_DAILY_REQUESTS) || 150));
+const testUse = {day:"", count:0};
+function testCredential(header) {
+  if (!TEST_PASS_HASH || typeof header !== "string" || header.length < 32 || header.length > 256) return false;
+  return timingSafeEqual(createHash("sha256").update(header).digest(), TEST_PASS_HASH);
+}
+function testBudgetLeft(now = new Date()) {
+  const day = now.toISOString().slice(0, 10);
+  if (testUse.day !== day) { testUse.day = day; testUse.count = 0; }
+  if (testUse.count >= TEST_DAILY_CAP) return false;
+  testUse.count++;
+  return true;
+}
 const PUB = path.join(__dirname, "public");
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
@@ -279,9 +296,12 @@ const server = http.createServer(async (req, res) => {
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
       const expected = Buffer.from(PASS);
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      const appPass = supplied.length === expected.length && timingSafeEqual(supplied, expected);
+      const testPass = !appPass && testCredential(String(req.headers["x-rw-pass"] || ""));
+      if (!appPass && !testPass) {
         return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
+      if (testPass && !testBudgetLeft()) return send(res, 429, {error:"The test credential's daily AI limit is used up."});
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
