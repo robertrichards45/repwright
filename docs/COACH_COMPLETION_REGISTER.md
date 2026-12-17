@@ -50,6 +50,12 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   dumbbells" save a Coach memory note after a yes (typed and voice); "forget that …" deletes one matching note after a
   yes; "what do you know about me" reads goals, schedule and notes. All coach + Guided suites pass after this batch.
 
+- 2026-12-17 batch D2 (adaptation and safety, on-device, `coach_checkin_reference_accept`): mid-workout "I'm tired" /
+  "I didn't sleep well" / "really sore" / "take it easy" offer the pre-workout check-in's conservative change for
+  unfinished sets only, after a yes (typed and voice); warning signs (dizziness, chest pain, trouble breathing, numbness)
+  always get the stop-and-get-help answer first, with or without AI; "how do I do lunges" / "what muscles does this work"
+  answer from the exercise guide (typed and Guided).
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats

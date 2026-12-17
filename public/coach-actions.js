@@ -2429,6 +2429,10 @@
       return {action:"add", warmup:/warm/.test(m[1] || ""), exercise:m[2].trim(), changes:{}, scope};
     } else if ((m = new RegExp(String.raw`^(?:remove|drop|delete|cut|take off|take out) (?:the |my |one )?${ord} ${kind}set (?:of|from|on|for) ${name}${tail}`).exec(t))) {
       return {action:"remove", set:ordNum(m[1]), warmup:/warm/.test(m[2] || ""), exercise:m[3].trim(), scope};
+    } else if ((m = new RegExp(String.raw`^(?:(?:remove|drop|delete|cut|take off|take out|lose) (?:a|one|1) ${kind}set (?:of|from|on|for|off(?: of)?) ${name}|take (?:a|one|1) ${kind}set (?:off|away from|out of)(?: of)? ${name})${tail}`).exec(t))) {
+      // "Drop a set from bench" takes the last one, as "drop the last set of bench" does.
+      const warmup = /warm/.test(m[1] || m[3] || "");
+      return {action:"remove", set:-1, warmup, exercise:(m[2] || m[4]).trim(), scope};
     } else return null;
     if (!Number.isInteger(n) || (n !== -1 && (n < 1 || n > MAX_PLANNED_SETS))) return null;
     const [amount, unit, reps] = rawValue;
@@ -3121,7 +3125,8 @@
   // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb tomorrow",
   // "change the rest on squats to 3 minutes next week". Needs a day or week; "from now on" stays with the
   // future-lift editor. changes holds sets, reps, load and/or rest (seconds).
-  function parseScopedPrescription(text) {
+  // units: the person's weight unit, so "3x5 at 225" with no unit can be read as theirs.
+  function parseScopedPrescription(text, {units} = {}) {
     const t = listWords(text);
     if (!t || ADVICE.test(t) || /\b(?:and then|also|instead|rather| or |if|maybe|swap|replace|every (?:set|exercise|lift))\b/.test(t) || String(text).includes("?")) return null;
     let tail = null, day = null, body = t, m;
@@ -3152,8 +3157,9 @@
     if ((m = new RegExp(lead + String.raw`(?:the )?rest (?:on|for|between sets of) (.+?) (?:to )?${restUnit}$`).exec(body))
       || (m = new RegExp(lead + String.raw`(.+?)(?:'s)? rest (?:to )?${restUnit}$`).exec(body))) {
       name = m[1]; changes.rest = restSecs(m[2], m[3]);
-    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} ?(?:x|by|sets? of) ?${range}(?: reps?)?(?: (?:at|with|using) ${load})?$`).exec(body))) {
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} ?(?:x|by|sets? of) ?${range}(?: reps?)?(?: (?:at|with|using) ${load}| at (\d{1,4}(?:\.\d{1,2})?))?$`).exec(body))) {
       name = m[1]; changes.sets = num(m[2]); changes.reps = /^\d/.test(m[3]) ? m[3].replace(/ ?[-–] ?/, "-") : String(num(m[3])); if (m[4]) changes.load = m[4];
+      if (m[5]) { if (units !== "lb" && units !== "kg") return null; changes.load = `${m[5]} ${units}`; }
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} sets?$`).exec(body))) {
       name = m[1]; changes.sets = num(m[2]);
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${range} reps?$`).exec(body))) {
