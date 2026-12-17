@@ -15626,6 +15626,9 @@ async function readCommittedLatestCardioMetric(mode){
     return uncertain;
   const isRound=!!cardioInterval(e.target)||z.interval?.recovery>0;
   const clock=z.interval, bound=(value,min)=>Number.isSafeInteger(value)&&value>=min&&value<=86400;
+  // A reported round must not fall back to the packed History index
+  // when the workout has original-position metadata that cannot be verified.
+  if(isRound&&e.sets.some(row=>row.recordedPosition!=null)&&!verifiedFinishedSetPositions(e))return uncertain;
   const number=isRound?setLabelSeq(e)[i]:null;
   if(isRound&&(!/^[1-9]\d?$/.test(number)||!bound(clock?.work,1)||!bound(clock?.recovery,0))||
      !isRound&&(!/^\d{1,4}(?:\.\d{1,6})?$/.test(String(z.min??""))||+z.min<=0||+z.min>1440))
