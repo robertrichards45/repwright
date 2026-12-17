@@ -4131,7 +4131,7 @@
     const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
     if(raw.includes(","))return null;
     const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
-    const m=/^(what did i (?:log|record) for|what distance did i (?:log|record|save) for|what (?:was|is) (?:my |the )?(?:recorded|logged|saved) distance (?:for|in)|what (?:was|is) (?:my |the )?(?:average )?heart rate (?:for|in)|did (?:you|coach) (?:log|save|record) (?:my |the )?(?:average )?heart rate for) (?:the )?(?:interval round|round|interval) ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for|on) (?:the )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
+    const m=/^(what did i (?:log|record) for|what distance did i (?:log|record|save) for|what (?:was|is) (?:my |the )?(?:recorded|logged|saved) distance (?:for|in)|what (?:was|is) (?:my |the )?(?:average )?heart rate (?:for|in)|did (?:you|coach) (?:log|save|record) (?:my |the )?(?:distance|(?:average )?heart rate) for) (?:the )?(?:interval round|round|interval) ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for|on) (?:the )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
     if(!m||m[3].length>90||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[3]))return null;
     const distanceOnly=m[1].includes("distance");
     if(distanceOnly&&(/[.!?]/.test(raw.trim().replace(/[.!?]$/,""))||

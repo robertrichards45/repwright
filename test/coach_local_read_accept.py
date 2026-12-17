@@ -612,7 +612,12 @@ async def short_cardio_readback(browser,mode="steady"):
           exercises:[{...steady,sets:[{id:id+'-row',t:'n',done:true,at:end-3000,min:'8',hr:bpm,dist}]}]});
         const end=t-500000;
         await RWDB.put('sessions','older',cardio('older',end-500000,'120','2 mi'));
-        await RWDB.put('sessions','latest',cardio('latest',end,'161','4.2 mi'));
+        const latest=cardio('latest',end,'161','4.2 mi');
+        if(mode==="history-round-verified"||mode==="history-round-partial"){
+          const recordedPosition={position:2,working:2,shared:2,...(mode==="history-round-verified"?{csv:2}:{})};
+          latest.exercises=[{...spin,sets:[{...spin.sets[0],at:end-3000,hr:"161",recordedPosition}]}];
+        }
+        await RWDB.put('sessions','latest',latest);
         await RWDB.put('sessions','future',cardio('future',t+50000,'222','8.8 mi'));
         if(mode==='history-tie')await RWDB.put('sessions','other',cardio('other',end,'172','7.7 mi'));
       }
@@ -640,7 +645,13 @@ async def short_cardio_readback(browser,mode="steady"):
         return content
     if mode.startswith("history"):
         question="Did you save my heart rate in my last workout?"
-        if mode=="history-tie":
+        if mode=="history-round-partial":
+            answer=await ask(question,"couldn’t verify the latest saved cardio reading","History")
+            assert "161 BPM" not in answer and "round 1" not in answer
+        elif mode=="history-round-verified":
+            answer=await ask(question,"Last completed workout","Spin bike — intervals, round 2","161 BPM")
+            assert "round 1" not in answer
+        elif mode=="history-tie":
             answer=await ask(question,"couldn’t verify which workout finished last","History")
             assert not any(v in answer for v in ("161 BPM","172 BPM","142 BPM"))
         else:
@@ -1134,6 +1145,8 @@ async def main():
         distance_question='What distance did I log for round 2 of Spin bike?'
         distance=await ask_numbered(distance_question,'Spin bike — intervals, round 2','0.67 mi','running total, not distance for this round')
         assert not any(s in distance for s in ('Private interval reflection withheld','154 BPM','120 sec','0.91 mi'))
+        saved_distance=await ask_numbered('Did you save my distance for round 2 of Spin bike?', 'Spin bike — intervals, round 2', '0.67 mi', 'running total, not distance for this round')
+        assert '154 BPM' not in saved_distance and '0.91 mi' not in saved_distance
         incomplete_dist=await ask_numbered('What distance did I log for round 4 of Spin bike?','hasn’t been logged as a complete round yet')
         assert '0.99 mi' not in incomplete_dist and '200 BPM' not in incomplete_dist
         heart=await ask_numbered('What was my heart rate for interval 2 on Spin bike?','Spin bike — intervals, round 2','154 BPM')
@@ -1160,6 +1173,11 @@ async def main():
         await page.locator("#guideInput").fill("Did you save my heart rate for my last round?")
         await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
         await expect(page.locator("#guidedStatus")).to_contain_text("Recorded average heart rate: 183 BPM")
+        await page.get_by_role("button",name="Type check-in",exact=True).click()
+        await page.locator("#guideInput").fill("Did you save my distance for round 2 of Spin bike?")
+        await page.locator("#guideForm").get_by_role("button",name="Send",exact=True).click()
+        await expect(page.locator("#guidedStatus")).to_contain_text("0.67 mi")
+        await expect(page.locator("#guidedStatus")).to_contain_text("running total, not distance for this round")
         await page.get_by_role("button",name="End guidance",exact=True).click()
         await page.goto(BASE+"/#coach")
         assert await recorded_work()==exact and not paid and not voice_calls
@@ -1297,6 +1315,8 @@ async def main():
         await page.goto(BASE+"/#coach")
         await ask("How can I improve my bench technique without a spotter?", "Fixture general answer.")
         assert len(paid)==1 and paid[0]["task"]=="coach"
+        await short_cardio_readback(browser,"history-round-verified")
+        await short_cardio_readback(browser,"history-round-partial")
         await browser.close()
     print("PASS Chromium: two typed Coach reads work offline, preserve history; confirmed rest commands stay local, and general chat stays on its existing route.")
 

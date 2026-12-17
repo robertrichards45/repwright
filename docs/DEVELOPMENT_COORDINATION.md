@@ -59,6 +59,12 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 - The deliberate native Guided shortcut in Train can ask for choices with “swap out <exercise>” when the name resolves to one exercise with open sets. It goes through the existing durable equipment/restriction review and explicit confirmation, for this workout only. Compound, future and unmatched requests do not enter that scoped shortcut; Coach chat parsing is unchanged.
 - Browser coverage in `test/coach_change_accept.py` exercises this route. `test/coach_local_set_accept.py` additionally proves that a native-confirmed set can persist even when its immediate readback is unavailable; the app reports uncertainty and a consumed response cannot write again. This is mocked voice and exact local data evidence, not an installed-device audio pass.
 
+## Dot · exact saved cardio readings
+
+- The local Coach and Guided paths handle an exact named round distance confirmation and keep machine cumulative totals distinct from per-round distances. Saved workout metrics are read, not rewritten.
+- When original cardio round positions are present but fail verification, the latest reading does not silently inherit a compacted History row number. Verified round positions and records without that metadata retain existing handling.
+- Browser coverage verifies round-specific receipts and sparse History without paid providers. The paused-cardio readiness synchronization is a fixture change only; native timers, mic and audio routes are unchanged.
+
 ## Recent verified handoff
 
 - [#537](https://github.com/robertrichards45/repwright/pull/537): automatic next-exercise cue after warm-up and installed bridge token compatibility. Live on the web deployment at `22916d8`. Physical-device audio and lock-screen behavior are not verified.
