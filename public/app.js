@@ -9711,7 +9711,10 @@ function libUsage() {
 }
 const libLevel = x => ({beginner: 1, intermediate: 2, advanced: 3})[difficulty(x)] || 1;
 // Exercise illustrations: Workout Guide by Bryl Lim (from Everkinetic), CC BY-SA 4.0. See public/exercise-art/ATTRIBUTION.md.
-const exerciseArt = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
+// Small previews (workout cards, plans, the library list) show exact matches only, since they have no room to say a
+// picture is of a similar movement; the exercise detail shows a close match with that note.
+const exerciseArtAny = x => (x && !x.reference && window.RW_EXERCISE_ART?.map?.[x.n]) || null;
+const exerciseArt = x => exerciseArtAny(x) && !window.RW_EXERCISE_ART?.similar?.[x.n] ? exerciseArtAny(x) : null;
 function libTile(x, size = "") {
   const art = exerciseArt(x);
   if (art) return `<span class="lib-mark lib-art${size}" aria-hidden="true"><img src="exercise-art/${art}/1.webp" alt="" loading="lazy" decoding="async" width="56" height="56"></span>`;
@@ -9720,7 +9723,7 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArt(x); if (!art) return "";
+  const art = exerciseArtAny(x); if (!art) return "";
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
