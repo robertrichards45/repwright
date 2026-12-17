@@ -3709,6 +3709,20 @@ test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\"
     "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
 });
 
+test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "take a rep off squats every week" read the lift and the signed reps', () => {
+  const read = q => JSON.parse(JSON.stringify(C.parseRelativeLoad(q)));
+  assert.deepEqual(read("add 2 reps to bench"), {exercise:"bench", repDelta:2, scope:null});
+  assert.deepEqual(read("add two reps to bench every week"), {exercise:"bench", repDelta:2, scope:"program"});
+  assert.deepEqual(read("do 2 more reps on curls"), {exercise:"curls", repDelta:2, scope:null});
+  assert.deepEqual(read("do one fewer rep on squats"), {exercise:"squats", repDelta:-1, scope:null});
+  assert.deepEqual(read("take a rep off squats next time"), {exercise:"squats", repDelta:-1, scope:"occurrence"});
+  assert.deepEqual(read("increase bench by 2 reps"), {exercise:"bench", repDelta:2, scope:null});
+  assert.deepEqual(read("remove 2 reps from bench each week"), {exercise:"bench", repDelta:-2, scope:"program"});
+  assert.deepEqual(read("add 20 reps to bench"), {exercise:"bench", scope:null, reps:true, invalid:true});
+  for (const q of ["do I add reps to bench", "should I add 2 reps to bench", "add 2 reps to all my lifts", "add a rep to Monday bench"])
+    assert.equal(C.parseRelativeLoad(q), null, q);
+});
+
 test("best-lift questions read the heaviest logged set",()=>{
   const C=require("../public/coach-actions");
   for(const [q,exercise] of [["What's my best squat?","squat"],["what is my bench PR","bench"],["whats my max bench","bench"],
