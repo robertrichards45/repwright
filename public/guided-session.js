@@ -2017,6 +2017,13 @@ window.RWGuidedSession = (() => {
          (prompted?.completedOnly&&prompted.exercise===exercise||session.deferredPrompt?.completedOnly&&session.deferredPrompt.exercise===exercise))return;
       clearPrompt();
       if (finished && session.askEffort) {
+        if (exercise.kind === "strength" && !session.askEachSet && (exercise.feedback?.effort || exercise.feedback?.note)) {
+          // An already answered check-in must not leave the completed lift
+          // as the current cue. Keep the existing rest and pain safeguards.
+          if (!exercise.skipped && exercise.feedback.effort !== "pain" && !state().restEnd &&
+              !session.applying && !suppressFallbackCue) void nextCue();
+          return;
+        }
         if(!session.askEachSet||!askFinalSetBeforeOverall(exercise,set))void exerciseDone(exercise);
         return;
       }
@@ -4874,7 +4881,7 @@ window.RWGuidedSession = (() => {
         status(message);
         // Keep numerical readbacks off the voice channel near a timer
         // transition. Never keep speaking them on a different clock.
-        const measuredVoiceClockSafe=lead=>!measuredRead||(state().restEnd===deadline&&
+        const measuredVoiceClockSafe=lead=>!(measuredRead||answer?.stableTempoClock===true)||(state().restEnd===deadline&&
           state().restPaused===restPaused&&(!deadline||restPaused||deadline-Date.now()>=lead));
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
           (!measuredRead&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&

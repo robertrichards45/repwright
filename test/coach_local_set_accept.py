@@ -1789,6 +1789,7 @@ async def spoken_next_lift_identity(browser,mode):
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
         cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    tempo_case=mode.startswith("tempo-")
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -1801,7 +1802,7 @@ async def spoken_next_lift_identity(browser,mode):
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       await RWDB.put('kv','state',S);
-      const realSide=['sided','left','rest','malformed','duplicate','optout'].includes(mode);
+      const realSide=['sided','left','rest','malformed','duplicate','optout'].includes(mode)||mode.startsWith('tempo-');
       const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
       const previous={...row('left','n',realSide?'L':null),
         ...(mode==='left'?{}:{done:true,at:now-15000,w:'135',r:'8'})};
@@ -1810,11 +1811,19 @@ async def spoken_next_lift_identity(browser,mode):
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
         sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
+      if(mode==='warmup'||mode==='custom')lift.target.tempo='3-1-1-0';
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
       const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
       if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
         workout.restSource={exercise:'lift',set:'left',at:previous.at};}
+      if(mode.startsWith('tempo-')){
+        if(mode!=='tempo-absent')lift.target.tempo=mode==='tempo-invalid'?'not a tempo':'2-0-X-1';
+        const prior={uid:'prior',exId:'barbell-squat',name:'Barbell squat',kind:'strength',target:{sets:1,reps:'8',tempo:'4-0-1-0'},sets:[{id:'prior-done',t:'n',done:true,at:now-10000,r:'8',w:'165',u:'lb'}]};
+        workout.exercises.unshift(prior);
+        workout.restFor=prior.name;workout.restEnd=now+(mode==='tempo-near-rest'?8500:25000);
+        workout.restSource={exercise:'prior',set:'prior-done',at:prior.sets[0].at};
+      }
       if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
       await RWDB.put('kv','active',workout);
     }""",mode)
@@ -1840,7 +1849,21 @@ async def spoken_next_lift_identity(browser,mode):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
     before=await read()
     await reply(await wake(),"What’s my next set?")
-    if mode in ("sided","left","rest","optout","amrap","custom","warmup","warmup-skipped"):
+    if tempo_case:
+        await expect(status).to_contain_text("After your current rest, the next lifting set is Half-kneeling single-arm cable row, set 1 right.")
+        await expect(status).not_to_contain_text("4-0-1-0")
+        if mode in ("tempo-valid","tempo-near-rest"):
+            await expect(status).to_contain_text("Planned tempo: 2-0-X-1.")
+        else:
+            await expect(status).not_to_contain_text("Planned tempo")
+        await page.clock.run_for(200)
+        if mode=="tempo-near-rest":
+            assert await words()==[]
+        else:
+            assert len(await words())==1
+            assert ("Planned tempo: 2, 0, X, 1." in (await words())[0])==(mode=="tempo-valid")
+            assert "4, 0, 1, 0" not in (await words())[0]
+    elif mode in ("sided","left","rest","optout","amrap","custom","warmup","warmup-skipped"):
         label="Barbell bench press, AMRAP set 2" if mode=="amrap" else ("Half-kneeling single-arm cable row, set 1 "+("left" if mode=="left" else "right"))
         if mode in ("custom","warmup","warmup-skipped"):
             label={"custom":"Private fixture lift, AMRAP set 2","warmup":"Barbell bench press, warm-up set",
@@ -1848,6 +1871,10 @@ async def spoken_next_lift_identity(browser,mode):
         await expect(status).to_contain_text(label)
         if mode=="rest":
             await expect(status).to_contain_text("After your current rest")
+        if mode=="warmup":
+            await expect(status).not_to_contain_text("Planned tempo")
+        if mode=="custom":
+            await expect(status).to_contain_text("Planned tempo: 3-1-1-0.")
         await page.clock.run_for(200)
         if mode in ("optout","custom"):
             assert await words()==[]
@@ -5845,6 +5872,8 @@ async def main():
                      "passive-final-answer","passive-final-timer","passive-final-rest-changed","passive-final-close","passive-final-short-rest","passive-final-overall"):
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
+            await spoken_next_lift_identity(browser,mode)
+        for mode in ("tempo-valid","tempo-invalid","tempo-absent","tempo-near-rest"):
             await spoken_next_lift_identity(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):

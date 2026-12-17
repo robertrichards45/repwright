@@ -1317,6 +1317,54 @@ async def whole_phase_peer_chime(browser,mode):
     print(f"PASS exact whole workout phase chime policy: {mode}")
     await c.close()
 
+async def final_set_with_existing_feedback(browser, another_lift=False):
+    c=await browser.new_context(service_workers="block")
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":return await r.abort()
+        if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await c.route("**/*",route)
+    await c.add_init_script("""window.feedbackBridge=[];window.RW_NATIVE={platform:'ios',guidedCoach:true};window.ReactNativeWebView={postMessage:raw=>feedbackBridge.push(JSON.parse(raw))};""")
+    page=await c.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async anotherLift=>{
+        const S=window.__rw.state.S;Object.assign(S.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideEachSetFeedback:false,guidedWarmupOffer:false});
+     await RWDB.put('kv','state',S);
+     const exercises=[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:0},
+       sets:[{id:'final',t:'n',done:false,r:'8',w:'135',u:'lb'}]}];
+     if(anotherLift)exercises.push({uid:'squat',exId:'barbell-back-squat',name:'Barbell back squat',kind:'strength',target:{sets:1,reps:'5',rest:0},
+       sets:[{id:'next',t:'n',done:false,r:'5',w:'155',u:'lb'}]});
+     await RWDB.put('kv','active',{id:'guide-existing-note',start:Date.now()-10000,name:'Final set',phaseTargets:{version:1,cooldown:3},swaps:[],
+       exercises});
+    }""", another_lift)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.locator('[data-act=exerciseFeedback][data-ei="0"]').evaluate("(b)=>b.click()")
+    await page.locator('#exerciseFeedbackForm textarea').fill("Kept the reps smooth")
+    await page.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(page.locator('#exerciseFeedbackForm')).to_have_count(0)
+    mic_before=await page.evaluate("()=>feedbackBridge.filter(m=>m.type==='guidedListen')")
+    await page.get_by_role("button",name="Log set",exact=True).first.click()
+    await page.locator('#quickSet').get_by_role("button",name="Complete set",exact=True).click()
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    w=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert w['exercises'][0]['feedback']['note']=="Kept the reps smooth",w
+    assert not w.get('phaseTimer')
+    if another_lift:
+        assert w["exercises"][1]["sets"]==[{"id":"next","t":"n","done":False,"r":"5","w":"155","u":"lb"}],w
+        await expect(page.locator('#guidedStatus')).to_contain_text('Barbell back squat')
+    else:
+        await expect(page.locator('#guidedStatus')).to_contain_text('planned cool-down')
+    assert await page.evaluate("()=>feedbackBridge.filter(m=>m.type==='guidedListen')")==mic_before
+    assert len(w["exercises"][0]["sets"])==1
+    await c.close()
+    print(f"PASS Guided final set advances with saved exercise feedback (another lift: {another_lift}).")
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1915,6 +1963,8 @@ async def main():
             await authored_phase_shortcut_steps(browser,peer_step=peer_step)
         for whole_phase in ("benign","off","held","cooldown-off","local-off"):
             await whole_phase_peer_chime(browser,whole_phase)
+        for another_lift in (False,True):
+            await final_set_with_existing_feedback(browser, another_lift)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 
