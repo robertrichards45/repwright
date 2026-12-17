@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 ACTIVE = """async(withWeight)=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
- Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
+ Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
  await RWDB.put('sessions','prev-sq',{id:'prev-sq',source:'repwright',name:'Lower A',start:now-3*864e5,end:now-3*864e5+3600e3,swaps:[],
   exercises:[{uid:'p1',exId:'back-squat',name:'Back squat',kind:'strength',sets:[205,205,195].map((w,i)=>({id:'p'+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now-3*864e5+i*6e4}))}]});
  await RWDB.put('kv','active',{id:'wt',name:'Lower A',start:now-120e3,swaps:[],
@@ -70,6 +70,12 @@ async def main():
                         await expect(page.locator("#coachForm button.pri")).to_be_enabled()
                 assert await page.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"), "the rest keeps running"
                 print("  ok 'pause/skip/resume the timer' mean the lifting rest when it is the only timer")
+                await page.evaluate("async()=>{const a=await RWDB.get('kv','active');a.restEnd=0;delete a.restSource;await RWDB.put('kv','active',a);}")
+                await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()"); await page.goto(BASE+"/#coach")
+                await send("8 reps")
+                await expect(page.locator("#sheet .sheet")).to_contain_text("8 reps at 190 lb")
+                await page.locator("#sheet [data-act=close]").click()
+                print("  ok a bare '8 reps' reviews the next set at its entered weight")
                 await send("same weight as last time")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Change the next 2 sets of Back squat from 190 to 205 pounds?")
                 await page.locator("[data-act=coachChangeCancel]").last.click()

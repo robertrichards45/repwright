@@ -27,7 +27,7 @@ SEED = """async () => {
   const st = (await RWDB.get('kv', 'state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
   Object.assign(st, {imported:true, activeProgramId:'cp', startDate:new Date(monday - monday.getTimezoneOffset() * 60000).toISOString().slice(0, 10), welcomeDismissed:true});
-  st.settings.aiConsent = true; st.settings.aiConsentProvider = 'openai';
+  st.settings.aiConsent = true; st.settings.aiConsentProvider = 'openai'; st.settings.coachAutoApply = false;
   st.profile = {...(st.profile || {}), goals:['strength'], equipment:['bb','rk','bn','db','lp','mc','cb','tm']};
   await RWDB.put('kv', 'state', st);
   await RWDB.put('kv', 'gymProfiles', [{id:'home', label:'Home', equipment:['db','bn','lp']}, {id:'big', label:'Big Gym', equipment:['bb','rk','bn','db','lp','mc','cb']}]);
@@ -72,7 +72,7 @@ async def exact_feedback_reserve_hold(browser):
           const ymd=d=>new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
           const state=window.__rw.state.S;
           Object.assign(state,{activeProgramId:'rir-plan',startDate:ymd(start),pause:false,welcomeDismissed:true});
-          Object.assign(state.settings,{aiConsent:false,guideAutoStart:false});
+          Object.assign(state.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false});
           state.profile={...state.profile,equipment:['bb','rk','bn','db']};
           await RWDB.put('kv','state',state);
           const exId='barbell-bench-press', name='Barbell bench press';
@@ -588,7 +588,7 @@ async def exact_same_gym_refresh(browser):
     await page.evaluate("""async()=>{
       const now=Date.now(), s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       s.activeProgramId='gym-refresh-plan';s.startDate=new Date(now).toISOString().slice(0,10);
-      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       const plan={id:'gym-refresh-plan',name:'Gym refresh plan',weeksTotal:1,blocks:[{name:'Build',weeks:[1],days:[{
         dow:new Date(now).getDay(),name:'Lower',items:[{kind:'main',exId:'leg-press-standard-stance',ex:'Leg press',sets:2,reps:'6',load:'350 lb',rest:120}]}]}]};
@@ -720,7 +720,7 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
     await page.evaluate("""async timer=>{
       const n=Date.now(),s=window.__rw.state.S;
       s.activeProgramId='delegated-plan';s.startDate='2026-12-07';
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('programs','delegated-plan',{id:'delegated-plan',name:'Plan',weeksTotal:1,blocks:[]});
       await RWDB.put('kv','active',{id:'delegated-bench',programId:'delegated-plan',name:'Workout',start:n-120000,swaps:[],
@@ -824,7 +824,7 @@ async def grounded_swap(browser, mode="typed", request_override=None):
       const n=Date.now(),s=window.__rw.state.S;
       // This is a current-schema fixture; startup migrations are separate tests.
       s.volumeBasisVersion=1;
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false,coachMicMuted:false,deviceRoutineReadback:false});
       s.profile={...s.profile,limitNotes:'Lower back limitation',noBodyweight:true,equipment:['db','bn','mc']};
       const plannedGear=['planned-gear-only','profile-gear-only'].includes(mode);
       if(plannedGear){
@@ -840,7 +840,7 @@ async def grounded_swap(browser, mode="typed", request_override=None):
       if(mode.startsWith('guided-swap-current')||mode.startsWith('guided-rest-next-steady')||mode.startsWith('guided-cardio')||['guided','guided-rest-next','guided-rest-next-gear','guided-rest-next-paused','guided-rest-next-stale','guided-open-lift-next','guided-open-lift-blocked','guided-music'].includes(mode)){
         if(mode.startsWith('guided-cardio')||mode==='guided-music'){
           s.voiceEngine='device';
-          Object.assign(s.settings,{guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
+          Object.assign(s.settings,{coachAutoApply:false,guideSpoken:true,coachWakeEnabled:true,deviceRoutineReadback:true,deviceVoiceFallback:true,...(mode.startsWith('guided-cardio')?{guideHeartRate:false}:{})});
           await RWDB.put('kv','state',s);
         }
         const squat={uid:'squat',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:2,reps:'6',rest:90},
@@ -1423,7 +1423,7 @@ async def exact_delegated_substitute(browser, mode="saved"):
     await page.evaluate("""async()=>{
       const n=Date.now(),s=window.__rw.state.S;
       s.activeProgramId='delegated-plan';s.startDate='2026-12-07';
-      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('programs','delegated-plan',{id:'delegated-plan',name:'Plan',weeksTotal:1,blocks:[]});
       await RWDB.put('kv','active',{id:'delegated-bench',programId:'delegated-plan',name:'Workout',start:n-120000,swaps:[],
@@ -1531,7 +1531,7 @@ async def exact_named_swap_with_rest(browser):
     await page.evaluate("""async()=>{
       const now=Date.now(), s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       s.activeProgramId='named-swap-guard';s.startDate='2026-12-07';
-      Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:true,guideSpoken:false,automaticWorkoutReviews:false});
+      Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,guideAutoStart:true,guideSpoken:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       const move=(id,ex)=>({exId:id,ex,kind:'main',sets:2,reps:'8',rest:120});
       await RWDB.put('programs','named-swap-guard',{id:'named-swap-guard',name:'Named swap plan',weeksTotal:1,
@@ -1705,7 +1705,7 @@ async def exact_cardio_split_source_duration(browser):
     async def seed(minutes):
         await page.evaluate("""async minutes=>{
           const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
-          Object.assign(s.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+          Object.assign(s.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
           s.profile.equipment=['el','bk','rw','tm'];s.activeProgramId='source-duration-plan';
           s.startDate='2026-12-07';s.dayOverrides={};delete s.pause;
           await RWDB.put('kv','state',s);

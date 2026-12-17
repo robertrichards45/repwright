@@ -14,7 +14,7 @@ async def main():
   await pg.goto(BASE+"/#train"); await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!__rw.state.S")
   await pg.evaluate("""async()=>{
     const now=Date.now(),s=__rw.state.S;
-    s.imported=true;s.welcomeDismissed=true;Object.assign(s.settings,{units:"lb",guideSpoken:false,guideEffort:false,guideAutoStart:false,
+    s.imported=true;s.welcomeDismissed=true;Object.assign(s.settings,{coachAutoApply:false,units:"lb",guideSpoken:false,guideEffort:false,guideAutoStart:false,
       aiConsent:false,readinessCheckIn:false,guidedWarmupOffer:false});
     await RWDB.put("kv","state",s);
     await RWDB.put("kv","active",{id:"step",name:"Step fixture",start:now-120000,swaps:[],
@@ -36,6 +36,11 @@ async def main():
   await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).exercises[0].sets[2].w==='190'""")
   assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',await pg.evaluate(SETS)
   await expect(pg.locator("#guidedStatus")).to_contain_text("now 190 lb (was 185)")
+  # Everyday workout-floor requests go through the shared Coach engine in Guided too.
+  await command("change the weight to 200")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("from 190 to 200 pounds?")
+  await command("cancel")
+  assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',"cancel changes nothing"
   # Questions the device can answer from the athlete's logs are answered in Guided too, with no AI call.
   await command("what weight should I use")
   await expect(pg.locator("#guidedStatus")).to_contain_text("There’s no logged Barbell bench press weight yet")
@@ -55,6 +60,10 @@ async def main():
   await expect(pg.locator("#guidedStatus")).to_contain_text("Pause the current rest timer? Confirm or cancel.")
   await command("cancel")
   assert await pg.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"),"cancel leaves the rest running"
+  # Everyday wording reaches the same command through the shared intent layer.
+  await command("hold on a second")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("Pause the current rest timer? Confirm or cancel.")
+  await command("cancel")
   assert not errors,errors
   print("PASS Guided weight step: proposed, confirmed, only unfinished sets changed; 'pause the timer' reviews the lifting rest")
   await b.close()

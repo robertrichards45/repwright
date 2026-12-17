@@ -25,6 +25,39 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 | CO-§40 | AI unavailable: workout still usable, nothing typed lost | P0 | In progress | `coach_weekday_swap_accept` (draft kept), `coach_draft_persist_accept` (unsent text survives the app closing) | Offline coverage of all local commands |
 | Others (§7–§11, §16–§19, §21, §24–§30, §32–§39, §41–§45) | | | Not audited | | Audit in priority order (P0 first) |
 
+## Architecture (2026-12-17, owner directive: intent, not phrases)
+
+Coach understanding now has three layers, tried in order for typed, Guided and Live input:
+
+1. **Exact handlers** (existing, safety-tuned grammar in `guided-coach.js`, `coach-actions.js`, `app.js`).
+2. **Intent layer** `public/coach-intent.js` (`RWCoachIntent.classify(text, context)`): normalizes speech
+   (spoken numbers such as "one thirty five", contractions, fillers), recognizes the workout intent (break, back, rest
+   skip/more/start/left, set logged, weight up/down/set/feel, next, finish lift/workout, skip lift, undo, correction),
+   extracts entities (reps, weight, unit, seconds, exercise, "it" = the current lift) using live workout state, and
+   returns the canonical command the exact handlers already execute. Questions are never turned into actions. It never
+   executes; `app.js` (`coachIntentTyped`, Live `changeTurn`) and `guided-session.js` (late, before the shared engine)
+   run the result through the same paths, and the chat shows what the athlete actually said.
+3. **AI** (cloud Coach) for everything else.
+
+Routine, undoable workout changes (rest pause/resume/skip/start/extend, a set stated with reps and weight, weight steps
+of up to 10 lb / 5 kg) apply at once with Undo when **Settings → Coach → Do routine workout changes without asking** is on
+(owner decision: default on). Plan edits, deleting, finishing a lift or workout, and anything unclear still ask.
+
+Evidence: `test/coach-intent.test.cjs` (paraphrase families, negatives, held-out phrasings ≥85%),
+`test/coach_conversation_accept.py` (a whole workout conversation in everyday words, results checked in the saved
+workout, no AI call), `test/real_ai_coach_conversation.py` (paid, owner-run against the live server: no unconfirmed changes,
+no false completion claims).
+
+## Physical-device acceptance (iPhone, TestFlight) — outstanding
+
+| Check | Why it can't be proven in the browser |
+|---|---|
+| Hands-free workout with Guided voice: "give me a minute", "I'm back", "got eight at one thirty five", "throw another 10 on" | Real speech recognition, mic, audio session |
+| Live voice with music playing (CO-§23) | iOS audio session, interruptions, Bluetooth |
+| Rest timer accuracy with the phone locked / app backgrounded | Native timer and notifications |
+| iPhone Duo fold/unfold mid-workout (CO-§31) | Hardware |
+| TestFlight delivery: web changes arrive after reopening; native changes need a new build | Build pipeline |
+
 ## Batch log
 
 - 2026-12-17 batch B (hands-free reliability, on-device): Live weight steps; "same weight as last time"; "what's next" /
@@ -49,6 +82,19 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 - 2026-12-17 batch D1 (client memory, on-device, `coach_memory_words_accept`): "remember that I hate lunges" / "I prefer
   dumbbells" save a Coach memory note after a yes (typed and voice); "forget that …" deletes one matching note after a
   yes; "what do you know about me" reads goals, schedule and notes. All coach + Guided suites pass after this batch.
+
+- 2026-12-17 batch D2 (adaptation and safety, on-device, `coach_checkin_reference_accept`): mid-workout "I'm tired" /
+  "I didn't sleep well" / "really sore" / "take it easy" offer the pre-workout check-in's conservative change for
+  unfinished sets only, after a yes (typed and voice); warning signs (dizziness, chest pain, trouble breathing, numbness)
+  always get the stop-and-get-help answer first, with or without AI; "how do I do lunges" / "what muscles does this work"
+  answer from the exercise guide (typed and Guided).
+
+- 2026-12-17 batch B3 (workout floor 2, `coach_workout_floor_accept`, `coach_typed_logging_accept`,
+  `guided_load_step_accept`): "8 reps" logs the next set at its entered weight (review); "same as last set" repeats the
+  last set's reps and weight (review); "start my rest" starts the lift's planned rest (review); "switch to lunges" / "do
+  lunges next" move an unstarted lift up (Adjust-today review); "what set am I on", "what weight is my next set", "how
+  much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
+  with last time per lift. Guided's shared engine gets "change the weight to 200".
 
 ## Coordination
 

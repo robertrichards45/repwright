@@ -36,7 +36,7 @@ async def optional_phase_time_budget(browser):
       ]}]});
       const state=await RWDB.get('kv','state') ?? window.__rw.state.S;
       Object.assign(state,{imported:true,activeProgramId:id,startDate:date});
-      Object.assign(state.settings,{readinessCheckIn:true,guideAutoStart:false,aiConsent:false});
+      Object.assign(state.settings,{coachAutoApply:false,readinessCheckIn:true,guideAutoStart:false,aiConsent:false});
       await RWDB.put('kv','state',state);
     }""")
     await page.reload()
@@ -125,7 +125,7 @@ async def paired_time_budget(browser):
     await page.evaluate("""async()=>{
       const now=Date.now(),row=(id,side)=>({id,...(side?{side}:{}),t:'n',done:false,r:'',w:'',u:'lb'});
       const S=(await RWDB.get('kv','state'))??window.__rw.state.S;
-      Object.assign(S.settings,{aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      Object.assign(S.settings,{coachAutoApply:false,aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',S);
       await RWDB.put('programs','paired-time-plan',{id:'paired-time-plan',name:'Untouched plan',weeksTotal:1,
         blocks:[{name:'Week',weeks:[1],days:[{dow:1,name:'Lower',items:[{exId:'barbell-bench-press',kind:'main',sets:4,reps:'6',rest:240}]}]}]});

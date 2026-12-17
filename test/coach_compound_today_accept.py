@@ -6,7 +6,7 @@ import asyncio, json, os
 from playwright.async_api import async_playwright, expect
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 SEED = """async()=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
- Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
+ Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{coachAutoApply:false,units:'lb',aiConsent:false,guideAutoStart:false});await RWDB.put('kv','state',s);
  await RWDB.put('kv','active',{id:'wc',name:'Lower A',start:now-120e3,swaps:[],
  exercises:[{uid:'a1',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:3,reps:'5',rest:150},sets:[1,2,3].map(n=>({id:'s'+n,t:'n',w:'185',u:'lb',r:'',done:false}))},
   {uid:'a2',exId:'dumbbell-walking-lunge',name:'Dumbbell walking lunge',kind:'strength',target:{sets:3,reps:'10',rest:90},sets:[1,2,3].map(n=>({id:'l'+n,t:'n',w:'',u:'lb',r:'',done:false}))}]});}"""

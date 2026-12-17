@@ -1,6 +1,7 @@
 """The installed web interface can enroll and remember an approved device without a passcode.
 Runs a separate loopback server with synthetic credentials and a mocked provider."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from playwright.async_api import async_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = "synthetic-ai-device-admin-key-for-tests"
 LEGACY = "fixture-legacy-app-pass"
+TEST_CREDENTIAL = "synthetic-test-credential-for-device-access-only"
 SOURCE = r"""
 const http=require('http'), listen=http.Server.prototype.listen;
 http.Server.prototype.listen=function(...args){this.once('listening',()=>console.log('QA_PORT='+this.address().port));return listen.apply(this,args);};
@@ -77,6 +79,13 @@ async def check(base):
         assert await catalog(guest)==401
         wrong=await p.request.new_context(base_url=base,extra_http_headers={"x-rw-access-key":"wrong"})
         assert (await wrong.get("/api/ai-access/admin/list")).status==401
+        # The separate capped test credential cannot turn into a lasting device session.
+        testing=await p.request.new_context(base_url=base,extra_http_headers={"x-rw-pass":TEST_CREDENTIAL})
+        assert (await testing.post("/api/ai-access/migrate",data={})).status==401
+        for expected in (200,200,429):
+            result=await testing.post("/api/model-check",headers={"x-rw-provider":"openai"},data={"kind":"catalog"})
+            assert result.status==expected,result.status
+        assert await catalog(page)==200
         # Users who already entered the legacy code automatically migrate it once.
         await guest.evaluate("""async pass=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,
           settings:{...s.settings,aiPass:pass,aiConsent:true,aiConsentProvider:'openai'}});}""",LEGACY)
@@ -96,6 +105,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rw-access-fixture-") as folder:
         env={**os.environ,"PORT":"0","OPENAI_API_KEY":"fixture-unused","APP_PASSCODE":LEGACY,
              "RW_AI_ACCESS_FILE":str(Path(folder)/"devices.json"),"RW_AI_ACCESS_ADMIN_KEY":ADMIN,
+             "TEST_PASSCODE_SHA256":hashlib.sha256(TEST_CREDENTIAL.encode()).hexdigest(),"TEST_AI_DAILY_REQUESTS":"2",
              "RW_USAGE_LEDGER_FILE":"","RW_FEEDBACK_FILE":"","RW_DIAGNOSTICS_DIR":"","RAILWAY_PUBLIC_DOMAIN":""}
         child=subprocess.Popen(["node","-e",SOURCE],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         try:

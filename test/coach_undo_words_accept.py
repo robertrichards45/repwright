@@ -12,7 +12,7 @@ SEED = """async () => {
   const st = (await RWDB.get('kv','state')) || JSON.parse(JSON.stringify(window.__rw.state.S));
   const d = new Date(); d.setDate(d.getDate() - ((d.getDay()+6)%7));
   Object.assign(st, {imported:true, activeProgramId:'pu', startDate:new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10), welcomeDismissed:true});
-  Object.assign(st.settings, {units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
+  Object.assign(st.settings, {coachAutoApply:false, units:'lb', aiConsent:false, guideAutoStart:false, guideSpoken:false, readinessCheckIn:false, guidedWarmupOffer:false, automaticWorkoutReviews:false});
   await RWDB.put('kv','state', st); }"""
 BLOCKS = "async () => JSON.stringify((await RWDB.get('programs','pu')).blocks)"
 

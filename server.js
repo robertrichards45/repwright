@@ -2,6 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { timingSafeEqual, createHash } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
@@ -23,6 +24,23 @@ const fitnessReferenceStatus=createReferenceStatus();
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
+// Owner-approved test credential for automated real-AI tests (2026-12-17). Railway stores only its SHA-256
+// (TEST_PASSCODE_SHA256), never the credential. It works only on the AI routes below, needs at least 32 characters,
+// has its own daily request cap (TEST_AI_DAILY_REQUESTS, default 150) and never replaces the app passcode.
+const TEST_PASS_HASH = /^[0-9a-f]{64}$/.test(process.env.TEST_PASSCODE_SHA256 || "") ? Buffer.from(process.env.TEST_PASSCODE_SHA256, "hex") : null;
+const TEST_DAILY_CAP = Math.max(0, Math.min(2000, Number(process.env.TEST_AI_DAILY_REQUESTS) || 150));
+const testUse = {day:"", count:0};
+function testCredential(header) {
+  if (!TEST_PASS_HASH || typeof header !== "string" || header.length < 32 || header.length > 256) return false;
+  return timingSafeEqual(createHash("sha256").update(header).digest(), TEST_PASS_HASH);
+}
+function testBudgetLeft(now = new Date()) {
+  const day = now.toISOString().slice(0, 10);
+  if (testUse.day !== day) { testUse.day = day; testUse.count = 0; }
+  if (testUse.count >= TEST_DAILY_CAP) return false;
+  testUse.count++;
+  return true;
+}
 const PUB = path.join(__dirname, "public");
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
@@ -330,9 +348,13 @@ const server = http.createServer(async (req, res) => {
       if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
-      if (!(DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers))&&!equalSecret(req.headers["x-rw-pass"],PASS)){
+      const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
+      const appPass=equalSecret(req.headers["x-rw-pass"],PASS);
+      const testPass=!deviceAuthorized&&!appPass&&testCredential(req.headers["x-rw-pass"]);
+      if (!deviceAuthorized&&!appPass&&!testPass) {
         return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
+      if (testPass && !testBudgetLeft()) return send(res, 429, {error:"The test credential's daily AI limit is used up."});
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
