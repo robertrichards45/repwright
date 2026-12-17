@@ -49,6 +49,9 @@ window.RWGuidedSession = (() => {
     const sideVoiceNoWrite="No side was logged. Use Train or start a fresh Guided Shortcut review.";
     const earlierBpmNoWrite="No interval heart rate was logged. Use Train or start a fresh Guided Shortcut review.";
     const exerciseRecoveryNoWrite="Nothing was saved. Review the unsaved answer in Train or start a fresh voice review.";
+    const isSpokenSupersetRound=pending=>pending?.kind==="superset-round-voice";
+    const supersetRoundRequest=/^add (?:a|one) superset round[.!]?$/i;
+    const supersetRoundResponse=/^(confirm|cancel) this superset round[.!]?$/i;
     const scopedWrite=type=>timedSetWrite(type)||setWithRestWrite(type)||scopedCardioWrite(type)||exerciseRecoveryWrite(type)||completedDistanceWrite(type);
     const resting=()=>state().restPaused||state().restEnd>0;
     let steadyHandoffAudio = null, naturalRestHandoffAudio=null;
@@ -2308,7 +2311,7 @@ window.RWGuidedSession = (() => {
         <button class="btn sm" data-act="guideType">Type check-in</button>
         ${canListen() ? `<button class="btn sm ghost" data-act="guideMicToggle">${micMuted() ? "Unmute microphone" : "Mute microphone"}</button>` : ""}
         ${!session.pending && cameraSet() ? '<button class="btn sm" data-act="guideHard">Too hard</button><button class="btn sm" data-act="guideRight">About right</button><button class="btn sm" data-act="guideEasy">Too easy</button>' : ''}
-        ${session.pending ? `${scopedCardioWrite(session.pending.command?.type)||completedDistanceWrite(session.pending.command?.type)||exerciseRecoveryWrite(session.pending.command?.type)||earlierBpm(session.pending.command?.type)||exactStrengthVoice(session.pending.command?.type)||privateSetVoiceReview(session.pending)?"":`<button class="btn sm" data-act="guideConfirm">${session.pending.retryOnly?"Retry saving set":"Confirm"}</button>`}<button class="btn sm" data-act="guideCancel">Cancel</button>` : ''}
+        ${session.pending ? `${scopedCardioWrite(session.pending.command?.type)||completedDistanceWrite(session.pending.command?.type)||exerciseRecoveryWrite(session.pending.command?.type)||earlierBpm(session.pending.command?.type)||exactStrengthVoice(session.pending.command?.type)||privateSetVoiceReview(session.pending)||isSpokenSupersetRound(session.pending)?"":`<button class="btn sm" data-act="guideConfirm">${session.pending.retryOnly?"Retry saving set":"Confirm"}</button>`}<button class="btn sm" data-act="guideCancel">Cancel</button>` : ''}
         <button class="btn sm ghost" data-act="guideStop">End guidance</button></div>${stationChoiceMarkup()}</div>`;
     }
     function type(commandOnly = false, manualPortion = null) {
@@ -2622,7 +2625,7 @@ window.RWGuidedSession = (() => {
       if(deliberateScopedReview&&source===null&&!prompt&&interrupted?.pending===session.pending)
         session.listening.interruptedSetReview=interrupted;
       if(automaticEffort&&prompt?.type==="effort")session.listening.automaticRir=automaticRirLease(prompt);
-      if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&(session.pending.kind==="cooldown-routine-voice"||session.pending.kind==="active-removal"&&session.pending.spokenReady===true||completedDistanceWrite(session.pending.command?.type)))&&path==="#train"&&!document.querySelector("#sheet"))
+      if(deliberateScopedReview&&!prompt&&(!session.pending||source===null&&(session.pending.kind==="cooldown-routine-voice"||session.pending.kind==="active-removal"&&session.pending.spokenReady===true||isSpokenSupersetRound(session.pending)&&session.pending.spokenReady===true||completedDistanceWrite(session.pending.command?.type)))&&path==="#train"&&!document.querySelector("#sheet"))
         session.listening.scopedReviewOrigin={scope:session,workout:state().ACTIVE,visit:routeEpoch,
           workoutKey:workoutTarget?.(state().ACTIVE),reviewEpoch:privateReviewEpoch,started:Date.now(),shortcut:source===null};
       const origin=session.listening.scopedReviewOrigin;
@@ -2891,6 +2894,10 @@ window.RWGuidedSession = (() => {
       if(mixEffort||recoveryBpmRetry)native({type:"guidedStop"});
       const text = typeof event.detail.text === "string" ? event.detail.text.trim() : "";
       const notice = typeof event.detail.notice === "string" ? event.detail.notice : "";
+      if(notice&&isSpokenSupersetRound(session.pending)){
+        session.pending=null;render();
+        return status("The superset review was interrupted. No sets were added.");
+      }
       if(notice&&session.pending?.kind==="active-removal"&&session.pending.spokenReady){
         session.pending=null;render();
         return status("The removal confirmation was interrupted. Nothing was removed.");
@@ -3233,7 +3240,7 @@ window.RWGuidedSession = (() => {
       routeEpoch++;
       revokeTypedPortionLease();
       if(session){
-        if(session.pending?.timerReviewVisible||scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||exactStrengthVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending))session.pending=null;
+        if(session.pending?.timerReviewVisible||scopedWrite(session.pending?.command?.type)||session.pending?.kind==="assisted"||session.pending?.repeatVoice||earlierBpm(session.pending?.command?.type)||exactStrengthVoice(session.pending?.command?.type)||privateSetVoiceReview(session.pending)||isSpokenSupersetRound(session.pending))session.pending=null;
         delete session.stationChoice;
         delete session.completeSetReceipt;
         delete session.privateSetUndo;
@@ -3247,7 +3254,7 @@ window.RWGuidedSession = (() => {
       cancelDepartedQuestion();
       clearPhysicalReadback();
       routeEpoch++;
-      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending)||isSpokenSupersetRound(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       endNavigatedListen();
     });
@@ -3266,7 +3273,7 @@ window.RWGuidedSession = (() => {
         return;
       }
       routeEpoch++;
-      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending))session.pending=null;
+      if(session?.pending?.timerReviewVisible||scopedWrite(session?.pending?.command?.type)||session?.pending?.kind==="assisted"||session?.pending?.repeatVoice||earlierBpm(session?.pending?.command?.type)||exactStrengthVoice(session?.pending?.command?.type)||privateSetVoiceReview(session?.pending)||isSpokenSupersetRound(session?.pending))session.pending=null;
       revokeTypedPortionLease();
       if(!session)return;
       delete session.stationChoice;
@@ -3362,7 +3369,78 @@ window.RWGuidedSession = (() => {
         listenId===recognition&&remainingPeerEpoch===peer&&!resting()&&
         api.activeRemovalVoiceLabel?.(workout,command,file)===true;
     }
-    async function speakRemovalOverFile(line,owned){
+    const supersetsManual="Use Add round in Train to add one set to both exercises. No sets were added.";
+    function supersetVoiceReady(origin,review,recognition,peer,minimum=6000){
+      const {ACTIVE,S,restEnd}=state(), scope=session;
+      return origin?.shortcut===true&&origin.workoutKey===review.expected&&workoutTarget(ACTIVE)===review.expected&&
+        ACTIVE===review.workout&&listenId===recognition&&remainingPeerEpoch===peer&&
+        Date.now()>=origin.started&&Date.now()-origin.started<18000&&canSpeakPrivateGuidedReadback(origin)&&
+        window.RW_NATIVE?.platform==="ios"&&S.voiceEngine==="device"&&S.settings.guideConfirmationMic===true&&
+        !scope.stationChoice&&optionalWorkoutCueAudioReady?.()===true&&api.workoutMusicObservedPlaying?.()!==true&&
+        (review.clock===null?!(restEnd>0):restEnd===review.clock&&review.clock-Date.now()>minimum);
+    }
+    async function spokenSupersetRound(text,expectedPrompt,nativeReview,origin){
+      const request=supersetRoundRequest.test(text.trim());
+      const response=supersetRoundResponse.exec(text.trim());
+      const scope=session, pending=scope.pending, recognition=listenId, peer=remainingPeerEpoch;
+      if(!request&&!response&&!isSpokenSupersetRound(pending))return false;
+      if(response&&isSpokenSupersetRound(pending)){
+        scope.pending=null;render();
+        const voice=pending.voice, review=pending.review, visit=routeEpoch;
+        const visible=()=>!!voice&&scope===session&&!scope.pending&&routeEpoch===visit&&
+          scope.voice===voice.voice&&canSpeakPrivateGuidedReadback(voice.origin)&&
+          supersetVoiceReady(origin,review,recognition,voice.peer)&&recognition>voice.recognition&&
+          origin.started>=voice.completed&&Date.now()<pending.expiry;
+        if(response[1].toLowerCase()==="cancel"){status("Superset review canceled. No sets were added.");return true;}
+        if(!nativeReview||expectedPrompt||!pending.spokenReady||!visible()){status(supersetsManual);return true;}
+        scope.applying=true;
+        let result;
+        try{result=await api.commitSpokenSupersetRound?.(review,visible);}catch{}
+        finally{scope.applying=false;}
+        if(scope!==session||routeEpoch!==visit||document.hidden||window.location?.hash!=="#train")return true;
+        render();
+        const message=result?.message||"I couldn’t verify the save. Check Train before adding another round.";
+        status(message);
+        if(result?.ok===true){
+          const exact=workoutTarget(state().ACTIVE);
+          const owns=()=>scope===session&&routeEpoch===visit&&listenId===recognition&&remainingPeerEpoch===voice.peer&&
+             scope.status===message&&scope.voice===voice.voice&&state().S.voiceEngine==="device"&&
+             state().S.settings.guideConfirmationMic===true&&state().ACTIVE===review.workout&&workoutTarget(state().ACTIVE)===exact&&
+             canSpeakPrivateGuidedReadback(origin)&&optionalWorkoutCueAudioReady?.()===true&&api.workoutMusicObservedPlaying?.()!==true&&
+             (review.clock===null?!(state().restEnd>0):state().restEnd===review.clock&&review.clock-Date.now()>5500);
+          if(owns())await speakOwnedWorkoutReview(message,owns);
+        }
+        return true;
+      }
+      if(isSpokenSupersetRound(pending)){
+        scope.pending=null;render();
+        if(!request){status(supersetsManual);return true;}
+      }
+      if(!request||expectedPrompt||pending&&!isSpokenSupersetRound(pending)||!nativeReview||origin?.shortcut!==true||
+         pendingSetFeedbackDrafts().length||pendingExerciseFeedbackDrafts().length){status(supersetsManual);return true;}
+      const review=api.prepareSpokenSupersetRound?.();
+      if(!review||!supersetVoiceReady(origin,review,recognition,peer,20000)){status(supersetsManual);return true;}
+      const textLine=`Add one blank set to ${review.names[0]} and ${review.names[1]}? No sets have been added.`;
+      const expiry=Date.now()+30000, choice=scope.pending={kind:"superset-round-voice",description:textLine,review,expiry};
+      const voice=scope.voice;
+      const owned=()=>scope.pending===choice&&scope.voice===voice&&Date.now()<expiry&&supersetVoiceReady(origin,review,recognition,peer);
+      status(textLine);render();
+      scope.applying=true;
+      try{
+        const spoken=await speakOwnedWorkoutReview(`Add one blank set to ${review.names[0]} and ${review.names[1]}. Run Workout Coach Check-in again. Say confirm, followed by the words this superset round. To cancel, say cancel followed by those same words.`,owned);
+        if(spoken===true&&owned()){
+          choice.voice={origin,recognition,peer,voice,completed:Date.now()};
+          choice.spokenReady=true;
+          // These exact words are written, not spoken; keep the actual
+          // spoken prompt in the echo guard without treating this UI as audio.
+          status(textLine+" Use another Workout Coach Check-in and say “confirm this superset round” or “cancel this superset round”.",true);
+        }else if(scope===session&&scope.pending===choice){
+          scope.pending=null;render();status(supersetsManual);
+        }
+      }finally{scope.applying=false;}
+      return true;
+    }
+    async function speakOwnedWorkoutReview(line,owned){
       const synth=window.speechSynthesis, scope=session;
       if(!owned()||!synth||synth.speaking||synth.pending||audio&&!audio.paused||
          request&&request!==finishedRoutineSay||Date.now()<nativeRoutineCueUntil)return false;
@@ -4105,6 +4183,13 @@ window.RWGuidedSession = (() => {
     }
     async function submit(text, expectedPrompt, explicitFeedback = false, scopedReviewOrigin=null, nativeReview=false, preserveWakeMusic=false) {
       if (!available() || !text || session.applying || session.localTurn?.signal.aborted) return;
+      if(supersetRoundRequest.test(text.trim())||supersetRoundResponse.test(text.trim()))
+        return spokenSupersetRound(text,expectedPrompt,nativeReview,scopedReviewOrigin);
+      if(isSpokenSupersetRound(session.pending)){
+        session.pending=null;render();
+        if(RWGuided.parse(text).type==="confirm"||/^(?:yes|yeah|yep|sure|okay|ok|go ahead|do it|save it)[.!]?$/i.test(text.trim()))
+          return status(supersetsManual);
+      }
       if(state().ACTIVE?.interval&&plainMileageReport.test(text.trim())){
         if(session.localTurn)session.localTurn.quiet=true;
         if(nativeReview&&!expectedPrompt&&!currentPrompt()&&window.location?.hash==="#train"&&!document.hidden&&!micMuted())
@@ -4612,7 +4697,7 @@ window.RWGuidedSession = (() => {
             state().ACTIVE===savedWorkout&&workoutTarget(savedWorkout)===key&&
             canSpeakPrivateGuidedReadback(origin)&&state().S.settings.guideConfirmationMic===true&&
             scope.voice===voice.voice&&state().S.voiceEngine==="device"&&!resting()&&voice.file();
-          if(current())await speakRemovalOverFile("Removed the exercise from this workout only.",current);
+          if(current())await speakOwnedWorkoutReview("Removed the exercise from this workout only.",current);
           return;
         }
         if(result?.ok===true&&recognition===listenId&&canSpeakPrivateGuidedReadback(origin)&&
@@ -4648,7 +4733,7 @@ window.RWGuidedSession = (() => {
           scope.applying=true;
           try{
             const speech=`Remove ${match.exercise.name} from this workout only. Use a fresh Guided Shortcut and say confirm, followed by the words this exercise removal. To cancel, say cancel followed by those same words.`;
-            const spoken=file?await speakRemovalOverFile(speech,ready):await say(line,true,false,true,speech);
+            const spoken=file?await speakOwnedWorkoutReview(speech,ready):await say(line,true,false,true,speech);
             if(spoken===true&&ready()){
               pending.voice={origin,recognition,peer,engine,voice,file,completed:Date.now()};
               pending.spokenReady=true;
@@ -5588,6 +5673,10 @@ window.RWGuidedSession = (() => {
     function setQuiet(quiet) { state().S.settings.guideQuiet = !!quiet; if (session) { session.quiet = !!quiet; if (quiet) { privateReviewEpoch++; silence(); } } }
     function cancelFromButton(trusted){
       const owner=session, pending=owner?.pending;
+      if(isSpokenSupersetRound(pending)){
+        if(trusted!==true)return;
+        owner.pending=null;render();return status("Superset review canceled. No sets were added.");
+      }
       if(!timerEdit(pending?.command?.type))return submit("cancel");
       if(trusted!==true)return;
       const prompt=prompted;
