@@ -30,6 +30,11 @@ async def main():
             await page.goto(BASE+"/#coach"); await expect(page.locator("#coachIn")).to_be_visible()
             async def send(q):
                 await page.locator("#coachIn").fill(q); await page.locator("#coachIn").press("Enter")
+            async def ask(q):
+                # Waits for this message's own reply, so a repeated answer can't satisfy the next check early.
+                before = await page.locator("#chat .msg.a").count()
+                await send(q)
+                await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n", arg=before)
             if with_weight:
                 await send("I did 12")
                 review = page.locator("#sheet .sheet")
@@ -73,11 +78,17 @@ async def main():
                 await page.locator("[data-act=coachChangeConfirm]").last.click()
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("the next 3 sets are now 205 lb")
                 assert await page.evaluate(SETS) == '[[false,"205",""],[false,"205",""],[false,"205",""]]', await page.evaluate(SETS)
-                await send("What's the next exercise?")
+                await ask("What's the next exercise?")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Next lifting set: Back squat, set 1.")
-                await send("what's next")
+                await ask("what's next")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Next lifting set: Back squat, set 1.")
                 print("  ok empty weights fill from last time after a yes; 'what's next' / 'next exercise' answer on-device")
+                for q in ("I hurt my shoulder","my left knee is bothering me"):
+                    await ask(q)
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("Stop the movement if it hurts")
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("get it checked by a clinician")
+                assert await page.evaluate(SETS) == '[[false,"205",""],[false,"205",""],[false,"205",""]]'
+                print("  ok without AI, a pain report still gets the safety answer and changes nothing")
             await ctx.close()
         assert not errors, errors
         await browser.close()

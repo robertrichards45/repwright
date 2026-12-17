@@ -3670,3 +3670,19 @@ test("history corrections: a lift's feel said in plain words is a note, and \"du
     assert.deepEqual(H(q), {daysAgo:1, durationMin:60}, q);
   assert.deepEqual(H("yesterday's workout duration was 50 minutes"), {daysAgo:1, durationMin:50});
 });
+
+test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\" and \"go 5 lb lighter\" read the lift and the signed change", () => {
+  const read = q => JSON.parse(JSON.stringify(C.parseRelativeLoad(q)));
+  assert.deepEqual(read("increase bench by 5 pounds"), {exercise:"bench", delta:5, unit:"lb", scope:null});
+  assert.deepEqual(read("Increase my bench press by 5 lbs from now on"), {exercise:"bench press", delta:5, unit:"lb", scope:"program"});
+  assert.deepEqual(read("add five pounds to bench next time"), {exercise:"bench", delta:5, unit:"lb", scope:"occurrence"});
+  assert.deepEqual(read("bump my squat up 10 lbs"), {exercise:"squat", delta:10, unit:"lb", scope:null});
+  assert.deepEqual(read("go 5 lb lighter on deadlifts"), {exercise:"deadlifts", delta:-5, unit:"lb", scope:null});
+  assert.deepEqual(read("take 10 pounds off my rows"), {exercise:"rows", delta:-10, unit:"lb", scope:null});
+  assert.deepEqual(read("drop deadlift weight by 20"), {exercise:"deadlift", delta:-20, unit:null, scope:null});
+  assert.deepEqual(read("can you please raise my overhead press by 2.5 kg"), {exercise:"overhead press", delta:2.5, unit:"kg", scope:null});
+  assert.deepEqual(read("increase bench by 500"), {exercise:"bench", scope:null, invalid:true});
+  // Food targets, body weight, a day, sets, a second lift and questions are left to other readers.
+  for (const q of ["lower my calories by 200", "increase my protein by 20", "reduce weight by 5 pounds", "increase Monday's bench by 5",
+    "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
+});

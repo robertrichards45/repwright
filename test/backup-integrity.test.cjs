@@ -73,3 +73,18 @@ test('restore rejects ambiguous duplicate IDs in checksummed and legacy backups'
   input.programs.push({id:input.sessions[0].id});
   assert.equal(await verify(input,digest),'legacy','Different collections have independent IDs');
 });
+
+test('restore refuses unreadable meal rows but accepts dates with older record shapes',async()=>{
+  for(const row of [null,[],17,"old-entry"]){
+    const source={...record(),meals:{"2026-12-07":[{name:"Valid row"},row]}};
+    const checked=await add(source,digest);
+    for(const backup of [source,checked]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid meal log entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const older={...record(),meals:{"2026-12-07":[{name:"Older entry",cal:25}],"2026-12-08":[]}};
+  assert.equal(await verify(older,digest),"legacy");
+  assert.equal(await verify(await add(older,digest),digest),"checked");
+});

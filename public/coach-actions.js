@@ -3728,6 +3728,43 @@
       return {...result,capScope:"gym",gymName:gym[1]};
     return invalid;
   }
+  // "Increase bench by 5 lb", "add 10 lb to my squat", "go 5 lb lighter on deadlifts": a lift's weight said as a
+  // change from what it is now. The lift, the signed change and any unit are read here; the app finds the weight
+  // it changes from. A day, a set or a second lift is left to the other readers.
+  function parseRelativeLoad(text) {
+    const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
+    if (!t || t.length > 120 || ADVICE.test(t)) return null;
+    let scope = null, body = t;
+    const later = / (?:from now on|going forward|moving forward|for good|permanently|(?:in |for )?every (?:workout|session|time)|(?:in |for )?all (?:my )?(?:future )?workouts)$/.exec(body);
+    const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
+    if (later) { scope = "program"; body = body.slice(0, later.index); }
+    else if (next) { scope = "occurrence"; body = body.slice(0, next.index); }
+    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|kg))?`;
+    const lift = String.raw`(?:my |the )?([a-z][a-z' -]{1,40}?)(?: weight| load| working weight)?`;
+    const forms = [
+      [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: up)? by ${n}${u}$`), 2, 3, 4],
+      [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut)(?: down)? ${lift}(?: down)? by ${n}${u}$`), 2, 3, 4],
+      [new RegExp(String.raw`^(bump|move|put|take|go) ${lift} (up|down) (?:by )?${n}${u}$`), 2, 4, 5, 3],
+      [new RegExp(String.raw`^(add|put) ${n}${u} (?:on|onto|to) ${lift}$`), 4, 2, 3],
+      [new RegExp(String.raw`^(take|knock|drop) ${n}${u} off(?: of)? ${lift}$`), 4, 2, 3],
+      [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
+      [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
+    ];
+    for (const [re, liftAt, amountAt, unitAt, dirAt] of forms) {
+      const m = re.exec(body);
+      if (!m) continue;
+      const exercise = m[liftAt].trim();
+      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then)\b/.test(exercise) ||
+          new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
+      const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
+      const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down|lighter)$/.test(word);
+      const amount = num(m[amountAt]);
+      const unit = m[unitAt] || null;
+      if (!Number.isFinite(amount) || amount <= 0 || amount > (unit === "kg" ? 45 : 100)) return {exercise, scope, invalid:true};
+      return {exercise, delta:down ? -amount : amount, unit, scope};
+    }
+    return null;
+  }
   function parseDays(text) {
     const t = normalize(text);
     if (ADVICE.test(t)) return null;
@@ -5059,7 +5096,7 @@
     return {question:"Should that be for today only or for your program going forward?", choices:[["current","Today only"],["program","Going forward"]]};
   }
 
-  const api = {normalize, scopeOf, intent, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
+  const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
     planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;

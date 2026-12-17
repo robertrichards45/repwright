@@ -39,6 +39,12 @@
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Restore only imports dated meal arrays. Keep older entry fields intact,
+    // but never stage a row that the Nutrition diary cannot read as a record.
+    for(const [day,rows] of Object.entries(payload.meals||{})){
+      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(rows)&&rows.some(row=>!row||typeof row!=="object"||Array.isArray(row)))
+        throw Error("Backup contains invalid meal log entries. No records changed.");
+    }
   }
   async function verify(record,digest=browserDigest){
     const {integrity,payload}=payloadOf(record);

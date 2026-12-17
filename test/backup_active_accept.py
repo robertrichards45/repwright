@@ -195,6 +195,15 @@ async def main():
         await expect(c.get_by_text("Backup contains duplicate workout records. No records changed.", exact=True)).to_be_visible()
         await expect(c.locator("#restoreConfirm")).to_have_count(0)
         assert await c.evaluate(state_snapshot) == before
+        # A legacy file with damaged Nutrition rows must not stage a restore.
+        malformed_diary = {**ambiguous, "sessions": [], "meals": {"2026-12-23": [None]}}
+        await c.locator("#restore").set_input_files({
+            "name":"damaged-diary-backup.json","mimeType":"application/json",
+            "buffer":json.dumps(malformed_diary).encode()
+        })
+        await expect(c.get_by_text("Backup contains invalid meal log entries. No records changed.", exact=True)).to_be_visible(timeout=2000)
+        await expect(c.locator("#restoreConfirm")).to_have_count(0)
+        assert await c.evaluate(state_snapshot) == before
         preview = await restore(c, path)
         assert "This device’s open workout stays in place." in preview
         assert await c.evaluate(state_snapshot) == before
