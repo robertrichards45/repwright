@@ -1,4 +1,4 @@
-"""The saved plan editor refuses day collisions and stale writes, retaining edit history."""
+"""The saved plan editor names a day swap before saving, refuses stale writes, and keeps edit history."""
 import asyncio, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
@@ -24,9 +24,9 @@ async def main():
         }""")
         await page.goto(BASE+"/#edit/1:1");await page.reload()
         d=page.get_by_label("Day of week")
+        # A taken weekday now swaps the two workouts on save, so the editor names that swap before anything is saved.
+        await expect(d.locator("option[value='3']")).to_contain_text("swaps with Other fixture")
         await d.select_option("3")
-        await page.get_by_role("button",name="Save changes").click()
-        await expect(page.locator(".toast")).to_contain_text("already has a workout")
         get=lambda:page.evaluate("()=>RWDB.get('programs','fixture-plan')")
         assert [x["dow"] for x in (await get())["blocks"][0]["days"]]==[1,3]
         assert (await get())["revisions"]==[]
