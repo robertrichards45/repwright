@@ -161,6 +161,12 @@ jobs:
             test/advanced_programming_accept.py \
             test/populated_migration_accept.py \
             test/coach_plain_change_accept.py \
+            test/coach_remove_accept.py \
+            test/builder_ai_failure_accept.py \
+            test/plan_tempo_accept.py \
+            test/builder_history_accept.py \
+            test/foldable_layout_accept.py \
+            test/builder_leg_recovery_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
             test/feedback_carryover_accept.py \

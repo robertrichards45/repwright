@@ -2650,6 +2650,37 @@ async def wake_ordinary_set_receipt(browser,mode):
             await ctx.close()
             print("PASS a native interruption cannot confirm a spoken wake set")
             return
+        if mode == "natural-lost-receipt":
+            await page.evaluate("""()=>{
+              const put=RWDB.compareAndPutActive,get=RWDB.get;
+              window.nativeFaultWrites=0;
+              RWDB.compareAndPutActive=async (...args)=>{
+                if (!args[1]?.exercises?.[0]?.sets?.[0]?.done) return put(...args);
+                const result=await put(...args);
+                if (!result) return result;
+                window.nativeFaultWrites++;
+                RWDB.get=async (store,key)=>{
+                  if(store==='kv'&&key==='active'){
+                    RWDB.get=get;throw Error('Fixture: readback temporarily unavailable');
+                  }
+                  return get(store,key);
+                };
+                return result;
+              };
+            }""")
+            ack=await token()
+            await reply(ack,"Confirm this set")
+            await expect(status).to_contain_text("couldn’t verify")
+            saved=await read()
+            assert saved["exercises"][0]["sets"][0]["done"], saved
+            assert await page.evaluate("nativeFaultWrites") == 1
+            await reply(ack,"Confirm this set")
+            await page.clock.run_for(250)
+            assert await read()==saved and await page.evaluate("nativeFaultWrites")==1
+            assert await count()==2 and not posts and not errors
+            await ctx.close()
+            print("PASS wake-origin durable set with lost immediate readback is not duplicated")
+            return
         await reply(await token(),"yes" if mode=="natural-yes" else "Confirm this set")
         if mode=="natural-yes":
             await expect(status).to_contain_text("Nothing was logged")
@@ -5792,7 +5823,7 @@ async def main():
         for mode in ("voice","legacy","button","optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
             await wake_ordinary_set_receipt(browser,mode)
-        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale","natural-interrupted",
+        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale","natural-interrupted","natural-lost-receipt",
                      "natural-question","natural-same","natural-compound","natural-previous",
                      "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-finished-lead","natural-got","natural-with","natural-legacy-bodyweight",
                      "natural-dumbbell-each","natural-dumbbell-missing","natural-dumbbell-wrong"):

@@ -21,7 +21,8 @@ function checkNativePreflight(source, evaluated) {
   requireCheck(Array.isArray(info.CFBundleURLTypes) && info.CFBundleURLTypes.some(u =>
     Array.isArray(u?.CFBundleURLSchemes) && u.CFBundleURLSchemes.includes(source.scheme)), "generated deep-link scheme missing");
   const descriptions = ["NSCameraUsageDescription","NSMicrophoneUsageDescription","NSLocationWhenInUseUsageDescription",
-    "NSPhotoLibraryUsageDescription","NSSpeechRecognitionUsageDescription","NSHealthShareUsageDescription"];
+    "NSPhotoLibraryUsageDescription","NSSpeechRecognitionUsageDescription","NSHealthShareUsageDescription",
+    "NSHealthUpdateUsageDescription"];
   for (const key of descriptions) requireCheck(typeof info[key] === "string" && info[key].trim().length > 0, "missing generated " + key);
   requireCheck(ent["com.apple.developer.healthkit"] === true, "generated HealthKit entitlement missing");
   requireCheck(ent["get-task-allow"] !== true, "unexpected explicit debug entitlement");

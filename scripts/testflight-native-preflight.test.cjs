@@ -11,6 +11,7 @@ function fixture(){
       CFBundleURLTypes:[{CFBundleURLSchemes:[source.scheme]}],
       NSSpeechRecognitionUsageDescription:"Speech recognition",
       NSHealthShareUsageDescription:"Heart rate",
+      NSHealthUpdateUsageDescription:"BeyondRep does not write health data",
       NSLocationAlwaysAndWhenInUseUsageDescription:"Outdoor workouts",
       UIBackgroundModes:["location"]},entitlements:{"com.apple.developer.healthkit":true}}}}};
 }
@@ -29,6 +30,7 @@ for(const [label,mutate] of [
   ["domain",x=>x._internal.modResults.ios.infoPlist.WKAppBoundDomains.push("other.example")],
   ["deep link",x=>x._internal.modResults.ios.infoPlist.CFBundleURLTypes=[]],
   ["HealthKit",x=>x._internal.modResults.ios.entitlements["com.apple.developer.healthkit"]=false],
+  ["HealthKit update purpose",x=>delete x._internal.modResults.ios.infoPlist.NSHealthUpdateUsageDescription],
   ["debug entitlement",x=>x._internal.modResults.ios.entitlements["get-task-allow"]=true],
   ["arbitrary transport",x=>x._internal.modResults.ios.infoPlist.NSAppTransportSecurity={NSAllowsArbitraryLoads:true}],
   ["arbitrary web transport",x=>x._internal.modResults.ios.infoPlist.NSAppTransportSecurity={NSAllowsArbitraryLoadsInWebContent:true}],

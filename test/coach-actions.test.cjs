@@ -1474,6 +1474,7 @@ test("equipment limit adaptation picks one exact known option only for an active
 test("named round distance is an exact readback intent, not part of the generic report",()=>{
   const distance=(number,exercise)=>({number,exercise,heartOnly:false,distanceOnly:true});
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What distance did I log for round 2 of Spin bike?"),distance(2,"spin bike"));
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("Did you save my distance for round 2 of Spin bike?"),distance(2,"spin bike"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What was my recorded distance for interval 2 on Spin bike?"),distance(2,"spin bike"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("Hey Coach, what was the logged distance for interval round three on Rowing machine in this workout?"),distance(3,"rowing machine"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What did I log for round 2 of Spin bike?"),{number:2,exercise:"spin bike",heartOnly:false});
@@ -1485,6 +1486,8 @@ test("named round distance is an exact readback intent, not part of the generic 
     "What distance did I log for round 0 of Spin bike?",
     "What distance did I log for round 49 of Spin bike?",
     "What distance did I log for round 2 of Spin bike yesterday?",
+    "Did you save my distance for round 2 of Spin bike yesterday?",
+    "Did you save my distance for round 2 of Spin bike and show calories?",
     "What distance did I log for round 2 of Spin bike and show calories?",
     "What distance did I log for round 2 of Spin bike. Explain?",
     "What distance did I log for round 2 of Spin bike; pause the timer?",
@@ -3568,4 +3571,13 @@ test("food diary edits: a meal beside the food, values said with \"as\", and \"X
   assert.deepEqual(F("I had 2 eggs, not 3").counts, {ate:2, logged:3});
   assert.equal(F("it was great, not bad"), null);
   assert.equal(F("it was yesterday, not today"), null);
+});
+
+test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)", () => {
+  assert.deepEqual(C.parseExerciseListChange("remove lateral raises from Upper A"), {action:"remove", exercise:"lateral raises", dow:null, scope:null, dayName:"upper a"});
+  assert.equal(C.parseExerciseListChange("add curls to upper b").dayName, "upper b");
+  assert.deepEqual(C.parseExerciseListChange("I don't want to do lunges today"), {action:"remove", exercise:"lunges", dow:"today", scope:"current", skip:true});
+  assert.equal(C.parseExerciseListChange("skip lunges today").exercise, "lunges");
+  for (const q of ["skip today", "skip the last set", "skip leg day", "skip my workout"]) assert.equal(C.parseExerciseListChange(q), null, q);
+  assert.equal(C.parseExerciseListChange("delete the lunges from my plan").plan, true);
 });

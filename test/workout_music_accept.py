@@ -446,11 +446,21 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
     """The installed bridge accepts only string IDs. Keep Train and music open across wakes."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     outside=[]
+    cached_receipt=shortcut_mix in ("cached-receipt","missing-receipt","missing-question","revoked-receipt")
+    cached_question="How did that set feel? Too easy, about right, too hard, or say skip."
+    voice_requests=[]
     async def local(r):
+        if cached_receipt and r.request.url==BASE+"/api/guided-voice":
+            body=r.request.post_data_json
+            voice_requests.append(body)
+            code={cached_question:1,"Set logged.":2}.get(body.get("text"))
+            if code and not (code==2 and shortcut_mix=="missing-receipt" or code==1 and shortcut_mix=="missing-question") and body.get("cacheOnly"):
+                return await r.fulfill(body=bytes([code]),content_type="audio/wav")
+            return await r.fulfill(status=404)
         if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
             outside.append((r.request.method,r.request.url));return await r.abort()
         if r.request.url.endswith("/api/health"):
-            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            return await r.fulfill(json={"ok":True,"ai":cached_receipt,"passcode":False,"provider":"openai","guidedCueLookup":cached_receipt})
         await r.continue_()
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.wakeGuidedTrace=[];window.musicFiles=[];window.invalidNativeIds=0;window.musicWarmupSpeech=[];
@@ -474,16 +484,28 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         if(m.type==='guidedStop'&&window.simulateIOSRecordingRoute)window.openEffortMic=null;
         wakeGuidedTrace.push(m);
       }};""")
+    if cached_receipt:
+        await ctx.add_init_script("""window.clipStarts=[];window.clipMic=[];window.clipEnds=[];
+          window.AudioContext=class{
+            constructor(){this.state='running';this.destination={};}
+            resume(){return Promise.resolve();}
+            decodeAudioData(b){return Promise.resolve({duration:.15,id:new Uint8Array(b)[0]});}
+            createBufferSource(){return {connect(){},disconnect(){},stop(){clearTimeout(this.timer);},
+              start(){const id=this.buffer.id;clipStarts.push(id);
+                clipMic.push(wakeGuidedTrace.filter(x=>x.type==='guidedListen').length);
+                this.timer=setTimeout(()=>{clipEnds.push(id);this.onended?.();},150);}};}
+          };""")
     if protected_rest or protected_phase:
         await ctx.add_init_script("""window.AudioContext=undefined;window.webkitAudioContext=undefined;""")
     page=await ctx.new_page()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic,chosenWithReadback,exerciseOnly])=>{
+    await page.evaluate("""async ([spoken,workingRest,effortMusic,cooldown,chosenWithoutDevice,retryNearRestEnd,intervalIdentity,finishMusic,chosenWithReadback,exerciseOnly,cachedReceipt])=>{
       const s=window.__rw.state.S,n=Date.now();
-      s.voiceEngine=(chosenWithoutDevice||chosenWithReadback)?'coral':'device';
+      s.voiceEngine=(chosenWithoutDevice||chosenWithReadback||cachedReceipt)?'coral':'device';
       Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,guideEffort:effortMusic||exerciseOnly,guideEachSetFeedback:effortMusic,
         deviceRoutineReadback:spoken&&!chosenWithoutDevice,deviceVoiceFallback:exerciseOnly!=="selected",vibrate:workingRest});
+      if(cachedReceipt) Object.assign(s.settings,{aiConsent:true,aiConsentProvider:"openai"});
       await RWDB.put('kv','state',s);
       const roundCount=typeof intervalIdentity==='string'&&intervalIdentity.startsWith('rounds'), one=intervalIdentity==='rounds-final';
       const bike={uid:'bike',exId:'spin-bike-intervals',name:intervalIdentity==='private'?'My private cardio drill':'Spin bike — intervals',kind:'cardio',
@@ -496,7 +518,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         target:{sets:effortMusic?3:workingRest?2:1,reps:'8',rest:retryNearRestEnd?19:workingRest?30:60},
         sets:[{id:'bench-set',t:'n',done:cooldown||finishMusic,...(cooldown||finishMusic?{at:n-2000,w:'135',r:'8',u:'lb'}:{})},...(workingRest||effortMusic?[{id:'bench-next',t:'n',done:false}]:[]),
           ...(effortMusic?[{id:'bench-third',t:'n',done:false}]:[])]}]});
-    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music,chosen_with_readback,exercise_only])
+    }""",[warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only,working_rest or journey,effort_music or journey,cooldown,chosen_without_device,retry_near_rest_end,interval_identity,finish_music,chosen_with_readback,exercise_only,cached_receipt])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).set_checked(warmup or working_rest or effort_music or journey or cooldown or next_identity or interval_identity or finish_music or exercise_only)
@@ -689,6 +711,14 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         await expect(page.get_by_role("dialog")).to_have_count(0)
         return epoch,capture["id"]
     if shortcut_mix:
+        if cached_receipt:
+            import asyncio
+            await page.evaluate("()=>armWorkoutAudio(true)")
+            for _ in range(160):
+                if any(r.get("text")=="Set logged." for r in voice_requests): break
+                await asyncio.sleep(.05)
+            assert any(r.get("text")=="Set logged." for r in voice_requests),voice_requests
+            voice_requests.clear()
         await page.clock.install()
         if shortcut_mix=="paused":
             await page.get_by_role("button",name="Workout music",exact=True).click()
@@ -712,7 +742,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
             await spoken(capture["id"],notice="I didn’t hear a clear command. Check in again or type it.")
             await expect(status).to_contain_text("I didn’t hear")
             await page.clock.run_for(2200)
-        elif shortcut_mix in ("set","receipt"):
+        elif shortcut_mix in ("set","receipt","cached-receipt","missing-receipt","missing-question","revoked-receipt"):
             await spoken(capture["id"],"First set done: 8 reps at 135 pounds")
             await expect(status).to_contain_text("Listening for confirm or cancel")
             second=await page.evaluate("()=>wakeGuidedTrace.findLast(x=>x.type==='guidedListen')")
@@ -720,6 +750,8 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
             await spoken(capture["id"],"confirm")
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
+            before_confirm_voice=len(voice_requests)
+            before_phone_speech=await page.evaluate("()=>musicWarmupSpeech.length")
             await spoken(second["id"],"confirm")
             await page.wait_for_function("async()=> (await RWDB.get('kv','active')).exercises[0].sets[0].done")
             new=await page.evaluate("()=>RWDB.get('kv','active')")
@@ -731,6 +763,36 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
                 assert await page.evaluate("()=>musicWarmupSpeech.includes('Set logged.')")
             else:
                 retained=page.locator("#guidedPromptedSetReceipt")
+                if shortcut_mix=="missing-question":
+                    await page.clock.run_for(1200)
+                    assert await page.evaluate("()=>[clipStarts,clipMic]")==[[],[]]
+                    assert await page.evaluate("()=>RWDB.get('kv','active')")==new
+                    # A cold question keeps its original foreground behavior;
+                    # there is no new foreground fetch for the receipt.
+                    assert all(r.get("text")==cached_question for r in voice_requests[before_confirm_voice:] if not r.get("cacheOnly"))
+                    assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===shortcutPauses")
+                    assert not outside,outside
+                    await ctx.close()
+                    return
+                if shortcut_mix=="revoked-receipt":
+                    await page.wait_for_function("()=>clipStarts.includes(2)")
+                    await page.evaluate("()=>{window.__rw.state.S.voiceEngine='cedar';}")
+                    await page.clock.run_for(1200)
+                    assert await page.evaluate("()=>[clipStarts,clipMic]")==[[2],[2]]
+                    assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==2
+                    assert await page.evaluate("()=>RWDB.get('kv','active')")==new
+                    assert not [r for r in voice_requests[before_confirm_voice:] if not r.get("cacheOnly")]
+                    assert await page.evaluate("()=>!playingTestMusic.paused&&testMusicPauses===shortcutPauses")
+                    assert not outside,outside
+                    await ctx.close()
+                    return
+                if cached_receipt:
+                    await page.clock.run_for(600)
+                    await page.clock.run_for(600)
+                    clips=await page.evaluate("()=>[clipStarts,clipEnds,clipMic]")
+                    assert clips==([ [2,1],[2,1],[2,2] ] if shortcut_mix=="cached-receipt" else [[1],[1],[2]]),clips
+                    assert not [r for r in voice_requests[before_confirm_voice:] if not r.get("cacheOnly")],voice_requests
+                    assert await page.evaluate("()=>musicWarmupSpeech.length")==before_phone_speech
                 await expect(status).to_contain_text("Listening for your feedback")
                 await expect(retained).to_have_text("Set saved: Barbell bench press, set 1, 8 reps at 135 lb.")
             await spoken(second["id"],"confirm")
@@ -747,7 +809,7 @@ async def guided_wake_while_music_plays(browser, warmup=False, leave_train=False
         else:
             await spoken(capture["id"],"What’s next?")
             await expect(status).to_contain_text("Barbell bench press")
-        if shortcut_mix not in ("set","receipt"):
+        if shortcut_mix not in ("set","receipt","cached-receipt","missing-receipt","missing-question","revoked-receipt"):
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
             assert await page.evaluate("()=>wakeGuidedTrace.filter(m=>m.type==='guidedListen').length")==1
         assert await page.evaluate("paused=>playingTestMusic.paused===paused&&playingTestMusic.src===shortcutTrackSrc&&testMusicPauses===shortcutPauses",shortcut_mix=="paused")
@@ -1820,6 +1882,8 @@ async def default_music_source_in_settings(browser):
     await panel.get_by_role("link",name="Change default in Settings").click()
     await expect(panel).to_have_count(0)
     await expect(default).to_have_value("apple")
+    # The deep link focuses the section heading on the next animation frame.
+    await expect(page.locator("#settingsMusic")).to_be_focused()
     await default.press("End")
     await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='files'")
     await page.goto(BASE+"/#train")
@@ -2460,7 +2524,7 @@ async def run():
         await guided_wake_while_music_plays(browser,exercise_only=True)
         await guided_wake_while_music_plays(browser,exercise_only="selected",chosen_without_device=True)
         await guided_wake_while_music_plays(browser,journey=True)
-        for shortcut_mode in (True,"silence","set","paused","receipt"):
+        for shortcut_mode in (True,"silence","set","paused","receipt","cached-receipt","missing-receipt","missing-question","revoked-receipt"):
             await guided_wake_while_music_plays(browser,journey=True,shortcut_mix=shortcut_mode)
         await guided_wake_while_music_plays(browser,journey=True,background_effort=True)
         await guided_wake_while_music_plays(browser,journey=True,timed_out_effort=True)

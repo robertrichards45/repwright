@@ -9,6 +9,10 @@ Last updated: 2026-12-15 (America/New_York).
 
 ## Ground rules (always in force)
 
+- **BeyondRep is on Apple TestFlight (owner, 2026-12-16).** The app loads the production web build
+  (`mobile/app.json` appUrl), so every push to main reaches testers after they reopen the app. Ship only
+  tested, finished work; keep anything experimental switched off.
+
 - Work on `main` of `robertrichards45/repwright`. Railway deploys from main automatically. The owner wants verified work
   pushed straight to main. Never reset, force-push or overwrite another agent's work, and never bypass required checks.
 - Run unit tests (`npm test`) and the relevant browser suites before pushing. Bump the service-worker cache version
@@ -43,6 +47,18 @@ Last updated: 2026-12-15 (America/New_York).
 - Live sandbox diagnostics, the first batch (`public/diagnostics.js`, `diagnostics-store.js`, Owner Center
   `#owner`). See `docs/LIVE_SANDBOX_DIAGNOSTICS.md`.
 - Exercise art: 257 of 291 exercises covered.
+- 2026-12-16 (directive cb5d4492): Coach removes exercises from plain words, open workout first and plan days by
+  name (dc46bc7, `test/coach_remove_accept.py`); #794 one-sided exercises never show a two-sided picture and small
+  previews show exact matches only (d792b02, closed); #834 Builder AI failure stays recoverable with retry and
+  on-device build, no duplicate requests (ea2b893, `test/builder_ai_failure_accept.py`; provider-vs-proxy cause
+  left for Codex). Builder favors exercises from the person's own log and starts gently after a 4+ week break
+  (ecb87b6, `public/builder-history.js`). Plan screen tidy (54f7c12). Progress milestone text fix (67b3ec0 batch). Day editor names its weeks and
+  points to later phases (67b3ec0). Shift workers get limited-recovery programming (9fc9f75). iPhone Duo: side rail on the opened inner display
+  (2b08141, `test/foldable_layout_accept.py`); sheets already center there. TestFlight now builds on xcode-27
+  (#879; signed upload run 49979763691). Builder: no heavy leg pattern on back-to-back days (eec0817), no-equipment
+  back exercises (6a4281a), fat-loss weeks get cardio (38d7d7e). Matrix quality averages now 95.5-99.6 by goal;
+  remaining warnings are equipment-limited bodyweight profiles. Manual tempo per lift in the day editor, carried into workouts (f32919e,
+  `test/plan_tempo_accept.py`).
 - iPhone build 10 (version 1.5.1) packaged by the "BeyondRep iPhone IPA" workflow. The PC's "BeyondRep IPA
   Delivery" task copies it to `C:\Users\rober\OneDrive\Desktop\App Builds\BeyondRep`.
 
@@ -137,13 +153,21 @@ evidence tool has a `migration` phase.
 ## Other outstanding Claude work
 
 - Premium UI: every page "super premium" and iPhone-optimized. Checkpoint doc is in Project docs.
-- Exercise demonstrations: 34 exercises lack art. The owner is evaluating licensed professional demos; don't build
+- Exercise demonstrations: 42 exercises lack art (8 mismatched variations removed for #794). The owner is evaluating licensed professional demos; don't build
   3D demos.
 - Diagnostics: Dot and Codex integration requests are in `LIVE_SANDBOX_DIAGNOSTICS.md`. The owner key is pending
   approval.
 - Native Apple Health reads (weight, sleep, calories) need a native build. Coordinate with the native lane.
 
+- Next in queue (directive cb5d4492): manual editing review (copy/move/per-week already exist; check discoverability and
+  scope labels) reusing the Plan Studio contracts; Builder personalization from logged history; premium pass on Today, Plan and History.
+
 ## Physical-device verification still required
+
+- iPhone Duo (owner request 2026-12-16): open and close during a workout (state must carry over), the status-bar
+  side inset on the inner display, the fold, and the keyboard in Coach. The IPA builds on the `xcode-27` runner, so
+  it should resize to the inner display (Apple: iOS 27 SDK apps resize; `orientation: portrait` isn't honored on
+  the inner display). Native changes (scene/size-class handling) belong to the native lane.
 
 Installed-iPhone behavior: audio, lock screen, background timers, HealthKit permissions, wake word, Sideloadly
 install of each new build. Cloud tests cannot prove these.

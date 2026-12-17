@@ -42,13 +42,29 @@ async def fresh_small_phone_readback(browser,width,height):
         await direct_read("What is RPE?","RPE means rate of perceived exertion")
         await page.get_by_role("dialog").get_by_role("button",name="Close",exact=True).tap()
         assert page.url.endswith("/#today")
+    if width==375:
+        # Finished workout with only its original second working set recorded.
+        await page.evaluate("""async()=>{
+          const start=Date.now()-86400000;
+          const row={id:'historical-set-2', t:'n', r:'8', w:'155', u:'lb', done:true,at:start+1000,
+            recordedPosition:{position:2,working:2,shared:2,csv:2}};
+          await RWDB.put('sessions','history-second-only',{id:'history-second-only',source:'repwright',
+            name:'Prior workout',start,end:start+10000,exercises:[
+              {exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[row]}]});
+        }""")
+        await page.reload()
     await button("Start blank workout").tap()
     await button("Add exercise").tap()
     await page.locator("#pickQ").fill("Barbell bench press")
     bench=page.locator('[data-pick="barbell-bench-press"]')
     if not await bench.count():await page.locator("#pickSafe").tap()
     await bench.tap()
+    if width==375:
+        await button("Add set").tap()
+        await expect(button("Complete set 2")).to_be_visible()
     await button("Log set").tap()
+    if width==375:
+        await expect(page.locator('#quickSet [name="weight"]')).to_have_value("")
     await page.locator('#quickSet [name="weight"]').fill("135")
     await page.locator('#quickSet [name="reps"]').fill("8")
     await page.locator("#quickSet").get_by_role("button",name="Complete set",exact=True).tap()
@@ -81,6 +97,13 @@ async def fresh_small_phone_readback(browser,width,height):
     await direct_read("What is RPE?","RPE means rate of perceived exertion")
     await direct_read("What should I change in my routine to gain strength faster?","General questions need an internet connection and AI permission")
     assert await read()==before and page.url.endswith("/#train")
+    if width==375:
+        await panel.get_by_role("button",name="Close",exact=True).tap()
+        await page.locator('#timer [data-d="skip"]').tap()
+        await button("Log set").tap()
+        await expect(page.locator('#quickSet [name="weight"]')).to_have_value("155")
+        assert (await read())[0]["exercises"][0]["sets"][1]["done"] is False
+
     assert external==[] and errors==[],(external,errors)
     assert await page.evaluate("()=>fixtureMediaStarts") == 0
     await ctx.close()

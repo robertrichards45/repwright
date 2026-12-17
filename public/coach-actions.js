@@ -3158,7 +3158,8 @@
         if (!(Number.isInteger(mins) && mins >= 1 && mins <= 180)) return null;
         sets = 1; reps = `${mins} min`; body = x[2].replace(/ (?:session|workout)$/, "");
       }
-      const exercise = cleanName(body), day = listDayRef(m[2]);
+      const exercise = cleanName(body), dayName = !listDayRef(m[2]) && listPlanDayName(m[2]);
+      const day = listDayRef(m[2]) || (dayName ? {dow:null, scope:null, dayName} : null);
       if (!exercise || !day) return null;
       if (sets != null && !(Number.isInteger(sets) && sets >= 1 && sets <= 10)) return {action:"add", exercise, invalidSets:true, ...day};
       if (reps != null && !/ min$/.test(String(reps)) && !(Number.isInteger(reps) && reps >= 1 && reps <= 100)) return {action:"add", exercise, invalidSets:true, ...day};
@@ -3176,9 +3177,23 @@
       if (!tail) return {action:"remove", exercise, dow:null, scope:scopeOf(t)};
       if (/^(?:from now on|going forward|permanently|for good)$/.test(tail)) return {action:"remove", exercise, dow:null, scope:"program", plan:true};
       const day = listDayRef(tail);
-      return day ? {action:"remove", exercise, ...day} : null;
+      if (day) return {action:"remove", exercise, ...day};
+      const dayName = listPlanDayName(tail);
+      return dayName ? {action:"remove", exercise, dow:null, scope:null, dayName} : null;
+    }
+    // "Skip lunges today", "I don't want to do lunges": one exercise left out. Sets, whole workouts and days are other requests.
+    if ((m = /^(?:skip|i (?:don't|do not|dont) (?:want to|wanna) do|i'?m not doing) (.+?)(?: (today|tomorrow|this time))?$/.exec(t))) {
+      const exercise = cleanName(m[1]);
+      if (!exercise || /\b(?:sets?|workouts?|sessions?|days?|rest|today|tomorrow|warm ?ups?|cool ?downs?|cardio|it|this|that)\b/.test(exercise)) return null;
+      return {action:"remove", exercise, dow:m[2] === "tomorrow" ? "tomorrow" : m[2] ? "today" : null, scope:m[2] === "tomorrow" ? "tomorrow" : m[2] ? "current" : null, skip:true};
     }
     return null;
+  }
+  // "Upper A", "my leg day workout": a plan day said by its name rather than a weekday.
+  function listPlanDayName(raw) {
+    const d = String(raw || "").trim().replace(/^(?:all of |all )?(?:my |the |our |every |each )/, "").replace(/\s(?:workouts?|sessions?|days?)$/, "").trim();
+    return d.length >= 2 && d.length <= 30 && d.split(" ").length <= 4 && /^[a-z0-9][a-z0-9 '-]*$/.test(d)
+      && !/\b(?:workouts?|plan|program|routine|schedule|training|split|today|tomorrow|week|it|this|that)\b/.test(d) ? d : null;
   }
   // Adds or removes one exercise in the planned days of the scope. dow limits it to one weekday;
   // adding always needs a weekday. Completed workouts are never touched.
@@ -4131,7 +4146,7 @@
     const raw=words.normalize("NFKC").replace(/^\s*(?:(?:hey|ok|okay)\s+)?coach[,:]\s*/i,"");
     if(raw.includes(","))return null;
     const t=normalize(raw).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:please )?/,"");
-    const m=/^(what did i (?:log|record) for|what distance did i (?:log|record|save) for|what (?:was|is) (?:my |the )?(?:recorded|logged|saved) distance (?:for|in)|what (?:was|is) (?:my |the )?(?:average )?heart rate (?:for|in)|did (?:you|coach) (?:log|save|record) (?:my |the )?(?:average )?heart rate for) (?:the )?(?:interval round|round|interval) ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for|on) (?:the )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
+    const m=/^(what did i (?:log|record) for|what distance did i (?:log|record|save) for|what (?:was|is) (?:my |the )?(?:recorded|logged|saved) distance (?:for|in)|what (?:was|is) (?:my |the )?(?:average )?heart rate (?:for|in)|did (?:you|coach) (?:log|save|record) (?:my |the )?(?:distance|(?:average )?heart rate) for) (?:the )?(?:interval round|round|interval) ([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten) (?:of|for|on) (?:the )?([\p{L}][\p{L}\p{M}\p{N} '’()&–—-]*?)(?: (?:in|during) (?:this|my current) workout)?$/u.exec(t);
     if(!m||m[3].length>90||/\b(?:and then|also|or|last workout|previous workout|yesterday|tomorrow)\b/.test(m[3]))return null;
     const distanceOnly=m[1].includes("distance");
     if(distanceOnly&&(/[.!?]/.test(raw.trim().replace(/[.!?]$/,""))||

@@ -209,6 +209,15 @@ async def pending_cardio_chime_ownership(browser):
     clock_target=await page.evaluate("()=>Date.now()+1000")
     await page.clock.pause_at(datetime.fromtimestamp(clock_target/1000,timezone.utc))
 
+    async def wait_for_cardio_startup():
+        # The virtual clock is paused; poll startup's unrelated Train redraw
+        # from Python before capturing controls that it can otherwise replace.
+        for _ in range(100):
+            if await page.evaluate("()=>cardioFixtureReady"):
+                return
+            await asyncio.sleep(.05)
+        raise AssertionError("Startup readiness did not settle before using cardio controls")
+
     async def seed(mode):
         await page.evaluate("""async mode=>{
           const now=Date.now(), state=(await RWDB.get('kv','state'))??structuredClone(window.__rw.state.S);
@@ -317,6 +326,7 @@ async def pending_cardio_chime_ownership(browser):
     assert await page.evaluate("()=>RWDB.get('kv','active')")==paused
     assert await page.evaluate("()=>cardioTones")==[]
     await page.reload()
+    await wait_for_cardio_startup()
     await expect(page.locator('#intervalTimer [data-act=intervalResume]')).to_be_visible()
     assert await page.evaluate("()=>RWDB.get('kv','active')")==paused
     await page.evaluate("async()=>{await armWorkoutAudio(true);window.cardioTones=[];}")
@@ -345,14 +355,7 @@ async def pending_cardio_chime_ownership(browser):
     }""")
     await page.set_viewport_size({"width":320,"height":720})
     await page.reload()
-    # The virtual interval clock is paused; poll readiness from Python.
-    # Measure the real controls after the unrelated startup redraw completes.
-    for _ in range(100):
-        if await page.evaluate("()=>cardioFixtureReady"):
-            break
-        await asyncio.sleep(.05)
-    else:
-        raise AssertionError("Startup readiness did not settle before measuring the cardio controls")
+    await wait_for_cardio_startup()
     await expect(page.get_by_text("Go hard · Round 1 of 1",exact=True)).to_be_visible()
     one_before=await page.evaluate("()=>RWDB.get('kv','active')")
     pause_btn=page.locator('#intervalTimer [data-act=intervalPause]')

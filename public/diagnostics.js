@@ -56,6 +56,7 @@
     "builder.intent_violation":["builder", "critical", "A generated workout didn't match what was asked for"],
     "builder.programming_note":["builder", "info", "A Coach change created a programming note (shown to the person before saving)"],
     "builder.timeout":["builder", "error", "Plan generation took too long"],
+    "builder.ai_failed":["builder", "error", "A Coach plan design failed; the person was offered a retry and an on-device build"],
     "builder.save_failed":["builder", "critical", "A plan couldn't be saved"],
     "nutrition.failed":["nutrition", "error", "A food couldn't be logged"],
     "sync.failed":["sync", "error", "Syncing didn't finish"],

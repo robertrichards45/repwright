@@ -35,7 +35,7 @@ def check(cond, label):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block")
+        ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True, service_workers="block", timezone_id="America/New_York")
         blocked = []
         async def loopback(r):
             if not r.request.url.startswith(BASE + "/"):
@@ -45,6 +45,7 @@ async def main():
             return await r.continue_()
         await ctx.route("**/*", loopback)
         page = await ctx.new_page(); page.set_default_timeout(8000)
+        await page.clock.set_fixed_time("2026-12-17T17:00:00Z")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         await page.goto(BASE + "/#today")
@@ -66,10 +67,21 @@ async def main():
             await page.wait_for_function("async (o) => JSON.stringify((await RWDB.get('programs','pa')).blocks) === o", arg=original)
         sets = lambda items: [i["sets"] for i in items]
 
-        # Unsaid scope: Coach asks, then the rest of this phase gets one more working set and the next phase stays
-        thursday = 4
-        # 1. Named day move. Lower A is the only leg day; if it is already on Thursday, the move goes to Friday instead.
-        target = thursday if b != thursday and a != thursday else next(d for d in range(7) if d not in (a, b))
+        # 1. Named day move. The fixed fixture is Thursday at noon:
+        # Thursday is occupied, Sunday is leg day, and Friday is still ahead.
+        # A fallback to any free weekday can choose an already elapsed day.
+        check((a, b) == (4, 0), "Thursday fixture keeps the Sunday leg day ahead")
+        r = await say("Move leg day to Monday every week.")
+        await expect(r).to_contain_text("Lower A")
+        await r.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved")
+        check(await page.evaluate(WEEK, 1) == {"4":"Upper A","0":"Lower A"},
+              "the recurring move does not backdate the current week to past Monday")
+        check((await page.evaluate(WEEK, 2)).get("1") == "Lower A",
+              "the recurring move still applies on next week's Monday")
+        await page.evaluate("async (o) => { const p = await RWDB.get('programs','pa'); p.blocks = JSON.parse(o); await RWDB.put('programs','pa', p); }", original)
+        await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        target = 5
         r = await say(f"Move leg day to {DOWL[target]}.")
         await expect(r).to_contain_text(f"move your {DOWL[b]} workout to {DOWL[target]}")
         i = await answers.count()

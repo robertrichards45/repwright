@@ -7,7 +7,10 @@ output="${RUNNER_TEMP:?}/beyondrep-testflight"
 cd "$repo"
 
 check_runner() {
-  test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64
+  if [[ "$(uname -s)" != Darwin ]]; then
+    echo "::error::The iOS build requires a macOS runner."
+    exit 1
+  fi
   xcode_info=$(xcodebuild -version)
   printf '%s\n' "$xcode_info"
   xcode=$(awk '/^Xcode / {print $2; exit}' <<< "$xcode_info")
@@ -58,7 +61,7 @@ case "$mode" in
     [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$expected" ]]
     exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
     xcrun lipo "$app/$exe" -verify_arch arm64
-    echo 'Unsigned arm64 iPhone compile verified on macos-26.'
+    echo 'Unsigned arm64 iPhone compile verified on GitHub-hosted macOS.'
     ;;
   upload)
     [[ "${GITHUB_REF:-}" == refs/heads/main ]]
