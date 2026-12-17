@@ -846,7 +846,9 @@ function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
     const W = el.clientWidth, Hh = el.clientHeight; if (!W) return;
     if (pts.length < 2) { el.innerHTML = `<p class="mute small" style="padding:12px">Not enough data yet — this chart needs at least 2 sessions.</p>`; return; }
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
+    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // A flat or nearly flat line gets a sensible range (at least 8% of the value) so the axis doesn't read 284, 285, 286.
+    const minSpan = Math.max(4, Math.abs(y1) * .08); if (y1 - y0 < minSpan) { const mid = (y0 + y1) / 2; y0 = mid - minSpan / 2; y1 = mid + minSpan / 2; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
     const L = 46, R = 12, T = 10, B = 24;
     const X = x => L + (x - x0) / ((x1 - x0) || 1) * (W - L - R), Y = y => T + (1 - (y - y0) / ((y1 - y0) || 1)) * (Hh - T - B);
     const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
@@ -899,13 +901,70 @@ function holdSetEntryDuringAddition() {
       field.textContent="Adding set…";
   }
 }
-function reviewSupersetRound(workout,index){
+const noSupersetRound="The workout or timer changed. No sets were added.";
+function prepareSupersetRound(workout,index){
   if(workout!==ACTIVE||route()!=="train"||document.hidden||pendingSetAddition||guidedWrite||equipmentTodayWrite||
-     workoutPhaseWrite||finishingWorkout)return;
+     workoutPhaseWrite||finishingWorkout||workout.interval||workout.outdoorRun||window.RWWorkoutPhases?.timer(workout))return null;
   const planned=RWGuided.pairedRoundAddition(workout.exercises,index);
-  if(!planned||workout.interval||workout.outdoorRun||window.RWWorkoutPhases?.timer(workout))
-    return toast("This superset can’t be extended here. No sets were added.");
-  const expected=guidedWorkoutKey(workout), mayPresent=captureWorkoutScreenVisit();
+  if(!planned)return null;
+  const clock=workout.restEnd>0?workout.restEnd:null;
+  if(clock!==null&&(clock!==restEnd||clock<=Date.now()))return null;
+  return {workout,index,planned,clock,expected:guidedWorkoutKey(workout)};
+}
+function supersetRoundCurrent(review){
+  const {workout,clock,expected}=review;
+  return route()==="train"&&!document.hidden&&ACTIVE===workout&&guidedWorkoutKey(workout)===expected&&
+    (clock===null||(clock===restEnd&&clock>Date.now()))&&!guidedWrite&&!equipmentTodayWrite&&!workoutPhaseWrite&&!finishingWorkout;
+}
+async function commitSupersetRound(review,visible,voice=false){
+  if(!review||typeof visible!=="function"||!visible()||!supersetRoundCurrent(review)||pendingSetAddition)
+    return {ok:false,message:noSupersetRound};
+  const {workout,index,planned,clock,expected}=review;
+  if(RWDB.guardsActiveWriteLease!==true||voice&&RWDB.guardsDeviceSpokenWorkoutApproval!==true)
+    return {ok:false,message:"Reload BeyondRep before adding a superset round. No sets were added."};
+  const draft=JSON.parse(expected);
+  for(const {ei} of planned.members){
+    const exercise=draft.exercises[ei],unit=exercise.sets.at(-1).u;
+    exercise.sets.push(blankSet(unit==="kg"||unit==="lb"?unit:S.settings.units));
+    exercise.target={...exercise.target,sets:planned.after};
+  }
+  const verified=RWGuided.resolvePairedGuidedSet(draft.exercises,index), first=planned.members[0];
+  const expectedNext=planned.next??{exercise:first.uid,set:draft.exercises[first.ei].sets.at(-1).id};
+  if(!verified||draft.exercises[verified.ei].uid!==expectedNext.exercise||
+     draft.exercises[verified.ei].sets[verified.si].id!==expectedNext.set)
+    return {ok:false,message:"I couldn’t verify the new round. No sets were added."};
+  const owner=pendingSetAddition={workout,exercise:workout.exercises[index]};
+  holdSetEntryDuringAddition();
+  const lease=()=>pendingSetAddition===owner&&visible()&&supersetRoundCurrent(review);
+  async function readBack(){
+    let timeout;
+    try{
+      return await Promise.race([RWDB.get("kv","active"),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})]);
+    }catch{return null;}
+    finally{clearTimeout(timeout);}
+  }
+  try{
+    let wrote;
+    try{wrote=await RWDB.compareAndPutActive(expected,draft,{lease,...(clock===null?{}:{restDeadline:clock}),
+      ...(voice?{requireDeviceSpokenWorkoutApproval:true}:{})});}catch{}
+    if(wrote===false)return {ok:false,message:noSupersetRound};
+    // Acknowledgement may be lost after commit. Recheck data, never rewrite.
+    const saved=(await readBack())??(await readBack());
+    if(workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&sameJson(saved,draft)){
+      for(const {ei} of planned.members){
+        const e=workout.exercises[ei], updated=draft.exercises[ei];
+        e.sets.push(updated.sets.at(-1));e.target=updated.target;
+      }
+      return {ok:true,message:"Added one superset round."};
+    }
+    if(ACTIVE===workout)queueOtherWindowRefresh();
+    return {ok:false,message:"I couldn’t verify the save. Check Train before adding another round."};
+  }finally{if(pendingSetAddition===owner)pendingSetAddition=null;}
+}
+function reviewSupersetRound(workout,index){
+  const review=prepareSupersetRound(workout,index);
+  if(!review)return toast("This superset can’t be extended here. No sets were added.");
+  const {planned}=review, mayPresent=captureWorkoutScreenVisit();
   const exercises=planned.members.map(({ei})=>workout.exercises[ei]);
   const dialog=sheet(`<h3>Add a superset round?</h3><p>Add one blank set to <b>${esc(exercises[0].name)}</b> and <b>${esc(exercises[1].name)}</b>. ${planned.rounds} → ${planned.after} rounds. Your current set and timer stay the same.</p>
     <div class="row"><button class="btn pri" id="confirmSupersetRound">Add one round</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -914,68 +973,12 @@ function reviewSupersetRound(workout,index){
   approve.addEventListener("click",async event=>{
     if(!event.isTrusted||approve.disabled)return;
     const here=()=>mayPresent()&&route()==="train"&&dialog.isConnected&&$("#sheet")===dialog;
-    if(!here()||workout!==ACTIVE||guidedWorkoutKey(workout)!==expected||pendingSetAddition||guidedWrite||
-       equipmentTodayWrite||workoutPhaseWrite||finishingWorkout){
-      if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
-      if(route()==="train"&&!document.hidden)toast("The workout changed. No sets were added.");
-      return;
-    }
-    const clock=workout.restEnd>0?workout.restEnd:null;
-    if(clock!==null&&(clock!==restEnd||clock<=Date.now())){
-      closeSheet();return toast("The rest timer changed. No sets were added.");
-    }
-    if(RWDB.guardsActiveWriteLease!==true){
-      closeSheet();return toast("Reload BeyondRep before adding a superset round. No sets were added.");
-    }
-    const draft=JSON.parse(expected);
-    for(const {ei} of planned.members){
-      const exercise=draft.exercises[ei],unit=exercise.sets.at(-1).u;
-      exercise.sets.push(blankSet(unit==="kg"||unit==="lb"?unit:S.settings.units));
-      exercise.target={...exercise.target,sets:planned.after};
-    }
-    const verified=RWGuided.resolvePairedGuidedSet(draft.exercises,index), first=planned.members[0];
-    const expectedNext=planned.next??{exercise:first.uid,set:draft.exercises[first.ei].sets.at(-1).id};
-    if(!verified||draft.exercises[verified.ei].uid!==expectedNext.exercise||
-       draft.exercises[verified.ei].sets[verified.si].id!==expectedNext.set){
-      closeSheet();return toast("I couldn’t verify the new round. No sets were added.");
-    }
-    const owner=pendingSetAddition={workout,exercise:workout.exercises[index]};
     approve.disabled=true;
-    holdSetEntryDuringAddition();
-    const lease=()=>pendingSetAddition===owner&&here()&&workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&
-      !guidedWrite&&!equipmentTodayWrite&&!workoutPhaseWrite&&!finishingWorkout;
-    let message="I couldn’t verify the save. Check Train before adding another round.", refresh=false;
-    async function readBack(){
-      let timeout;
-      try{
-        return await Promise.race([RWDB.get("kv","active"),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),650);})]);
-      }catch{return null;}
-      finally{clearTimeout(timeout);}
-    }
-    try{
-      let wrote;
-      try{wrote=await RWDB.compareAndPutActive(expected,draft,{lease,...(clock===null?{}:{restDeadline:clock})});}catch{}
-      if(wrote===false)message="The workout or timer changed. No sets were added.";
-      else {
-        // An acknowledgement can be lost after the only write succeeds. Read
-        // again if storage briefly fails, but never replay the mutation.
-        const saved=(await readBack())??(await readBack());
-        if(workout===ACTIVE&&guidedWorkoutKey(workout)===expected&&sameJson(saved,draft)){
-          for(const {ei} of planned.members){
-            const e=workout.exercises[ei], updated=draft.exercises[ei];
-            e.sets.push(updated.sets.at(-1));e.target=updated.target;
-          }
-          message="Added one superset round.";
-        }else refresh=ACTIVE===workout;
-      }
-    }finally{
-      if(pendingSetAddition===owner)pendingSetAddition=null;
-      const show=here();
-      if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
-      if(route()==="train")render();
-      if(refresh)queueOtherWindowRefresh();
-      if(show)toast(message);
-    }
+    const result=await commitSupersetRound(review,here);
+    const show=here();
+    if(dialog.isConnected&&$("#sheet")===dialog)closeSheet();
+    if(route()==="train")render();
+    if(show)toast(result.message);
   });
 }
 function render() {
@@ -1747,10 +1750,19 @@ VIEWS.planstudio=()=>{
       ${detailViews||`<p class="card empty">${review.mode==="rebuild"?"The rebuilt draft matches the eligible workouts. Try another design to review different exercises.":"No changes to apply. Log comparable working sets and effort to give Coach new evidence."}</p>`}
       ${review.details.length?`<div class="studio-footer"><button class="btn pri" data-act="studioApply" ${studioBusy?"disabled":""}>${review.mode==="rebuild"?"Save rebuilt plan":"Apply reviewed changes"}</button>
         <button class="btn ghost" data-act="studioDiscard" ${studioBusy?"disabled":""}>Discard review</button></div>`:""}</section>`:
-      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'}
+      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'+studioEditList(program)}
     ${review?actions:""}
   </div>`;
 };
+// Manual editing from the studio: this week's workouts, each opening the day editor (exercises, sets, tempo, day).
+function studioEditList(program){
+  const wk=Math.min(Math.max(1,curWeek()),program.weeksTotal||1), block=blockFor(program,wk);
+  const days=[...(block?.days||[])].sort((a,b)=>((a.dow+6)%7)-((b.dow+6)%7));
+  if(!days.length)return "";
+  return `<section class="card stack studio-edit" aria-label="Edit workouts yourself"><h2>Edit workouts yourself</h2>
+    <p class="mute small">Week ${wk}${block?.name?` · ${esc(block.name)}`:""}. Change exercises, sets, reps, rest, tempo or the day; you choose whether it applies to this week or the whole phase.</p>
+    <div class="list">${days.map(d=>`<a class="row between studio-edit-day" href="#edit/${wk}:${d.dow}"><span><b>${esc(d.name)}</b><span class="small mute"> · ${DOWL[d.dow]} · ${(d.items||[]).length} exercise${(d.items||[]).length===1?"":"s"}</span></span><span class="btn sm">Edit</span></a>`).join("")}</div></section>`;
+}
 async function reviewStudioAdapt(){
   if(studioBusy)return;
   studioBusy=true;studioReview=null;studioMessage="";render();
@@ -25109,6 +25121,15 @@ function captureDeviceVoiceOverLocalMusic(){
     !privateWorkoutDictation&&!completedRecapSpeech&&!timerMedia;
 }
 const guide = RWGuidedSession.install({
+  prepareSpokenSupersetRound:()=>{
+    const next=guidedNextOpenSet(),workout=ACTIVE,review=next?.e.group&&prepareSupersetRound(workout,next.ei);
+    if(!review)return null;
+    const names=review.planned.members.map(({ei})=>{
+      const e=workout.exercises[ei], known=EXI.get(e.exId);
+      return known&&!known.custom&&known.n===e.name?known.n:null;
+    });
+    return names.every(Boolean)?{...review,names}:null;
+  }, commitSpokenSupersetRound:(review,visible)=>commitSupersetRound(review,visible,true),
   activeRemovalVoiceLabel,captureActiveRemovalFileMusic, state:() => ({S, ACTIVE, SERVER, restEnd,restPaused:pausedLiftingRestMs(ACTIVE)>0}), localRestReview, restTimerEditIntent, localIntervalReview, intervalEditIntent,currentSet:guidedNextOpenSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus:coachLocalSetFeedbackStatus, nextSetIdentityRequested:words=>nextSetTargetRequest(words)?.metric==="identity", readNextSetIdentity:()=>readNextSetTarget("identity",{withSpeech:true}),nextSetPlatesRequested:words=>nextSetTargetRequest(words)?.metric==="plates",readNextSetPlates:()=>readNextSetTarget("plates",{withSpeech:true}),nextSetPrescription:words=>{const metric=nextSetTargetRequest(words)?.metric;return ["reps","rest","both","load"].includes(metric)?metric:null;},readNextSetPrescription:metric=>readNextSetTarget(metric,{withSpeech:true}),guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested, coachSetNoteRequested,coachSetNotePrivateHint, incompleteNumberedSetHelp, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn:words => coachVoiceChange(words),guidedPlanReview:words=>stageLivePlanReview(words,{guided:true}),voicePlanReview,renderInlinePlanReview:id=>{
     const card=pendingCoachChange();
     return voicePlanReview()?.id===id?`<section aria-label="Future plan review" data-guided-plan-review>${coachChangeCard(card,{inlineGuided:true})}</section>`:"";

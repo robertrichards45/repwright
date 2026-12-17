@@ -2253,6 +2253,19 @@ test("durable opt-out and foreground lease gate spoken removal in the real DB wr
   saved.voiceEngine="device";
   assert.equal(await write(()=>true,"local-file"),true);
   assert.equal(writes,1);
+  const round=(lease,policy=true)=>fixture.RWDB.compareAndPutActive(JSON.stringify({id:"exact"}),{id:"exact",addedRound:true},
+    {lease,requireDeviceSpokenWorkoutApproval:policy});
+  row={id:"exact"};
+  for(const change of [{guideConfirmationMic:false},{deviceRoutineReadback:false},{deviceVoiceFallback:false},{coachMicMuted:true},{guideQuiet:true}]){
+    saved={voiceEngine:"device",settings:{...opted,...change}};assert.equal(await round(()=>true),false);
+  }
+  saved={voiceEngine:"coral",settings:opted};assert.equal(await round(()=>true),false);
+  saved={voiceEngine:"device",settings:opted};
+  assert.equal(await round(()=>false),false);
+  assert.equal(await round(()=>true,"local-file"),false);
+  assert.equal(writes,1);
+  assert.equal(await round(()=>true),true);
+  assert.equal(writes,2);
 });
 
 test("wake can review an exact completed set with an explicit leading completion phrase",()=>{
