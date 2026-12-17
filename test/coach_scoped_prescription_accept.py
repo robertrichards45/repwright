@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday, saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -142,6 +142,61 @@ async def main():
         r = await say("Make barbell bench press 12 sets this week")
         await expect(r).to_contain_text("1 to 10 sets")
         check(await page.evaluate(BLOCKS) == original, "12 sets changes nothing")
+
+        # No day and no "from now on": Coach asks whether it's the next workout or every one
+        r = await say("Make lateral raises 4x10")
+        await expect(r).to_contain_text("next workout only")
+        check(await page.evaluate(BLOCKS) == original, "asking saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text="Next workout only").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-lateral-raise")
+        changed = [x for x in rows if x[2] == 4]
+        check(len(changed) == 1 and changed[0][3] == "10" and len(changed[0][0]) == 1, f"only the next lateral raises changed {rows}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the next lateral raises")
+
+        r = await say("make lunges 3x8")
+        await expect(r).to_contain_text("every workout from now on")
+        await r.locator('[data-act="coachChoice"]', has_text="Every workout from now on").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the review saves nothing before Save")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'dumbbell-walking-lunge' && i.reps === '8')))")
+        rows = await page.evaluate(ITEMS, "dumbbell-walking-lunge")
+        check(all(x[2] == 3 and x[3] == "8" for x in rows if 4 in x[0]), f"later lunges are 3×8 {rows}")
+        check(all(x[2] == 3 and x[3] == "5" for x in await page.evaluate(ITEMS, "back-squat")), "squats keep 3×5")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored every lunge")
+
+        # The lift named in the question is the one changed, even when another squat comes first in the plan
+        await page.evaluate("""async () => { const p = await RWDB.get('programs','pa');
+          for (const b of p.blocks) for (const d of b.days) if (d.items.some(i => i.exId === 'back-squat'))
+            d.items.unshift({exId:'hack-squat-machine', ex:'Hack squat (machine)', kind:'acc', sets:3, reps:'10', load:'', rest:90});
+          await RWDB.put('programs','pa',p); }""")
+        # The app reads the saved plan at launch, so reload it with the hack squat in place.
+        await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await expect(field).to_be_visible()
+        original = await page.evaluate(BLOCKS)
+        r = await say("Make squats 5x5")
+        await expect(r).to_contain_text("Back squat")
+        await r.locator('[data-act="coachChoice"]', has_text="Next workout only").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(len([x for x in squats if x[2] == 5 and x[3] == "5"]) == 1, f"one back squat is 5×5 {squats}")
+        check(all(x[2] == 3 and x[3] == "10" for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat is unchanged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the back squat")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()
