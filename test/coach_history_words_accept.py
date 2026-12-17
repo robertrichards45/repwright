@@ -751,6 +751,21 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         check(await page.evaluate(LENGTH) == 60, "undo put the hour back")
+        # The workout's "duration" names its length; a lift's feel said in plain words is a note on that lift
+        r = await say("change yesterday's workout duration to 50 minutes")
+        await expect(r).to_contain_text("It shows 1 hr. I’ll change it to 50 min")
+        r = await say("no")
+        check(await page.evaluate(LENGTH) == 60, "no keeps the hour")
+        FEEL = "async () => (await RWDB.get('sessions','y')).exercises[0].feedback || null"
+        before_feel = await page.evaluate(FEEL)
+        r = await say("bench felt easy yesterday")
+        await expect(r).to_contain_text("felt easy")
+        r = await say("no")
+        r = await say("my shoulder hurt during bench yesterday")
+        await expect(r).to_contain_text("shoulder hurt")
+        r = await say("no")
+        check(await page.evaluate(FEEL) == before_feel, "no saves no feedback")
+        check(await page.evaluate(SETS) == original, "the sets stay as logged")
         # The whole workout's date
         START = "async () => (await RWDB.get('sessions','y')).start"
         before = await page.evaluate(START)
