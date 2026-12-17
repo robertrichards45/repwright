@@ -18,7 +18,7 @@ INFO = {"CFBundleIdentifier": v.BUNDLE, "CFBundleDisplayName": "BeyondRep", "CFB
         "CFBundleShortVersionString": "1.5.1", "CFBundleURLTypes": [{"CFBundleURLSchemes": ["repwright"]}],
         "WKAppBoundDomains": [v.DOMAIN], "CFBundleExecutable": "BeyondRep",
         **{key: "Test fixture permission" for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription",
-            "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
+            "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription",
             "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription")}}
 ROOT = "Payload/BeyondRep.app/"
 ENT = {"application-identifier": "TESTTEAM01." + v.BUNDLE, "com.apple.developer.team-identifier": "TESTTEAM01",
@@ -56,7 +56,8 @@ class TestIPA(unittest.TestCase):
         for key, value in (("CFBundleIdentifier", "wrong"), ("CFBundleVersion", "999"),
                            ("CFBundleDisplayName", "Other"), ("CFBundleShortVersionString", "0.0.0"),
                            ("WKAppBoundDomains", []), ("CFBundleURLTypes", []), ("CFBundleExecutable", "../bad"),
-                           ("NSMicrophoneUsageDescription", ""), ("NSHealthShareUsageDescription", None)):
+                           ("NSMicrophoneUsageDescription", ""), ("NSHealthShareUsageDescription", None),
+                           ("NSHealthUpdateUsageDescription", None)):
             with self.subTest(key=key):
                 info = copy.deepcopy(INFO)
                 if value is None:
