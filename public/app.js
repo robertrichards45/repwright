@@ -14912,6 +14912,50 @@ async function reviewCoachNumberedSide(question){
   };
 }
 const coachTextSetLead = /^log\s+(?:(?:(?:a|the|my|this)\s+)?set\b|\d+\s+reps?\b)/i;
+// "Add five pounds", "put another 10 on there", "take 10 pounds off": the weight for the rest of the current
+// exercise's unfinished sets, from the next set's entered weight (or the last finished set's). Reviewed before saving.
+const COACH_NUMBER_WORDS={two:2,"two and a half":2.5,five:5,ten:10,fifteen:15,twenty:20,"twenty five":25,thirty:30,forty:40,fifty:50};
+function coachLoadStep(text){
+  const t=String(text||"").trim().toLowerCase().replace(/^(?:hey |ok |okay )?coach[,:]?\s+/,"").replace(/[.!?]+$/,"").replaceAll("’","'").replace(/-/g," ");
+  if(t.length>70)return null;
+  const num="(\\d+(?:\\.\\d+)?|two and a half|twenty five|two|five|ten|fifteen|twenty|thirty|forty|fifty)";
+  const unit="(pounds?|lbs?|kgs?|kilos?|kilograms?)";
+  let m=new RegExp(`^(?:can you |could you |please )?(?:add|put|throw|slap)(?: on)?(?: another| an extra| an additional)? ${num}(?: more)? ?${unit}?(?: more)?(?: on(?: there| it| the bar| each side)?)?(?: please)?$`).exec(t);
+  let sign=1;
+  if(!m){m=new RegExp(`^(?:can you |could you |please )?(?:take|drop|pull|strip|knock)(?: off)? ${num} ?${unit}?(?: off)?(?: of (?:it|that|the bar))?(?: please)?$`).exec(t);sign=-1;}
+  if(!m)return null;
+  const amount=COACH_NUMBER_WORDS[m[1]]??Number(m[1]);
+  if(!(amount>0)||amount>200||/each side/.test(t))return null;
+  const unit2=!m[2]?null:/^k/.test(m[2])?"kg":"lb";
+  return {delta:sign*amount,unit:unit2};
+}
+async function reviewCoachLoadStep(question,step){
+  const workout=ACTIVE, next=nextOpenSet(), exercise=next?.e;
+  if(!exercise||exercise.kind!=="strength"||exercise.timed||exercise.assisted)
+    return coachPost(question,"Open a lifting exercise in Train to change its weight. Nothing changed.",{movementNoWriteAt:Date.now()});
+  if(step.unit&&step.unit!==S.settings.units)return coachPost(question,`This workout uses ${S.settings.units}. Say the change in ${S.settings.units}. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  const open=exercise.sets.map((z,i)=>({z,i})).filter(({z})=>!z.done&&z.t!=="w");
+  const lastDone=[...exercise.sets].reverse().find(z=>z.done&&Number(z.w)>0);
+  const base=Number(open[0]?.z.w)>0?Number(open[0].z.w):Number(lastDone?.w)>0?Number(lastDone.w):null;
+  if(!base)return coachPost(question,`What weight are you using on ${exercise.name.toLowerCase()}? Say “log 8 reps at 135” or enter it in Train. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  const after=Math.round((base+step.delta)*100)/100;
+  if(!(after>0)||after>2000)return coachPost(question,`That would make ${exercise.name} ${after} ${S.settings.units}. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  const key=guidedWorkoutKey(workout), labels=setLabelSeq(exercise);
+  const dialog=sheet(`<h3>Change the weight</h3><p><b>${esc(exercise.name)}</b><br>${base} → ${after} ${esc(S.settings.units)} for ${open.length===1?`set ${esc(labels[open[0].i])}`:`the ${open.length} unfinished sets`}</p>
+    <p class="small mute">Finished sets stay as logged. Your plan doesn’t change.</p>
+    <div class="row"><button class="btn pri" id="confirmCoachLoad">Change weight</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const confirm=$("#confirmCoachLoad",dialog);
+  confirm.onclick=async()=>{
+    if(confirm.disabled||!dialog.isConnected)return;
+    confirm.disabled=true;
+    if(ACTIVE!==workout||guidedWorkoutKey(workout)!==key){closeSheet();return toast("The workout changed. Ask again to review the weight.");}
+    for(const {z} of open)z.w=String(after);
+    try{await saveActive();}catch(error){warnSave(error);closeSheet();return;}
+    closeSheet();
+    await chatAppend({role:"user",content:question,local:true},{role:"assistant",content:`${exercise.name}: ${open.length===1?"the next set is":`the next ${open.length} sets are`} now ${after} ${S.settings.units} (was ${base}).`,local:true});
+    render();
+  };
+}
 async function reviewCoachSet(question,repeatCommand=null) {
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
@@ -22362,6 +22406,8 @@ async function askUnwatched(q,{typedHere=false}={}) {
     if(move){reviewCoachPlanMove(move);return;}
     const draft=RWGuided.parseNewPlanIntent?.(q);
     if(draft){reviewCoachBuilder(draft);return;}
+    const loadStep=coachLoadStep(q);
+    if(ACTIVE&&loadStep){await reviewCoachLoadStep(q,loadStep);return;}
     const command=RWGuided.parse(q);
     // "I did 12", "I only got six", "8 reps at 135": the set being done now, through the same review as "log 8 reps at 135".
     // With no weight said, the set's own entered or planned weight is used; with none, Coach asks.
