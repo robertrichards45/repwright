@@ -3184,17 +3184,17 @@ window.RWPremium = (() => {
           return;
         }
         if (["buildRules","buildAI"].includes(action)) {
-          const ai = action === "buildAI", section = button.closest(".builder-build"), others = [...(section?.querySelectorAll("[data-premium=buildAI],[data-premium=buildRules]") || [])];
+          const ai = action === "buildAI", section = button.closest?.(".builder-build"), others = [...(section?.querySelectorAll("[data-premium=buildAI],[data-premium=buildRules]") || [])];
           if (section?.dataset.building) return;
           // One build at a time: every build button waits, and a slow Coach design says so instead of looking stuck.
           if (section) section.dataset.building = "1";
-          for (const b of others) b.disabled = true;
-          button.setAttribute("aria-busy","true");
+          for (const b of [button, ...others]) b.disabled = true;
+          button.setAttribute?.("aria-busy","true");
           const old = section?.querySelector("[data-build-failure]"); if (old) old.hidden = true;
           let status = null;
           if (ai && section) { status = document.createElement("p"); status.className = "small"; status.setAttribute("role","status"); status.dataset.buildStatus = "";
             status.textContent = "Coach is designing your plan. This can take up to a minute; your choices are kept."; section.append(status); }
-          try { await generatePlan(ai); buildFailure = null; $("[data-build-failure]")?.remove(); }
+          try { await generatePlan(ai); buildFailure = null; $("[data-build-failure]")?.remove?.(); }
           catch (error) {
             // Only a failed request to the AI service stays on screen; a setting to fix keeps its usual message.
             if (!ai || error?.status === undefined) { if (old) old.hidden = false; throw error; }
@@ -3204,8 +3204,8 @@ window.RWPremium = (() => {
             $("[data-build-failure]")?.scrollIntoView?.({block:"nearest"});
           }
           finally {
-            status?.remove(); button.removeAttribute("aria-busy");
-            if (section?.isConnected) { delete section.dataset.building; for (const b of others) b.disabled = false; }
+            status?.remove(); button.removeAttribute?.("aria-busy");
+            button.disabled = false; if (section?.isConnected) { delete section.dataset.building; for (const b of others) b.disabled = false; }
           }
           return;
         }
