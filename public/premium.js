@@ -718,6 +718,13 @@ window.RWPremium = (() => {
       const progress = Q.progressionNote ? Q.progressionNote(day, cfg, {lookup:exOf}) : "";
       return rows ? `<details class="builder-why"><summary>Why these exercises</summary>${dose?`<p class="small">${esc(dose)}</p>`:""}<ul class="small">${rows}</ul>${progress?`<p class="small builder-progress"><b>How to progress:</b> ${esc(progress)}</p>`:""}</details>` : "";
     }
+    // "Last time" lines in the plan preview come from the person's own log, so a returning client sees where they left off.
+    let lastSetsCache = {sessions:null, map:new Map()};
+    function lastSetLine(exId){
+      const sessions = state().SESS;
+      if (lastSetsCache.sessions !== sessions) lastSetsCache = {sessions, map:window.RWBuilderHistory?.lastByExercise(sessions) || new Map()};
+      return window.RWBuilderHistory?.lastText(lastSetsCache.map.get(exId)) || "";
+    }
     function builderPreview(rebuild){
       const plan=planDraft;
       return `<section class="card stack builder-preview"><header><h2 id="rwBuildPreview" tabindex="-1">Review your plan</h2><p class="small mute">${esc(plan.source)}</p></header>
@@ -729,7 +736,7 @@ window.RWPremium = (() => {
         ${planChecks(plan)}
         ${plan.blocks.map((block,index)=>`<details class="builder-phase" ${index===0?"open":""}><summary><b>${esc(block.name)} · Weeks ${block.weeks.join(", ")}</b></summary>
           ${block.note?`<p class="small mute">${esc(block.note)}</p>`:""}${block.days.map(day=>`<div class="list"><div class="builder-session-title"><b>${weekdays[day.dow]} · ${esc(day.name)}</b><span class="small mute">about ${estMinutes(day)} min</span></div>
-          ${day.items.map(item=>{const art=!window.RW_EXERCISE_ART?.similar?.[item.ex]&&window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between" data-ex="${esc(item.exId||"")}" data-kind="${esc(item.kind||"")}"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span></span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
+          ${day.items.map(item=>{const art=!window.RW_EXERCISE_ART?.similar?.[item.ex]&&window.RW_EXERCISE_ART?.map?.[item.ex];return `<div class="li row between" data-ex="${esc(item.exId||"")}" data-kind="${esc(item.kind||"")}"><span class="builder-ex">${art?`<img class="nm-art" src="exercise-art/${esc(art)}/1.webp" alt="" width="40" height="40" loading="lazy" decoding="async">`:""}<span>${esc(item.ex)}<span class="small mute">${item.group?`Superset ${esc(item.group)} · `:""}${esc(item.load)}${item.rest?` · ${item.rest}s rest`:item.group?" · straight to the next exercise":""}</span>${item.kind==="strength"&&lastSetLine(item.exId)?`<span class="small builder-last" data-last-time>${esc(lastSetLine(item.exId))}</span>`:""}</span></span><b>${item.sets} × ${esc(item.reps)}</b></div>`;}).join("")}
           ${index===0?sessionWhy(day,plan.preferences):""}</div>`).join("")}</details>`).join("")}
         ${evidenceReview(plan)}${window.RWWorkoutPhases?.targetFields("builder",draftPhaseValues)||""}
         <p id="rwBuilderTimeBudget" class="small mute" aria-live="polite">${esc(builderTimeBudgetText())}</p>

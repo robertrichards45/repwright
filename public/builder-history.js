@@ -47,7 +47,25 @@
     return lines;
   }
 
-  const api = {summarize, explain};
+  // The most recent logged working set for each exercise (heaviest set of its latest workout), for "Last time" lines.
+  function lastByExercise(sessions) {
+    const out = new Map();
+    const logged = (Array.isArray(sessions) ? sessions : []).filter(s => s && Number.isFinite(s.start)).sort((a, b) => b.start - a.start);
+    for (const s of logged) for (const e of s.exercises || []) {
+      if (!e?.exId || out.has(e.exId)) continue;
+      const sets = doneSets(e).filter(z => Number(z.r) > 0);
+      if (!sets.length) continue;
+      const top = sets.reduce((a, b) => (Number(b.w) || 0) > (Number(a.w) || 0) ? b : a);
+      out.set(e.exId, {w:Number(top.w) || 0, u:top.u || "", r:Number(top.r), start:s.start});
+    }
+    return out;
+  }
+  function lastText(row) {
+    if (!row) return "";
+    return `Last time: ${row.w ? `${row.w} ${row.u} × ` : ""}${row.r} rep${row.r === 1 ? "" : "s"}`;
+  }
+
+  const api = {summarize, explain, lastByExercise, lastText};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.RWBuilderHistory = api;
 })(typeof window !== "undefined" ? window : globalThis);

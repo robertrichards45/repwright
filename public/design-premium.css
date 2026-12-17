@@ -507,3 +507,4 @@ details.plan-locks>summary{min-height:44px;display:flex;align-items:center;gap:6
 details.plan-locks[open]>summary{color:inherit}
 .builder-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
 .builder-other-ways .row .btn{flex:1 1 140px}
+.builder-ex .builder-last{display:block;color:var(--acc2,var(--acc));font-weight:600}

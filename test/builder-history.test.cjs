@@ -38,3 +38,15 @@ test("warm-up sets and future dates don't count", () => {
   const s = H.summarize([{start:now - DAY, exercises:[{exId:"a", sets:[{...set(), t:"w"}]}]}, session(-2, "b")], {now});
   assert.equal(s.workouts, 0);
 });
+
+test("last time: heaviest finished working set of the latest workout per exercise", () => {
+  const sessions = [
+    {start:now - 9 * DAY, exercises:[{exId:"bench", sets:[set({w:"205", u:"lb", r:"5"})]}]},
+    {start:now - 2 * DAY, exercises:[{exId:"bench", sets:[set({w:"185", u:"lb", r:"8"}), set({w:"195", u:"lb", r:"6"}), {...set({w:"225", r:"3"}), done:false}, {...set({w:"135", r:"10"}), t:"w"}]},
+      {exId:"pushup", sets:[set({w:"", u:"lb", r:"20"})]}]}];
+  const m = H.lastByExercise(sessions);
+  assert.deepEqual(m.get("bench"), {w:195, u:"lb", r:6, start:now - 2 * DAY});
+  assert.equal(H.lastText(m.get("bench")), "Last time: 195 lb × 6 reps");
+  assert.equal(H.lastText(m.get("pushup")), "Last time: 20 reps");
+  assert.equal(H.lastText(undefined), "");
+});
