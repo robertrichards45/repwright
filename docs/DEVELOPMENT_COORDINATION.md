@@ -19,6 +19,7 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 
 - [#748](https://github.com/robertrichards45/repwright/pull/748) is merged and verified on Railway at `d9f1a14`, with the equipment-bound starting loads, proficiency restrictions and 1,018-profile suite. Both hosted checks passed; exact integrated and production browser tests also passed. See [trainer acceptance](TRAINER_PROGRAM_ACCEPTANCE.md).
 - Follow-up branch `qa/functional-balance-programming`: narrow scope is the two supported balance exercises in `public/data.js`, the automatic Builder allocation in `public/premium.js`, and the existing program matrix/programming-quality fixtures. Claude retains the active Coach wording/action lane, and Dot retains Guided, native audio and capture. Keep balance eligibility, manual editing and lock behavior independent of their scopes.
+- [#897](https://github.com/robertrichards45/repwright/pull/897) hosted regression reproduced the generic compound-message splitter intercepting the established atomic two-phase routine edit. Codex owns the narrow dispatcher guard at `coachChangeTurn` in `public/app.js`; Claude's `splitCoachCompound` rules and existing phase parser/transaction implementations remain in their own lanes. The existing `test/planned_phase_targets_accept.py` recurrent Monday bundle case catches the defect.
 
 ## Current work · 2026-12-11 UTC
 
