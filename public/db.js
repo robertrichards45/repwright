@@ -22,12 +22,16 @@ window.RWDB = (() => {
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
-  async function tx(store, mode, fn, alongside) {
+  // Local diagnostic bookkeeping holds no workout or settings state. Broadcasting it
+  // as a workout write can revoke a microphone, readback, or timer in another tab.
+  const localDiagnosticKeys = new Set(["diagQueue","diagTester","crashTimes","ownerKey"]);
+  const shouldAnnounceWrite = (store,key) => store !== "kv" || !localDiagnosticKeys.has(key);
+  async function tx(store, mode, fn, alongside, notify = true) {
     const d = await open();
     return new Promise((res, rej) => {
       const t = d.transaction(alongside ? [store, alongside] : store, mode); const s = t.objectStore(store); let out;
       try { Promise.resolve(fn(s, alongside ? t.objectStore(alongside) : undefined)).then(v => { out = v; }, rej); } catch (e) { rej(e); }
-      t.oncomplete = () => { res(out); if (mode === "readwrite") announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      t.oncomplete = () => { res(out); if (mode === "readwrite" && notify) announce(store); }; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   }
   const allowsRestFeedbackShortcut=state=>{
@@ -286,6 +290,27 @@ window.RWDB = (() => {
         read.onsuccess=()=>{if(JSON.stringify(read.result)===programGuard.value)checkState();};
       });
     },
+    // Deliberately excluded from backup, sync, incidents and peer workout events.
+    coachTroubleshooting: (action,entry) => tx("kv","readwrite",async store=>{
+      const key="coachTroubleshooting",raw=await req(store.get(key)),epoch=raw?.epoch??0,enabled=raw?.enabled===true;
+      const rows=(Array.isArray(raw?.rows)?raw.rows:[]).filter(row=>row?.at>=Date.now()-7*86400000).slice(-40);
+      if(action==="read"){
+        if(raw&&rows.length!==raw.rows?.length)await req(store.put({enabled,epoch,rows},key));
+        return {enabled,epoch,rows};
+      }
+      if(["enable","disable","clear"].includes(action)){
+        const next={enabled:action==="enable"||action==="clear"&&enabled,epoch:epoch+1,rows:[]};
+        await req(store.put(next,key));return next;
+      }
+      if(action!=="append"||!enabled||entry?.epoch!==epoch||
+         !["local voice edit","Coach review"].includes(entry.path)||
+         !["heard","review offered","saved and verified","not saved"].includes(entry.status))return false;
+      const safe=text=>typeof text==="string"&&text.length<=640&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)&&
+        !/(?:api[ -]?key|bearer|pass(?:word|code)|access[ -]?token|secret|system prompt|sk-[a-z0-9_-]{8,}|https?:\/\/)/i.test(text);
+      if(!safe(entry.heard)||!safe(entry.reply)||!entry.heard&&!entry.reply)return false;
+      await req(store.put({enabled,epoch,rows:[...rows,{at:Date.now(),path:entry.path,status:entry.status,heard:entry.heard,reply:entry.reply}].slice(-40)},key));
+      return true;
+    },undefined,false),
     get: (store, key) => tx(store, "readonly", s => req(s.get(key))),
     put: (store,key,value,{reviewProgram}={}) => tx(store,"readwrite",async(records,kv)=>{
       if(store==="programs"){
@@ -295,7 +320,7 @@ window.RWDB = (() => {
         if(reviewProgram)reviewProgram(saved);
       }
       await req(records.put(value,key));
-    },store==="programs"&&reviewProgram?"kv":undefined),
+    },store==="programs"&&reviewProgram?"kv":undefined,shouldAnnounceWrite(store,key)),
     isArchivedPlan,
     createSavedPlan: plan => tx("programs","readwrite",store=>req(store.add(plan,plan.id))),
     programLockConflict,
@@ -805,6 +830,45 @@ window.RWDB = (() => {
       await req(store.put(meals,day));
       return {saved:true,meals};
     }),
+    // "Copy yesterday's food to today": the copies are added only while the day they come from is exactly what was reviewed.
+    copyFoodDay: (fromDay, fromExpected, toDay, items) => tx("meals","readwrite",async store=>{
+      if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay||!Array.isArray(items)||!items.length)return {saved:false};
+      const from=await req(store.get(fromDay)), to=await req(store.get(toDay));
+      if(!Array.isArray(from)||JSON.stringify(from)!==fromExpected||to!==undefined&&!Array.isArray(to))return {saved:false,stale:true};
+      const ids=new Set([...from,...(to||[])].map(entry=>entry?.id));
+      if(items.some(item=>!item||typeof item.id!=="string"||ids.has(item.id))||new Set(items.map(item=>item.id)).size!==items.length)return {saved:false};
+      const meals=[...(to||[]),...items];
+      await req(store.put(meals,toDay));
+      return {saved:true,meals};
+    }),
+    // Undo of a day copy: every copy is removed only while all of them are still exactly as added.
+    removeFoodEntries: (day, entries) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      const signatures=new Set(entries.map(entry=>JSON.stringify(entry)));
+      const keep=list.filter(entry=>!signatures.has(JSON.stringify(entry)));
+      if(list.length-keep.length!==entries.length||signatures.size!==entries.length)return {meals:list,removed:false};
+      await req(store.put(keep,day));
+      return {meals:keep,removed:true};
+    }),
+    // "Clear today's food diary": every entry goes only while the day is exactly what was reviewed.
+    clearFoodDay: (day, expected) => tx("meals","readwrite",async store=>{
+      if(!foodCorrectionDay(day))return {saved:false};
+      const current=await req(store.get(day));
+      if(!Array.isArray(current)||!current.length||JSON.stringify(current)!==expected)return {saved:false,stale:true};
+      await req(store.put([],day));
+      return {saved:true,meals:[],removed:current};
+    }),
+    // Undo of a cleared day: the entries come back ahead of anything logged since, unless one of them is already there.
+    restoreFoodDay: (day, entries) => tx("meals","readwrite",async store=>{
+      const current=await req(store.get(day));
+      const list=Array.isArray(current)?current:[];
+      const ids=new Set(list.map(entry=>entry?.id));
+      if(!Array.isArray(entries)||!entries.length||entries.some(entry=>!entry||ids.has(entry.id)))return {meals:list,restored:false};
+      const meals=[...entries,...list];
+      await req(store.put(meals,day));
+      return {meals,restored:true};
+    }),
     moveFoodEntry: (fromDay, toDay, id, expected) => tx("meals","readwrite",async store=>{
       if(!foodCorrectionDay(fromDay)||!foodCorrectionDay(toDay)||fromDay===toDay)return {saved:false};
       const from=await req(store.get(fromDay)), to=await req(store.get(toDay));
@@ -860,11 +924,13 @@ window.RWDB = (() => {
     }),
     // This version checks the foreground lease inside the write transaction.
     guardsActiveWriteLease: true,
+    guardsSpokenActiveRemovalPolicy:true,
+    guardsDeviceSpokenWorkoutApproval:true,
     guardsRestFeedbackShortcutPolicy: true,
     guardsCompletedDistanceMicPolicy: true,
     guardsInterruptedRecoveryBpmPolicy: true,
     restFeedbackShortcutAllowed: () => tx("kv", "readonly", async store=>allowsRestFeedbackShortcut(await req(store.get("state")))),
-    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
+    compareAndPutActive: (expected, next, {restDeadline,expectedGymProfiles,restTransition,expectedWarmupState,intervalTransition,lease,expectedRankedSwapContext,requireRestFeedbackShortcutPolicy,requireCompletedDistanceMicPolicy,requireInterruptedRecoveryBpmPolicy,requireSpokenActiveRemovalPolicy,requireDeviceSpokenWorkoutApproval}={}) => tx("kv", "readwrite", (store,programs) => new Promise((resolve, reject) => {
       if(expectedGymProfiles!==undefined&&typeof expectedGymProfiles!=="string")return resolve(false);
       if(expectedWarmupState!==undefined&&typeof expectedWarmupState!=="string")return resolve(false);
       if(intervalTransition!==undefined&&(restTransition!==undefined||restDeadline!==undefined))return resolve(false);
@@ -900,10 +966,13 @@ window.RWDB = (() => {
         };
         const verifyShortcutPolicy=()=>{
           if(requireRestFeedbackShortcutPolicy===undefined&&requireCompletedDistanceMicPolicy===undefined&&
-             requireInterruptedRecoveryBpmPolicy===undefined)return writeActive();
+             requireInterruptedRecoveryBpmPolicy===undefined&&requireSpokenActiveRemovalPolicy===undefined&&
+             requireDeviceSpokenWorkoutApproval===undefined)return writeActive();
           if(typeof lease!=="function"||requireRestFeedbackShortcutPolicy!==undefined&&requireRestFeedbackShortcutPolicy!==true||
              requireCompletedDistanceMicPolicy!==undefined&&requireCompletedDistanceMicPolicy!==true||
-             requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true)return resolve(false);
+             requireInterruptedRecoveryBpmPolicy!==undefined&&requireInterruptedRecoveryBpmPolicy!==true||
+             requireSpokenActiveRemovalPolicy!==undefined&&requireSpokenActiveRemovalPolicy!==true&&requireSpokenActiveRemovalPolicy!=="local-file"||
+             requireDeviceSpokenWorkoutApproval!==undefined&&requireDeviceSpokenWorkoutApproval!==true)return resolve(false);
           const saved=store.get("state");
           saved.onerror=()=>reject(saved.error);
           saved.onsuccess=()=>{
@@ -911,7 +980,10 @@ window.RWDB = (() => {
             if(requireRestFeedbackShortcutPolicy&&!allowsRestFeedbackShortcut(saved.result)||
                requireCompletedDistanceMicPolicy&&(!settings||settings.coachMicMuted||settings.guideQuiet)||
                requireInterruptedRecoveryBpmPolicy&&(settings?.guideHeartRate!==true||settings.guideSpoken!==true||
-                 settings.coachMicMuted||settings.guideQuiet))return resolve(false);
+                 settings.coachMicMuted||settings.guideQuiet)||
+               (requireSpokenActiveRemovalPolicy||requireDeviceSpokenWorkoutApproval)&&(settings?.guideSpoken!==true||settings.guideConfirmationMic!==true||
+                 settings.deviceRoutineReadback!==true||settings.deviceVoiceFallback===false||settings.coachMicMuted||settings.guideQuiet||
+                 (requireSpokenActiveRemovalPolicy==="local-file"||requireDeviceSpokenWorkoutApproval)&&saved.result?.voiceEngine!=="device"))return resolve(false);
             writeActive();
           };
         };
@@ -1227,7 +1299,7 @@ window.RWDB = (() => {
         }catch(error){tx.abort();reject(error);}
       });
     },
-    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); }),
+    del: (store, key) => tx(store, "readwrite", s => { s.delete(key); },undefined,shouldAnnounceWrite(store,key)),
     readActiveAndSessions: () => tx("kv","readonly",(kv,sessions)=>
       Promise.all([req(kv.get("active")),req(sessions.getAll())]),"sessions"),
     keys: (store) => tx(store, "readonly", s => req(s.getAllKeys())),

@@ -20,7 +20,7 @@ const ctx = more => ({lookup, estMinutes, eligible: new Set(Object.keys(CAT)), .
 
 test("a balanced, timed plan passes with no critical failures or warnings", () => {
   const r = Q.review(plan([
-    {dow: 1, name: "Full body 1", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("rdl", 2)]},
+    {dow: 1, name: "Full body 1", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("rdl", 3)]},
     {dow: 3, name: "Full body 2", phaseTargets: W, items: [S("rdl"), S("ohp"), S("pulldown"), S("squat", 2)]},
     {dow: 5, name: "Full body 3", phaseTargets: W, items: [S("squat"), S("bench"), S("row"), S("curl", 2)]}
   ]), cfg(), ctx());
@@ -102,4 +102,33 @@ test("explanations are plain language and reflect experience, recovery and split
   assert.ok(lines.some(l => /lighter recovery week/.test(l)));
   assert.ok(lines.some(l => /no more than 10 minutes on one machine/.test(l)));
   assert.ok(lines.some(l => /never past your equipment's limits/.test(l)));
+});
+
+test("plan explanation covers volume, reps and rest, supersets, recovery, rules and kept-out exercises", () => {
+
+  const lib = {sq: {m: "quads"}, bp: {m: "chest"}, row: {m: "back"}};
+  const plan = {blocks: [{name: "Foundation", weeks: [1, 2], days: [
+    {dow: 1, name: "Full body 1", items: [{exId: "sq", kind: "strength", sets: 3, reps: "5–8", rest: 150}, {exId: "bp", kind: "strength", sets: 3, reps: "8–12", rest: 90, group: "A"}, {exId: "row", kind: "strength", sets: 3, reps: "8–12", rest: 0, group: "A"}]},
+    {dow: 3, name: "Conditioning & core 1", items: [{exId: "bike", kind: "cardio", sets: 1, reps: "12 min"}]}]}]};
+  const lines = Q.explainPlan(plan, {days: "2", limits: ["spine"], avoid: ""}, {lookup: id => lib[id], keptOut: 2});
+  const text = lines.join("\n");
+  assert.match(text, /Weekly working sets to start: quads 3, chest 3, back 3/);
+  assert.match(text, /lower reps \(5–8\)/);
+  assert.match(text, /Rest runs 90–150 s/);
+  assert.match(text, /supersets/);
+  assert.match(text, /5 rest days a week, plus 1 lighter conditioning-and-core day/);
+  assert.match(text, /Your 1 movement rule/);
+  assert.match(text, /2 exercises you kept out of your plans were never considered/);
+});
+
+test("score rewards goal-aligned work and sessions with a little slack, and never scores a critical failure", () => {
+  const strengthDay = {dow: 1, name: "A", items: [{exId: "sq", kind: "strength", sets: 3, reps: "5–8", rest: 150}, {exId: "bp", kind: "strength", sets: 3, reps: "8–12", rest: 90}]};
+  const ctxs = {lookup: id => ({sq: {p: "squat", m: "quads"}, bp: {p: "hpush", m: "chest"}})[id], estMinutes: () => 40};
+  const heavy = Q.score([{name: "P", weeks: [1], days: [strengthDay]}], {goal: "strength", minutes: "45"}, ctxs);
+  const light = Q.score([{name: "P", weeks: [1], days: [{...strengthDay, items: strengthDay.items.map(i => ({...i, reps: "8–12"}))}]}], {goal: "strength", minutes: "45"}, ctxs);
+  assert.ok(heavy.parts.goal > light.parts.goal);
+  assert.equal(heavy.parts.sustainability, 5);
+  const tight = Q.score([{name: "P", weeks: [1], days: [strengthDay]}], {goal: "strength", minutes: "41"}, ctxs);
+  assert.equal(tight.parts.sustainability, 3);
+  assert.equal(Q.score([{name: "P", weeks: [1], days: [{dow: 1, name: "A", items: []}]}], {goal: "strength", minutes: "45"}, ctxs).total, 0);
 });

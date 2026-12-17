@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -390,7 +390,10 @@ window.RWLiveCoach = (() => {
         stopSpeech(); controls();
         status.textContent = "Mic off. Tap to speak when you’re ready.";
       },automatic ? FEEDBACK_LISTEN_MS : 18000);
-      try{if(native({type:"guidedListen", id:current.id,...(fromWake?{source:"wake"}:{})})===false)throw Error("Microphone bridge unavailable");}
+      // A follow-up capture explicitly opened by a workout shortcut should
+      // keep iPhone's mixing route, without becoming an initial wake turn.
+      const preserveMusic=fromWake||!!shortcutDraft||!!feedbackShortcut;
+      try{if(native({type:"guidedListen", id:current.id,...(preserveMusic?{source:"wake"}:{})})===false)throw Error("Microphone bridge unavailable");}
       catch{clearTimeout(current.timeout);current.controller.abort();speech=null;controls();status.textContent="Microphone unavailable. Try Tap to speak or type your command.";}
     }
     function reviewWorkoutCheckIn(words) {
@@ -468,7 +471,8 @@ window.RWLiveCoach = (() => {
             }catch{}
             finally{clearTimeout(expiry);}
             if(permitted===true&&!playback&&receiptOwnsAudio()&&result.receiptAllowed())
-              await speak(passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
+              await speak(passive?.completedOnly?"Set saved. Tell Coach how the exercise felt overall.":
+                passive?"Set saved. Use the Workout Coach Check-in Shortcut to answer how that set felt.":"Set saved.",
                 selection(),true,true,true);
           }else if(!deviceRoutineReadback&&replyAudioAvailable&&result.selectedReceiptAllowed?.())
             await speakSelectedWakeReceipt(()=>receiptOwnsAudio()&&result.selectedReceiptAllowed(),result.selectedReceiptVerify);
@@ -763,12 +767,17 @@ window.RWLiveCoach = (() => {
       current.listening = false;
       const assistanceLease=current.assistanceLease;
       delete current.assistanceLease;
-      if (!event.detail.text && event.detail.notice) {
+      if (event.detail.notice) {
+        // A bridge failure can carry partial words. It is never a command
+        // or confirmation, and cannot leave this interrupted review armed.
+        const interruptedSet=setDraft?.kind==="wake-ordinary"&&
+          (current.shortcutDraft===setDraft||current.deliberate&&!current.feedbackKey&&!current.feedbackCandidate);
+        if(interruptedSet)clearSetDraft();
         // Older installed builds can end on short initial silence. Try once
         // on that exact unrecognized-command result, never on an interruption,
         // permission problem, timeout, route change, or deliberate mic stop.
         const wakeAge=Date.now()-current.openedAt;
-        if(current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
+        if(!event.detail.text&&current.fromWake&&!current.wakeRetry&&wakeAge>=0&&wakeAge<2800&&
            event.detail.notice==="I didn’t hear a clear command. Check in again or type it."&&wakeCaptureVisible()){
           status.textContent="Trying the microphone once more…";
           current.timeout=setTimeout(()=>{
@@ -780,7 +789,7 @@ window.RWLiveCoach = (() => {
           },700);
           return;
         }
-        status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : event.detail.notice;
+        status.textContent = current.feedbackKey ? event.detail.notice + " No feedback was saved. Tap to answer again or type it." : interruptedSet ? event.detail.notice + " The set wasn’t logged. Say the set again to start a new review." : event.detail.notice;
         speech = null;
         controls();
         return;
@@ -1514,11 +1523,21 @@ window.RWLiveCoach = (() => {
       if(await draft.verifyShortcutDraft?.()===true&&Date.now()>=arrived&&Date.now()-arrived<2500&&eligible())
         listenOnce(undefined,false,false,false,draft);
     };
+    let pendingForegroundHealth=false;
     const background = () => {
       if(document.hidden)clearPrivateProfileStatus();
       if (document.hidden && (call || speech || playback || readingFeedback || setDraft)) stop("Voice stopped when BeyondRep left the foreground.", "background", {hidden:true});
       else if (!document.hidden&&getLiveStartBlock) refreshLiveAvailability();
       else if (feedbackCard) controls();
+      if(!document.hidden&&pendingForegroundHealth)foregroundHealth();
+    };
+    const foregroundHealth = () => {
+      if(window.RW_NATIVE?.platform!=="ios"||disposed||!dialog.isConnected||!refreshForegroundHealth)return;
+      // AppState active can arrive before WKWebView reports visible. Preserve
+      // the readiness-only signal until the still-owned panel is foreground.
+      pendingForegroundHealth=document.hidden;
+      const visible=()=>!disposed&&dialog.isConnected&&!document.hidden&&!call;
+      if(visible())void refreshForegroundHealth?.(visible);
     };
     const observer = new MutationObserver(() => { if (!dialog.isConnected) dispose(); });
     function leave() {
@@ -1539,6 +1558,7 @@ window.RWLiveCoach = (() => {
       window.removeEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
       window.removeEventListener("rw-guided-wake", wakeConfirmShortcut);
       window.removeEventListener("rw-coach-readiness", refreshLiveAvailability);
+      window.removeEventListener("rw-health-resume", foregroundHealth);
       document.removeEventListener("visibilitychange", background);
       feedback?.observe(undefined);
       unsubscribeScopedFeedbackMute?.();
@@ -1557,6 +1577,7 @@ window.RWLiveCoach = (() => {
     window.addEventListener("rw-private-physical-readback-revoke",clearPrivateProfileStatus);
     if(wakeOrdinarySet||feedback?.prepareShortcut)window.addEventListener("rw-guided-wake", wakeConfirmShortcut);
     if(getLiveStartBlock)window.addEventListener("rw-coach-readiness",refreshLiveAvailability);
+    if(refreshForegroundHealth)window.addEventListener("rw-health-resume",foregroundHealth);
     document.addEventListener("visibilitychange", background);
     if(!previewOnly&&!document.hidden){
       // Start in the dialog without opening the phone keyboard or mic.

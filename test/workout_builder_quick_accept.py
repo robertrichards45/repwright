@@ -69,7 +69,7 @@ async def main():
         print("Lower-back restriction")
         await profile(page, goals=["strength"], experience="intermediate", daysPerWeek=3, sessionMin=60, equipment=["bb", "rk", "bn", "db", "cb", "lp"], limits=["spine"])
         r = await build(page)
-        loads = await page.evaluate("""()=>{const names=[...[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('.li>span')].map(s=>s.firstChild?.textContent?.trim()).filter(Boolean);
+        loads = await page.evaluate("""()=>{const names=[...[...document.querySelectorAll('.builder-phase')][0].querySelectorAll('.li .builder-ex>span')].map(s=>s.firstChild?.textContent?.trim()).filter(Boolean);
           const raw=new Map(RW.EX_RAW.map(r=>[r[0],r]));return names.map(n=>raw.get(n)).filter(Boolean).map(([n,m,s,e,p,r,f])=>({n,r,f}))}""")
         bad = [x["n"] for x in loads if (x["r"] or 0) >= 2 or any(c in (x["f"] or "") for c in "FXI")]
         check(len(loads) >= 3 and not bad, f"no spine-loading exercise in a lower-back plan ({len(loads)} checked, flagged {bad})")

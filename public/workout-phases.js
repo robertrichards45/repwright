@@ -21,6 +21,20 @@
     const warmup=phaseActivity(workout,'warmup'), cooldown=phaseActivity(workout,'cooldown');
     return warmup||cooldown?{version:1,warmup,cooldown}:null;
   }
+  // Only new generated days use this. Callers pass phase-eligible catalog IDs
+  // after checking the saved equipment, exclusions and limitations.
+  function nameGeneratedPhases(day,eligibleIds){
+    const targets=scheduledTargets(day);
+    if(!targets||!Array.isArray(day?.items)||!day.items.length||
+       day.phaseActivities!=null||day.phaseRoutines!=null||!Array.isArray(eligibleIds))return day;
+    const eligible=new Set(eligibleIds.filter(id=>typeof id==="string"&&activityLabel(id)));
+    const machine=day.items.map(item=>item?.exId).find(id=>eligible.has(id))||
+      Object.keys(activityOptions).find(id=>eligible.has(id));
+    if(!machine)return day;
+    const warmup=targets.warmup&&!scheduledWarmup(day)?machine:null;
+    const cooldown=targets.cooldown?machine:null;
+    return warmup||cooldown?{...day,phaseActivities:{version:1,warmup,cooldown}}:day;
+  }
   function readActivities({warmup,cooldown}){
     const read=value=>{
       const v=String(value??'').trim().toLowerCase();
@@ -408,6 +422,13 @@
     }
     if(info.authoredWarmup&&activeTimer?.phase!==phase)
       return {phase,showNote:false,general:true,message:'Start with your planned warm-up. Your plan has optional written warm-up steps in Train. Say “show my warm-up steps” to open them, or “skip warm-up” to move on. Nothing starts automatically.'};
+    // A validated catalog activity with a saved duration is a plan entry,
+    // not interchangeable with a generic optional timer.
+    if(activity&&targets?.[phase]&&activeTimer?.phase!==phase){
+      const command=labels[phase].toLowerCase(), minutes=targets[phase];
+      const intro=phase==='warmup'?'Start with your planned warm-up':'Your planned cool-down';
+      return {phase,showNote:phase==='warmup'&&hasNote,message:`${intro}: ${activityLabel(activity)}, ${minutes} ${minutes===1?"minute":"minutes"}. Keep it easy. Say “start ${command}” for a timer or “skip ${command}” to move on.`};
+    }
     if(generalWarmup){
       const steps=info.steps;
       const start=activity?'Before your first set, an optional warm-up. '+steps[0]:
@@ -552,11 +573,11 @@
       <option value="cardio-first" ${selected?"selected":""}>Easy start, cardio rehearsal, then lifting rehearsal</option></select></label>
       <p class="small mute">This changes the selected plan day only. Readiness and equipment rules still apply when starting it.</p>`;
   }
-  function targetSummary(workout){
+  function targetSummary(workout,orderedPhases=[]){
     const planned=scheduledTargets(workout), activities=scheduledActivities(workout);
     return phases.flatMap(p=>[
-      ...(planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
-      ...(phaseRoutine(workout,p)?[labels[p]+' activity sequence: '+routineText(phaseRoutine(workout,p))+' (optional)']:
+      ...(!orderedPhases.includes(p)&&planned?.[p]?[labels[p]+' target: '+planned[p]+' min (optional)']:[]),
+      ...(orderedPhases.includes(p)?[]:phaseRoutine(workout,p)?[labels[p]+' activity sequence: '+routineText(phaseRoutine(workout,p))+' (optional)']:
         activities?.[p]?[labels[p]+' opening activity: '+activityLabel(activities[p])+' (optional)']:[]),
       ...(p==="warmup"&&scheduledSequence(workout)?["Warm-up sequence: easy start, cardio rehearsal, then lifting rehearsal."]:[])
     ]);
@@ -631,29 +652,55 @@
     return collapsed?`<details class="stack" aria-label="Plan warm-up note"><summary>Plan warm-up note</summary>${body}</details>`
       :`<section class="stack" aria-label="Plan warm-up note"><b>Plan warm-up note</b>${body}</section>`;
   }
-  function renderPlannedDay(day,limits=[],category='general',canUseActivity){
-    if(!Array.isArray(day?.items))return '';
-    const exercises=day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest').map(({kind,exId})=>({kind,exId}));
-    if(!exercises.length)return '';
+  function plannedPhaseOrder(day,limits=[],category='general',canUseActivity){
+    const work=Array.isArray(day?.items)?day.items.filter(e=>e&&e.kind!=='warmup'&&e.kind!=='rest'):[];
+    if(!work.length)return null;
+    const exercises=work.map(({kind,exId})=>({kind,exId}));
     const state={exercises,authoredWarmup:scheduledWarmup(day),phaseActivities:scheduledActivities(day),phaseRoutines:scheduledRoutines(day),phaseStepOrder:scheduledSequence(day)?day.phaseStepOrder:undefined};
-    return `<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
+    const targets=scheduledTargets(day), plans=Object.fromEntries(phases.map(phase=>[phase,plan(phase,category,state,limits,canUseActivity)]));
+    const bookends=Object.fromEntries(phases.flatMap(phase=>{
+      const info=plans[phase];
+      const entries=info.routine||(info.preferred&&targets?.[phase]?[{id:info.preferred,minutes:targets[phase]}]:[]);
+      return entries.length?[[phase,{label:labels[phase],description:entries.map(({id,minutes})=>`${activityLabel(id)}, ${minutes} min`).join('; then ')}]]:[];
+    }));
+    return {work,targets,plans,bookends};
+  }
+  function renderPlannedDay(day,limits=[],category='general',canUseActivity,concrete=null){
+    const order=plannedPhaseOrder(day,limits,category,canUseActivity);
+    if(!order)return '';
+    const {work,targets,plans,bookends}=order;
+    const namedRow=phase=>{
+      const row=bookends[phase];
+      return row?`<li data-planned-phase="${phase}"><b>${row.label}</b>: ${esc(row.description)} <span class="mute">(skippable)</span></li>`:"";
+    };
+    const start=namedRow('warmup'),end=namedRow('cooldown');
+    const ordered=start||end?`<section class="fp-card stack" aria-label="Workout order"><h3>Workout order</h3>
+      <ol class="small">${start}${work.map(item=>typeof item.ex==='string'&&item.ex.trim()?`<li>${esc(item.ex.trim())}</li>`:'').join('')}${end}</ol></section>`:'';
+    return ordered+`<details class="fp-card stack" aria-label="Optional warm-up and cool-down preview"><summary>Preview warm-up &amp; cool-down</summary>
       <p class="small mute">For ${esc(day.name||'your next workout')}. Preview optional preparation and recovery. Saved phase times contribute to the workout estimate.</p>
       ${phases.map(phase=>{
-        const info=plan(phase,category,state,limits,canUseActivity);
-        const steps=`<ul class="small">${info.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
+        const info=plans[phase];
+        // What the workout's warm-up and cool-down cards will list (unless the plan wrote its own or saved a sequence).
+        const list=!info.authoredWarmup&&!info.routine&&Array.isArray(concrete?.[phase])&&concrete[phase].length?concrete[phase]:info.steps;
+        const steps=`<ul class="small">${list.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
         const content=info.warning?`<p>${esc(info.warning)}</p>`:info.authoredWarmup
           ?`<section class="stack" aria-label="Plan warm-up note">${steps}<p class="small mute">This written guide does not set a timer or record activity.</p></section>`:steps;
         return `<h3>${labels[phase]}</h3>${scheduledTargets(day)?.[phase]?`<p class="small">Optional planned target: ${scheduledTargets(day)[phase]} min.</p>`:""}${content}`;
       }).join('')}
       <p class="small mute">In Train you can use the timers, log what you actually did, or skip either phase.</p></details>`;
   }
-  function render(workout,category,limits=[],showNote=false,canUseActivity){
-    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
-    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:authoredWarmup(workout)?"":warmupNote(workout.warmupNote,!showNote)}${phases.map(p=>{
+  function trackedPhaseItems(workout,phase,suggestion,concrete){
+    // Limits and lowered readiness don't hide the rows (owner decision 2026-12-15): the rows already respect the
+    // person's limits, and the caution line is shown above them.
+    if(!concrete||typeof concrete.html!=="string"||!concrete.html||suggestion.routine)return false;
+    const selected=phaseActivity(workout,phase);
+    return !selected||suggestion.preferred===selected&&concrete.items?.some(item=>item.exId===selected);
+  }
+  function phaseBlock(workout,p,category,limits,canUseActivity,r,active,t,planned,warning,card=false,concrete=null){
       const row=r[p],suggestion=plan(p,category,workout,limits,canUseActivity),allowed=canChange(workout,p);
       if(t?.phase===p&&(!allowed||warning||row))return `<div class="stack"><b>${labels[p]}</b><p class="small mute">This phase timer is no longer eligible. Discard it; no activity was automatically logged.</p><button class="btn sm" data-act="phaseTimer" data-phase="${p}" data-mode="discard">Discard timer</button></div>`;
       if(row)return `<div class="stack"><b>${labels[p]}</b><span>${esc(summary({prePost:{version:1,[p]:row}})[0])}</span>${allowed?`<button class="btn sm" data-act="phaseUndo" data-phase="${p}">Undo ${labels[p].toLowerCase()} record</button>`:''}</div>`;
-      if(!allowed)return `<div><b>${labels[p]}</b><p class="small mute">${active?'Finish the active cardio timer first.':p==='warmup'?'Working sets have started; no warm-up recorded.':'Available after working sets.'}</p></div>`;
+      if(!allowed)return `<div><b>${labels[p]}</b><p class="small mute">${active?'Finish the active cardio timer first.':p==='warmup'?'Working sets have started; no warm-up recorded.':'Available after your last working set.'}</p></div>`;
       if(t&&t.phase!==p) return `<div class="stack"><b>${labels[p]}</b>
         <p class="small mute">${pendingTimerMessage(t,p)}</p>
         <button type="button" class="btn sm" data-act="phaseTimer" data-phase="${t.phase}" data-mode="discard">Discard ${labels[t.phase].toLowerCase()} timer</button>
@@ -663,9 +710,43 @@
       const suggested=t?.phase===p&&t.status==='review'&&t.elapsed>0?String(Math.round(t.elapsed/60*100)/100):'';
       const steps=`<ul class="small">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ul>`;
       const shownSteps=suggestion.authoredWarmup?`<section class="stack" aria-label="Plan warm-up note">${steps}</section>`:steps;
+      if(card){
+        const tracked=trackedPhaseItems(workout,p,suggestion,concrete);
+        const general=tracked&&!suggestion.authoredWarmup?`<p class="small mute">Coach’s general guidance</p>${shownSteps}`:'';
+        const minutesField=`<label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. ${planned?.[p]??5}" value="${esc(suggested||(tracked?String(planned?.[p]??5):''))}"></label>`;
+        const options=`<details class="phase-options" data-phase-options="${p}"${optionsOpen(p)?' open':''}><summary>Timer and options</summary>${tracked?minutesField:''}${general}${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}${!t?`<label class="f">${labels[p]} timer minutes<input id="phaseTarget_${p}" type="number" min="1" max="15" step="1" value="${planned?.[p]??5}"></label>`:''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p></details>`;
+        // Concrete exercises replace the general guidance unless the plan wrote its own warm-up or a sequence was saved.
+        // Tracked like working sets: each warm-up or cool-down item has set rows with a check. A plan's own written
+        // warm-up stays visible above them.
+        const caution=tracked&&suggestion.restricted?'<p class="small mute">Respect your reported limitations and readiness; skip anything that doesn’t feel right and keep the effort easy.</p>':'';
+        const list=tracked?(suggestion.authoredWarmup?shownSteps:'')+caution+concrete.html:shownSteps;
+        return `<div class="stack">${suggestion.warning?'':`${list}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}${t?.phase===p?timing:''}${tracked?'':minutesField}`}<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button>${!t&&!suggestion.warning?timerButton('start','Start '+labels[p].toLowerCase()+' timer'):''}</div>${suggestion.warning?'':options}</div>`;
+      }
       return `<div class="stack"><b>${labels[p]}</b>${suggestion.warning?'':`${planned?.[p]?`<p class="small">Optional planned target: ${planned[p]} min.</p>`:''}${shownSteps}${!suggestion.routine&&phaseRoutine(workout,p)?'<p class="small mute">The saved activity sequence doesn’t fit your current equipment or readiness. Coach’s suggestions are shown instead.</p>':''}<div class="row wrap"><button class="btn sm" data-act="phaseWalkthrough" data-phase="${p}">Go through ${labels[p].toLowerCase()} steps</button>${!t?`<button class="btn sm" data-act="editPhaseOpening" data-phase="${p}">Edit ${labels[p].toLowerCase()} opening</button>${!suggestion.restricted?`<button class="btn sm" data-act="editPhaseRoutine" data-phase="${p}">Edit ${labels[p].toLowerCase()} activity sequence</button>`:''}`:''}</div><p class="small mute">${esc(suggestion.note)}</p><label class="f">${labels[p]} actual minutes<input id="phaseMinutes_${p}" inputmode="decimal" autocomplete="off" placeholder="e.g. 5" value="${esc(suggested)}"></label>${timing}` }<div class="row wrap">${suggestion.warning||(t?.phase===p&&t.status!=='review')?'':`<button class="btn pri sm" data-act="phaseLog" data-phase="${p}">Log ${labels[p].toLowerCase()}</button>`}<button class="btn sm" data-act="phaseSkip" data-phase="${p}">Skip ${labels[p].toLowerCase()}</button></div></div>`;
-    }).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
+    }
+  function render(workout,category,limits=[],showNote=false,canUseActivity){
+    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
+    return `<section class="card stack" aria-label="Workout preparation and recovery"><h3>Warm-up &amp; cool-down</h3><p class="small mute">Optional, separate from working sets and progression. Log only what you actually do.</p>${warning?`<p role="alert">${esc(warning)}</p>`:authoredWarmup(workout)?"":warmupNote(workout.warmupNote,!showNote)}${phases.map(p=>phaseBlock(workout,p,category,limits,canUseActivity,r,active,t,planned,warning)).join('')}<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details></section>`;
   }
-  const api={plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
+  // One phase as its own card in the workout flow: the warm-up before the first exercise and the cool-down after the
+  // last, listing what to do with Log and Skip up front. Timer, actual minutes and editing stay one tap away.
+  // Whether "Timer and options" is open survives re-renders during the visit (the workout screen redraws often).
+  function optionsOpen(p){try{return root.sessionStorage?.getItem('br-phase-options-'+p)==='1';}catch{return false;}}
+  function setOptionsOpen(p,open){try{if(phases.includes(p))root.sessionStorage?.setItem('br-phase-options-'+p,open?'1':'0');}catch{}}
+  function renderCard(workout,p,category,limits=[],showNote=false,canUseActivity,concrete=null){
+    if(!phases.includes(p))return '';
+    const r=records(workout),warning=safety(workout),active=workout.interval||workout.outdoorRun,t=timerView(workout),planned=scheduledTargets(workout);
+    const row=r[p],suggestion=plan(p,category,workout,limits,canUseActivity),allowed=canChange(workout,p);
+    const done=!!row||(!allowed&&p==='warmup');
+    const minutes=planned?.[p]?` · ${planned[p]} min`:'';
+    const note=p==='warmup'&&!warning&&!authoredWarmup(workout)?warmupNote(workout.warmupNote,!showNote):'';
+    const body=phaseBlock(workout,p,category,limits,canUseActivity,r,active,t,planned,warning,true,concrete).replace(`<b>${labels[p]}</b>`,'');
+    return `<section class="card stack phase-card phase-${p}${done?' phase-done':''}" aria-label="${labels[p]}" data-phase-card="${p}">
+      <div class="row between"><h3>${labels[p]}</h3><span class="small mute">${row?'Done':allowed?'Optional'+minutes:''}</span></div>
+      ${warning&&p==='warmup'?`<p role="alert">${esc(warning)}</p>`:note}${body}${!row&&!allowed&&p==='cooldown'&&!warning?(trackedPhaseItems(workout,p,suggestion,concrete)?concrete.html:`<ol class="phase-steps small mute">${suggestion.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>`):''}
+      ${p==='cooldown'?`<details><summary>Guidance sources</summary><ul class="small">${sources.map(s=>`<li><a href="${s.url}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a></li>`).join('')}</ul><p class="small mute">General guidance only; no guarantee of preventing soreness or injury.</p></details>`:''}
+    </section>`;
+  }
+  const api={renderCard,setOptionsOpen,plan,phaseRoutine,scheduledRoutines,exercisePhaseRoutine,scheduledExercisePhaseRoutines,exercisePhaseRoutineFields,canEditExercisePhaseRoutine,exercisePhaseRoutineEdit,exercisePhaseRoutineView,routineText,readRoutine,routineFields,phaseActivity,scheduledActivities,nameGeneratedPhases,readActivities,activityFields,stepSequence,phaseStepOrder,scheduledSequence,phaseSequenceFields,activityLabel,barbellRamp,changeFields,coachStatus,savedWarmupStatus:(workout,category,limits)=>coachStatus(workout,"warmup","saved",category,limits),nextGuidedCue,records,canChange,change,summary,historySummary,plannedPhaseOrder,listedWarmup,scheduledWarmup,authoredWarmup,targetFields,scheduledTargets,phaseBudgetSeconds,readTargets,targetSummary,render,renderPlannedDay,hasWork,timer,timerView,timerChange,timerText,timerReached,phaseStepTimerTarget,exercisePhaseStepTimerTarget,startPhaseStepTimer,phaseStepTimerView,changePhaseStepTimer,phaseStepTimerReached};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutPhases=api;
 })(typeof window==='undefined'?globalThis:window);

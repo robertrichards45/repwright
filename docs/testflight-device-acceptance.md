@@ -25,7 +25,7 @@ This is a device test procedure, not evidence that a feature passes. It does not
 | B02 | Normal working set voice log | One spoken set result creates exactly one matching exercise/set/weight/reps record |
 | B03 | Timed or assisted set | Duration or assistance captured in correct units and correct set |
 | B04 | Rest timer | Audible chime when permitted, correct visible countdown, no stale expiry |
-| B05 | Set feedback | Feedback acknowledged and stored against the correct set |
+| B05 | Exercise feedback | With per-set questions off, Coach asks after the final working set only; feedback is acknowledged, saved to the correct exercise, and available for program review |
 | B06 | Ambient voices/music | No unintended set entry or destructive command; explicit confirmation for ambiguous requests |
 | B07 | Bluetooth headphones | Coach speech and mic follow selected audio route; disconnect handled safely |
 | B08 | Screen lock during rest | Timer does not drift or duplicate; audio behavior matches actual supported capabilities |
@@ -36,6 +36,16 @@ This is a device test procedure, not evidence that a feature passes. It does not
 | B13 | Cooldown and summary | Cooldown presented where planned; summary and share match recorded workout |
 | B14 | Coach unavailable or budget exceeded | Clear status; manual workout remains usable and local timers continue |
 | B15 | Edit workout | Requested scope (today or future) respected; no unwanted history changes |
+
+### Integrated hands-free workout check
+
+After individual checks, repeat a complete mixed workout twice on the same build with Bluetooth headphones and external music playing. Use a synthetic plan with a named warm-up, one multi-set lift, cardio, and a named cooldown. Exercise these existing scenarios together; passing one row alone does not establish hands-free readiness.
+
+1. **Start and progress (B01, B02, B04, B05).** Start by voice. Verify each recorded set against the exact exercise, set number, load and reps. Coach should give a save receipt only after saving. With per-set questions disabled, do not accept a feedback prompt after a non-final set. After the final set, answer once and verify the feedback in History and in program review; no program change should be reported as saved without verification.
+2. **Preserve place and audio (B06–B10, B15).** During rest, edit an upcoming exercise and verify that the running timer and completed sets remain intact. Exercise timer expiry and skip separately; each should lead to the correct exercise, set and prescribed load with no duplicate progress. Lock and reopen the phone; on devices with a cover display or compact mode, resize mid-workout as a separate trial. Identify the active exercise, set and load without relying on the timer alone. Record whether the actual player continues or resumes and whether Coach recovers without repeating or inventing a save.
+3. **Finish and reconcile (B11, B13).** Complete the planned cardio and cooldown, then reopen History. Compare the named phases, performed time, strength records, feedback and cardio measurements against the intended workout. A timeout, skipped item or backgrounded action must not create an invented result.
+
+The scenario requires physical verification for microphone, external music, lock behavior, and headphones. Do not authorize provider-billed tests, unattended updates or external distribution from this procedure. Record unsupported or untested combinations as BLOCKED or NOT RUN, not PASS.
 
 ## Gate C — in-place upgrade, no uninstall
 
@@ -52,9 +62,30 @@ Before the upgrade create a baseline using a dedicated test account: workout his
 | C07 | New voice set after upgrade | Correctly recorded once and visible in summary |
 | C08 | Automated update | Apple processing and TestFlight automatic update verified separately from CI upload |
 
+## Gate M — moving from the Sideloadly build to TestFlight (release-blocking)
+
+Run once per phone, before relying on any TestFlight build, on a phone that has the Sideloadly build with a populated
+account (months of workouts, plans, meals, body measurements, Coach memory and conversation, private notes, an
+unfinished workout). Empty test accounts don't count. Any confirmed data loss is a FAIL and blocks release. The full
+procedure, the record inventory and the automated evidence are in [DATA_MIGRATION_RELEASE_GATE.md](DATA_MIGRATION_RELEASE_GATE.md).
+
+| ID | Scenario | Pass criterion |
+| --- | --- | --- |
+| M01 | Backup on the Sideloadly build | Settings → Your data → Save backup to Files saves a file outside the app; workout, plan and meal counts noted |
+| M02 | Photo backup | Progress photos → Photo backup → Export encrypted photos saved, password kept |
+| M03 | Install TestFlight build | Record whether iOS updated in place (same data) or installed a separate/empty copy or refused until the old copy was removed |
+| M04 | In-place data (if M03 kept data) | Counts match M01; open workout still open; nothing duplicated |
+| M05 | Restore on the TestFlight build (if empty) | Restore from Files: "Restore your profile, Coach memory…" is selected by default; counts match M01 |
+| M06 | Restore the same file again | Preview shows 0 to add; counts unchanged (no duplicates) |
+| M07 | Profile, Coach memory, settings, active plan | Same name, goals, equipment, limits, memory notes, units, active plan and schedule |
+| M08 | Private notes, Coach conversation, reminders | Present after restore |
+| M09 | Owner access | Owner Center works after re-entering the owner key (the key is never in a backup file) |
+| M10 | Delete and reinstall the TestFlight build | Restore from the M05-era backup returns everything; then keep the Sideloadly copy only until M04–M08 pass |
+
 ## Gate D — release decision
 
 - All identity, signing, security, data isolation and upgrade tests must pass before enabling unattended internal updates.
+- Gate M (migration from the Sideloadly build with a populated account) must pass before TestFlight is used for real training data. Confirmed data loss blocks release.
 - Hands-free Coach, timers and data integrity must pass the applicable scenarios before calling the app ready for serious workout beta testing.
 - Record device and iOS versions and any limitation explicitly. Current Expo configuration disables background audio playback and recording; a successful foreground voice test does not prove locked-screen hands-free functionality.
 - Keep external testing and App Store release disabled until independently approved. An internal-only build cannot be promoted to external testers.

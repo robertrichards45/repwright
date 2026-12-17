@@ -71,6 +71,38 @@ async def main():
           await RWDB.put('programs',id,plan);
         }""")
         await page.reload()
+        order=page.get_by_role("region",name="Workout order")
+        await expect(order.locator("ol > li").first).to_contain_text("Warm-up: rowing machine, 7 min")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        # A saved plan renders the same optional named phases as the
+        # first and last rows of the schedule, without creating a workout.
+        bookend_before=await page.evaluate("()=>RWDB.all('programs')")
+        await page.evaluate("""async()=>{
+          const [id,p]=(await RWDB.all('programs'))[0];
+          const day=p.blocks[0].days.find(d=>d.dow===1);
+          day.phaseActivities={version:1,warmup:'rowing-machine-steady',cooldown:'spin-bike-steady'};
+          await RWDB.put('programs',id,p);
+        }""")
+        bookend_saved=await page.evaluate("()=>RWDB.all('programs')")
+        monday=next(d for d in bookend_saved[0][1]["blocks"][0]["days"] if d["dow"]==1)
+        await page.goto(BASE+"/#plan")
+        await page.reload()
+        schedule=page.locator('.plan-session').filter(has=page.locator('[data-act="startDay"][data-dow="1"]'))
+        rows=schedule.locator('.plan-exercises > .li')
+        await expect(rows.first).to_contain_text("Warm-up")
+        await expect(rows.first).to_contain_text("rowing machine, 7 min")
+        await expect(rows.nth(1)).to_contain_text(monday["items"][0]["ex"])
+        await expect(rows.last).to_contain_text("Cool-down")
+        await expect(rows.last).to_contain_text("stationary bike, 4 min")
+        await expect(rows.first).to_contain_text("Optional")
+        await expect(rows.last).to_contain_text("Optional")
+        await expect(schedule.locator('[data-planned-phase]')).to_have_count(2)
+        assert "Warm-up target:" not in await schedule.inner_text()
+        assert "Cool-down opening activity:" not in await schedule.inner_text()
+        assert await page.evaluate("()=>RWDB.all('programs')")==bookend_saved
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await page.evaluate("async ([[id,p]])=>RWDB.put('programs',id,p)",bookend_before)
+        await page.reload()
         # Stage one exact lift for one named week before saving the day.
         plans_before=await page.evaluate("()=>RWDB.all('programs')")
         seeded=plans_before[0][1]
@@ -106,7 +138,7 @@ async def main():
         await page.goto(BASE+"/#today")
         await page.get_by_role("button",name="Start workout:",exact=False).click()
         skip=page.locator("#rcSkip")
-        phases=page.get_by_role("region",name="Workout preparation and recovery")
+        phases=page.locator("#view:has([data-phase-card])")
         # Starting now checks the persisted plan asynchronously before opening readiness.
         await expect(skip.or_(phases).first).to_be_visible(timeout=10000)
         if await skip.is_visible(): await skip.click()
@@ -120,6 +152,8 @@ async def main():
         assert (await page.evaluate("()=>RWDB.get('kv','active')"))["phaseStepOrder"]["warmup"]==["opening","cardio","lift"]
         await expect(page.locator("#guidedStatus")).to_contain_text("rowing machine")
         before_edit=await page.evaluate("()=>RWDB.get('kv','active')")
+        # Timer and editing controls sit under "Timer and options" on the warm-up and cool-down cards.
+        await page.evaluate("()=>{for(const p of ['warmup','cooldown'])sessionStorage.setItem('br-phase-options-'+p,'1');document.querySelectorAll('details[data-phase-options]').forEach(d=>d.open=true)}")
         await phases.get_by_role("button",name="Edit warm-up opening",exact=True).click()
         opener=page.get_by_label("Warm-up opening activity",exact=True)
         await opener.select_option("spin-bike-steady")

@@ -1,5 +1,7 @@
 """Browser checks for Guided Coach phase commands, including the native dictation bridge fixture."""
 import asyncio
+import io
+import wave
 import os
 import re
 
@@ -21,13 +23,13 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
             return await route.fulfill(json={"ok":True,"ai":False,"passcode":False})
         await route.continue_()
     await ctx.route("**/*",local)
-    await ctx.add_init_script("""window.stepVoice=[];window.stepBridge=[];
+    await ctx.add_init_script("""window.stepVoice=[];window.stepVoiceEnded=[];window.stepBridge=[];
       window.RW_NATIVE={guidedCoach:true,platform:'ios'};
       window.ReactNativeWebView={postMessage:raw=>stepBridge.push(JSON.parse(raw))};
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{
         getVoices(){return [{localService:true,lang:'en-US'}]},cancel(){},
-        speak(u){stepVoice.push(u.text);setTimeout(()=>u.onend?.(),10);}
+        speak(u){stepVoice.push(u.text);setTimeout(()=>{const finish=u.onend;if(finish){finish();stepVoiceEnded.push(u.text);}},10);}
       }});""")
     if peer_step:
         await ctx.add_init_script("""window.phaseTones=[];window.stepHidden=0;window.phaseMedia={plays:0,pauses:0};
@@ -149,18 +151,25 @@ async def authored_phase_shortcut_steps(browser, *, another_timer=False, warmup=
             await result(ids[-1],"next step")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
         else:
-            await wake(3,"next step and log warm-up")
-            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('No warm-up step changed'))")
+            async def wake_and_hear(n,text,cue):
+                # Repeat and rejected timer commands don't change the cursor.
+                # A visible matching status from an earlier turn cannot prove
+                # the new exact saved-workout read or cue has finished.
+                before_end=await page.evaluate("()=>stepVoiceEnded.length")
+                await wake(n,text)
+                await page.wait_for_function(
+                    "([start,cue])=>stepVoiceEnded.slice(start).some(x=>x.includes(cue))",
+                    arg=[before_end,cue])
+            await wake_and_hear(3,"next step and log warm-up","No warm-up step changed")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
-            await wake(4,"start the step timer")
+            await wake_and_hear(4,"start the step timer","No warm-up step changed")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 1 of 2")
             await expect(dialog.get_by_role("timer",name="Step time left")).to_have_count(0)
-            await wake(5,"next step")
+            await wake_and_hear(5,"next step","Step 2 of 2 is shown")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
-            await page.wait_for_function("()=>stepVoice.some(x=>x.includes('Step 2 of 2 is shown'))")
-            await wake(6,"repeat this step")
+            await wake_and_hear(6,"repeat this step","Step 2 of 2 is shown")
             await expect(dialog.get_by_role("status")).to_contain_text("Step 2 of 2")
-            await wake(7,"finish guide")
+            await wake_and_hear(7,"finish guide","End of the guide")
             await expect(dialog.get_by_role("status")).to_contain_text("End of warm-up guide")
             await wake(8,"close the guide")
             await expect(dialog).to_have_count(0)
@@ -421,7 +430,7 @@ async def natural_interval_offers_optional_cooldown(browser, mode):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).set_checked(effort)
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).set_checked(effort)
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.locator("#ex-bike").get_by_role("button",name="Start intervals",exact=True).click()
@@ -513,11 +522,12 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(bool(handoff))
+    await page.locator("#guideEachSetFeedback").set_checked(bool(handoff))
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).set_checked(bool(handoff))
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     status=page.locator("#guidedStatus")
-    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    phase=page.locator("#view:has([data-phase-card])")
     active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
     async def reply(ident,text):
@@ -702,7 +712,7 @@ async def steady_start_shortcut(browser, *, natural=False, direct_stop=False, ha
     print("PASS Chromium mock native: verified steady handoff audio policy:",handoff) if handoff else print(
         "PASS Chromium mock native: deliberate steady-cardio start and early stop, exact clock and records, no stale/ambient write")
 
-async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False):
+async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt_journey=False, local_music=False):
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
     blocked=[]
     async def local_only(route):
@@ -730,6 +740,10 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
       }});""")
     if interrupt_journey:
         await ctx.add_init_script("window.RW_NATIVE.coachWake=true;")
+    if local_music:
+        await ctx.add_init_script("""window.journeyPlayers=[];
+          const AudioClass=window.Audio;
+          window.Audio=function(...args){const player=new AudioClass(...args);journeyPlayers.push(player);return player;};""")
     page=await ctx.new_page()
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
@@ -738,7 +752,7 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.wait_for_function("()=>!!window.__rw?.state.S")
     await page.evaluate("""async interrupted=>{
       const s=window.__rw.state.S;
-      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,
+      Object.assign(s.settings,{aiConsent:false,guideQuiet:false,guideAutoStart:false,guideEffort:true,guideEachSetFeedback:true,
         guideSpoken:true,guideHeartRate:true,guideCardio:false,intervalCountdown:false,deviceRoutineReadback:true,deviceVoiceFallback:true,guideConfirmationMic:true,
         coachMicMuted:false,coachWakeEnabled:interrupted,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
@@ -754,11 +768,28 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.get_by_label("Ask for my heart rate during cardio",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
+    if local_music:
+        fixture=io.BytesIO()
+        with wave.open(fixture,"wb") as clip:
+            clip.setnchannels(1);clip.setsampwidth(2);clip.setframerate(8000)
+            clip.writeframes(bytes(8000*2*45))
+        await page.get_by_role("button",name="Workout music",exact=True).click()
+        panel=page.get_by_role("dialog",name="Workout music",exact=True)
+        await panel.locator("#rwAudioFile").set_input_files({"name":"Workout.wav","mimeType":"audio/wav","buffer":fixture.getvalue()})
+        await panel.get_by_role("button",name="Play",exact=True).click()
+        await expect(panel.get_by_role("status")).to_have_text("Playing: Workout.wav")
+        await panel.get_by_role("button",name="Done",exact=True).click()
+        await page.evaluate("""()=>{
+          window.journeyTrack=journeyPlayers.find(p=>p.src.startsWith('blob:'));
+          window.journeyPauses=0;
+          journeyTrack.addEventListener('pause',()=>journeyPauses++);
+        }""")
     status=page.locator("#guidedStatus")
-    phase=page.get_by_role("region",name="Workout preparation and recovery")
+    phase=page.locator("#view:has([data-phase-card])")
     active=lambda:page.evaluate("()=>RWDB.get('kv','active')")
     ids=lambda:page.evaluate("()=>journeyBridge.filter(x=>x.type==='guidedListen').map(x=>x.id)")
     async def reply(ident,text):
@@ -958,6 +989,22 @@ async def complete_shortcut_journey(browser, *, close_preflight=False, interrupt
     assert await page.evaluate("()=>journeySpeech.filter(t=>t.startsWith('How did the whole workout feel?')).length")==1
     assert len(await ids())==opening+2
     recapLine="In this saved workout, you logged 1 working set, 2 cardio entries."
+    if local_music:
+        # Completed recap readback deliberately fails quiet when the track
+        # owns audio. Verify that the exact written result and History remain
+        # available without claiming that this is fully spoken acceptance.
+        audio=await page.evaluate("()=>journeySpeech.length")
+        await command("How did I do?")
+        await expect(feedback.get_by_role("status")).to_contain_text(recapLine,timeout=2500)
+        await page.clock.run_for(750)
+        assert await page.evaluate("()=>journeySpeech.length")==audio
+        assert await page.evaluate("()=>RWDB.all('sessions')")==rows
+        track=await page.evaluate("()=>({paused:journeyTrack.paused, pauses:journeyPauses, connected:!!journeyTrack.src})")
+        assert track=={"paused":False,"pauses":0,"connected":True},track
+        assert not blocked and not errors,(blocked,errors)
+        await ctx.close()
+        print("PASS mixed Guided workout and exact History with local music; completed recap is written while music owns audio")
+        return
     if not close_preflight:
         # Summary belongs to the just-finished model shown in this sheet,
         # and must not consume its separate optional feedback offer.
@@ -1270,6 +1317,54 @@ async def whole_phase_peer_chime(browser,mode):
     print(f"PASS exact whole workout phase chime policy: {mode}")
     await c.close()
 
+async def final_set_with_existing_feedback(browser, another_lift=False):
+    c=await browser.new_context(service_workers="block")
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":return await r.abort()
+        if r.request.url.endswith("/api/health"):return await r.fulfill(json={"ok":True,"ai":False})
+        await r.continue_()
+    await c.route("**/*",route)
+    await c.add_init_script("""window.feedbackBridge=[];window.RW_NATIVE={platform:'ios',guidedCoach:true};window.ReactNativeWebView={postMessage:raw=>feedbackBridge.push(JSON.parse(raw))};""")
+    page=await c.new_page()
+    await page.goto(BASE+"/#train")
+    await page.wait_for_function("()=>window.__rw?.state.S")
+    await page.evaluate("""async anotherLift=>{
+        const S=window.__rw.state.S;Object.assign(S.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:true,guideEachSetFeedback:false,guidedWarmupOffer:false});
+     await RWDB.put('kv','state',S);
+     const exercises=[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',target:{sets:1,reps:'8',rest:0},
+       sets:[{id:'final',t:'n',done:false,r:'8',w:'135',u:'lb'}]}];
+     if(anotherLift)exercises.push({uid:'squat',exId:'barbell-back-squat',name:'Barbell back squat',kind:'strength',target:{sets:1,reps:'5',rest:0},
+       sets:[{id:'next',t:'n',done:false,r:'5',w:'155',u:'lb'}]});
+     await RWDB.put('kv','active',{id:'guide-existing-note',start:Date.now()-10000,name:'Final set',phaseTargets:{version:1,cooldown:3},swaps:[],
+       exercises});
+    }""", another_lift)
+    await page.reload()
+    await page.get_by_role("button",name="Guided Coach",exact=True).click()
+    await page.get_by_label("Speak workout cues",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
+    await page.get_by_role("button",name="Start guided workout",exact=True).click()
+    await page.locator('[data-act=exerciseFeedback][data-ei="0"]').evaluate("(b)=>b.click()")
+    await page.locator('#exerciseFeedbackForm textarea').fill("Kept the reps smooth")
+    await page.get_by_role("button",name="Save feedback",exact=True).click()
+    await expect(page.locator('#exerciseFeedbackForm')).to_have_count(0)
+    mic_before=await page.evaluate("()=>feedbackBridge.filter(m=>m.type==='guidedListen')")
+    await page.get_by_role("button",name="Log set",exact=True).first.click()
+    await page.locator('#quickSet').get_by_role("button",name="Complete set",exact=True).click()
+    await page.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[0].done===true")
+    w=await page.evaluate("()=>RWDB.get('kv','active')")
+    assert w['exercises'][0]['feedback']['note']=="Kept the reps smooth",w
+    assert not w.get('phaseTimer')
+    if another_lift:
+        assert w["exercises"][1]["sets"]==[{"id":"next","t":"n","done":False,"r":"5","w":"155","u":"lb"}],w
+        await expect(page.locator('#guidedStatus')).to_contain_text('Barbell back squat')
+    else:
+        await expect(page.locator('#guidedStatus')).to_contain_text('planned cool-down')
+    assert await page.evaluate("()=>feedbackBridge.filter(m=>m.type==='guidedListen')")==mic_before
+    assert len(w["exercises"][0]["sets"])==1
+    await c.close()
+    print(f"PASS Guided final set advances with saved exercise feedback (another lift: {another_lift}).")
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -1304,7 +1399,7 @@ async def main():
         await page.locator("#guideEffort").uncheck()
         await page.locator("#guideStart").click()
         status = page.locator("#guidedStatus")
-        phase = page.get_by_role("region", name="Workout preparation and recovery")
+        phase = page.locator("#view:has([data-phase-card])")
         async def typed(words):
             await page.get_by_role("button", name="Type check-in").click()
             await page.locator("#guideInput").fill(words)
@@ -1852,6 +1947,7 @@ async def main():
         await complete_shortcut_journey(browser)
         await complete_shortcut_journey(browser,close_preflight=True)
         await complete_shortcut_journey(browser,interrupt_journey=True)
+        await complete_shortcut_journey(browser,local_music=True)
         await authored_phase_shortcut_steps(browser)
         await authored_phase_shortcut_steps(browser,warmup=True)
         for stale_edit in ("timer-canceled","cursor-roundtrip"):
@@ -1867,6 +1963,8 @@ async def main():
             await authored_phase_shortcut_steps(browser,peer_step=peer_step)
         for whole_phase in ("benign","off","held","cooldown-off","local-off"):
             await whole_phase_peer_chime(browser,whole_phase)
+        for another_lift in (False,True):
+            await final_set_with_existing_feedback(browser, another_lift)
         await browser.close()
     print("PASS Chromium: offline guided phases, final set and cool-down in the open Coach panel, explicit confirmation and saved totals")
 

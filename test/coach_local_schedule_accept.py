@@ -687,7 +687,7 @@ async def resume_saved_workout_readback(browser):
     assert not requests and not errors,(requests,errors)
     await ctx.close()
 
-async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False):
+async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_open=False, spoken=False):
     """Physical-style installed wake restores only a previously opted-in, exact Train workout."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,service_workers="block")
     outside=[]
@@ -710,19 +710,23 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
-    await page.evaluate("""async()=>{
+    await page.evaluate("""async spoken=>{
       const s=window.__rw.state.S,n=Date.now();
       s.voiceEngine='device';
-      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:false,
+      Object.assign(s.settings,{coachWakeEnabled:true,coachMicMuted:false,guideAutoStart:false,guideSpoken:spoken,
         guideEffort:false,guideConfirmationMic:false,guideQuiet:false,aiConsent:false,readinessCheckIn:false,sound:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'manual-coach-wake',name:'Exact reopened workout',start:n-10000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
           target:{sets:2,reps:'8',rest:60},sets:[{id:'bench-a',t:'n',done:false},{id:'bench-b',t:'n',done:false}]}]});
-    }""")
+    }""",spoken)
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
-    await page.locator("#guideSpoken").uncheck()
+    await page.locator("#guideSpoken").set_checked(spoken)
+    if keep_open and spoken:
+        preferred=page.get_by_role("checkbox",name="Use Hey Coach for lifting set check-ins",exact=True)
+        await expect(preferred).not_to_be_checked()
+        await preferred.check()
     await page.locator("#guideEffort").uncheck()
     await page.get_by_role("button",name="Start guided workout").click()
     end=page.get_by_role("button",name="End guidance",exact=True)
@@ -733,7 +737,19 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
         await expect(resume).to_be_visible()
         await expect(end).to_have_count(0)
     saved=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions'),RWDB.get('kv','state')])")
+    if keep_open and spoken:
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.settings.guideWakeSetCheckIn===true")
     before=await saved()
+    if keep_open and spoken:
+        # An explicit tap still opens general Coach while the same lift is open.
+        await page.get_by_role("button",name="Talk to Coach",exact=True).click()
+        panel=page.get_by_role("dialog",name="Talk to Coach",exact=True)
+        await expect(panel).to_be_visible()
+        await expect(panel.get_by_role("textbox",name="Command or question",exact=True)).to_be_visible()
+        await panel.get_by_role("button",name="Close",exact=True).click()
+        await expect(panel).to_have_count(0)
+        await expect(end).to_be_visible()
+        assert before==await saved()
     if not keep_open:
         await page.get_by_role("button",name="Workout music",exact=True).click()
         panel=page.get_by_role("dialog",name="Workout music",exact=True)
@@ -787,11 +803,13 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
               const {id}=reopenedWakePackets.findLast(m=>m.type==='guidedListen');
               dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}));
             }""",words)
-        await speak("First set done: 8 reps at 135 pounds")
+        await speak("I got eight reps with 135 pounds" if spoken else "First set done: 8 reps at 135 pounds")
         await expect(page.locator("#guidedStatus")).to_contain_text("135")
         assert before==await saved()
         await wake(epoch)
         await page.wait_for_function("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').length===2")
+        assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='guidedListen').every(m=>m.source==='wake')")
+        assert before==await saved()
         await speak("confirm")
         await page.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done===true")
         after=await saved()
@@ -808,7 +826,7 @@ async def wake_after_reopening_manual_guidance(browser, invalid=None, *, keep_op
     assert await page.evaluate("()=>reopenedWakePackets.filter(m=>m.type==='appleMusic').every(m=>m.action==='status')")
     assert not outside and not errors,(outside,errors)
     await ctx.close()
-    print("PASS installed wake on the open set without observed music" if keep_open else "PASS installed wake after manual Guided reload",invalid)
+    print("PASS installed wake on the open set without observed music" if keep_open else "PASS installed wake after manual Guided reload",invalid,"spoken" if spoken else "written")
 
 
 async def main():
@@ -1258,7 +1276,7 @@ async def main():
         # Existing deliberate on-device check-in can start the same exact
         # workout without an active Voice call or any new AI request.
         await ctx.add_init_script("""window.__startNative=[];
-          window.RW_NATIVE={guidedCoach:true,platform:'ios'};
+          window.RW_NATIVE={guidedCoach:true,platform:'ios',coachWake:true};
           window.ReactNativeWebView={postMessage:m=>__startNative.push(JSON.parse(m))};
         """)
         await page.evaluate("""async()=>{
@@ -1286,6 +1304,48 @@ async def main():
         assert not second.get("prePost") and not second.get("phaseTimer"),second
         assert await page.evaluate("()=>RWDB.all('sessions')")==archive
         assert len(sent)==2 and not errors,(sent,errors)
+
+        # A genuine mocked Hey Coach wake can explicitly skip the optional
+        # readiness sheet for this start without turning future check-ins off.
+        await page.evaluate("""async()=>{
+          await RWDB.del('kv','active');
+          const s=await RWDB.get('kv','state');
+          Object.assign(s.settings,{readinessCheckIn:true,aiConsent:false,coachWakeEnabled:true,coachMicMuted:false});
+          delete s.readinessToday;
+          await RWDB.put('kv','state',s);
+        }""")
+        await page.goto(BASE+"/#today")
+        await page.reload()
+        await page.wait_for_function("()=>__startNative.some(m=>m.type==='coachWakePoll')")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        assert not await page.evaluate("()=>__startNative.some(m=>m.type==='guidedListen')")
+        await page.evaluate("""()=>{
+          const {name,epoch}=__startNative.findLast(m=>m.type==='coachWakePoll');
+          dispatchEvent(new CustomEvent('rw-coach-wake',{detail:{name,epoch}}));
+        }""")
+        await page.wait_for_function("()=>__startNative.some(m=>m.type==='guidedListen'&&m.source==='wake')")
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        words="Start today's guided workout and skip the optional readiness check-in."
+        async def start_result(stale):
+            await page.evaluate("""([stale,text])=>{
+              const listen=__startNative.findLast(m=>m.type==='guidedListen'&&m.source==='wake');
+              dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id:stale?'stale':listen.id,text}}));
+            }""",[stale,words])
+        await start_result(True)
+        assert not await page.evaluate("()=>RWDB.get('kv','active')")
+        await start_result(False)
+        await start_result(False)
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(guidance).to_contain_text(re.compile("warm.up",re.I))
+        await expect(page.get_by_role("dialog",name="Quick check-in",exact=True)).to_have_count(0)
+        third=await page.evaluate("()=>RWDB.get('kv','active')")
+        assert third["id"] not in {second["id"],started["id"]} and (third["programId"],third["wk"],third["dow"])==("schedule-fixture",1,1),third
+        assert third["phaseTargets"]==edited_monday["phaseTargets"] and not third.get("phaseTimer") and not third.get("prePost")
+        assert await page.evaluate("""async()=>{const s=await RWDB.get('kv','state');
+          return s.settings.readinessCheckIn===true&&!s.readinessToday;}""")
+        assert await page.evaluate("()=>RWDB.all('sessions')")==archive
+        assert len(sent)==2 and not errors,(sent,errors)
+
         for mode in ("saved","unset","invalid","changed","hidden","guided","home","guided-replaced","home-replaced"):
             await local_physical_profile(browser,mode)
         for mode in ("configured","unset","empty","guided","stale"):
@@ -1295,6 +1355,7 @@ async def main():
         for reopen in (None,"muted","navigated","replaced"):
             await wake_after_reopening_manual_guidance(browser,reopen)
         await wake_after_reopening_manual_guidance(browser,keep_open=True)
+        await wake_after_reopening_manual_guidance(browser,keep_open=True,spoken=True)
         await browser.close()
     print("PASS Chromium: exact local saved-resume, next-movement, machine distance, schedule and count questions honor local dates, paused programs and real overrides without a provider call.")
 

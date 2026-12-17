@@ -1,0 +1,264 @@
+// BeyondRep live sandbox diagnostics (TestFlight QA directive). Pure functions shared by the app, the server and
+// tests: one event schema, redaction, deterministic fingerprints, a bounded offline queue, issue aggregation across
+// testers, build comparison, and the recovery-strategy registry. Technical facts only: never workout, meal, health,
+// transcript, audio, photo, location or credential content. A tester is a random per-install id, never an account.
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.RWDiagnostics = api;
+})(typeof window !== "undefined" ? window : globalThis, function (root) {
+  "use strict";
+  const VERSION = 1, MAX_QUEUE = 300, MAX_BATCH = 50, RETENTION_DAYS = 90;
+  const SEVERITIES = ["info", "warn", "error", "critical"];
+  const ENVIRONMENTS = ["testflight", "web", "development", "automated"];
+  const FEATURES = ["coach", "voice", "wake", "ai", "workout", "timers", "builder", "nutrition", "music", "health",
+    "watch", "auth", "subscription", "notifications", "sync", "data", "app", "diagnostics"];
+  // Coach interaction stages (directive §4). A stall is reported at the last stage that was reached.
+  const STAGES = ["requested", "mic-ready", "speech", "transcribing", "transcribed", "interpreted", "ai-sent",
+    "ai-received", "action-identified", "action-started", "action-done", "persisted", "speaking", "spoken", "idle"];
+  // Outcome classes (directive §3): only "confirmed" is a proven defect.
+  const CLASSES = ["confirmed", "suspected", "cancelled", "environment", "recovered"];
+  // Known codes -> feature, default severity, plain label. Unknown codes are kept as app.unknown.
+  const CODES = {
+    "app.error":["app", "error", "Unexpected app error"],
+    "app.rejection":["app", "error", "Unhandled background failure"],
+    "app.unknown":["app", "warn", "Unclassified event"],
+    "app.freeze":["app", "error", "The app stopped responding"],
+    "native.crash":["app", "critical", "The app closed unexpectedly"],
+    "startup.failed":["app", "error", "BeyondRep didn't finish starting"],
+    "startup.recovered":["app", "warn", "Start-up needed an automatic retry"],
+    "startup.slow":["app", "warn", "Start-up was slow"],
+    "startup.crash_loop":["app", "critical", "BeyondRep closed during start-up more than once"],
+    "save.failed":["data", "critical", "A save to this device failed"],
+    "save.unverified":["data", "critical", "A save couldn't be confirmed"],
+    "data.invariant":["data", "critical", "Stored totals don't match the logged sets"],
+    "journal.reset":["diagnostics", "warn", "The incident journal was unreadable and was reset"],
+    "coach.no_response":["coach", "error", "Coach didn't answer a request"],
+    "coach.unprocessed":["coach", "error", "A request reached Coach but was never handled"],
+    "coach.change_failed":["coach", "critical", "A confirmed Coach change wasn't saved"],
+    "coach.action_unverified":["coach", "critical", "Coach said a change was saved but it isn't there"],
+    "command.duplicate":["coach", "warn", "A command arrived twice and was ignored"],
+    "voice.cutoff":["voice", "error", "Coach stopped mid-conversation"],
+    "voice.playback":["voice", "warn", "Spoken reply stopped early"],
+    "voice.no_transcript":["voice", "error", "Speech was heard but not transcribed"],
+    "wake.failed":["wake", "error", "The wake phrase didn't open Coach"],
+    "mic.failed":["voice", "error", "The microphone didn't start"],
+    "ai.stalled":["ai", "warn", "An AI request took too long"],
+    "ai.provider":["ai", "warn", "The AI provider refused or failed"],
+    "ai.no_reply":["ai", "error", "An AI request got no reply"],
+    "workout.save_failed":["workout", "critical", "A finished workout wasn't saved"],
+    "workout.restored":["workout", "warn", "An interrupted workout was restored"],
+    "workout.warmup_skipped":["workout", "info", "A planned warm-up was skipped"],
+    "timer.silent":["timers", "error", "A timer ended without its sound"],
+    "timer.stalled":["timers", "error", "A timer stopped counting"],
+    "music.interrupted":["music", "warn", "Music stopped without being asked to"],
+    "builder.invalid":["builder", "error", "A generated plan failed its safety and fit checks"],
+    "builder.intent_violation":["builder", "critical", "A generated workout didn't match what was asked for"],
+    "builder.programming_note":["builder", "info", "A Coach change created a programming note (shown to the person before saving)"],
+    "builder.timeout":["builder", "error", "Plan generation took too long"],
+    "builder.ai_failed":["builder", "error", "A Coach plan design failed; the person was offered a retry and an on-device build"],
+    "builder.save_failed":["builder", "critical", "A plan couldn't be saved"],
+    "nutrition.failed":["nutrition", "error", "A food couldn't be logged"],
+    "sync.failed":["sync", "error", "Syncing didn't finish"],
+    "health.import_failed":["health", "warn", "Apple Health data couldn't be read"],
+    "feedback.tester":["app", "warn", "A tester reported a problem"],
+    "recovery.succeeded":["diagnostics", "info", "An automatic recovery worked"],
+    "recovery.failed":["diagnostics", "error", "An automatic recovery didn't work"],
+  };
+  const FEEDBACK_KINDS = {
+    "not-heard":"Coach didn't hear me", "no-response":"Coach didn't respond", "misunderstood":"Coach misunderstood me",
+    "wrong-info":"Coach gave incorrect information", "no-action":"Coach didn't do what I asked", "other":"Something else went wrong"};
+
+  // Technical detail only: quoted text, emails, keys, credentials, long numbers and URL queries are removed.
+  function redact(text, max = 200) {
+    return String(text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/https?:\/\/[^\s?#]+[?#]\S*/g, m => m.replace(/[?#].*$/, "?…"))
+      .replace(/(["“‘'`])(?:(?!\1).){2,}\1/g, "[text removed]")
+      .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}\b/g, "[key removed]")
+      .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[token removed]")
+      .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email removed]")
+      .replace(/\b(?:passcode|password|pass|token|bearer|authorization)\s*[:=]?\s*\S+/gi, "[credential removed]")
+      .replace(/\b\d{6,}\b/g, "[number removed]")
+      .replace(/\s+/g, " ").trim().slice(0, max);
+  }
+  const token = (v, max = 40) => String(v ?? "").replace(/[^A-Za-z0-9._:+-]/g, "").slice(0, max);
+  const pick = (v, list, fallback) => list.includes(v) ? v : fallback;
+  // Runtime/storage errors can embed plain private values. Reuse the
+  // device journal's strict exception-class allowlist, not text redaction.
+  const incidentDetails = typeof module === "object" && module.exports ? require("./incidents.js") : root.RWIncidents;
+  const safeErrorDetails = new Set(["app.error", "app.rejection", "save.failed"]);
+  const automaticErrorDetail = (code, raw) => incidentDetails?.automaticDetail?.(code, raw) || null;
+  function scrubStoredError(ev) {
+    if (!safeErrorDetails.has(ev.code) || !Object.hasOwn(ev, "detail")) return ev;
+    const {detail, ...safe} = ev;
+    const classification = automaticErrorDetail(ev.code, detail);
+    return classification ? {...safe, detail:classification} : safe;
+  }
+  const num = (v, lo, hi) => Number.isFinite(+v) && +v >= lo && +v <= hi ? Math.round(+v) : null;
+  function randomId(n = 16) {
+    const c = root.crypto;
+    if (c?.getRandomValues) return Array.from(c.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join("");
+    return Array.from({length:n}, () => Math.floor(Math.random() * 36).toString(36)).join("");
+  }
+
+  // The single event schema. Anything not listed here is dropped, so no free-form user content can travel.
+  function sanitize(raw = {}, now = Date.now()) {
+    if (!raw || typeof raw !== "object") return null;
+    const known = CODES[raw.code];
+    const code = known ? raw.code : "app.unknown";
+    const at = num(raw.at, 1.6e12, now + 6e5) ?? now;
+    const ev = {
+      v:VERSION, id:token(raw.id, 32) || randomId(), at, code,
+      feature:pick(raw.feature, FEATURES, known ? known[0] : "app"),
+      severity:pick(raw.severity, SEVERITIES, known ? known[1] : "warn"),
+      class:pick(raw.class, CLASSES, "suspected"),
+      stage:pick(raw.stage, STAGES, null), lastStage:pick(raw.lastStage, STAGES, null),
+      op:token(raw.op, 48) || null, outcome:token(raw.outcome, 48) || null, cause:token(raw.cause, 32) || null,
+      corr:token(raw.corr, 32) || null, session:token(raw.session, 32) || null, tester:token(raw.tester, 32) || null,
+      build:token(raw.build, 48) || null, platform:token(raw.platform, 24) || null, os:token(raw.os, 24) || null,
+      device:token(raw.device, 24) || null, env:pick(raw.env, ENVIRONMENTS, "web"), screen:token(raw.screen, 24) || null,
+      ms:num(raw.ms, 0, 864e5), online:typeof raw.online === "boolean" ? raw.online : null,
+      kind:FEEDBACK_KINDS[raw.kind] ? raw.kind : null, strategy:token(raw.strategy, 40) || null,
+      attempt:num(raw.attempt, 0, 20), recovered:typeof raw.recovered === "boolean" ? raw.recovered : null,
+      detail:safeErrorDetails.has(code) ? automaticErrorDetail(code, raw.detail) : raw.detail ? redact(raw.detail) : null,
+    };
+    if (!known && raw.code) ev.detail = redact(`unknown code ${token(raw.code, 40)}${ev.detail ? ": " + ev.detail : ""}`);
+    for (const k of Object.keys(ev)) if (ev[k] === null) delete ev[k];
+    return ev;
+  }
+
+  // Same underlying problem -> same fingerprint: code, feature, failed stage, operation and outcome. Numbers and
+  // quoted text are stripped from the detail so ten testers with different values still group together, while
+  // different codes, stages or operations never merge.
+  function fingerprint(ev) {
+    const detail = String(ev.detail || "").toLowerCase().replace(/\[[a-z ]+removed\]/g, "").replace(/\d+(?:\.\d+)?/g, "#").replace(/\s+/g, " ").trim().slice(0, 80);
+    const basis = [ev.code, ev.feature, ev.stage || ev.lastStage || "", ev.op || "", ev.outcome || "", ev.kind || "", ev.code === "app.error" || ev.code === "app.unknown" ? detail : ""].join("|");
+    let h = 2166136261;
+    for (let i = 0; i < basis.length; i++) { h ^= basis.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return `${ev.code}#${h.toString(36)}`;
+  }
+
+  // Offline queue: newest kept, duplicates (same id) ignored, bounded.
+  function enqueue(queue, raw, now = Date.now()) {
+    const ev = sanitize(raw, now); if (!ev) return Array.isArray(queue) ? queue : [];
+    const list = (Array.isArray(queue) ? queue : []).filter(e => e && e.id !== ev.id);
+    list.push(ev);
+    return list.slice(-MAX_QUEUE);
+  }
+  const takeBatch = (queue, n = MAX_BATCH) => (Array.isArray(queue) ? queue : []).slice(0, Math.min(n, MAX_BATCH));
+  function acknowledge(queue, ids) { const done = new Set(ids); return (Array.isArray(queue) ? queue : []).filter(e => !done.has(e.id)); }
+  // Retry delay after n consecutive failures: 30 s doubling to 30 min, never a tight loop.
+  const backoffMs = failures => Math.min(30 * 60e3, 30e3 * 2 ** Math.max(0, Math.min(10, failures | 0)));
+
+  const SEV_RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
+  // Issues across testers. statuses: {fingerprint: {status, note, at}} kept by the owner.
+  function aggregate(events, {statuses = {}, env = "", build = "", feature = "", severity = "", platform = "", now = Date.now()} = {}) {
+    const cutoff = now - RETENTION_DAYS * 864e5, issues = new Map();
+    for (const ev of events) {
+      if (!ev || ev.at < cutoff) continue;
+      if (env && ev.env !== env) continue;
+      if (build && ev.build !== build) continue;
+      if (feature && ev.feature !== feature) continue;
+      if (platform && ev.platform !== platform) continue;
+      const fp = fingerprint(ev);
+      let it = issues.get(fp);
+      if (!it) issues.set(fp, it = {id:fp, code:ev.code, label:(CODES[ev.code] || CODES["app.unknown"])[2], feature:ev.feature, severity:ev.severity,
+        stage:ev.stage || ev.lastStage || null, op:ev.op || null, first:ev.at, last:ev.at, count:0, recovered:0,
+        testers:new Set(), builds:new Set(), devices:new Set(), envs:new Set(), samples:[]});
+      it.count++; if (ev.class === "recovered" || ev.recovered === true) it.recovered++;
+      it.first = Math.min(it.first, ev.at); it.last = Math.max(it.last, ev.at);
+      if (SEV_RANK[ev.severity] > SEV_RANK[it.severity]) it.severity = ev.severity;
+      if (ev.tester) it.testers.add(ev.tester); if (ev.build) it.builds.add(ev.build);
+      it.devices.add([ev.platform, ev.os].filter(Boolean).join(" ") || "unknown"); it.envs.add(ev.env);
+      it.samples.push(ev); if (it.samples.length > 5) it.samples.shift();
+    }
+    const out = [...issues.values()].map(it => {
+      const st = statuses[it.id] || {};
+      // A resolved issue that happens again after it was resolved is reopened (a returning failure).
+      const returned = st.status === "resolved" && st.at && it.last > st.at;
+      const status = returned ? "reopened" : st.status || "new";
+      return {...it, testers:it.testers.size, builds:[...it.builds].sort(), devices:[...it.devices].sort(), envs:[...it.envs].sort(),
+        status, note:st.note || "", returned, unresolved:!["resolved"].includes(status),
+        stillFailing:it.count > it.recovered};
+    }).filter(it => !severity || SEV_RANK[it.severity] >= SEV_RANK[severity]);
+    return out.sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || b.testers - a.testers || b.count - a.count || b.last - a.last);
+  }
+
+  // Build comparison: failure counts per build, which issues are new in the later build, and which came back.
+  function compareBuilds(events, older, newer, {statuses = {}} = {}) {
+    const by = b => aggregate(events.filter(e => e.build === b), {statuses});
+    const a = by(older), b = by(newer), aIds = new Set(a.map(i => i.id));
+    const sessions = b2 => new Set(events.filter(e => e.build === b2 && e.session).map(e => e.session)).size;
+    return {older:{build:older, issues:a.length, events:a.reduce((n, i) => n + i.count, 0), sessions:sessions(older)},
+      newer:{build:newer, issues:b.length, events:b.reduce((n, i) => n + i.count, 0), sessions:sessions(newer)},
+      introduced:b.filter(i => !aIds.has(i.id)).map(i => ({id:i.id, label:i.label, severity:i.severity, count:i.count})),
+      returned:b.filter(i => statuses[i.id]?.status === "resolved").map(i => ({id:i.id, label:i.label}))};
+  }
+
+  // Overview numbers come only from recorded events. A metric with no data is null ("not measured"), never 0.
+  function overview(events, {now = Date.now(), env = ""} = {}) {
+    const ev = events.filter(e => !env || e.env === env);
+    const day = now - 864e5, testers = new Set(ev.map(e => e.tester).filter(Boolean));
+    const active = new Set(ev.filter(e => e.at >= day).map(e => e.tester).filter(Boolean));
+    const sessions = new Set(ev.map(e => e.session).filter(Boolean));
+    const starts = ev.filter(e => e.code === "session.start"), crashed = new Set(ev.filter(e => e.code === "native.crash" || e.code === "startup.crash_loop").map(e => e.session));
+    const coachDone = ev.filter(e => e.code === "coach.done"), coachFail = ev.filter(e => ["coach.no_response", "coach.unprocessed", "coach.action_unverified", "coach.change_failed"].includes(e.code));
+    const coachTotal = coachDone.length + coachFail.length, ai = ev.filter(e => e.code === "coach.done" && e.stage === "ai-received" && Number.isFinite(e.ms));
+    return {
+      testers:testers.size || null, activeTesters:active.size || null, sessions:sessions.size || null,
+      sessionsToday:new Set(ev.filter(e => e.at >= day).map(e => e.session).filter(Boolean)).size || null,
+      crashFree:starts.length ? Math.round(100 * (1 - Math.min(crashed.size, starts.length) / starts.length)) : null,
+      coachSuccess:coachTotal ? Math.round(100 * coachDone.length / coachTotal) : null,
+      silentFailure:coachTotal ? Math.round(100 * ev.filter(e => e.code === "coach.no_response" || e.code === "coach.unprocessed").length / coachTotal) : null,
+      aiResponseMs:ai.length ? Math.round(ai.reduce((n, e) => n + e.ms, 0) / ai.length) : null,
+      recovered:ev.filter(e => e.class === "recovered" || e.code === "recovery.succeeded").length,
+      recoveryFailed:ev.filter(e => e.code === "recovery.failed").length,
+    };
+  }
+  // Session start and successful Coach turns are recorded too, so rates have a denominator.
+  CODES["session.start"] = ["app", "info", "A testing session started"];
+  CODES["coach.done"] = ["coach", "info", "A Coach request was answered"];
+
+  // Approved recovery strategies (self-repair directive §6). Each is bounded and deterministic; the app executes them
+  // through its own code. None deletes data, bypasses auth, raises spending or runs fetched code.
+  const STRATEGIES = {
+    "diagnostics.retry-upload":{for:["diagnostics"], maxAttempts:10, cooldownMs:30e3, timeoutMs:15e3, verify:"server acknowledged the batch ids", sideEffects:"none; events are deduplicated by id"},
+    "workout.restore-checkpoint":{for:["workout"], maxAttempts:1, cooldownMs:0, timeoutMs:5e3, verify:"the restored workout has every set the checkpoint had", sideEffects:"none; never overwrites a newer workout"},
+    "coach.offer-retry":{for:["coach"], maxAttempts:1, cooldownMs:60e3, timeoutMs:0, verify:"the person chooses to resend; nothing is resent automatically", sideEffects:"none; no AI request without the person"},
+    "save.retry-once":{for:["data", "workout", "builder"], maxAttempts:1, cooldownMs:2e3, timeoutMs:5e3, verify:"the stored record reads back equal", sideEffects:"none; same record id, so no duplicate"},
+    "startup.safe-mode":{for:["app"], maxAttempts:1, cooldownMs:0, timeoutMs:0, verify:"the app reached its first screen", sideEffects:"optional features (voice auto-start, wake phrase) stay off for that launch"},
+  };
+  // Whether a strategy may run now: enabled, under its attempt limit, past its cooldown. history: [{at, ok}].
+  function mayRecover(name, history = [], {disabled = [], now = Date.now()} = {}) {
+    const s = STRATEGIES[name];
+    if (!s || disabled.includes(name)) return {ok:false, why:"disabled"};
+    const recent = history.filter(h => now - h.at < 864e5);
+    if (recent.length >= s.maxAttempts) return {ok:false, why:"limit"};
+    const last = recent[recent.length - 1];
+    if (last && now - last.at < s.cooldownMs) return {ok:false, why:"cooldown"};
+    return {ok:true};
+  }
+
+  // A development repair directive for one issue: sanitized, ready to paste into an agent or a GitHub issue.
+  const OWNERS = {coach:"Dot", voice:"Dot", wake:"Dot", music:"Dot", timers:"Dot", workout:"Dot", builder:"Claude", app:"Claude",
+    diagnostics:"Claude", nutrition:"Codex", sync:"Codex", data:"Codex", ai:"Codex", auth:"Codex", subscription:"Codex", health:"Codex", watch:"Codex", notifications:"Codex"};
+  function repairDirective(issue) {
+    const s = issue.samples?.[issue.samples.length - 1] || {};
+    return [`# Repair: ${issue.label}`, "",
+      `- Issue: \`${issue.id}\` (${issue.severity}, ${issue.status})`,
+      `- Feature: ${issue.feature}${issue.stage ? ` · failed at stage \`${issue.stage}\`` : ""}${issue.op ? ` · operation \`${issue.op}\`` : ""}`,
+      `- Seen ${issue.count} time${issue.count === 1 ? "" : "s"} by ${issue.testers || "an unknown number of"} tester${issue.testers === 1 ? "" : "s"}, ${new Date(issue.first).toISOString().slice(0, 10)} to ${new Date(issue.last).toISOString().slice(0, 10)}`,
+      `- Builds: ${issue.builds.join(", ") || "unknown"} · Devices: ${issue.devices.join(", ")}`,
+      `- Automatic recoveries: ${issue.recovered} of ${issue.count}${issue.stillFailing ? " (the underlying defect is still there)" : ""}`,
+      `- Suggested owner: ${OWNERS[issue.feature] || "Codex"}`, "",
+      "## Expected", "The operation completes and the app reaches its next state.", "",
+      "## Actual", `${issue.label}.${s.detail ? ` Last detail: ${s.detail}` : ""}${s.outcome ? ` Outcome: ${s.outcome}.` : ""}`, "",
+      "## To do", "1. Reproduce with the stage and operation above (use the fault-injection tests where possible).",
+      "2. Fix in a branch; add a regression test that fails before the fix.", "3. Mark the issue resolved in the Owner Center after the fix ships; it reopens automatically if it happens again.",
+      "", "_Sanitized: no workout, meal, health, conversation, audio or account data._"].join("\n");
+  }
+
+  return {VERSION, MAX_QUEUE, MAX_BATCH, RETENTION_DAYS, SEVERITIES, ENVIRONMENTS, FEATURES, STAGES, CLASSES, CODES, FEEDBACK_KINDS,
+    STRATEGIES, OWNERS, redact, sanitize, scrubStoredError, fingerprint, enqueue, takeBatch, acknowledge, backoffMs, aggregate, compareBuilds, overview,
+    mayRecover, repairDirective, randomId};
+});

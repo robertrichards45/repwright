@@ -66,6 +66,14 @@ jobs:
             test/checkin_outcomes_accept.py \
             test/program_builder_profile_matrix.py \
             test/workout_builder_quick_accept.py \
+            test/library_upgrade_accept.py \
+            test/exercise_art_accept.py \
+            test/exercise_preferences_accept.py \
+            test/today_workout_accept.py \
+            test/future_swap_accept.py \
+            test/recovery_check_accept.py \
+            test/program_length_accept.py \
+            test/builder_scenarios_accept.py \
             test/coach_feedback_accept.py \
             test/coach_set_feedback_status_accept.py \
             test/coach_checkin_recovery_accept.py \
@@ -95,6 +103,7 @@ jobs:
             test/multiwindow_accept.py \
             test/navigation_accept.py \
             test/workout_music_accept.py \
+            test/train_fold_resume_accept.py \
             test/new_user_calm_accept.py \
             test/nutrition_accept.py \
             test/premium.py \
@@ -133,6 +142,35 @@ jobs:
             test/coach_copy_day_accept.py \
             test/coach_deload_accept.py \
             test/coach_intensity_accept.py \
+            test/coach_new_request_accept.py \
+            test/coach_day_requests_accept.py \
+            test/coach_travel_accept.py \
+            test/coach_never_exercise_accept.py \
+            test/coach_emphasis_accept.py \
+            test/coach_limit_plan_accept.py \
+            test/coach_goal_rebuild_accept.py \
+            test/coach_gear_outdoor_accept.py \
+            test/health_heart_rate_accept.py \
+            test/blank_build_accept.py \
+            test/diagnostics_pipeline_accept.py \
+            test/plan_entry_accept.py \
+            test/workout_intent_accept.py \
+            test/builder_splits_answers_accept.py \
+            test/programming_quality_accept.py \
+            test/generated_phase_names_accept.py \
+            test/advanced_programming_accept.py \
+            test/populated_migration_accept.py \
+            test/coach_plain_change_accept.py \
+            test/coach_remove_accept.py \
+            test/builder_ai_failure_accept.py \
+            test/plan_tempo_accept.py \
+            test/builder_history_accept.py \
+            test/foldable_layout_accept.py \
+            test/builder_leg_recovery_accept.py \
+            test/plan_day_swap_accept.py \
+            test/phase_items_accept.py \
+            test/music_player_accept.py \
+            test/feedback_carryover_accept.py \
             test/coach_replace_day_accept.py \
             test/coach_rest_day_accept.py \
             test/coach_history_words_accept.py \

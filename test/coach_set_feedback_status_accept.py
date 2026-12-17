@@ -32,7 +32,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
     await page.evaluate("""async()=>{
       const s=(await RWDB.get('kv','state'))??window.__rw.state.S;
       Object.assign(s.settings,{units:'lb',aiConsent:false,liveVoiceConsent:false,guideAutoStart:false,
-        guideSpoken:false,guideEffort:true,guidedWarmupOffer:false,guideConfirmationMic:false,restDefault:90});
+        guideSpoken:false,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,guideConfirmationMic:false,restDefault:90});
       await RWDB.put('kv','state',s);
       const set=id=>({id,t:'n',r:'8',w:'135',u:'lb',done:false});
       await RWDB.put('kv','active',{id:'scoped-unmark-fixture',name:'Manual unmark fixture',start:Date.now()-120000,swaps:[],
@@ -42,7 +42,7 @@ async def unfinished_manual_row_revokes_its_live_feedback(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     await page.get_by_role("button",name="Complete set 1",exact=True).click()
     status=page.locator("#guidedStatus")

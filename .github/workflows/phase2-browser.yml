@@ -56,6 +56,12 @@ jobs:
             test/cardio_distance_default_accept.py \
             test/profile_unit_choices_accept.py \
             test/guided_workout_phases_accept.py \
+            test/guided_cue_visit_accept.py \
+            test/guided_load_visit_accept.py \
+            test/superset_round_accept.py \
+            test/workout_finish_visit_accept.py \
+            test/guided_question_lifecycle_accept.py \
+            test/train_fold_resume_accept.py \
             test/workout_adjust_atomic_accept.py \
             test/plan_edit_atomic_accept.py \
             test/planned_phase_targets_accept.py \
@@ -68,6 +74,7 @@ jobs:
             test/voice_routine_device_accept.py \
             test/coach_local_read_accept.py \
             test/coach_local_set_accept.py \
+            test/guided_remove_active_accept.py \
             test/coach_spoken_rest_accept.py \
             test/coach_local_math_accept.py \
             test/coach_local_reference_accept.py \

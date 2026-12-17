@@ -1,7 +1,7 @@
 """BR3-20: the app notices and documents its own failures: errors, failed saves, data mismatches and Coach voice cut-offs,
 with likely causes, grouping, repair status and a redacted export. Synthetic data, paid network blocked."""
-import asyncio, json, os, sys
-from playwright.async_api import async_playwright
+import asyncio, json, os, re, sys
+from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
 class Fail(Exception): pass
@@ -9,9 +9,145 @@ def check(cond, label):
     if not cond: raise Fail(label)
     print("  ok", label)
 
+async def private_workout_trace(browser):
+    """Exercise the mounted Coach and diagnostics paths, with egress blocked."""
+    ctx = await browser.new_context(viewport={"width":390,"height":844}, service_workers="block", accept_downloads=True)
+    traffic, console = [], []
+    await ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    async def route(r):
+        if not r.request.url.startswith(BASE + "/") or r.request.method != "GET":
+            traffic.append((r.request.method, r.request.url, r.request.post_data))
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*", route)
+    page = await ctx.new_page()
+    page.on("console", lambda message: console.append(message.text))
+    await page.goto(BASE + "/#coach")
+    field = page.locator("#coachIn")
+    await expect(field).to_be_visible()
+    await page.evaluate("""async()=> {
+      const now=Date.now(), s=window.__rw.state.S;
+      Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,automaticWorkoutReviews:false});
+      await RWDB.put('kv','state',s);
+      await RWDB.put('kv','active',{id:'trace-bench',name:'Workout',start:now-120000,swaps:[],
+        equipmentToday:{version:1,available:['bb','db','bn','cb','mc','rk']},
+        exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+          target:{sets:3,reps:'8',rest:120},sets:[{id:'saved',t:'n',done:true,at:now-30000,r:'8',w:'135',u:'lb'},
+            {id:'open',t:'n',done:false,r:'',w:'135',u:'lb'},{id:'later',t:'n',done:false,w:'135',u:'lb'}]}]});
+    }""")
+    await page.reload()
+    await page.wait_for_function("()=>window.__rw?.state?.ACTIVE?.id==='trace-bench'")
+    await expect(field).to_be_visible()
+    trace = lambda: page.evaluate("()=>RWDB.coachTroubleshooting('read')")
+    async def open_trace():
+        await page.goto(BASE + "/#diagnostics")
+        await page.locator("[data-act=coachTroubleshoot]").click()
+        await expect(page.get_by_role("heading", name="Private Coach troubleshooting")).to_be_visible()
+    async def say(words):
+        return await page.evaluate("words=>window.__rw.coachVoiceChange(words)", words)
+    async def wait_rows(count):
+        # Poll the awaited IndexedDB value, not an async predicate's Promise handle.
+        for _ in range(100):
+            rows = (await trace())["rows"]
+            if len(rows) == count:
+                return rows
+            await asyncio.sleep(.05)
+        raise Fail(f"expected {count} private edit trace entries, got {len(rows)}")
+
+    off = "Change my remaining barbell bench press sets to 115 lb"
+    on = "Change my remaining barbell bench press sets to 125 lb"
+    await say(off)
+    await expect(page.locator("[data-act=coachChangeConfirm]").last).to_be_visible()
+    check(not (await trace())["enabled"] and not (await trace())["rows"], "the mounted Coach never traces by default")
+    await open_trace()
+    await page.get_by_role("button", name="Turn on local trace").click()
+    await expect(page.get_by_text("Recording is on.", exact=True)).to_be_visible()
+    await page.goto(BASE + "/#coach")
+    await expect(page.get_by_role("dialog", name="Private Coach troubleshooting")).to_have_count(0)
+
+    offered = await say(on)
+    rows = await wait_rows(1)
+    check(rows[0]["heard"] == on and rows[0]["reply"] in offered["text"] and rows[0]["status"] == "review offered",
+          "exact recognized local words and surfaced Coach reply are review-only")
+    sets = lambda: page.evaluate("async()=> (await RWDB.get('kv','active')).exercises[0].sets.map(row=>row.w)")
+    check(await sets() == ["135", "135", "135"], "an offer alone makes no durable update")
+    await page.locator("[data-act=coachChangeConfirm]").last.click()
+    rows = await wait_rows(2)
+    weights = await sets()
+    check(sum(r["path"] == "Coach review" and r["status"] == "saved and verified" for r in rows) == 1 and weights == ["135","125","125"],
+          "deliberate Coach confirmation agrees with exact durable rows")
+
+    # Exercise the typed route as well and simulate a definite refused write,
+    # not a successful write with a lost acknowledgement.
+    typed = "Change my remaining barbell bench press sets to 120 lb"
+    await field.fill(typed)
+    await field.press("Enter")
+    rows = await wait_rows(3)
+    check(sum(r["heard"] == typed and r["status"] == "review offered" for r in rows) == 1, "typed workout review records the exact request")
+    await page.evaluate("""()=>{window.originalActiveCAS=RWDB.compareAndPutActive;
+      RWDB.compareAndPutActive=async()=>false;}""")
+    await page.locator("[data-act=coachChangeConfirm]").last.click()
+    rows = await wait_rows(4)
+    await page.evaluate("()=>{RWDB.compareAndPutActive=window.originalActiveCAS;delete window.originalActiveCAS;}")
+    check(sum(r["status"] == "saved and verified" for r in rows) == 1 and
+          sum(r["path"] == "Coach review" and not r["heard"] and r["status"] == "not saved" for r in rows) == 1 and
+          await sets() == ["135","125","125"],
+          "a refused write never receives the verified status")
+
+    # A trace-only sentinel distinguishes new diagnostic storage from normal
+    # Coach chat history, which the existing full backup intentionally keeps.
+    marker = "synthetic trace-only line not in workout or chat"
+    epoch = (await trace())["epoch"]
+    await page.evaluate("""([epoch,heard])=>RWDB.coachTroubleshooting('append',
+      {epoch,heard,reply:'Test reply',path:'Coach review',status:'heard'})""", [epoch,marker])
+    await open_trace()
+    review = page.get_by_role("textbox",name="Review before copying")
+    await expect(review).to_have_value(re.compile(re.escape(marker)))
+    await page.get_by_role("button", name="Copy reviewed trace").click()
+    await expect(page.get_by_text("Trace copied. Share it only if you choose.",exact=True)).to_be_visible()
+    check(marker in await page.evaluate("()=>navigator.clipboard.readText()"), "private review goes only to explicitly requested clipboard")
+    await page.evaluate("""()=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+      value:{readText:()=>Promise.resolve(window.testCopied||''),writeText:()=>Promise.reject(Error('simulated WKWebView rejection'))}})""")
+    await page.get_by_role("button",name="Copy reviewed trace").click()
+    await expect(page.get_by_text("Clipboard unavailable.",exact=False)).to_be_visible()
+    check(await review.evaluate("e=>e.selectionStart===0&&e.selectionEnd===e.value.length"), "rejected native clipboard leaves selected reviewed text")
+    await page.evaluate("()=>delete navigator.clipboard")
+    await page.get_by_role("button",name="Done",exact=True).click()
+    await page.locator("[data-act=diagCopy]").click()
+    # Verify the newly copied report, not the previous private clipboard value.
+    for _ in range(100):
+        report = await page.evaluate("()=>navigator.clipboard.readText()")
+        if report.startswith("# BeyondRep incident report"):
+            break
+        await asyncio.sleep(.05)
+    check(report.startswith("# BeyondRep incident report"), "sanitized diagnostics report reaches the clipboard")
+    check(marker not in report, "sanitized diagnostics copy excludes the private trace")
+    await page.goto(BASE + "/#settings")
+    async with page.expect_download() as downloaded:
+        await page.locator("[data-act=backup]").click()
+    path = await (await downloaded.value).path()
+    with open(path, encoding="utf-8") as f: backup = json.load(f)
+    check("coachTroubleshooting" not in backup and marker not in json.dumps(backup), "full backup excludes the separate private trace")
+    check(not traffic and not any(marker in event or on in event for event in console), "no network body or console transcript")
+
+    await open_trace()
+    await page.get_by_role("button",name="Clear trace").click()
+    await expect(review).to_have_value("")
+    late = """([epoch,heard])=>RWDB.coachTroubleshooting('append',
+      {epoch,heard,reply:'Late reply',path:'Coach review',status:'review offered'})"""
+    check(await page.evaluate(late,[epoch,marker]) is False, "pre-clear callback cannot append after Clear")
+    epoch = (await trace())["epoch"]
+    await page.get_by_role("button",name="Turn off and clear").click()
+    await expect(page.get_by_text("Recording is off.",exact=True)).to_be_visible()
+    check(await page.evaluate(late,[epoch,marker]) is False and not (await trace())["rows"], "turning recording off fences in-flight append")
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        await private_workout_trace(browser)
         ctx = await browser.new_context(viewport={"width":390, "height":844}, is_mobile=True, has_touch=True)
         await ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
         async def route(r):
@@ -86,7 +222,7 @@ async def main():
         cards = page.locator("#diagList [data-fp]")
         check(await cards.count() >= 3, "problems listed (reset, save failure, integrity)")
         first = await cards.first.inner_text()
-        check("critical" in first, "most severe first")
+        check("critical" in first.lower(), "most severe first")
         await page.locator("#diagArea").select_option("voice"); await page.wait_for_timeout(400)
         titles = await page.locator("#diagList [data-fp] > .row b").all_inner_texts()
         check(titles and all("Coach stopped" in t for t in titles), "area filter")

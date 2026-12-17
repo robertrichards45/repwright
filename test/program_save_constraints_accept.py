@@ -22,8 +22,9 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Build offline",exact=True).click()
         await expect(page.get_by_role("heading",name="Review your plan")).to_be_visible()
-        first=page.locator(".builder-preview details .list > .li > span").first
+        first=page.locator(".builder-preview .list > .li .builder-ex > span").first
         exercise=await first.evaluate("node=>node.firstChild.textContent.trim()")
+        assert exercise, "reviewed exercise name must not be empty"
         old=await page.evaluate("()=>RWDB.get('kv','state')")
         await page.evaluate("""async move=>{
           const saved=await RWDB.get('kv','state');

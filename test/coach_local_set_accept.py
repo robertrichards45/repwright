@@ -1207,7 +1207,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(selected or music_device)
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         if selected:
             await asyncio.wait_for(cache_ready.wait(),timeout=10)
@@ -1317,7 +1317,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).check()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.evaluate("()=>Object.assign(window.__rw.state.S.settings,{deviceVoiceFallback:true,deviceRoutineReadback:true})")
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
@@ -1424,7 +1424,7 @@ async def paired_cardio_metrics(browser, *, voice_cue=None):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         await dictate(phrase)
@@ -1696,6 +1696,7 @@ async def spoken_amrap(browser,mode):
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(mode=="online")
+    await page.locator("#guideEachSetFeedback").set_checked(mode=="online")
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     await expect(status).to_be_visible()
@@ -1788,6 +1789,7 @@ async def spoken_next_lift_identity(browser,mode):
       window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
       Object.defineProperty(window,'speechSynthesis',{value:{getVoices(){return[{name:'Fixture local',lang:'en-US',localService:true}]},
         cancel(){},speak(u){sameWords.push(u.text);setTimeout(()=>u.onend?.(),0);}}});""")
+    tempo_case=mode.startswith("tempo-")
     page=await ctx.new_page()
     page.set_default_timeout(6000)
     errors=[]
@@ -1800,7 +1802,7 @@ async def spoken_next_lift_identity(browser,mode):
         guidedWarmupOffer:false,coachMicMuted:false,deviceRoutineReadback:mode!=='optout',deviceVoiceFallback:mode!=='optout',sound:false});
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       await RWDB.put('kv','state',S);
-      const realSide=['sided','left','rest','malformed','duplicate','optout'].includes(mode);
+      const realSide=['sided','left','rest','malformed','duplicate','optout'].includes(mode)||mode.startsWith('tempo-');
       const row=(id,t,side)=>({id,t,...(side?{side}:{}),done:false,r:'',w:'',u:'lb'});
       const previous={...row('left','n',realSide?'L':null),
         ...(mode==='left'?{}:{done:true,at:now-15000,w:'135',r:'8'})};
@@ -1809,11 +1811,19 @@ async def spoken_next_lift_identity(browser,mode):
         name:realSide?'Half-kneeling single-arm cable row':'Barbell bench press',kind:'strength',
         sides:realSide,target:{sets:2,reps:'8',rest:30},sets:[previous,pending]};
       if(mode==='custom'){lift.exId='c-private';lift.name='Private fixture lift';}
+      if(mode==='warmup'||mode==='custom')lift.target.tempo='3-1-1-0';
       if(mode==='warmup'||mode==='warmup-skipped')lift.sets.splice(1,0,{...row('warm-up','w'),
         ...(mode==='warmup-skipped'?{done:true,excludeFromWorkout:true}:{})});
       const workout={id:'next-lift-identity',name:'Workout',start:now-90000,swaps:[],restEnd:0,exercises:[lift]};
       if(mode==='rest'){workout.restEnd=now+25000;workout.restFor=lift.name;
         workout.restSource={exercise:'lift',set:'left',at:previous.at};}
+      if(mode.startsWith('tempo-')){
+        if(mode!=='tempo-absent')lift.target.tempo=mode==='tempo-invalid'?'not a tempo':'2-0-X-1';
+        const prior={uid:'prior',exId:'barbell-squat',name:'Barbell squat',kind:'strength',target:{sets:1,reps:'8',tempo:'4-0-1-0'},sets:[{id:'prior-done',t:'n',done:true,at:now-10000,r:'8',w:'165',u:'lb'}]};
+        workout.exercises.unshift(prior);
+        workout.restFor=prior.name;workout.restEnd=now+(mode==='tempo-near-rest'?8500:25000);
+        workout.restSource={exercise:'prior',set:'prior-done',at:prior.sets[0].at};
+      }
       if(mode==='timer')workout.outdoorRun={id:'other-gps',exercise:'other',set:'unrelated',unit:'mi'};
       await RWDB.put('kv','active',workout);
     }""",mode)
@@ -1839,7 +1849,21 @@ async def spoken_next_lift_identity(browser,mode):
         await page.evaluate("""([id,text])=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text}}))""",[id,text])
     before=await read()
     await reply(await wake(),"What’s my next set?")
-    if mode in ("sided","left","rest","optout","amrap","custom","warmup","warmup-skipped"):
+    if tempo_case:
+        await expect(status).to_contain_text("After your current rest, the next lifting set is Half-kneeling single-arm cable row, set 1 right.")
+        await expect(status).not_to_contain_text("4-0-1-0")
+        if mode in ("tempo-valid","tempo-near-rest"):
+            await expect(status).to_contain_text("Planned tempo: 2-0-X-1.")
+        else:
+            await expect(status).not_to_contain_text("Planned tempo")
+        await page.clock.run_for(200)
+        if mode=="tempo-near-rest":
+            assert await words()==[]
+        else:
+            assert len(await words())==1
+            assert ("Planned tempo: 2, 0, X, 1." in (await words())[0])==(mode=="tempo-valid")
+            assert "4, 0, 1, 0" not in (await words())[0]
+    elif mode in ("sided","left","rest","optout","amrap","custom","warmup","warmup-skipped"):
         label="Barbell bench press, AMRAP set 2" if mode=="amrap" else ("Half-kneeling single-arm cable row, set 1 "+("left" if mode=="left" else "right"))
         if mode in ("custom","warmup","warmup-skipped"):
             label={"custom":"Private fixture lift, AMRAP set 2","warmup":"Barbell bench press, warm-up set",
@@ -1847,6 +1871,10 @@ async def spoken_next_lift_identity(browser,mode):
         await expect(status).to_contain_text(label)
         if mode=="rest":
             await expect(status).to_contain_text("After your current rest")
+        if mode=="warmup":
+            await expect(status).not_to_contain_text("Planned tempo")
+        if mode=="custom":
+            await expect(status).to_contain_text("Planned tempo: 3-1-1-0.")
         await page.clock.run_for(200)
         if mode in ("optout","custom"):
             assert await words()==[]
@@ -2104,7 +2132,11 @@ async def guided_remaining_counts_voice(browser,mode):
         await expect(status).to_contain_text("Private fixture lift")
     await page.clock.run_for(250)
     if mode in ("saved","rest","paused-rest","active-interval","paused-interval","interval-cutoff","peer-off-after"):
-        assert await words()==[expected],await words()
+        # Status renders before the durable voice-policy reread finishes.
+        # Wait for the expected cue, then still require exactly one utterance.
+        await page.wait_for_function("()=>remainingWords.length>0")
+        spoken=await words()
+        assert spoken==[expected],(mode,spoken)
     else:
         assert await words()==[],(mode,await words())
     assert await read()==before and await count()==1 and not unexpected and not errors,(mode,unexpected,errors)
@@ -2228,6 +2260,7 @@ async def wake_ordinary_set_receipt(browser,mode):
     await page.locator("#guideSpoken").check()
     if mode=="shortcut-effort" or mode.startswith("reuse-feedback-") and mode!="reuse-feedback-off":
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
     else:
         await page.locator("#guideEffort").uncheck()
     if mode=="shortcut-mic-off":
@@ -2272,6 +2305,7 @@ async def wake_ordinary_set_receipt(browser,mode):
             "natural-dumbbell-each":"I got eight reps at thirty-five pounds each",
             "natural-dumbbell-missing":"I got eight reps at thirty-five pounds",
             "natural-dumbbell-wrong":"I got eight reps at thirty-five pounds each",
+            "natural-finished-lead":"I finished my set, I did eight reps at 135 pounds",
             "natural-got":"I got 8 reps at 135 pounds","natural-with":"I got eight reps with one hundred and thirty-five pounds","natural-legacy-bodyweight":"I did 8 reps bodyweight"}.get(
                 mode,"I did 8 reps at 135 pounds" if mode.startswith("natural-") else "First set done: 8 reps at 135 pounds")
     if mode.startswith("reuse-"):
@@ -2508,6 +2542,7 @@ async def wake_ordinary_set_receipt(browser,mode):
                             assert await count()==2 and await read()==saved
                         else:
                             await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===3")
+                            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source") == "wake"
                             answer_id=await token()
                             assert answer_id not in (ident,fresh)
                             await reply(fresh,"This set felt hard, and I had zero reps left")
@@ -2628,6 +2663,51 @@ async def wake_ordinary_set_receipt(browser,mode):
             return
         await shortcut()
         await page.wait_for_function("()=>sameMic.filter(x=>x.type==='guidedListen').length===2")
+        if mode=="natural-full":
+            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source") == "wake"
+        if mode=="natural-interrupted":
+            second=await token()
+            await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{
+              id,text:'Confirm this set',notice:'The microphone was interrupted.'}}))""",second)
+            await expect(status).to_contain_text("The microphone was interrupted.")
+            await expect(save).not_to_be_visible()
+            await reply(second,"Confirm this set")
+            await page.clock.run_for(250)
+            assert await read()==before and await count()==2 and not posts and not errors
+            await ctx.close()
+            print("PASS a native interruption cannot confirm a spoken wake set")
+            return
+        if mode == "natural-lost-receipt":
+            await page.evaluate("""()=>{
+              const put=RWDB.compareAndPutActive,get=RWDB.get;
+              window.nativeFaultWrites=0;
+              RWDB.compareAndPutActive=async (...args)=>{
+                if (!args[1]?.exercises?.[0]?.sets?.[0]?.done) return put(...args);
+                const result=await put(...args);
+                if (!result) return result;
+                window.nativeFaultWrites++;
+                RWDB.get=async (store,key)=>{
+                  if(store==='kv'&&key==='active'){
+                    RWDB.get=get;throw Error('Fixture: readback temporarily unavailable');
+                  }
+                  return get(store,key);
+                };
+                return result;
+              };
+            }""")
+            ack=await token()
+            await reply(ack,"Confirm this set")
+            await expect(status).to_contain_text("couldn’t verify")
+            saved=await read()
+            assert saved["exercises"][0]["sets"][0]["done"], saved
+            assert await page.evaluate("nativeFaultWrites") == 1
+            await reply(ack,"Confirm this set")
+            await page.clock.run_for(250)
+            assert await read()==saved and await page.evaluate("nativeFaultWrites")==1
+            assert await count()==2 and not posts and not errors
+            await ctx.close()
+            print("PASS wake-origin durable set with lost immediate readback is not duplicated")
+            return
         await reply(await token(),"yes" if mode=="natural-yes" else "Confirm this set")
         if mode=="natural-yes":
             await expect(status).to_contain_text("Nothing was logged")
@@ -2683,6 +2763,8 @@ async def wake_ordinary_set_receipt(browser,mode):
         await panel.get_by_role("button",name="Tap to speak",exact=True).click()
         await page.wait_for_function("()=>sameMic.filter(m=>m.type==='guidedListen').length===2")
         assert await token()!=ident
+        if mode=="voice":
+            assert await page.evaluate("()=>sameMic.findLast(m=>m.type==='guidedListen').source ?? null") is None
         async def peer_phone(enabled):
             second=await ctx.new_page()
             await second.goto(BASE+"/#settings")
@@ -2884,6 +2966,7 @@ async def talk_feedback_shortcut(browser,mode):
         await page.locator("#guideEffort").uncheck()
     else:
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
     if mode=="mic-off":
         await page.locator("#guideConfirmationMic").uncheck()
     else:
@@ -3289,7 +3372,7 @@ async def spoken_future_cardio_split(browser,mode):
       if(mode==='custom')S.customEx=[...(S.customEx||[]),{id:'c-private',n:'Private fixture lift',custom:true,eq:'barbell'}];
       S.profile.equipment=['el','bk','rw'];await RWDB.put('kv','state',S);
       const bike=mode.startsWith('future-bike-');
-      const row={exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
+      const row=mode.startsWith('lift-')?{exId:'barbell-bench-press',ex:'Barbell bench press',kind:'main',reps:'5',sets:3,rest:90}:{exId:bike?'spin-bike-steady':'elliptical-steady',ex:bike?'Spin bike — steady':'Elliptical — steady',kind:'cardio',reps:bike?'15 min':'20 min',sets:1,rest:0};
       S.activeProgramId='plan';S.startDate='2026-12-07';S.dayOverrides={};delete S.pause;
       await RWDB.put('kv','state',S);
       await RWDB.put('programs','plan',{id:'plan',name:'Fixture plan',weeksTotal:3,revisions:[],blocks:[
@@ -3333,6 +3416,43 @@ async def spoken_future_cardio_split(browser,mode):
     plan=lambda:page.evaluate("()=>RWDB.get('programs','plan')")
     history=lambda:page.evaluate("()=>RWDB.all('sessions')")
     active,prior,logs=await read(),await plan(),await history()
+    if mode.startswith("lift-"):
+        weight=mode=="lift-load"
+        initial="one hundred and thirty-five pounds" if weight else "8 reps"
+        final="135 pounds" if weight else initial
+        phrase=lambda target:f"Change all my Barbell bench press to {target} going forward"
+        await reply(await wake(),phrase(initial))
+        await expect(status).to_contain_text("future workouts")
+        assert await read()==active and await plan()==prior
+        review=page.get_by_role("region",name="Future plan review",exact=True)
+        save=review.locator('[data-act="guideSavePlanReview"]')
+        await expect(review).to_be_visible()
+        await expect(review).to_contain_text("future workouts",ignore_case=True)
+        await reply(await wake(),"yes")
+        await expect(status).to_contain_text("Nothing has been saved")
+        await save.evaluate("(el)=>el.click()")
+        assert await read()==active and await plan()==prior and await history()==logs and posts==[]
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        await expect(review).to_have_count(0)
+        await reply(await wake(),"yes")
+        assert await plan()==prior
+        await reply(await wake(),phrase(final))
+        await expect(review).to_be_visible()
+        if weight:
+            await expect(review).to_contain_text("135 lb")
+            await review.get_by_role("button",name="Cancel",exact=True).click()
+            assert await plan()==prior
+            await reply(await wake(),phrase(initial))
+            await expect(review).to_contain_text("135 lb")
+        await save.click()
+        await expect(page).to_have_url(BASE+"/#train")
+        await expect(status).to_contain_text("Plan change saved and verified")
+        revised=await plan()
+        assert len(revised["revisions"])==1
+        assert any(item.get("load" if weight else "reps")==("135 lb" if weight else "8") for block in revised["blocks"] for day in block["days"] for item in day["items"])
+        assert await read()==active and await history()==logs and posts==[] and errors==[]
+        await ctx.close()
+        return
     if mode.startswith("cool-"):
         future=mode not in ("cool-current","cool-generic","cool-active-stale","cool-timer-stale","cool-no-audio")
         body="cool-down sequence to 3 minutes rowing machine then 2 minutes stationary bike"
@@ -3520,6 +3640,7 @@ async def same_weight_shortcut_receipt(browser,mode):
     status=page.locator("#guidedStatus")
     await page.locator("#guideSpoken").check()
     await page.locator("#guideEffort").set_checked(mode=="effort")
+    await page.locator("#guideEachSetFeedback").set_checked(mode=="effort")
     await page.locator("#guideConfirmationMic").check()
     await page.locator("#guideStart").click()
     await expect(status).to_be_visible()
@@ -3831,7 +3952,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         async def local_checkin(words):
             await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -3855,7 +3976,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         before=await read()
         await dictate(explicit)
@@ -3960,7 +4081,7 @@ async def same_weight_review(browser):
     await page.goto(BASE+"/#train")
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     before=await read()
     await dictate(second)
@@ -3998,7 +4119,7 @@ async def same_weight_review(browser):
         await page.goto(BASE+"/#train")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         prior=await read()
         assert len(prior[0]["exercises"][1]["sets"])==2
@@ -4071,7 +4192,7 @@ async def timed_guided_review(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideConfirmationMic:true,guideEffort:true,guidedWarmupOffer:false});
+        guideConfirmationMic:true,guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'timed-positive',name:'Timed practice',start:Date.now()-1000,swaps:[],
         exercises:[{uid:'plank',exId:'plank',name:'Plank',kind:'strength',timed:true,target:{sets:2,reps:'30',rest:30},
@@ -4219,7 +4340,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'voice-timed-hold',name:'Timed hold fixture',start:now-600000,swaps:[],
         exercises:[{uid:'plank',exId:'front-plank',name:'Front plank',kind:'time',
@@ -4231,7 +4352,7 @@ async def voiced_timed_hold_review(browser, *, mute_word=None):
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).check()
     await page.locator("#guideConfirmationMic").check()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -4363,7 +4484,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S,now=Date.now();
       Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',guideAutoStart:false,guideSpoken:false,
-        guideEffort:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
+        guideEffort:true,guideEachSetFeedback:true,guidedWarmupOffer:false,restDefault:30,automaticWorkoutReviews:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{id:'numbered-set-rest',name:'One-time rest fixture',start:now-600000,swaps:[],
         exercises:[{uid:'bench',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
@@ -4378,7 +4499,7 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     await page.get_by_label("Speak workout cues",exact=True).set_checked(spoken)
     if spoken:
         await page.locator("#guideConfirmationMic").check()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
@@ -4695,14 +4816,14 @@ async def numbered_set_once_rest(browser,*,spoken=False,incomplete_flow=None,ret
     # rows, muted mic or rest into the four-part approved action.
     await page.evaluate("""async workout=>{
       const s=await RWDB.get('kv','state');
-      Object.assign(s.settings,{guideEffort:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
+      Object.assign(s.settings,{guideEffort:true,guideEachSetFeedback:true,guideConfirmationMic:false,guideSpoken:false,coachMicMuted:false});
       await RWDB.put('kv','state',s);
       await RWDB.put('kv','active',{...workout,id:'numbered-set-with-effort-reserve-and-rest'});
     }""",baseline[0])
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).check()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).check()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     baseline_all=await read()
     await page.evaluate("""()=>{
@@ -4780,7 +4901,7 @@ async def current_pain_is_not_retroactive_feedback(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
     before=await read()
@@ -4868,7 +4989,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
         await page.locator("#guideConfirmationMic").check()
         await page.evaluate("""()=>Object.assign(window.__rw.state.S.settings,
           {deviceVoiceFallback:true,deviceRoutineReadback:true})""")
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     async def say(words):
         await page.get_by_role("button",name="Type check-in",exact=True).click()
@@ -5010,8 +5131,8 @@ async def guided_superset_set_order(browser, voice_case=None):
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    async def setup(out_of_order=False):
-        await page.evaluate("""async ([invalid,voiceCase])=>{
+    async def setup(out_of_order=False, shape="paired"):
+        await page.evaluate("""async ([invalid,voiceCase,shape])=>{
           const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
             guidedWarmupOffer:false,guideConfirmationMic:!!voiceCase,deviceRoutineReadback:voiceCase&&voiceCase!=="off",deviceVoiceFallback:voiceCase!=="off"});
@@ -5023,28 +5144,34 @@ async def guided_superset_set_order(browser, voice_case=None):
           const now=Date.now(),set=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
           const a=[set('a1'),set('a2')];
           if(invalid) a.forEach((row,i)=>Object.assign(row,{done:true,r:'8',w:'85',at:now-70000+1000*i}));
-          await RWDB.put('kv','active',{id:invalid?'superset-invalid':'superset-exact',
+          const active={id:invalid?'superset-invalid':'superset-exact',
             name:'Paired strength fixture',start:now-180000,swaps:[],exercises:[
               {uid:'A',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:20},sets:a},
               {uid:'B',exId:voiceCase==='custom'?'c-private-row':'barbell-bent-over-row',name:voiceCase==='custom'?'Private journal marker':'Barbell bent-over row',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:40},sets:[set('b1'),set('b2')]}
-            ]});
-        }""",[out_of_order,voice_case])
+            ]};
+          if(shape!=="paired") active.exercises.forEach(e=>delete e.group);
+          if(shape==="sided"){
+            active.exercises[0].sides=true;
+            active.exercises[0].sets[0].side="L";active.exercises[0].sets[1].side="R";
+          }
+          await RWDB.put('kv','active',active);
+        }""",[out_of_order,voice_case,shape])
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(bool(voice_case))
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
 
     read=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
     bridge=lambda:page.evaluate("()=>supersetBridge.filter(m=>['restStart','guidedListen'].includes(m.type))")
     status=page.locator("#guidedStatus")
     confirm=page.locator('[data-act="guideConfirm"]')
-    async def input_set():
+    async def input_set(text="I did 8 reps at 95 pounds"):
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         checkin=page.get_by_role("dialog",name="Coach check-in")
-        await checkin.locator("#guideInput").fill("I did 8 reps at 95 pounds")
+        await checkin.locator("#guideInput").fill(text)
         await checkin.get_by_role("button",name="Send",exact=True).click()
         await expect(checkin).to_have_count(0)
 
@@ -5134,6 +5261,18 @@ async def guided_superset_set_order(browser, voice_case=None):
             await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures)
             confirm_id=(await ids())[-1]
             await page.evaluate("()=>pairedSpeech.length=0")
+            if voice_case in ("cancel-normal","cancel-nevermind"):
+                await say(confirm_id,"cancel" if voice_case=="cancel-normal" else "never mind")
+                await expect(status).to_contain_text("Set review canceled. Nothing was saved.")
+                await expect(confirm).to_have_count(0)
+                await say(confirm_id,"confirm")
+                assert await read()==before and len(await ids())==count+expected_captures
+                await page.evaluate("()=>dispatchEvent(new Event('rw-guided-wake'))")
+                await page.wait_for_function("n=>supersetBridge.filter(m=>m.type==='guidedListen').length===n",arg=count+expected_captures+1)
+                await say((await ids())[-1],"confirm")
+                await page.clock.run_for(300)
+                assert await read()==before and len(await ids())==count+expected_captures+1
+                return
             if voice_case=="interrupted-partial":
                 await page.evaluate("""id=>dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:"confirm",
                   notice:"Voice check-in was interrupted. Try again or type it."}}))""",confirm_id)
@@ -5293,6 +5432,11 @@ async def guided_superset_set_order(browser, voice_case=None):
         return
 
     await setup()
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("both exercises")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before and await bridge()==[]
     first=await log(0,0,"Barbell bench press")
     assert not first.get("restEnd") and await bridge()==[]
     paired=await log(1,0,"Barbell bent-over row")
@@ -5316,8 +5460,28 @@ async def guided_superset_set_order(browser, voice_case=None):
     await expect(status).not_to_contain_text("All planned sets are logged")
     await expect(confirm).to_have_count(0)
     assert await read()==before and await bridge()==[]
+    await setup(shape="sided")
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("both sides")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before and await bridge()==[]
+
+    await setup(shape="ordinary")
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("Add a set to Barbell bench press?")
+    await expect(confirm).to_be_visible()
+    assert await read()==before
+    await confirm.click()
+    await expect(status).to_contain_text("Added a set to Barbell bench press.")
+    after=await read()
+    assert len(after[0]["exercises"][0]["sets"])==3
+    assert after[0]["exercises"][0]["sets"][:2]==before[0]["exercises"][0]["sets"]
+    assert after[0]["exercises"][1]==before[0]["exercises"][1] and after[1]==before[1] and await bridge()==[]
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
+    print("PASS Guided adding a set protects paired and sided rows and saves one ordinary set.")
 
 
 async def written_preview_is_not_spoken_echo(browser):
@@ -5351,7 +5515,7 @@ async def written_preview_is_not_spoken_echo(browser):
     await page.reload()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.get_by_label("Speak workout cues",exact=True).uncheck()
-    await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+    await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
     await page.get_by_role("button",name="Start guided workout",exact=True).click()
     now=await page.evaluate("()=>new Date().toISOString()")
     await page.clock.install(time=now)
@@ -5547,7 +5711,7 @@ async def main():
         }""")
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         checkin=page.get_by_role("dialog",name="Coach check-in")
@@ -5631,7 +5795,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).uncheck()
-        await page.get_by_label("Ask how lifting sets and completed exercises felt",exact=True).uncheck()
+        await page.get_by_label("Ask how each completed exercise felt",exact=True).uncheck()
         await page.get_by_role("button",name="Start guided workout",exact=True).click()
         timed_snapshot=lambda:page.evaluate("()=>Promise.all([RWDB.get('kv','active'),RWDB.all('sessions')])")
         before_timed=await timed_snapshot()
@@ -5701,6 +5865,8 @@ async def main():
             await spoken_amrap(browser,mode)
         for mode in ("confirmed","bare","optout","duplicate","ambiguous","stale","word-form","word-mismatch","bike-15","wrong-total","unavailable","changed-equipment"):
             await spoken_exact_cardio_split(browser,mode)
+        await spoken_future_cardio_split(browser,"lift-review")
+        await spoken_future_cardio_split(browser,"lift-load")
         for mode in ("confirmed","bare","optout","wrong-scope","hidden","moved","logged","future-bike-15","future-bike-wrong-total","future-bike-gear-change"):
             await spoken_future_cardio_split(browser,mode)
         for mode in ("cool-current","cool-future","cool-generic","cool-wrong","cool-active-stale","cool-plan-stale","cool-hidden","cool-timer-stale","cool-no-audio","cool-compound"):
@@ -5715,9 +5881,9 @@ async def main():
         for mode in ("voice","legacy","button","optout","phone-wake-revoke","phone-wake-revoke-held","phone-wake-peer-on","bare","stale","hidden","shortcut","shortcut-bare",
                      "shortcut-expired","shortcut-audio-error","shortcut-muted","shortcut-mic-off","shortcut-background","shortcut-stale","shortcut-effort","shortcut-food"):
             await wake_ordinary_set_receipt(browser,mode)
-        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale",
+        for mode in ("natural-full","natural-bare","natural-spoken","natural-prefix","natural-yes","natural-stale","natural-interrupted","natural-lost-receipt",
                      "natural-question","natural-same","natural-compound","natural-previous",
-                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-got","natural-with","natural-legacy-bodyweight",
+                     "natural-superset","natural-assisted","natural-warmup","natural-duplicate","natural-finished-lead","natural-got","natural-with","natural-legacy-bodyweight",
                      "natural-dumbbell-each","natural-dumbbell-missing","natural-dumbbell-wrong"):
             await wake_ordinary_set_receipt(browser,mode)
         for mode in ("cached-wake-hit","cached-wake-miss","cached-wake-stale","cached-wake-revoke-during","cached-wake-revoke-before","cached-wake-delayed"):
@@ -5738,9 +5904,13 @@ async def main():
             await talk_feedback_shortcut(browser,mode)
         for mode in ("sided","left","rest","optout","amrap","malformed","duplicate","timer","custom","warmup","warmup-skipped"):
             await spoken_next_lift_identity(browser,mode)
+        for mode in ("tempo-valid","tempo-invalid","tempo-absent","tempo-near-rest"):
+            await spoken_next_lift_identity(browser,mode)
         await same_weight_review(browser)
         for mode in ("saved","cached","bare","failure","hidden","optout","unarmed","effort"):
             await same_weight_shortcut_receipt(browser,mode)
+        for mode in ("cancel-normal","cancel-nevermind"):
+            await guided_superset_set_order(browser,voice_case=mode)
         await guided_superset_set_order(browser,voice_case="interrupted-partial")
         await written_preview_is_not_spoken_echo(browser)
         for mode in ("saved","bare","failure","peer-mute","false-success","selected","selected-failure","cumulative-saved","cumulative-backward",

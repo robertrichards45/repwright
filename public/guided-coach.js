@@ -27,12 +27,23 @@
     const tens = tensWords.indexOf(parts[0]), ones = smallNumbers.indexOf(parts[1]);
     return parts.length === 2 && tens >= 2 && ones >= 1 && ones <= 9 ? hundreds + tens * 10 + ones : NaN;
   }
+  const exactSpokenWeightWords = new RegExp("^("+workoutNumberWord+"(?:[ -]"+workoutNumberWord+"){0,5}) (lb|kg)$");
+  function parseExactSpokenWeightWords(value) {
+    const m=exactSpokenWeightWords.exec(value);
+    if(!m)return null;
+    const amount=readWorkoutNumber(m[1]);
+    return Number.isSafeInteger(amount)&&amount>0&&amount<=2000?amount+" "+m[2]:null;
+  }
   const spokenSetWithUnits = new RegExp("^(?:(?:i finish(?:ed)? (?:my|the) set[,.]?\\s*)?(?:i did |i got |did |got |log )|set complete[,.]?\\s*)(" + workoutNumber + ")(?: reps?)? (?:at|with) (" + workoutNumber + ")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|in each hand|a hand|per dumbbell|total|combined|altogether|for both))?$");
   const exactUnnumberedWakeSet=new RegExp("^(?:i (?:did|got) )?("+workoutNumber+") reps? (?:at|with) ("+
     workoutNumber+")\\s*(pounds?|lbs?|kg|kilograms?)(?: (each|per hand|per dumbbell))?[.!]?$","i");
-  function parseExactUnnumberedWakeSet(raw) {
+  function parseExactUnnumberedWakeSet(raw,{allowCompletedSetLead=false}={}) {
     if(typeof raw!=="string"||raw.length>120||/[?\r\n]/.test(raw))return null;
-    const match=exactUnnumberedWakeSet.exec(raw.trim().toLowerCase());
+    let text=raw.trim().toLowerCase();
+    // This lead is enabled only for a wake-origin set review. The measured
+    // report still has to match the entire existing grammar.
+    if(allowCompletedSetLead)text=text.replace(/^i finished my set, (?=i did )/,"");
+    const match=exactUnnumberedWakeSet.exec(text);
     if(!match)return null;
     const reps=readWorkoutNumber(match[1]),load=readWorkoutNumber(match[2]);
     return Number.isInteger(reps)&&reps>=1&&reps<=100&&Number.isFinite(load)&&load>0&&load<=2000?
@@ -369,6 +380,23 @@
       ["bodyFatPct",/^what(?:'s| is) my (?:saved )?body fat(?: percentage)?$/]
     ].find(([,pattern])=>pattern.test(q))?.[0]||null;
   }
+  const activeRemovalLead=/^remove (.{1,80}?) from this workout[.!]?$/i;
+  function activeRemovalName(input){
+    return typeof input==="string"&&!/[?\r\n]/.test(input)?activeRemovalLead.exec(input.trim())?.[1]?.trim()??null:null;
+  }
+  function exactActiveRemoval(workout,name){
+    if(!Array.isArray(workout?.exercises)||workout.exercises.length<2||typeof name!=="string"||
+       workout.outdoorRun||workout.interval||workout.phaseTimer||workout.restEnd||workout.restPausedMs)return null;
+    const label=value=>typeof value==="string"?value.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase():"";
+    const named=workout.exercises.filter(e=>label(e?.name)===label(name));
+    if(!label(name)||named.length!==1)return null;
+    const [exercise]=named;
+    if(typeof exercise.uid!=="string"||!exercise.uid||workout.exercises.filter(e=>e?.uid===exercise.uid).length!==1||
+       !["strength","cardio","mobility"].includes(exercise.kind)||exercise.group||exercise.skipped||exercise.feedback||exercise.note||!Array.isArray(exercise.sets)||!exercise.sets.length||
+       exercise.sets.some(s=>!s||s.done!==false||s.at!=null||s.feedback||s.note||s.rir!=null||s.r||s.w||s.rpe||s.hr||s.dist||s.min||s.sec||s.interval)||
+       workout.restSource?.exercise===exercise.uid)return null;
+    return {exercise,index:workout.exercises.indexOf(exercise)};
+  }
   function parse(input, checkCompound=true) {
     const physicalField=savedPhysicalQuestion(input);
     if(physicalField)return {type:"get_saved_physical_field",field:physicalField};
@@ -544,6 +572,20 @@
     // BR3-28.01: everyday ways of saying the warm-up is done; the dispatcher still asks for actual minutes.
     if (/^(?:i (?:already |just )?warmed up(?: already| at home| on the way)?|(?:i'm |i am )?already warmed up)$/.test(text))
       return {type:"workout_phase_finished",phase:"warmup"};
+    // Dictation often puts the duration before the phase name. Route only a
+    // complete command to the same timed review, never a question or compound.
+    const durationFirstPhase=source.length<=100&&!/[?\r\n;]/.test(source)&&
+      /^(?:please )?start (?:a )?(\d+(?:\.\d+)?|[a-z]+)[- ‐‑]minutes? (warm[ -]?up|cool[ -]?down) timer(?: please)?$/.exec(text);
+    if(durationFirstPhase){
+      const phase=durationFirstPhase[2].startsWith("warm")?"warmup":"cooldown";
+      const minutes=readNumber(durationFirstPhase[1]),mode="start";
+      if(!Number.isInteger(minutes)||minutes<1||minutes>15)return {type:"workout_phase_invalid",phase,mode};
+      return {type:"workout_phase",phase,mode,minutes};
+    }
+    const elapsedPhaseReview=source.length<=100&&!/[?\r\n;]/.test(source)&&
+      /^(?:please )?review (?:the |my )?(?:elapsed )?(warm[ -]?up|cool[ -]?down) time(?: please)?$/.exec(text);
+    if(elapsedPhaseReview)
+      return {type:"workout_phase",phase:elapsedPhaseReview[1].startsWith("warm")?"warmup":"cooldown",mode:"review"};
     const phaseMatch = /^(how do i|guide me through|status of|start|pause|resume|review|discard|skip|log) (?:(?:a|the|my) )?(warm[ -]?up|cool[ -]?down)(?: timer)?(?: (?:for|as) (\d+(?:\.\d+)?|[a-z]+) minutes?)?$/.exec(text);
     if (phaseMatch) {
       const [,verb,phaseName,value] = phaseMatch;
@@ -907,6 +949,22 @@
 
   const resolvePairedGuidedSet=(exercises,index)=>resolvePairedGuidedSets(exercises,index)?.[0]??null;
 
+  // Preview one additional round without mutating either member. The caller
+  // still has to prove the reviewed workout at the durable write boundary.
+  function pairedRoundAddition(exercises,index){
+    const pending=resolvePairedGuidedSets(exercises,index);
+    if(!pending)return null;
+    const group=exercises[index].group;
+    const members=exercises.flatMap((e,ei)=>e?.group===group?[{ei,uid:e.uid}]:[]);
+    const rounds=exercises[index].sets.length;
+    const advertised=target=>typeof target?.sets==="number"?target.sets:
+      typeof target?.sets==="string"&&/^[1-9][0-9]{0,2}$/.test(target.sets)?Number(target.sets):null;
+    if(rounds>=100||members.some(({ei})=>advertised(exercises[ei].target)!==rounds))return null;
+    const following=pending[0];
+    return {group,members,rounds,after:rounds+1,
+      next:following?{exercise:exercises[following.ei].uid,set:exercises[following.ei].sets[following.si].id}:null};
+  }
+
   const voices = ["marin", "cedar", "coral", "verse", "sage", "ash", "alloy", "ballad", "echo", "shimmer"];
   const styleVoices = P.autoVoices;
   const styleLabels = P.labels;
@@ -937,7 +995,7 @@
     const text=String(value || "").trim();
     return text===heartRateCue || text===feedbackCheckCue || recurringCues.includes(text);
   };
-  const api = {resolvePairedGuidedSet, resolvePairedGuidedSets, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
+  const api = {parseExactSpokenWeightWords,activeRemovalName, exactActiveRemoval, resolvePairedGuidedSet, resolvePairedGuidedSets, pairedRoundAddition, temporarySpokenGymLocation, isUnscopedPresentPain, exactTimedStrengthSeconds, describeTimedStrengthTarget, equipmentLoadLimit, describeEquipmentLoadLimit, exceedsEquipmentLoadLimit, heartRateCue, feedbackCheckCue, recurringCues, isRecurringCue, parse, parseExactUnnumberedWakeSet, parseAssistedSetResult, nextMovementQuestion, restFollowingRead, machineDistanceQuestion, splitSetEffort, setEffortFeedback, workoutChangeScope, workoutScopeNotice, parseNewPlanIntent, parseSavedPlanMove, parseSavedPhaseTarget, parseSavedSetReduction, parseTodayMove, parseSpokenAmrap, parseSpokenNumberedSide, parseEarlierIntervalBpm, parseCompletedCardioDistance, parseHeartRate, parseRepsInReserve, parseSetEffortRir, parseFeedback, parseEffortBundle, loadProposal, cameraEvidence, encouragement, exerciseEncouragement,
     voices, styleVoices, styleLabels, preferredVoice, personalities:P};
   if (typeof module !== "undefined") module.exports = api;
   else root.RWGuided = api;

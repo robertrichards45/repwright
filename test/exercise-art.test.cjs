@@ -1,0 +1,85 @@
+// Exercise illustrations: every mapped exercise exists, every illustration has its three frames,
+// and the attribution the CC BY-SA 4.0 license requires ships with the files.
+const test = require("node:test"), assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path");
+global.window = global;
+require("../public/data.js"); require("../public/exercise-art.js");
+const dir = path.join(__dirname, "../public/exercise-art");
+const art = window.RW_EXERCISE_ART;
+
+test("every illustrated exercise is in the catalog and has three frames", () => {
+  const names = new Set(RW.EX_RAW.map(r => r[0]));
+  assert.ok(Object.keys(art.map).length >= 150);
+  for (const [name, slug] of Object.entries(art.map)) {
+    assert.ok(names.has(name), `${name} is not a catalog exercise`);
+    assert.match(slug, /^[a-z0-9-]+$/);
+    for (const f of [1, 2, 3]) {
+      const file = path.join(dir, slug, `${f}.webp`);
+      assert.ok(fs.existsSync(file), `${slug}/${f}.webp missing`);
+      assert.equal(fs.readFileSync(file).subarray(8, 12).toString("latin1"), "WEBP", `${slug}/${f}.webp is not WebP`);
+    }
+  }
+});
+
+test("no unused illustration folders ship", () => {
+  const used = new Set(Object.values(art.map));
+  for (const d of fs.readdirSync(dir, {withFileTypes: true})) if (d.isDirectory()) assert.ok(used.has(d.name), `${d.name} unused`);
+});
+
+test("attribution and license notice ship with the artwork and the app credits it", () => {
+  const attribution = fs.readFileSync(path.join(dir, "ATTRIBUTION.md"), "utf8");
+  for (const s of ["Workout Guide", "Bryl Lim", "Everkinetic", "CC BY-SA 4.0", "resized"]) assert.ok(attribution.includes(s), s);
+  assert.match(fs.readFileSync(path.join(dir, "LICENSE-NOTICE.txt"), "utf8"), /CC BY-SA 4\.0/);
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /Workout Guide<\/a> by Bryl Lim, based on <a href="https:\/\/github.com\/everkinetic\/data"/);
+  assert.match(app, /creativecommons\.org\/licenses\/by-sa\/4\.0/);
+});
+
+test("close matches name what the picture shows, and only mapped exercises are close matches", () => {
+  const similar = art.similar || {};
+  assert.ok(Object.keys(similar).length >= 40);
+  for (const [name, shown] of Object.entries(similar)) {
+    assert.ok(art.map[name], `${name} has a close-match note but no illustration`);
+    assert.ok(typeof shown === "string" && shown.length >= 4 && shown.length <= 60, `${name}: ${shown}`);
+  }
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /Similar movement shown:/);
+});
+
+test("Everkinetic-sourced folders are credited to Everkinetic and documented", () => {
+  const ek = art.everkinetic || [];
+  assert.ok(ek.length >= 10);
+  const used = new Set(Object.values(art.map));
+  for (const slug of ek) assert.ok(used.has(slug), `${slug} listed but unused`);
+  const attribution = fs.readFileSync(path.join(dir, "ATTRIBUTION.md"), "utf8");
+  assert.match(attribution, /Everkinetic illustrations[\s\S]*Greg Priday[\s\S]*CC BY-SA 4\.0/);
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /RW_EXERCISE_ART\?\.everkinetic[\s\S]{0,400}Recolored and resized for the app/);
+});
+
+test("one-sided and two-sided variants never share a picture (issue #794)", () => {
+  const one = /\b(?:single[- ](?:arm|leg)|one[- ](?:arm|leg)|suitcase|kroc)\b/i, oneArt = /\b(?:single|one)-/;
+  for (const [name, slug] of Object.entries(art.map))
+    assert.equal(one.test(name), oneArt.test(slug), `${name} shows ${slug}`);
+  for (const name of ["Single-leg leg press", "Single-leg leg extension", "Single-arm lat pulldown", "Suitcase carry (one dumbbell)"])
+    assert.equal(art.map[name], undefined, `${name} must show no picture rather than the two-sided movement`);
+  assert.equal(art.map["Horizontal leg press (machine)"], "leg-press");
+});
+
+test("small previews use exact matches only; the detail view labels a close match", () => {
+  const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+  assert.match(app, /const exerciseArt = x => exerciseArtAny\(x\) && !window\.RW_EXERCISE_ART\?\.similar\?\.\[x\.n\]/);
+  assert.match(app, /function exerciseArtFigure\(x\) \{\n  const art = exerciseArtAny\(x\)/);
+  const premium = fs.readFileSync(path.join(__dirname, "../public/premium.js"), "utf8");
+  assert.match(premium, /!window\.RW_EXERCISE_ART\?\.similar\?\.\[item\.ex\]&&window\.RW_EXERCISE_ART\?\.map/);
+});
+
+test("bodyweight-only training has back work: no-equipment rows exist (builder quality, 2026-12-17)", () => {
+  const bwOnly = RW.EX_RAW.filter(r => r[3] === "bw");
+  for (const name of ["Doorway row", "Towel doorway row"]) {
+    const row = bwOnly.find(r => r[0] === name);
+    assert.ok(row, `${name} is a bodyweight-only exercise`);
+    assert.equal(row[4], "hpull"); assert.equal(row[1], "back");
+  }
+  assert.ok(bwOnly.some(r => r[0] === "Reverse snow angel" && r[4] === "reardelt" && r[6].includes("X")));
+});

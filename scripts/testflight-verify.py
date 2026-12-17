@@ -63,7 +63,7 @@ def inspect_ipa(ipa, config, *, require_distribution_signature=True):
             require(ats.get(key, False) is False, "Unrestricted transport security override: " + key)
         require(not ats.get("NSExceptionDomains"), "Unexpected transport domain exceptions")
         for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
-                    "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"):
+                    "NSHealthUpdateUsageDescription", "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"):
             require(isinstance(info.get(key), str) and bool(info[key].strip()), "Missing " + key)
         exe = info.get("CFBundleExecutable", "")
         require(isinstance(exe, str) and exe and "/" not in exe and "\\" not in exe and exe not in (".", ".."), "Invalid executable name")

@@ -164,9 +164,12 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
     if (!ui.has(selector)) ui.set(selector, {checked:false});
     return ui.get(selector);
   }};
-  const window = {addEventListener() {}};
-  const document = {hidden:false, addEventListener() {}, querySelector:() => null};
-  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided,clearTimeout});
+  const events={window:new Map(),document:new Map()};
+  const bind=(type,name,cb)=>events[type].set(name,[...(events[type].get(name)||[]),cb]);
+  const emit=(type,name,event={})=>events[type].get(name)?.forEach(cb=>cb(event));
+  const window = {location:{hash:"#train"},addEventListener:(name,cb)=>bind("window",name,cb)};
+  const document = {hidden:false, addEventListener:(name,cb)=>bind("document",name,cb), querySelector:() => null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"), "utf8"), {window,document,RWGuided,clearTimeout,URL});
   const guide = window.RWGuidedSession.install({
     state:() => state,
     currentSet:() => z.done ? {e, ei:0, si:1} : {e, ei:0, si:0},
@@ -202,8 +205,27 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
   assert.equal(z.done, true);
   assert.equal(z.r, "6");
   assert.match(guide.controls(), /About right/);
+  for(const interruption of ["route","pagehide","hidden"]){
+    await guide.submit("too hard");
+    assert.match(guide.controls(),/Confirm to save/);
+    assert.equal(S.guidedLoads,undefined);
+    if(interruption==="route"){
+      window.location.hash="#today";
+      emit("window","hashchange",{oldURL:"https://fixture.test/#train"});
+      window.location.hash="#train";
+      emit("window","hashchange",{oldURL:"https://fixture.test/#today"});
+    }else if(interruption==="pagehide"){
+      emit("window","pagehide");
+    }else{
+      document.hidden=true;
+      emit("document","visibilitychange");
+      document.hidden=false;
+      emit("document","visibilitychange");
+    }
+    await guide.submit("confirm weight");
+    assert.equal(S.guidedLoads,undefined,interruption+" must not save the old suggested weight");
+  }
   await guide.submit("too hard");
-  assert.equal(S.guidedLoads, undefined);
   await guide.submit("confirm weight");
   assert.equal(S.guidedLoads.p.bench.weight, 95);
   const later = {programId:"p", exercises:[{exId:"bench",kind:"strength",sets:[{t:"n",w:""},{t:"w",w:""}]}]};
@@ -392,7 +414,7 @@ test("exercise feedback interprets an early cardio stop and motivation names the
   assert.match(RWGuided.exerciseEncouragement('calm', 0, {name:'Bench press',kind:'strength'}), /Bench press.*rep controlled/);
 });
 
-test("guided coach asks for lifting set feedback in rest and for feedback after the full exercise", async () => {
+test("opt-in set questions still work during rest and after the full exercise", async () => {
   const settings = new Map(), listeners = new Map(), prompts = [], messages = [], answers = [];
   const window = {
     RWCoachActions:require("../public/coach-actions.js"), RW_NATIVE:{guidedCoach:true}, addEventListener:(type, fn) => listeners.set(type, fn),
@@ -411,7 +433,7 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
     state:() => ({ACTIVE,S,SERVER:{online:false},restEnd}), currentSet:() => ({e:exercise,si:1}),
     lastLoggedSet:() => ({set:second.done ? second : first}),
     setNumber:() => 2, sheet:() => ({querySelector(selector) {
-      if (!settings.has(selector)) settings.set(selector,{checked:['#guideEffort','#guideSpoken'].includes(selector)});
+      if (!settings.has(selector)) settings.set(selector,{checked:['#guideEffort','#guideSpoken','#guideEachSetFeedback'].includes(selector)});
       return settings.get(selector);
     }}),
     native:message => messages.push(message), closeSheet() {}, render() {}, saveState() {}, esc:x=>x,
@@ -437,6 +459,59 @@ test("guided coach asks for lifting set feedback in rest and for feedback after 
   assert.equal(answers[1].set, undefined);
   assert.equal(answers[1].e, exercise);
   await new Promise(resolve => setImmediate(resolve));
+  guide.stop();
+});
+
+test("default Guided feedback asks once after four working sets and saves exercise evidence", async () => {
+  const prompts=[], messages=[], listeners=new Map(), saved=[];
+  const actions=require("../public/coach-actions.js");
+  const window={RWCoachActions:actions,RW_NATIVE:{guidedCoach:true},location:{hash:"#train"},
+    addEventListener:(event,callback)=>listeners.set(event,callback),
+    SpeechSynthesisUtterance:class { constructor(text){this.text=text;} },
+    speechSynthesis:{getVoices:()=>[{lang:"en-US",localService:true}],speak(cue){prompts.push(cue.text);cue.onend();}}};
+  const document={hidden:false,querySelector:()=>null,addEventListener(){}};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+    window,document,RWGuided,AbortController,setTimeout,clearTimeout,navigator:{language:"en-US"},
+  });
+  const now=Date.now();
+  const sets=Array.from({length:4},(_,index)=>({id:"set-"+index,t:"n",done:false,w:"135",r:"8",u:"lb"}));
+  const exercise={uid:"lift",exId:"bench",name:"Bench press",kind:"strength",target:{sets:4,reps:"8"},sets};
+  const ACTIVE={id:"workout",start:now-60000,exercises:[exercise]};
+  const S={settings:{guideEffort:true,guideSpoken:true}}; // Existing users have no new opt-in.
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE,S,SERVER:{online:false},restEnd:now+60000}),
+    currentSet:()=>({e:exercise,si:sets.findIndex(row=>!row.done)}),
+    lastLoggedSet:()=>({exercise,set:sets.findLast(row=>row.done)}),
+    native:message=>messages.push(message),render(){},saveState(){},
+    savePromptAnswer:async ({exercise:e,set},text,options)=>{
+      assert.equal(set,undefined);
+      assert.equal(e,exercise);
+      assert.equal(options.preserveRecordedCardioTime,true);
+      e.feedback=RWGuided.parseFeedback(text); saved.push(text);
+      return {ok:true};
+    },
+  });
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  guide.autoStart();
+  for(let index=0;index<sets.length;index++){
+    Object.assign(sets[index],{done:true,at:now-10+index});
+    guide.afterSet(sets[index],exercise);
+    await flush();
+    assert.equal(messages.filter(m=>m.type==="guidedListen").length,index===3?1:0);
+    assert.equal(prompts.filter(line=>/how did/i.test(line)).length,index===3?1:0);
+  }
+  guide.afterSet(sets[3],exercise);
+  await flush();
+  assert.equal(prompts.filter(line=>/how did that exercise feel overall/i.test(line)).length,1);
+  const id=messages.find(m=>m.type==="guidedListen").id;
+  const complete="It felt good but my lower back started hurting.";
+  listeners.get("rw-guided-result")({detail:{id,text:complete}});
+  await flush();
+  assert.deepEqual(saved,[complete]);
+  assert.ok(sets.every(row=>!row.feedback));
+  const signals=actions.feedbackSignals([ACTIVE],"bench",4,{now});
+  assert.equal(signals.concern,true);
+  assert.match(actions.feedbackProposal(signals,{name:exercise.name,load:135}).safety,/won’t add load/);
   guide.stop();
 });
 
@@ -598,6 +673,28 @@ test("warm-up and cool-down commands are specific and require actual durations f
   assert.equal(RWGuided.parse("I already told her to skip the cool-down").type,"question");
 });
 
+test("duration-first spoken phase timers stay local, exact, and bounded", () => {
+  for(const [words,phase,minutes] of [
+    ["Start a one-minute warm-up timer", "warmup", 1],
+    ["Hey Coach, please start a fifteen minute cool down timer.", "cooldown", 15],
+    ["Start a 5‑minute cooldown timer please", "cooldown", 5]
+  ])assert.deepEqual(RWGuided.parse(words),{type:"workout_phase",phase,mode:"start",minutes},words);
+  for(const words of ["Start a zero-minute warm-up timer","Start a sixteen-minute warm-up timer","Start a 1.5-minute warm-up timer"])
+    assert.deepEqual(RWGuided.parse(words),{type:"workout_phase_invalid",phase:"warmup",mode:"start"},words);
+  for(const words of ["Start a one-minute warm-up timer?", "Don’t start a one-minute warm-up timer",
+    "Start a one-minute warm-up timer and log 8 reps", "Start a one-minute warm-up timer; skip it",
+    "Start a one-minute warm-up timer tomorrow", "I started a one-minute warm-up timer"])
+    assert.notEqual(RWGuided.parse(words).type,"workout_phase",words);
+});
+
+test("reviewing phase time is distinct from logging it", () => {
+  assert.deepEqual(RWGuided.parse("Review warm-up time"),{type:"workout_phase",phase:"warmup",mode:"review"});
+  assert.deepEqual(RWGuided.parse("Please review the elapsed cooldown time"),{type:"workout_phase",phase:"cooldown",mode:"review"});
+  for(const words of ["Review warm-up time?", "Don't review warm-up time", "Review warm-up time and save it",
+    "Review warm-up time; skip it", "I reviewed warm-up time", "Review tomorrow's warm-up time"])
+    assert.notEqual(RWGuided.parse(words).type,"workout_phase",words);
+});
+
 test("guided gym changes require explicit inventory and do not guess unknown machines",()=>{
   assert.deepEqual(RWGuided.parse("Today I have dumbbells and a bench"),{type:"workout_equipment",available:["bn","db"]});
   assert.deepEqual(RWGuided.parse("For this workout I only have bodyweight only"),{type:"workout_equipment",available:[]});
@@ -704,7 +801,7 @@ test("a workout equipment-limit readback is not a suggested lift",()=>{
 });
 
 test("a saved set feedback receipt keeps the selected AI voice without sending the workout note", async () => {
-  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false} = {}) {
+  async function run({device=false, phoneSelected=false, pain=false, panel=false, cached=false, bundle=false, failed=false, unverified=false} = {}) {
     const requests=[], deviceSpeech=[], nativeMessages=[], selectedPlayback=[], incidents=[], listeners=new Map(), controls=new Map();
     const first={id:"set-1", done:true, at:Date.now()}, next={id:"set-2"};
     const exercise={uid:"exercise", name:"Private custom exercise label", kind:"strength", sets:[first,next]};
@@ -732,12 +829,13 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
       state:()=>({S,ACTIVE,SERVER:{online:true,ai:true,provider:"openai",guidedCueLookup:true},restEnd:Date.now()+60000}),
       currentSet:()=>({e:exercise,si:1}),lastLoggedSet:()=>({exercise,set:first}),setNumber:()=>1,
       sheet:()=>({querySelector(selector){
-        if(!controls.has(selector)) controls.set(selector,{checked:["#guideSpoken","#guideEffort"].includes(selector)});
+        if(!controls.has(selector)) controls.set(selector,{checked:["#guideSpoken","#guideEffort","#guideEachSetFeedback"].includes(selector)});
         return controls.get(selector);
       }}),
       closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,native:m=>nativeMessages.push(m),
       playWorkoutPrompt:async blob=>{selectedPlayback.push(blob.fixture);return true;},blobToB64:async blob=>blob.fixture,
       savePromptAnswer:async(target,value)=>{
+        if(unverified)return {ok:false,reason:"unverified"};
         if(failed)return {ok:false,reason:"storage"};
         target.set.feedback={note:value};return {ok:true};
       },
@@ -767,7 +865,7 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
     }
     const status=guide.controls();
     guide.stop();
-    if(failed)assert.equal(first.feedback,undefined);
+    if(failed||unverified)assert.equal(first.feedback,undefined);
     else assert.match(first.feedback?.note||"",bundle?/^About right$/:pain?/knee felt painful/:/private marker/);
     assert.doesNotMatch(JSON.stringify(requests), /Private custom exercise label|private marker|knee|pain/);
     return {requests,deviceSpeech,clips:nativeMessages.filter(m=>m.type==="guidedCue").map(m=>m.audio),
@@ -824,6 +922,10 @@ test("a saved set feedback receipt keeps the selected AI voice without sending t
   assert.deepEqual(bundled.after,[]);
   assert.deepEqual(bundled.clips,[]);
   assert.deepEqual(bundled.incidents,["voice"]);
+  const uncertainBundle=await run({bundle:true,cached:true,unverified:true});
+  assert.match(uncertainBundle.status,/couldn’t verify whether that set feedback saved.*Check.*Train.*voice cutoff/i);
+  assert.doesNotMatch(uncertainBundle.status,/wasn’t saved|retry it/i);
+  assert.deepEqual(uncertainBundle.incidents,["voice"]);
 });
 
 
@@ -937,7 +1039,7 @@ test("typed Guided food reviews are one-use, exact, local and do not steal worko
       if(current)current.isConnected=false;
       const nodes=new Map();
       current={isConnected:true,html,querySelector(s){
-        if(!nodes.has(s))nodes.set(s,{checked:s==="#guideEffort",value:"",addEventListener(){}});
+        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideEachSetFeedback"].includes(s),value:"",addEventListener(){}});
         return nodes.get(s);
       }};
       return current;
@@ -1069,7 +1171,7 @@ test("only the exact screened final result from the on-screen Guided Voice check
       if(current)current.isConnected=false;
       const nodes=new Map();
       current={isConnected:true,html,querySelector(s){
-        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideSpoken","#guideHeartRate"].includes(s)||
+        if(!nodes.has(s))nodes.set(s,{checked:["#guideEffort","#guideSpoken","#guideHeartRate","#guideEachSetFeedback"].includes(s)||
           (s==="#guideConfirmationMic"&&allowConfirmMic),value:"",addEventListener(){}});
         return nodes.get(s);
       }};
@@ -1909,4 +2011,341 @@ test("generic-looking spoken gym locations need an explicit temporary scope",()=
     "I'm at Travel Gym today?","I’m at Home Gym","I’m at a different gym today"])
     assert.deepEqual(parse(text),{label:null},text);
   assert.equal(parse("I’m at Holiday Gym today"),null);
+});
+
+test("a disconnected Guided mic bridge allows immediate retry without a phantom capture or write", async () => {
+  const messages=[], listeners=new Map(), timers=new Map();
+  let sequence=0, reachable=false, audioReady=true, writes=0;
+  const workout={id:"bridge-fixture",exercises:[{uid:"lift",name:"Bench press",kind:"strength",sets:[{id:"set",t:"n",done:false}]}]};
+  const window={RW_NATIVE:{guidedCoach:true,platform:"ios",coachWake:true},location:{hash:"#train"},
+    addEventListener:(name,fn)=>listeners.set(name,fn)};
+  const document={hidden:false,addEventListener(){},querySelector:()=>null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{
+    window,document,RWGuided,AbortController,navigator:{language:"en-US"},
+    setTimeout(fn,ms){timers.set(++sequence,{fn,ms});return sequence;},clearTimeout(id){timers.delete(id);}
+  });
+  const options=new Map();
+  const S={settings:{coachWakeEnabled:true,guideSpoken:false,units:"lb"}};
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE:workout,S,SERVER:{online:false},restEnd:0}),currentSet:()=>({e:workout.exercises[0],si:0}),setNumber:()=>1,
+    workoutTarget:value=>value?.id,restHandoffAudioReady:()=>audioReady,
+    sheet:()=>({querySelector(selector){if(!options.has(selector))options.set(selector,{checked:false});return options.get(selector);}}),
+    closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
+    native(message){messages.push(message);return message.type!=="guidedListen"||reachable;},
+    completeSet(){writes++;}
+  });
+  guide.open(); await options.get("#guideStart").onclick();
+  const start=messages.length;
+  assert.equal(guide.listenFromNativeWake(),false);
+  assert.match(guide.controls(),/Couldn’t reach the iPhone microphone/);
+  const first=messages.slice(start).find(m=>m.type==="guidedListen");
+  assert.equal(first.source,"wake");
+  assert.equal([...timers.values()].some(t=>t.ms===18000),false);
+  assert.equal(messages.slice(start).some(m=>m.type==="guidedStop"),false);
+  reachable=true;
+  assert.equal(guide.listenFromNativeWake(),true);
+  const second=messages.findLast(m=>m.type==="guidedListen");
+  assert.equal(second.source,"wake");
+  assert.notEqual(second.id,first.id);
+  listeners.get("rw-guided-result")({detail:{id:first.id,text:"eight reps at 135 pounds"}});
+  assert.equal(writes,0);
+  assert.equal(workout.exercises[0].sets[0].done,false);
+
+  // A brief no-speech callback may try once automatically. If that post
+  // fails, do not replace the precise bridge error with a generic hint.
+  listeners.get("rw-guided-result")({detail:{id:second.id,notice:"I didn’t hear a clear command. Check in again or type it."}});
+  assert.match(guide.controls(),/Trying the microphone once more/);
+  const retry=[...timers.entries()].find(([,timer])=>timer.ms===700);
+  assert.ok(retry);
+  timers.delete(retry[0]);
+  reachable=false;
+  retry[1].fn();
+  assert.match(guide.controls(),/Couldn’t reach the iPhone microphone/);
+  assert.equal([...timers.values()].some(t=>t.ms===18000),false);
+  reachable=true;
+  assert.equal(guide.listenFromNativeWake(),true);
+  const third=messages.findLast(m=>m.type==="guidedListen");
+  assert.notEqual(third.id,second.id);
+  listeners.get("rw-guided-result")({detail:{id:third.id,notice:"I didn’t hear a clear command. Check in again or type it."}});
+  assert.match(guide.controls(),/Trying the microphone once more/);
+  const cancelled=[...timers.entries()].find(([,timer])=>timer.ms===700);
+  assert.ok(cancelled);
+  timers.delete(cancelled[0]);
+  const beforeCancel=messages.length;
+  audioReady=false;
+  cancelled[1].fn();
+  assert.match(guide.controls(),/Mic off/);
+  assert.doesNotMatch(guide.controls(),/Trying the microphone once more/);
+  assert.equal(messages.length,beforeCancel,"an audio owner change never starts or stops a microphone");
+  assert.equal(writes,0);
+  guide.stop();
+});
+
+test("remove from this workout resolves one untouched exact exercise without mutating any workout data",()=>{
+  const named={uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]};
+  const recorded={uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8",w:"125"}]};
+  const workout={id:"sample",programId:"keep",exercises:[recorded,named]};
+  const before=JSON.stringify(workout);
+  assert.equal(RWGuided.activeRemovalName("Remove stationary bike from this workout."),"stationary bike");
+  for(const phrase of ["Remove stationary bike from my program","Remove stationary bike from yesterday's workout","Remove stationary bike from this workout?","Remove stationary bike from this workout and bench"])assert.equal(RWGuided.activeRemovalName(phrase),null);
+  assert.deepEqual(RWGuided.exactActiveRemoval(workout,"Stationary Bike"),{index:1,exercise:named});
+  assert.equal(RWGuided.exactActiveRemoval(workout,"bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval(workout,"Bench press"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,restEnd:123},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,phaseTimer:{}},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[...workout.exercises,{...named,uid:"extra"}]},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[recorded,{...named,sets:[{done:false,dist:"2"}]}]},"stationary bike"),null);
+  assert.equal(RWGuided.exactActiveRemoval({...workout,exercises:[named]},"stationary bike"),null);
+  assert.equal(JSON.stringify(workout),before);
+});
+
+test("Guided remove writer requires the exact visible review and verifies durable readback before updating Train",async()=>{
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const start=source.indexOf("async function dispatchGuidedAction(action)");
+  const end=source.indexOf("  const workout=ACTIVE, ordinaryNext=nextOpenSet();",start);
+  assert.ok(start>=0&&end>start);
+  const dispatch=runInNewContext(source.slice(start,end)+"}\n dispatchGuidedAction", {
+    ACTIVE:{id:"sample",programId:"keep",exercises:[
+      {uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8"}]},
+      {uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]}
+    ]},
+    RWGuided, route:()=>"train", document:{hidden:false,querySelectorAll:()=>[]}, localActiveWrites:false, guidedWrite:false, restEnd:0,
+    pausedLiftingRestMs:()=>0, finishingWorkout:false, workoutPhaseWrite:false,equipmentTodayWrite:false,phaseGuideController:null,pendingIntervalSave:false,timerMedia:null,
+    pendingSetFeedbackDrafts:()=>[], guide:{pendingExerciseFeedbackDrafts:()=>[]},
+    guidedWorkoutKey:w=>JSON.stringify(w),sameJson:(a,b)=>JSON.stringify(a)===JSON.stringify(b),
+    render:()=>{},queueOtherWindowRefresh:()=>{refreshes++;},
+    RWDB:{guardsActiveWriteLease:true, async compareAndPutActive(expected,next,{lease}){
+      if(!lease()||JSON.stringify(durable)!==expected)return false;
+      writes++;durable=JSON.parse(JSON.stringify(next));return true;
+    },async get(){return staleRead?null:durable;}}
+  });
+  let durable={id:"sample",programId:"keep",exercises:[
+    {uid:"bench",kind:"strength",name:"Bench press",sets:[{id:"s1",done:true,r:"8"}]},
+    {uid:"bike",kind:"cardio",name:"Stationary bike",sets:[{id:"r1",done:false}]}
+  ]}, writes=0,refreshes=0,staleRead=true;
+  const before=JSON.stringify(durable);
+  const action={type:"apply_exact_active_removal",name:"stationary bike",exercise:"bike",target:before};
+  assert.equal((await dispatch(action)).ok,false);
+  assert.equal(writes,0);
+  durable.note="newer peer edit";
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,false);
+  assert.equal(writes,0);
+  durable=JSON.parse(before);
+  assert.match((await dispatch({...action,guidedReviewVisible:()=>true})).message,/couldn’t verify/);
+  assert.equal(refreshes,1);
+  assert.equal(writes,1);
+  assert.deepEqual(durable.exercises,[JSON.parse(before).exercises[0]]);
+  assert.equal(durable.programId,"keep");
+  durable=JSON.parse(before);staleRead=false;
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,true);
+  assert.equal((await dispatch({...action,guidedReviewVisible:()=>true})).ok,false);
+  assert.equal(writes,2);
+});
+
+for(const withFile of [false,true])test("owned Guided Shortcut confirms only a completed exact exercise removal review "+(withFile?"with unchanged file":"without music"),async()=>{
+  const listeners=new Map(),options=new Map(),captures=[],speech=[],writes=[];
+  const workout={id:"voice-removal",start:1,exercises:[
+    {uid:"keep",name:"Bench press",kind:"strength",sets:[{id:"set-a",done:true}]},
+    {uid:"remove",name:"Dumbbell curl",kind:"strength",sets:[{id:"set-b",done:false}]}
+  ]};
+  const S={settings:{guideSpoken:true,guideConfirmationMic:true,deviceRoutineReadback:true},voiceEngine:"device"};
+  let speakOk=true,restEnd=0,offset=0,epoch=0,playing=true,selected=true;
+  class Clock extends Date{static now(){return Date.now()+offset;}}
+  const window={RW_NATIVE:{guidedCoach:true,platform:"ios"},ReactNativeWebView:{postMessage(){}},location:{hash:"#train"},
+    addEventListener:(name,fn)=>listeners.set(name,fn),SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+    speechSynthesis:{getVoices:()=>[{localService:true,lang:"en-US"}],cancel(){},speak(u){
+      speech.push(u.text);
+      queueMicrotask(()=>speakOk?u.onend?.():u.onerror?.());
+    }}};
+  const document={hidden:false,addEventListener(){},querySelector:()=>null};
+  runInNewContext(readFileSync(require.resolve("../public/guided-session.js"),"utf8"),{window,document,RWGuided,AbortController,
+    navigator:{language:"en-US"},Date:Clock,setTimeout,clearTimeout,setInterval,clearInterval});
+  const guide=window.RWGuidedSession.install({
+    state:()=>({ACTIVE:workout,S,SERVER:{online:false},restEnd}),
+    currentSet:()=>({e:workout.exercises[1],si:0}),setNumber:()=>1,workoutTarget:w=>JSON.stringify(w),lastLoggedSet:()=>null,
+    captureActiveRemovalFileMusic:()=>{const own=epoch;return withFile?()=>S.voiceEngine==="device"&&playing&&selected&&own===epoch:null;},
+    activeRemovalVoiceLabel:(_,__,file)=>!restEnd&&(!withFile||file?.()===true),optionalWorkoutCueAudioReady:()=>!withFile,
+    sheet:()=>({querySelector(k){if(!options.has(k))options.set(k,{checked:["#guideSpoken","#guideConfirmationMic"].includes(k)});return options.get(k);}}),
+    closeSheet(){},render(){},saveState(){},toast(){},esc:x=>x,
+    native(m){if(m.type==="guidedListen")captures.push(m.id);return true;},
+    dispatchAction(action){assert.equal(action.guidedReviewVisible(),true);writes.push(action);return {ok:true,message:"Removed."};}
+  });
+  const flush=()=>new Promise(r=>setImmediate(r));
+  guide.open();await options.get("#guideStart").onclick();await flush();
+  async function shortcut(text,notice){
+    offset+=text.startsWith("Remove ")?16000:2100;
+    const count=captures.length;
+    listeners.get("rw-guided-wake")();
+    assert.equal(captures.length,count+1);
+    const id=captures.at(-1);
+    listeners.get("rw-guided-result")({detail:{id,text,...(notice?{notice}:{})}});
+    await flush();await flush();
+    return id;
+  }
+  const request="Remove Dumbbell curl from this workout", confirm="confirm this exercise removal";
+  await guide.submit(request);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"a typed review cannot be confirmed by native Shortcut");
+  speakOk=false;
+  await shortcut(request);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"failed local speech cannot arm voice approval");
+  speakOk=true;
+  await shortcut(request);
+  assert.match(speech.at(-1),/confirm, followed by the words this exercise removal/);
+  await shortcut("yes");
+  assert.equal(writes.length,0);
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"ambiguous reply retires the spoken review");
+  await shortcut(request);
+  await shortcut(confirm,"Voice check-in was interrupted.");
+  assert.equal(writes.length,0);
+  await shortcut(request);
+  listeners.get("rw-private-physical-readback-revoke")();
+  await shortcut(confirm);
+  assert.equal(writes.length,0,"peer edit revokes the lease");
+  if(withFile){
+    for(const revoke of [()=>{epoch++;},()=>{playing=false;},()=>{selected=false;},()=>{S.voiceEngine="another";}]){
+      await shortcut(request);
+      revoke();
+      const count=captures.length;
+      listeners.get("rw-guided-wake")();
+      assert.equal(captures.length,count,"revoked file cannot start a confirmation capture");
+      assert.equal(writes.length,0);
+      playing=true;selected=true;S.voiceEngine="device";
+    }
+  }
+  await shortcut(request);
+  const approved=await shortcut(confirm);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].spokenActiveRemoval,true);
+  assert.equal(writes[0].activeRemovalFileLease?.()??false,withFile);
+  assert.match(speech.at(-1),/Removed the exercise/);
+  listeners.get("rw-guided-result")({detail:{id:approved,text:confirm}});
+  await shortcut(confirm);
+  assert.equal(writes.length,1,"replay cannot repeat approval");
+  guide.stop();
+});
+
+test("durable opt-out and foreground lease gate spoken removal in the real DB writer",async()=>{
+  const fs=require("node:fs"),fixture={};
+  let row={id:"exact"}, saved, writes=0;
+  const database={transaction(){
+    const tx={objectStore(){return {
+      get(key){const request={result:key==="active"?row:saved};queueMicrotask(()=>request.onsuccess?.());return request;},
+      put(value){writes++;row=value;const request={};queueMicrotask(()=>request.onsuccess?.());return request;}
+    };}};
+    setImmediate(()=>tx.oncomplete?.());
+    return tx;
+  }};
+  const indexedDB={open(){const request={result:database};queueMicrotask(()=>request.onsuccess?.());return request;}};
+  new Function("window","BroadcastChannel","indexedDB",fs.readFileSync(require.resolve("../public/db.js"),"utf8"))(fixture,undefined,indexedDB);
+  const write=(lease,policy=true)=>fixture.RWDB.compareAndPutActive(JSON.stringify({id:"exact"}),{id:"exact",removed:true},
+    {lease,requireSpokenActiveRemovalPolicy:policy});
+  const opted={guideSpoken:true,guideConfirmationMic:true,deviceRoutineReadback:true};
+  for(const change of [{guideConfirmationMic:false},{deviceRoutineReadback:false},{deviceVoiceFallback:false},{coachMicMuted:true}]){
+    saved={settings:{...opted,...change}};assert.equal(await write(()=>true),false);
+  }
+  saved={settings:opted};
+  assert.equal(await write(()=>false),false);
+  assert.equal(writes,0);
+  assert.equal(await write(()=>true,"local-file"),false);
+  saved.voiceEngine="device";
+  assert.equal(await write(()=>true,"local-file"),true);
+  assert.equal(writes,1);
+  const round=(lease,policy=true)=>fixture.RWDB.compareAndPutActive(JSON.stringify({id:"exact"}),{id:"exact",addedRound:true},
+    {lease,requireDeviceSpokenWorkoutApproval:policy});
+  row={id:"exact"};
+  for(const change of [{guideConfirmationMic:false},{deviceRoutineReadback:false},{deviceVoiceFallback:false},{coachMicMuted:true},{guideQuiet:true}]){
+    saved={voiceEngine:"device",settings:{...opted,...change}};assert.equal(await round(()=>true),false);
+  }
+  saved={voiceEngine:"coral",settings:opted};assert.equal(await round(()=>true),false);
+  saved={voiceEngine:"device",settings:opted};
+  assert.equal(await round(()=>false),false);
+  assert.equal(await round(()=>true,"local-file"),false);
+  assert.equal(writes,1);
+  assert.equal(await round(()=>true),true);
+  assert.equal(writes,2);
+});
+
+test("wake can review an exact completed set with an explicit leading completion phrase",()=>{
+  const parse=RWGuided.parseExactUnnumberedWakeSet;
+  const phrase="I finished my set, I did eight reps at 135 pounds";
+  assert.deepEqual(parse(phrase,{allowCompletedSetLead:true}),{type:"set",reps:8,load:135,unit:"lb",bodyweight:false});
+  assert.equal(parse(phrase),null,"the practice parser stays unchanged");
+  for(const text of [phrase+"?",phrase+" yesterday",phrase+" then rest",phrase+" and it was hard",
+                     "I finished my set, I plan to do eight reps at 135 pounds",
+                     "I finished my set, I did eight reps at 135",
+                     "I finished the set, I did eight reps at 135 pounds"])
+    assert.equal(parse(text,{allowCompletedSetLead:true}),null,text);
+});
+
+test("a successful phase chime does not authorize device fallback over observed workout music",async()=>{
+  const source=readFileSync(require.resolve("../public/guided-session.js"),"utf8");
+  const start=source.indexOf("    function capturePhaseTimerHandoff"),end=source.indexOf("    function captureNaturalRestHandoff",start);
+  assert.ok(start>=0&&end>start);
+  for(const [phase,engine,observed,exactFile,wantSpeech] of [
+    ["warmup","coral",true,false,false],["cooldown","coral",true,false,false],
+    ["warmup","device",true,true,true],["cooldown","device",true,true,true],["warmup","coral",false,false,true]
+  ]){
+    const spoken=[], written=[], now=Date.now(), row={}, workout={phaseTimer:{phase}},
+      next=phase==="warmup"?{e:{sets:[row]},si:0}:null, S={voiceEngine:engine,settings:{guideSpoken:true,deviceRoutineReadback:true}};
+    const capture=runInNewContext("let naturalRestHandoffAudio;\n"+source.slice(start,end)+"\ncapturePhaseTimerHandoff",{
+      state:()=>({ACTIVE:workout,S}),session:{spoken:true},routeEpoch:1,currentSet:()=>next,
+      enabled:()=>true,resting:()=>false,currentPrompt:()=>null,document:{hidden:false,querySelector:()=>null},
+      window:{location:{hash:"#train"}},phaseCueVisitStarted:now-100,describe:()=>"Next up, Bench press.",
+      api:{captureDeviceVoiceOverLocalMusic:()=>exactFile?()=>true:null,warmupHandoffAudioReady:()=>true,
+        cueExerciseName:()=>"Bench press",workoutMusicObservedPlaying:()=>observed},
+      status:line=>written.push(line),nativeRoutineCueUntil:0,request:null,audio:null,steadyHandoffAudio:null,clipKey:()=>null,
+      selectedEffortCacheAllowed:()=>false,clipCache:new Map(),restPhoneReadbackEnabled:()=>true,
+      AbortController,setInterval,clearInterval,speakOnDevice:async text=>{spoken.push(text);return true;}
+    });
+    capture(()=>true,now)();
+    await new Promise(setImmediate);
+    assert.match(written[0],/timer’s up/);
+    assert.equal(spoken.length,wantSpeech?1:0,[phase,engine,observed,exactFile].join("/"));
+  }
+});
+
+test("future weight-only decoder requires one bounded word quantity and exact unit",()=>{
+  const parse=RWGuided.parseExactSpokenWeightWords;
+  assert.equal(parse("one hundred and thirty-five lb"),"135 lb");
+  assert.equal(parse("eighty-five kg"),"85 kg");
+  for(const bad of ["135 lb","zero lb","one hundred and lb","two hundred or fifty lb","fifty","fifty lb and eight reps","fifty kg today","fifty lb or sixty lb"])
+    assert.equal(parse(bad),null,bad);
+});
+
+
+test("paired round preview proves two equal members and preserves the next exact row",()=>{
+  const row=id=>({id,t:"n",done:false,w:"",u:"lb"});
+  const a={uid:"a",group:"g",kind:"strength",target:{sets:2},sets:[row("a1"),row("a2")]};
+  const b={uid:"b",group:"g",kind:"strength",target:{sets:"2"},sets:[row("b1"),row("b2")]};
+  const other={uid:"other",kind:"strength",sets:[row("other1")]};
+  const members=[{ei:1,uid:"a"},{ei:2,uid:"b"}], exercises=[other,a,b];
+  Object.assign(a.sets[0],{done:true,at:100});
+  Object.assign(b.sets[0],{done:true,at:200});
+  const snapshot=JSON.stringify(exercises);
+  assert.deepEqual(RWGuided.pairedRoundAddition(exercises,2),
+    {group:"g",members,rounds:2,after:3,next:{exercise:"a",set:"a2"}});
+  assert.equal(JSON.stringify(exercises),snapshot);
+  Object.assign(a.sets[1],{done:true,at:300});
+  Object.assign(b.sets[1],{done:true,at:400});
+  assert.deepEqual(RWGuided.pairedRoundAddition(exercises,1),
+    {group:"g",members,rounds:2,after:3,next:null});
+  b.target.sets=1;
+  assert.equal(RWGuided.pairedRoundAddition(exercises,1),null,"mismatched saved target");
+  b.target.sets=2;
+  assert.equal(RWGuided.pairedRoundAddition(exercises,0),null,"not a pair member");
+  b.sets[0].id="a1";
+  assert.equal(RWGuided.pairedRoundAddition(exercises,1),null,"duplicate row identity");
+});
+
+test("paired round preview fails closed for malformed, unsafe and full pairs",()=>{
+  const member=(uid,len)=>({uid,kind:"strength",group:"g",target:{sets:len},
+    sets:Array.from({length:len},(_,i)=>({id:uid+i,t:"n",done:false}))});
+  assert.equal(RWGuided.pairedRoundAddition([member("a",100),member("b",100)],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",3),member("b",2)],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),{...member("b",2),sides:true}],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),{...member("b",2),feedback:{effort:"pain"}}],0),null);
+  assert.equal(RWGuided.pairedRoundAddition([member("a",2),member("b",2),member("c",2)],0),null);
 });

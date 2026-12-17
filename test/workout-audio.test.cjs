@@ -378,3 +378,127 @@ test('Coach routes explicit named music requests without misreading workout comm
   for(const words of ['Play a workout video','Start my workout','Play song X and then log 8 reps','Play song X?','Change bench press to 95 pounds'])assert.equal(parse(words),null,words);
 });
 
+
+test('Help listening stops a pending diagnostic timer and tone without touching workout audio', async () => {
+  const code=app.slice(app.indexOf('let deviceWakeCheck=null'),app.indexOf('VIEWS.help ='));
+  const elements=new Map(), messages=[], signalRequests=[];
+  const find=key=>{
+    if(!elements.has(key))elements.set(key,{textContent:'',isConnected:true,disabled:false,hidden:false});
+    return elements.get(key);
+  };
+  let time=1000, closeCount=0, unlockTone, nowTone=null;
+  class DiagnosticTone {
+    resume(){return new Promise(resolve=>{unlockTone=resolve;});}
+    close(){closeCount++;return Promise.resolve();}
+    createOscillator(){nowTone='started';throw Error('cancelled tone should never start');}
+  }
+  let resolveAlarm;
+  const state={settings:{coachMicMuted:false}};
+  const h=runInNewContext(code+`;({
+      startTimer:startDeviceTimerCheck, tick:tickDeviceTimerCheck, tone:playDeviceToneCheck,
+      voice:startDeviceMicCheck, stopVoice:stopDeviceMicCheck,
+      snapshot:()=>({timer:deviceTimerEnd, voice:!!deviceMicCheck})
+    })`,{
+    window:{RW_NATIVE:{platform:'ios',guidedCoach:true},AudioContext:DiagnosticTone,addEventListener(){}},
+    document:{hidden:false,addEventListener(){}},route:()=>'help',S:state,ACTIVE:null,AbortController,
+    Date:{now:()=>time},setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
+    $:find,$$:()=>[],runClock:String,esc:String,
+    native:x=>{messages.push({...x});return true;},
+    timerSignal:(frequency,signal)=>{
+      signalRequests.push(signal);
+      return new Promise(resolve=>{resolveAlarm=resolve;});
+    }
+  });
+  const tone = h.tone();
+  h.startTimer(); time+=10000;h.tick();
+  assert.equal(signalRequests.length,1);
+  h.voice(true);
+  assert.equal(signalRequests[0].aborted,true);
+  assert.equal(closeCount,1);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].type,'guidedListen');
+  assert.equal(messages[0].source,'wake');
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  unlockTone();resolveAlarm('started');await tone;
+  assert.equal(nowTone,null);
+  assert.match(find('#deviceTimerStatus').textContent,/cancelled so it won’t play/);
+  await h.tone();h.startTimer();
+  assert.equal(h.snapshot().timer,0);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,true);
+  h.stopVoice('',false);
+  assert.equal(find('[data-act="deviceToneCheck"]').disabled,false);
+  h.startTimer();
+  assert.equal(h.snapshot().timer,time+10000);
+});
+
+test('opening and leaving the exercise guide do not arm workout audio',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{armWorkoutAudio(){count++;}});
+  const interaction=(selector=null,panelClass=null,isTrusted=true)=>route({isTrusted,target:{
+    closest(s){if(s==='#sheet')return panelClass?{querySelector:q=>q===panelClass?{}:null}:null;
+      return s===selector?{}:null;}
+  }});
+  interaction('[data-act="exMenu"]');
+  interaction('[data-act="exDetail"]');
+  interaction(null,'.exercise-guide-sheet');
+  assert.equal(count,0);
+  interaction(null,null,false);
+  assert.equal(count,0);
+  interaction();
+  assert.equal(count,1);
+});
+
+test('opening, accepting and leaving the paired-round review do not arm workout audio',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0,open=false;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{
+    ACTIVE:{exercises:[{group:"A"},{}]},
+    $:selector=>open&&selector==="#sheet .superset-round-sheet"?{}:null,
+    armWorkoutAudio(){count++;}
+  });
+  const target=(index,panel)=>({closest(s){
+    if(s==="#sheet"&&panel)return {querySelector:q=>q===".superset-round-sheet"?{}:null};
+    if(s==='[data-act="addSet"]'&&Number.isInteger(index))return {dataset:{ei:String(index)}};
+    return null;
+  }});
+  route({isTrusted:true,target:target(0,false)});
+  route({isTrusted:true,target:target(null,true)});
+  open=true;route({isTrusted:true,key:"Escape",target:target(null,false)});
+  assert.equal(count,0);
+  route({isTrusted:true,target:target(1,false)});
+  assert.equal(count,1,"ordinary Add set retains its prior gesture behavior");
+});
+
+test('logging a set does not acquire workout audio over observed iPhone music',()=>{
+  const source=app.slice(app.indexOf('const armAudioOnInteraction='),app.indexOf('document.addEventListener("click",armAudioOnInteraction'));
+  let count=0,playing=true,aged=false;
+  const route=runInNewContext(source+'\narmAudioOnInteraction',{
+    armWorkoutAudio(){count++;},
+    protectWorkoutMusicFromTimerMedia(){return playing;},
+    staleWorkoutAppleMusic(){return aged;},quietManualFinalSet(){return false;}
+  });
+  const interaction=()=>route({isTrusted:true,target:{closest:s=>s==='[data-act="doneSet"]'?{}:null}});
+  interaction();
+  assert.equal(count,0,'do not acquire audio over verified playback');
+  playing=false;aged=true;
+  interaction();
+  assert.equal(count,0,'do not acquire audio over an expired playback observation');
+  aged=false;
+  interaction();
+  assert.equal(count,1,'without observed music, prepare the existing audio path');
+});
+
+test('silent manual final-set exception is limited to installed iOS, Coach off, and no planned rest',()=>{
+  const source=app.slice(app.indexOf('function quietManualFinalSet('),app.indexOf('// A zero-rest final lifting set'));
+  const first={t:'n',done:true}, last={t:'n',done:false};
+  const exercise={kind:'strength',sets:[first,last],target:{rest:0}};
+  const workout={guidanceOff:true,exercises:[exercise]};
+  const window={RW_NATIVE:{platform:'ios'}};
+  const quiet=runInNewContext(source+'\nquietManualFinalSet',{window,ACTIVE:workout,S:{settings:{restDefault:90}}});
+  assert.equal(quiet(0,1),true);
+  exercise.target.rest=90; assert.equal(quiet(0,1),false);
+  exercise.target.rest=0; workout.guidanceOff=false; assert.equal(quiet(0,1),false);
+  workout.guidanceOff=true; first.done=false; assert.equal(quiet(0,1),false);
+  first.done=true; window.RW_NATIVE=null; assert.equal(quiet(0,1),false);
+});

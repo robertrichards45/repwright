@@ -33,7 +33,7 @@ async def paired_automatic_feedback(browser):
     await page.evaluate("""async()=>{
       const s=window.__rw.state.S;
       Object.assign(s.settings,{restDefault:90,guideAutoStart:false,guideQuiet:false,
-        guideSpoken:true,guideEffort:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
+        guideSpoken:true,guideEffort:true,guideEachSetFeedback:true,deviceRoutineReadback:true,deviceVoiceFallback:true,
         automaticWorkoutReviews:false,coachMicMuted:false,aiConsent:false});
       await RWDB.put('kv','state',s);
     }""")
@@ -47,6 +47,7 @@ async def paired_automatic_feedback(browser):
     await page.get_by_role("button",name="Add set",exact=True).click()
     await page.get_by_role("button",name="Guided Coach",exact=True).click()
     await page.locator("#guideEffort").check()
+    await page.locator("#guideEachSetFeedback").check()
     await page.locator("#guideSpoken").check()
     await page.locator("#guideStart").click()
     active=lambda: page.evaluate("()=>RWDB.get('kv','active')")
@@ -134,6 +135,7 @@ async def main():
         await page.get_by_role("button",name="Add set",exact=True).click()
         await page.get_by_role("button", name="Guided Coach", exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
 
@@ -238,7 +240,11 @@ async def main():
         assert not await page.evaluate("async () => (await RWDB.get('kv','active')).exercises[0].sets[1].feedback || null")
         # Retrying with storage still down keeps the typed edit; no second dictation.
         await draft.fill("Last two reps slowed down near lockout.")
-        await page.locator("#liveCoachFeedbackSave").click()
+        retry = page.locator("#liveCoachFeedbackSave")
+        await retry.click()
+        # The previous retry message may still be visible while Coach checks
+        # whether the second attempted write actually reached storage.
+        await expect(retry).to_be_enabled()
         await expect(status).to_contain_text("Your answer is still here to edit or retry")
         await expect(draft).to_have_value("Last two reps slowed down near lockout.")
         # Leaving the foreground shuts down listening, not the exact recognized retry draft.
@@ -356,6 +362,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","8")]:
@@ -413,6 +420,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","7")]:
@@ -453,6 +461,7 @@ async def main():
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.locator("#guideEffort").check()
+        await page.locator("#guideEachSetFeedback").check()
         await page.locator("#guideSpoken").uncheck()
         await page.locator("#guideStart").click()
         for col,value in [("w","115"),("r","8")]:

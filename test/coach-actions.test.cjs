@@ -15,6 +15,29 @@ const bench = (id, start, sets) => ({id, start, end:start + 3600e3, name:"Upper 
     {exId:"treadmill-run", name:"Treadmill run", kind:"cardio", sets:[{id:id + "c", t:"n", min:"20", dist:"2.8 mi", done:true}]}]});
 const SESSIONS = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7]]), bench("old", NOW - 5 * DAY, [[200, 8], [200, 8], [200, 8]])];
 
+test("one lift logged on the wrong day moves its workout only when that lift is alone in it", () => {
+  const parse = C.parseHistoryCorrection, plan = (sessions, q) => C.planHistoryCorrection(sessions, parse(q), LIB, NOW);
+  for (const [q, moveTo] of [["move bench from yesterday to today", {daysAgo:0}], ["move yesterday's bench to monday", {weekday:1}],
+    ["bench yesterday was actually on sunday", {weekday:0}], ["i logged bench yesterday but it was today", {daysAgo:0}],
+    ["bench was on sunday, not yesterday", {weekday:0}], ["bench yesterday should have been 3 days ago", {daysAgo:3}]])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", moveTo, moveLift:true}, q);
+  // A whole workout, a feeling or another lift's name isn't a lift moving days.
+  assert.equal(parse("move my workout to monday"), null);
+  assert.deepEqual(parse("yesterday's workout was actually on sunday"), {daysAgo:1, moveTo:{weekday:0}});
+  for (const q of ["move bench to monday", "bench should be on monday", "bench yesterday was heavy", "squats yesterday were deep"]) assert.equal(parse(q), null, q);
+  assert.ok(parse("bench yesterday was actually incline bench").replaceWith);
+  // With the treadmill run in the same workout, Coach says it can only move the whole workout and changes nothing.
+  const shared = plan(SESSIONS, "move bench from yesterday to today");
+  assert.match(shared.invalid, /Barbell bench press shares that workout with 1 other exercise, and I can only move a whole workout\..*Nothing changed\./);
+  assert.equal(shared.historyCorrectionNoWrite, true);
+  // Alone in its workout, the lift moves with it.
+  const alone = JSON.parse(JSON.stringify(SESSIONS)); for (const x of alone) x.exercises = x.exercises.slice(0, 1);
+  const p = plan(alone, "bench yesterday was actually on sunday").proposal;
+  assert.deepEqual([p.op, p.delta, p.sessionId], ["history_move", -DAY, "y"]);
+  assert.match(p.confirm, /^I found Barbell bench press, the only exercise in yesterday’s Upper A, on .*\. I’ll move that workout to .* at the same time of day/);
+  assert.match(plan(alone, "move squats from yesterday to today").invalid, /I couldn’t find .* in that workout\. Nothing changed\./);
+});
+
 test("explicit dated History correction parses just one numbered side and exact actual values", () => {
   const q = "Correct recorded set 2 right of Barbell bench press on 2026-12-08 to 9 reps at 45 pounds";
   assert.deepEqual(C.parseExactSidedHistoryCorrection(q),
@@ -84,6 +107,73 @@ test("matches everyday exercise names, preferring what the person already does",
   assert.equal(C.matchExercise("RDLs", LIB).id, "romanian-deadlift-barbell");
   assert.equal(C.matchExercise("hack squat", LIB, ["back-squat"]).id, "hack-squat-machine", "a different variant is not swallowed by the one in the plan");
   assert.equal(C.matchExercise("qwerty flux", LIB), null);
+});
+
+test("gym shorthand: 2 plates is 225 lb, the 30s are 30 lb dumbbells, leg press plates aren't converted", () => {
+  assert.deepEqual(C.parseHistoryCorrection("bench yesterday was 2 plates"), { daysAgo: 1, exercise: "bench", weight: 225, unit: "lb", plates: 2 });
+  assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").weight, 315);
+  assert.equal(C.parseHistoryCorrection("squat yesterday was 3 plates for 5").reps, 5);
+  assert.equal(C.parseHistoryCorrection("squat yesterday was a plate a side").weight, 135);
+  assert.equal(C.parseHistoryCorrection("yesterday's curls were 25s").weight, 25);
+  assert.equal(C.parseHistoryCorrection("I used the 30s for curls yesterday").weight, 30);
+  assert.equal(C.parseHistoryCorrection("leg press yesterday was 4 plates"), null);
+});
+
+test("plates in a kilogram gym are 20 kg plates on a 20 kg bar, and a weight with its unit isn't read as the lift", () => {
+  const kg = JSON.parse(JSON.stringify(SESSIONS[0]));
+  for (const set of kg.exercises[0].sets) { set.w = "90"; set.u = "kg"; }
+  const fix = C.planHistoryCorrection([kg], C.parseHistoryCorrection("bench yesterday set 2 was 2 plates"), LIB, NOW);
+  assert.equal(fix.proposal.weight, 100);
+  assert.equal(fix.proposal.unit, "kg");
+  const add = C.planHistoryCorrection([kg], C.parseHistoryCorrection("add a set of 3 plates for 5 to bench yesterday"), LIB, NOW);
+  assert.match(add.proposal.confirm, /140 kg × 5/);
+  assert.equal(C.parseHistoryCorrection("add a set of 225 lb for 5 to squat yesterday").exercise, "squat");
+  assert.equal(C.parseHistoryCorrection("add a set of 100 kg for 5 to squat yesterday").exercise, "squat");
+});
+
+test("everyday wording for a set's reps: actually, only, I got, should be", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("My last set of bench yesterday was actually 7 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:7});
+  assert.deepEqual(parse("yesterday's bench set 3 was only 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(parse("I only got 6 on my last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(parse("bench yesterday set 3 should be 7 reps"), {daysAgo:1, set:3, exercise:"bench", reps:7});
+  assert.deepEqual(parse("bench yesterday was actually 215 not 205"), {daysAgo:1, exercise:"bench", weight:215, unit:null, was:205});
+  // "3 plates not 2": the old weight is plates too.
+  assert.equal(parse("yesterday's squats were 3 plates not 2").was, 225);
+  const plan = C.planHistoryCorrection(SESSIONS, parse("I only got 6 on my last set of bench yesterday"), LIB, NOW).proposal;
+  assert.match(plan.confirm, /set 3/);
+  assert.match(plan.confirm, /6 reps at 205 pounds/);
+});
+
+test("a run of sets changes only those sets: the last two, sets 2 and 3, the first and second", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("the last two sets of bench yesterday were 6 reps"), {daysAgo:1, exercise:"bench", reps:6, pick:{last:2}});
+  assert.deepEqual(parse("sets 2 and 3 of bench yesterday were 195"), {daysAgo:1, exercise:"bench", weight:195, unit:null, pick:{from:2, to:3}});
+  assert.deepEqual(parse("my last 2 bench sets yesterday were 195 lb"), {daysAgo:1, exercise:"bench", weight:195, unit:"lb", pick:{last:2}});
+  // Before, "first and second set" changed set 2 only.
+  assert.deepEqual(parse("first and second set of bench yesterday were 6 reps").pick, {from:1, to:2});
+  // A small bare number could be reps or weight, so it isn't guessed.
+  assert.equal(parse("the last two sets of bench yesterday were 6"), null);
+  const plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  const two = plan("the last two sets of bench yesterday were 6 reps").proposal;
+  assert.equal(two.op, "history_strength_sets");
+  assert.deepEqual(two.setIndexes, [1, 2]);
+  assert.match(two.confirm, /I’ll change sets 2 and 3 to 6 reps and keep the weights/);
+  assert.deepEqual(two.rows.map(r => r.label), ["Set 2", "Set 3"]);
+  assert.match(plan("last 4 sets of bench yesterday were 6 reps").question, /3 logged sets/);
+});
+
+test("a plain lift name lands on the plain lift, not the machine one or an odd variant", () => {
+  assert.equal(C.matchExercise("lateral raises", LIB).id, "dumbbell-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB).id, "dumbbell-curl");
+  assert.equal(C.matchExercise("chest fly", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("flyes", LIB).id, "dumbbell-fly");
+  assert.equal(C.matchExercise("lunges", LIB).id, "dumbbell-walking-lunge");
+  assert.equal(C.matchExercise("leg curl", LIB).id, "lying-leg-curl-machine");
+  assert.equal(C.matchExercise("machine curl", LIB).id, "machine-curl", "saying machine still picks the machine");
+  assert.equal(C.matchExercise("machine lateral raise", LIB).id, "machine-lateral-raise");
+  assert.equal(C.matchExercise("curls", LIB, ["barbell-curl"]).id, "barbell-curl", "the lift already in the plan still wins");
+  assert.equal(C.matchExercise("cable fly", LIB).id, "cable-fly-mid");
 });
 
 test("History refuses unidentified or ambiguous Coach corrections without guessing a row", () => {
@@ -260,6 +350,47 @@ test("corrects cardio readings and saves feedback against the right exercise", (
   const hr = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run average heart rate was 152"), LIB, NOW).proposal;
   assert.equal(hr.changes.heartRate, 152);
   assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday my treadmill run heart rate was 400"), LIB, NOW).invalid, /30 and 240/);
+  for (const said of ["my run yesterday was 25 minutes", "the treadmill yesterday should be 25 minutes", "change my treadmill run yesterday to 25 minutes, not 20"]) {
+    const time = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.equal(time.op, "history_cardio", said);
+    assert.deepEqual(time.changes, {minutes:25}, said);
+    assert.deepEqual(time.rows, [{label:"Time", before:"20 min", after:"25 min"}], said);
+  }
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("my treadmill run yesterday was 25 minutes not 30"), LIB, NOW).question, /shows 20 min, not 30/);
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("my bench yesterday was 25 minutes"), LIB, NOW).invalid, /no time to change/);
+  assert.equal(C.parseHistoryCorrection("my bench rest yesterday was 2 minutes"), null, "rest time isn't a cardio time");
+  for (const said of ["I ran 25 minutes yesterday", "I ran for 25 minutes yesterday, not 20", "my run yesterday took 25 minutes", "the treadmill run lasted 25 minutes yesterday"]) {
+    const time = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.deepEqual(time.changes, {minutes:25}, said);
+  }
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("yesterday's treadmill run took an hour and 5 minutes"), LIB, NOW).proposal.rows,
+    [{label:"Time", before:"20 min", after:"1 hr 5 min"}]);
+  assert.equal(C.parseHistoryCorrection("yesterday's workout took 45 minutes").exercise, undefined, "the whole workout's time stays its own request");
+  for (const [said, distance, unit] of [["my run yesterday was 5k in 25 minutes", 5, "km"], ["I ran 3 miles in 25 minutes yesterday", 3, "mi"], ["yesterday's run was 3 miles in 25 minutes", 3, "mi"]]) {
+    const both = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.deepEqual(both.changes, {distance:{value:distance, unit}, minutes:25}, said);
+  }
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("the run yesterday was 5k"), LIB, NOW).proposal.changes, {distance:{value:5, unit:"km"}});
+  // A stopwatch time: mm:ss, or h:mm:ss.
+  for (const [said, minutes, after] of [["the run yesterday was 25:30", 25.5, "25.5 min"], ["my run yesterday took 25:30", 25.5, "25.5 min"],
+    ["the run yesterday was 25.5 minutes", 25.5, "25.5 min"], ["the treadmill run yesterday was 1:05:00", 65, "1 hr 5 min"]]) {
+    const time = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.deepEqual(time.changes, {minutes}, said);
+    assert.deepEqual(time.rows, [{label:"Time", before:"20 min", after}], said);
+  }
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("I ran 3 miles in 24:00 yesterday"), LIB, NOW).proposal.changes, {distance:{value:3, unit:"mi"}, minutes:24});
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("the run yesterday was 25:15"), LIB, NOW).invalid, /whole or half minutes/);
+  assert.equal(C.parseHistoryCorrection("move my run yesterday to 6:30"), null, "a clock time to move to isn't a run's time");
+  assert.equal(C.parseHistoryCorrection("i walked 10k steps yesterday"), null, "steps aren't a distance");
+  for (const said of ["bench yesterday: the last set was 6 reps", "for bench yesterday, set 3 was 6 reps"]) {
+    const fix = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal;
+    assert.equal(fix.exerciseId, "barbell-bench-press", said);
+    assert.equal(fix.setIndex, 2, said);
+  }
+  assert.equal(C.parseHistoryCorrection("add a note to bench yesterday: grip slipped").feedback, "grip slipped", "a note keeps its colon");
+  for (const said of ["my heart rate on the run yesterday was 150", "my average heart rate on yesterday's run was 150"])
+    assert.equal(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(said), LIB, NOW).proposal.changes.heartRate, 150, said);
+  assert.equal(C.parseHistoryCorrection("yesterday's workout took 45 minutes").durationMin, 45, "the whole workout's time is unchanged");
   const note = C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("add a note to yesterday's bench press: my grip gave out before my chest"), LIB, NOW).proposal;
   assert.equal(note.op, "history_feedback");
   assert.equal(note.exerciseId, "barbell-bench-press");
@@ -572,6 +703,37 @@ test("progression takes structured working-set feedback and the comparable worko
     assert.equal(reviewOf([reviewSession("kg1",1,{weight,unit:"kg"}),reviewSession("kg2",2,{weight,unit:"kg"})]).plan.increase,increment);
 });
 
+test("verified low working-set reserve holds the load despite comfortable overall feedback",()=>{
+  const make=(id,day,rir,extra={})=>{
+    const row=reviewSession(id,day,{efforts:[],feedback:{effort:"easy"},...extra});
+    if(rir!==undefined)row.exercises[0].sets[2].rir=rir;
+    return row;
+  };
+  const newest=make("newest",1,undefined), easy=make("easy",3,"3");
+  assert.equal(reviewOf([newest,easy]).plan.increase,10);
+  for(const rir of [0,"0",1,"2"]){
+    const rows=[newest,make("prior",3,rir)];
+    const before=structuredClone(rows);
+    const {signals,plan}=reviewOf(rows);
+    assert.equal(signals.ready,false);
+    assert.match(plan.hold,/reps in reserve/);
+    assert.equal(plan.increase,undefined);
+    assert.equal(plan.safety,undefined);
+    assert.equal(plan.decrease,undefined);
+    assert.deepEqual(rows,before);
+  }
+  for(const mismatch of [{weight:195},{target:{sets:3,reps:"7-8"}}]){
+    const historic=make("older",5,0,mismatch);
+    assert.equal(reviewOf([newest,easy,historic]).plan.increase,10);
+    const incompatible=reviewOf([newest,historic]);
+    assert.equal(incompatible.signals.lowReserve,false);
+    assert.equal(incompatible.plan.increase,undefined);
+  }
+  const warm=structuredClone(easy);
+  warm.exercises[0].sets.unshift({done:true,t:"w",r:"5",w:"90",u:"lb",rir:0});
+  assert.equal(reviewOf([newest,warm]).plan.increase,10);
+});
+
 test("the immutable load anchor retains the exact named gym without loosening setup parity", () => {
   const a = {...reviewSession("a",1), gymProfileId:"home-gym"};
   const b = {...reviewSession("b",2), gymProfileId:"home-gym"};
@@ -723,6 +885,27 @@ test("automatic Coach effort listening accepts narrowly scoped replies, not back
     "I stopped because the light was red", "I stopped because my grip slipped off the door handle",
     'She said "too hard"', "Too hard. What time is pickup?", null, {}
   ]) assert.equal(C.automaticEffortReply(input), false, String(input));
+});
+
+test("automatic overall feedback permits one bounded form clause, not other speech",()=>{
+  assert.equal(C.automaticEffortReply("It felt good but my lower back started hurting.","exercise"),true);
+  for(const q of ["It felt good but my form stayed steady.","This exercise felt hard and my technique was sloppy."]){
+    assert.equal(C.automaticEffortReply(q,"exercise"),true,q);
+    for(const scope of ["set","cardio-exercise",undefined])assert.equal(C.automaticEffortReply(q,scope),false,q);
+  }
+  const checked={id:"technique",start:Date.now()-60000,exercises:[{
+    exId:"barbell-bench-press",kind:"strength",target:{sets:2,reps:"8"},
+    sets:[{t:"n",done:true,r:"8",w:"135",u:"lb"},{t:"n",done:true,r:"8",w:"135",u:"lb"}],
+    feedback:{effort:"right",note:"It felt good but my form stayed steady.",stoppedEarly:false}
+  }]};
+  const signals=C.feedbackSignals([checked],"barbell-bench-press");
+  assert.deepEqual(signals.comments,["it felt good but my form stayed steady"]);
+  assert.equal(signals.easy,0);
+  assert.equal(signals.ready,false);
+  for(const q of ["It did not feel good but my form stayed steady.","It felt good but my form was not steady.",
+    "It felt good but my form stayed steady and change the weight.","This set felt good but my form stayed steady.",
+    "It felt good but my medicine wore off.","It felt good but my form stayed steady or sloppy."])
+    assert.equal(C.automaticEffortReply(q,"exercise"),false,q);
 });
 
 test("shared effort owner only recognizes an explicit leading subject",()=>{
@@ -958,6 +1141,19 @@ test("only an exact current or scheduled workout imperative can start Guided",()
     "Please start the workout scheduled for today",
     "Okay Coach, start today’s workout now."
   ]) assert.deepEqual(C.parseStartTodayWorkout(text),{guided:true},text);
+});
+
+test("an explicit optional check-in skip only accompanies an exact launch today",()=>{
+  for(const words of ["Start today’s workout and skip the check-in",
+    "Hey Coach, let’s start my guided workout and skip today’s readiness check in.",
+    "Begin my scheduled workout now and skip the optional readiness check-in"])
+    assert.deepEqual(C.parseStartTodayWorkout(words),{guided:true,skipCheckIn:true},words);
+  for(const words of ["Start tomorrow’s workout and skip the check-in",
+    "Start today’s workout and skip the warm-up", "Start today’s workout and skip the check-in and log a set",
+    "Start today’s workout; skip the check-in", "Will you start today’s workout and skip the check-in?",
+    "Start today’s workout and skip the check-in next time", "Start today’s workout and skip the check-in if it opens",
+    "Start today’s workout and don’t skip the check-in"])
+    assert.equal(C.parseStartTodayWorkout(words),null,words);
 });
 
 test("questions, unsafe clauses, another date or multiple actions cannot start a workout",()=>{
@@ -1278,6 +1474,7 @@ test("equipment limit adaptation picks one exact known option only for an active
 test("named round distance is an exact readback intent, not part of the generic report",()=>{
   const distance=(number,exercise)=>({number,exercise,heartOnly:false,distanceOnly:true});
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What distance did I log for round 2 of Spin bike?"),distance(2,"spin bike"));
+  assert.deepEqual(C.parseCurrentNamedRoundStatus("Did you save my distance for round 2 of Spin bike?"),distance(2,"spin bike"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What was my recorded distance for interval 2 on Spin bike?"),distance(2,"spin bike"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("Hey Coach, what was the logged distance for interval round three on Rowing machine in this workout?"),distance(3,"rowing machine"));
   assert.deepEqual(C.parseCurrentNamedRoundStatus("What did I log for round 2 of Spin bike?"),{number:2,exercise:"spin bike",heartOnly:false});
@@ -1289,6 +1486,8 @@ test("named round distance is an exact readback intent, not part of the generic 
     "What distance did I log for round 0 of Spin bike?",
     "What distance did I log for round 49 of Spin bike?",
     "What distance did I log for round 2 of Spin bike yesterday?",
+    "Did you save my distance for round 2 of Spin bike yesterday?",
+    "Did you save my distance for round 2 of Spin bike and show calories?",
     "What distance did I log for round 2 of Spin bike and show calories?",
     "What distance did I log for round 2 of Spin bike. Explain?",
     "What distance did I log for round 2 of Spin bike; pause the timer?",
@@ -2236,6 +2435,157 @@ test("food diary edits: a portion of what was logged, removing it, or moving it 
   assert.equal(Math.round(C.resizeFoodEntry({id:"r", name:"Rice (200 g)", cal:260}, {value:7, unit:"oz"}).next.cal), 258);
 });
 
+test("food diary edits: a count eaten instead of the count logged, or the same food twice", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("i ate 2 eggs not 3"), {action:"scale", factor:2 / 3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}});
+  assert.deepEqual(p("I only had one slice of pizza instead of two").counts, {ate:1, logged:2});
+  assert.deepEqual(p("i had 3 eggs, not 2").factor, 1.5);
+  assert.deepEqual(p("i ate 2 eggs not 3 yesterday").target, {name:"eggs", day:"yesterday"});
+  // "Two eggs instead of three" was read as double the entry "eggs instead of three".
+  assert.deepEqual(p("i ate two eggs instead of three").target, {name:"eggs", day:"today"});
+  assert.deepEqual(p("i had the protein bar twice"), {action:"scale", factor:2, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("I had it twice"), {action:"scale", factor:2, target:{last:true}});
+  for (const t of ["i ate 3 eggs not 3", "i had 2 sets not 3", "i ate 30 eggs not 3"]) assert.equal(p(t), null, t);
+  // A fraction said with a count after it stays a fraction of the entry.
+  assert.deepEqual(p("i ate two thirds of the oatmeal instead of one"), {action:"scale", factor:2 / 3, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("i ate a third of the oatmeal instead of one"), {action:"scale", factor:1 / 3, target:{name:"oatmeal", day:"today"}});
+  const eggs = C.scaleFoodEntry({id:"e", name:"Eggs (3 large)", cal:210, protein:18, fat:15}, 2 / 3);
+  assert.deepEqual([eggs.cal, eggs.protein, eggs.fat], [140, 12, 10]);
+});
+
+test("food diary edits: servings said against servings logged, and the wrong day said with the right one", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("that was 2 servings not 1"), {action:"scale", factor:2, target:{last:true}, counts:{ate:2, logged:1, unit:"serving"}});
+  assert.deepEqual(p("the oatmeal was one serving instead of two"),
+    {action:"scale", factor:0.5, target:{name:"oatmeal", day:"today"}, counts:{ate:1, logged:2, unit:"serving"}});
+  assert.deepEqual(p("i had the protein bar yesterday, not today"), {action:"move", toDay:"yesterday", target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("i ate it yesterday not today"), {action:"move", toDay:"yesterday", target:{last:true}});
+  // Without a food word the name has to match a diary entry, so "bench was today, not yesterday" still reaches the workout history.
+  assert.deepEqual(p("the oatmeal was from yesterday not today"), {action:"move", toDay:"yesterday", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.equal(p("bench was today not yesterday").loose, true);
+  for (const t of ["it was yesterday not today", "that was 2 servings not 2", "the oatmeal was yesterday not yesterday", "i had 2 servings yesterday not today"])
+    assert.equal(p(t), null, t);
+});
+
+test("food diary edits: a new name for one entry, or a copy of it logged again", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("Rename the protein bar to Quest Bar"), {action:"rename", name:"Quest Bar", target:{name:"protein bar", day:"today"}, loose:true});
+  assert.deepEqual(p("change the name of that to greek yogurt"), {action:"rename", name:"Greek yogurt", target:{last:true}});
+  assert.deepEqual(p("rename the oatmeal I ate yesterday to steel cut oats").target, {name:"oatmeal", day:"yesterday"});
+  assert.deepEqual(p("log the protein bar again"), {action:"repeat", target:{name:"protein bar", day:"today"}, fallbackDay:"yesterday"});
+  assert.deepEqual(p("I had another protein bar"), {action:"repeat", target:{name:"protein bar", day:"today"}, fallbackDay:"yesterday"});
+  assert.deepEqual(p("log the chicken from yesterday again"), {action:"repeat", target:{name:"chicken", day:"yesterday"}});
+  assert.deepEqual(p("i had it again"), {action:"repeat", target:{last:true}});
+  // The same name, a name with no letters, a day that doesn't say which entry, and workout words aren't read.
+  for (const t of ["rename the oatmeal to oatmeal", "rename the oatmeal to 123", "i had the oatmeal yesterday again", "add another set",
+    "rename yesterday's workout to push day"]) assert.equal(p(t), null, t);
+});
+
+test("food diary edits: a food said not eaten is removed; more than one entry is never read as one", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I didn't eat the oatmeal"), {action:"remove", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("i never ate that"), {action:"remove", target:{last:true}});
+  assert.deepEqual(p("i didn't drink the protein shake yesterday"), {action:"remove", target:{name:"protein shake", day:"yesterday"}});
+  // "Have" alone needs a matching diary entry, so "I didn't have time" goes on to other readers.
+  assert.deepEqual(p("i didn't have the protein bar"), {action:"remove", target:{name:"protein bar", day:"today"}, loose:true});
+  // A portion said with the negative isn't a food never eaten, and a food named "All Bran" is still one entry.
+  for (const t of ["I didn't eat the oatmeal, only half", "i didn't eat all of the oatmeal", "i didn't eat the whole protein bar"]) assert.equal(p(t), null, t);
+  assert.deepEqual(p("remove All Bran from my food log"), {action:"remove", target:{name:"all bran", day:"today"}});
+  assert.deepEqual(p("the All Bran was 250 calories").target, {name:"all bran", day:"today"});
+  for (const t of ["delete everything i logged today", "remove the last two things i logged", "remove all of it"]) {
+    assert.equal(p(t), null, t);
+    assert.equal(C.parseHistoryCorrection(t), null, t);
+  }
+  // Removing many entries at once gets one plain answer; one named entry, "undo that" and a bare "remove everything" don't.
+  const b = t => C.parseBulkRemoval(t);
+  assert.deepEqual(b("delete everything I logged today"), {scope:"any", day:"today"});
+  assert.deepEqual(b("clear my food log"), {scope:"food", day:"today", whole:true});
+  assert.deepEqual(b("wipe yesterday's diary"), {scope:"food", day:"yesterday", whole:true});
+  assert.deepEqual(b("delete all my meals from yesterday"), {scope:"food", day:"yesterday", whole:true});
+  // The whole day's diary, said with "all", is cleared after a review; it is never read as a food or a lift named "all my food".
+  for (const [t, day] of [["remove all my food from yesterday", "yesterday"], ["remove all the food I logged yesterday", "yesterday"], ["delete all of today's meals", "today"], ["clear today's food diary", "today"]])
+    assert.deepEqual(b(t), {scope:"food", day, whole:true}, t);
+  // Only some of the day (the snacks) still gets the plain answer.
+  assert.deepEqual(b("delete all my snacks from today"), {scope:"food", day:"today"});
+  assert.deepEqual(b("delete all the sets I logged today"), {scope:"workout", day:"today"});
+  assert.equal(C.parseHistoryCorrection("delete all the sets I logged today"), null);
+  // A named lift's sets go to the reader that removes them.
+  assert.deepEqual(C.parseHistoryCorrection("delete the first two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropFirst:2});
+  for (const t of ["delete the first two sets of bench yesterday", "remove the last two sets of squats"]) assert.equal(b(t), null, t);
+  assert.deepEqual(b("delete the last two sets"), {scope:"workout", day:"today"});
+  for (const t of ["remove the oatmeal", "remove All Bran from my food log", "undo that", "remove everything", "undo everything", "delete my last set", "clear my log", "how do I clear my food log?"])
+    assert.equal(b(t), null, t);
+});
+
+test("food diary edits: servings said with no count logged", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("the oatmeal was 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("change the oatmeal to 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("make the protein bar 2 servings"), {action:"scale", servings:2, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("make that 1.5 servings"), {action:"scale", servings:1.5, target:{last:true}});
+  assert.deepEqual(p("the chicken was half a serving yesterday"), {action:"scale", servings:0.5, target:{name:"chicken", day:"yesterday"}});
+  // Servings said against servings logged keep their counts; a meal, a daily target or a workout isn't one entry.
+  assert.deepEqual(p("the oatmeal was 2 servings, not 1").counts, {ate:2, logged:1, unit:"serving"});
+  for (const t of ["lunch was 2 servings", "make my protein 2 servings", "set my sets to 2 servings", "the oatmeal was 0 servings", "the oatmeal was 30 servings"])
+    assert.equal(p(t), null, t);
+});
+
+test("food diary edits: an entry swapped for another food", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("I had a banana instead of the oatmeal"), {action:"swap", food:"Banana", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("I had the protein bar instead of the oatmeal yesterday"), {action:"swap", food:"Protein bar", target:{name:"oatmeal", day:"yesterday"}});
+  assert.deepEqual(p("I had chicken instead of steak for dinner"), {action:"swap", food:"Chicken", target:{name:"steak", day:"today"}});
+  // Without "ate" or "had", the words may be a lift ("swap squats for leg press"), so a diary entry by that name must exist.
+  assert.deepEqual(p("swap the oatmeal for a banana"), {action:"swap", food:"Banana", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.deepEqual(p("the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+  // Counts, fractions, values, days and words that aren't a food keep their own readers or none.
+  assert.equal(p("I ate 2 eggs instead of 3").action, "scale");
+  assert.deepEqual(p("I had half instead of the whole thing"), {action:"scale", factor:0.5, target:{last:true}});
+  // "Half instead of the oatmeal" names no portion of one entry; it's never read as the last entry.
+  assert.equal(p("I had half instead of the oatmeal"), null);
+  assert.equal(p("the oatmeal was actually 250 calories").action, "values");
+  for (const t of ["the chicken was actually yesterday", "it was actually lunch", "my workout was actually great", "I had it instead of the oatmeal"])
+    assert.equal(p(t), null, t);
+});
+
+test("food diary edits: yesterday's food copied into today", () => {
+  const p = t => C.parseFoodLogEdit(t), copy = {action:"copyDay", from:"yesterday", to:"today"};
+  for (const t of ["copy yesterday's food to today", "Repeat yesterday’s meals", "log yesterday's food diary again", "copy my food from yesterday to today",
+    "I ate the same as yesterday", "I had the same thing as yesterday", "log the same food as yesterday", "same food as yesterday", "add yesterday's entries"])
+    assert.deepEqual(p(t), copy, t);
+  // A workout, a meal or another day isn't this copy.
+  for (const t of ["copy yesterday's workout", "repeat yesterday's breakfast", "copy today's food to tomorrow", "I did the same as yesterday", "did I eat the same as yesterday?"])
+    assert.notDeepEqual(p(t), copy, t);
+});
+
+test("food diary edits: one entry's calories and macros, said as numbers", () => {
+  const p = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(p("the protein bar was 250 calories"), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}});
+  assert.deepEqual(p("the oatmeal had 30g protein"), {action:"values", values:{protein:30}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(p("that was 250 calories"), {action:"values", values:{cal:250}, target:{last:true}});
+  assert.deepEqual(p("the protein bar yesterday had 22 g protein, 30 g carbs and 8 g fat"),
+    {action:"values", values:{protein:22, carbs:30, fat:8}, target:{name:"protein bar", day:"yesterday"}});
+  for (const t of ["change the calories of my protein bar to 250", "change the protein bar's calories to 250"])
+    assert.deepEqual(p(t), {action:"values", values:{cal:250}, target:{name:"protein bar", day:"today"}}, t);
+  // A day's or meal's total, a daily target and a value named twice aren't one entry's values.
+  for (const t of ["i had 2000 calories yesterday", "lunch was 600 calories", "my protein was 150 g yesterday", "change my protein to 180",
+    "the oatmeal had 30 g protein and 40 g protein", "bench yesterday was 225"]) assert.equal(p(t), null, t);
+  // "The protein bar's protein" is the entry, not the daily target.
+  assert.equal(C.parseNutrition("change the protein bar's protein to 20"), null);
+  assert.deepEqual(C.parseNutrition("set today's protein to 150"), {protein:{value:150}});
+  assert.deepEqual(C.parseNutrition("change my protein to 180"), {protein:{value:180}});
+  const bar = {id:"b", name:"Protein bar", cal:210, protein:20, carbs:22, fat:7};
+  assert.deepEqual(C.setFoodValues(bar, {cal:250}), {next:{...bar, cal:250}, changed:["cal"]});
+  assert.ok(C.setFoodValues(bar, {cal:210, protein:20}).same);
+  assert.equal(C.setFoodValues(bar, {cal:25000}), null);
+  // Calories figured from macros are figured again; a stated calorie count replaces them.
+  const macro = {...bar, cal:227, calFromMacros:true};
+  assert.deepEqual(C.setFoodValues(macro, {protein:25}).next.cal, 25 * 4 + 22 * 4 + 7 * 9);
+  assert.equal(C.setFoodValues(macro, {protein:25}).next.calFromMacros, true);
+  assert.equal("calFromMacros" in C.setFoodValues(macro, {cal:240}).next, false);
+  assert.equal("calFromMacros" in C.setFoodValues({...macro, carbs:""}, {protein:25}).next, false);
+});
+
 test("goals, movement limits and exercises to avoid change in the profile, never for one workout", () => {
   const P = q => C.parseProfileChange(q, LIB);
   assert.deepEqual(P("my main goal is fat loss now"), {goal:"fatloss"});
@@ -2470,6 +2820,61 @@ test("extra logged sets are trimmed from the end of a past exercise only after r
   assert.match(plan("I only did 4 sets of bench yesterday").invalid, /tell me the reps and weight/);
 });
 
+test("a set count said after the lift and day trims the same way", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday i only did 2 sets", "bench yesterday was only 2 sets", "bench yesterday should have been 2 sets"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", keepSets:2}, q);
+  for (const q of ["bench yesterday i did 2 sets not 3", "bench yesterday was 2 sets, not 3"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", keepSets:2, wasSets:3}, q);
+  assert.match(plan("bench yesterday i only did 2 sets").proposal.confirm, /I’ll remove the last one \(205 lb × \d+\), so 2 sets stay/);
+  // A plain report still isn't a correction.
+  assert.equal(parse("bench yesterday i did 3 sets"), null);
+});
+
+test("a set to remove, said after the lift and day or joined by from, is read the same way", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday drop the last set", "bench yesterday, delete the last set", "remove the last set from bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", set:-1, remove:true}, q);
+  for (const q of ["bench yesterday remove set 2", "bench yesterday, remove the second set", "remove set 2 from my bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", set:2, remove:true}, q);
+  assert.match(plan("bench yesterday drop the last set").proposal.confirm, /Set 3 shows 205 lb for 7 reps\. I’ll remove that set/);
+  // Other requests after the lift and day keep their own meaning.
+  assert.equal(parse("bench yesterday remove the note"), null);
+});
+
+test("a lift logged under the wrong name, said with actually or should have been, is offered for review", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["bench yesterday was actually incline bench", "my bench yesterday was actually incline", "yesterday's bench was really incline bench", "bench yesterday should have been incline bench"])
+    assert.deepEqual(parse(q), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"}, q);
+  assert.match(plan("bench yesterday was actually incline bench").proposal.confirm, /I’ll change it to Incline barbell bench press and keep the weights and reps as logged/);
+  // How the lift went, a number or a set type isn't a new name, and without "actually" a plain description stays out.
+  for (const q of ["bench yesterday was actually heavy", "bench yesterday was actually a struggle", "bench yesterday was actually 225", "squats yesterday were deep", "deadlift yesterday was conventional"])
+    assert.equal(parse(q)?.replaceWith, undefined, q);
+  assert.deepEqual(parse("bench yesterday was actually 2 sets"), {daysAgo:1, exercise:"bench", keepSets:2});
+});
+
+test("two set changes said with change … to read the same as two with was", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["change set 2 of bench yesterday to 6 reps and set 3 to 5 reps", "change set 2 of bench yesterday to 6 reps and set 3 to 5"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]}, q);
+  assert.deepEqual(parse("change set 2 of bench yesterday to 215 for 6 and set 3 to 225 for 5").perSet,
+    [{set:2, weight:215, unit:null, reps:6}, {set:3, weight:225, unit:null, reps:5}]);
+  assert.match(plan("change set 2 of bench yesterday to 6 reps and set 3 to 5").proposal.confirm,
+    /I’ll change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
+});
+
+test("a skipped lift said day first, and \"make set 2 … 6 reps\", are read; a whole workout or \"much\" isn't a lift", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  for (const q of ["yesterday i didn't do bench", "yesterday, i didn't do bench", "i didn't do bench yesterday"])
+    assert.deepEqual(parse(q), {daysAgo:1, exercise:"bench", removeExercise:true}, q);
+  assert.deepEqual(parse("on monday i didn't do squats"), {weekday:1, exercise:"squats", removeExercise:true});
+  for (const q of ["i didn't finish my workout yesterday", "i didn't finish the workout yesterday", "i didn't do much yesterday", "yesterday i didn't do anything"])
+    assert.equal(parse(q), null, q);
+  assert.deepEqual(parse("make set 2 of bench yesterday 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.match(plan("make set 2 of bench yesterday 6 reps").proposal.confirm, /I’ll correct that to 6 reps at 205 pounds/);
+  assert.equal(parse("make set 2 of bench yesterday heavier"), null);
+});
+
 test("a past workout is renamed only after review, and a day name stays a date move", () => {
   const parse = C.parseHistoryCorrection;
   assert.deepEqual(parse("rename yesterday's workout to Push Day"), {daysAgo:1, renameTo:"Push Day"});
@@ -2516,4 +2921,718 @@ test("every logged set of a past exercise gets new reps or weight when the perso
   assert.ok(!C.planHistoryCorrection(onlySquat, parse("all my bench sets yesterday were 10 reps"), LIB, NOW).proposal);
   // Without "all", a mixed-rep exercise still asks which set.
   assert.match(plan("yesterday's bench was 10 reps").question, /Which set/);
+  // A bare number is read from the log: far above the reps is the weight, near the reps is the reps, otherwise Coach asks.
+  assert.deepEqual(parse("all 3 sets of bench yesterday were 185"), {daysAgo:1, bare:185, exercise:"bench", allSets:true});
+  const heavier = plan("all three sets of bench yesterday were 185").proposal;
+  assert.deepEqual([heavier.weight, heavier.reps, heavier.rows.map(r => r.after)], [185, null, ["185 lb × 8", "185 lb × 8", "185 lb × 7"]]);
+  const more = plan("all my bench sets yesterday were 10").proposal;
+  assert.deepEqual([more.weight, more.reps], [null, 10]);
+  assert.equal(plan("all my bench sets yesterday were 60").question, "Is 60 the weight or the reps? Say “60 lb” or “60 reps”.");
+  assert.equal(parse("my bench yesterday was 185"), null);
+});
+
+test("a note for a whole past workout goes in its workout notes, keeping the person's words", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("Add a note to yesterday's workout: Slept 5 hours, shoulder tight."), {daysAgo:1, workoutNote:"Slept 5 hours, shoulder tight."});
+  assert.deepEqual(parse("note for my last workout - gym was packed"), {last:true, workoutNote:"gym was packed"});
+  assert.deepEqual(parse("add a note to my workout on monday: gym was crowded"), {weekday:1, workoutNote:"gym was crowded"});
+  assert.equal(parse("add a note to yesterday's bench: felt easy").exercise, "bench");
+  const p = plan("add a note to yesterday's workout that my shoulder was tight").proposal;
+  assert.deepEqual([p.op, p.before, p.after, p.note], ["history_note", "", "my shoulder was tight", "my shoulder was tight"]);
+  assert.match(p.confirm, /I’ll add “my shoulder was tight” to its workout notes\. Is that right\?/);
+  const noted = [{...SESSIONS[0], workoutNote:"Good pump"}];
+  const more = C.planHistoryCorrection(noted, parse("add a note to yesterday's workout: slept badly"), LIB, NOW).proposal;
+  assert.equal(more.after, "Good pump\nslept badly");
+  assert.match(more.confirm, /after the note already there/);
+  assert.match(C.planHistoryCorrection(noted, parse("add a note to yesterday's workout: Good pump"), LIB, NOW).invalid, /already say/);
+});
+
+test("working sets logged by mistake become warm-ups only from the start, keeping one working set", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my first bench set yesterday was a warm up"), {daysAgo:1, exercise:"bench", warmupSet:1});
+  assert.deepEqual(parse("mark the first set of bench yesterday as a warm-up"), {daysAgo:1, exercise:"bench", warmupSet:1});
+  assert.deepEqual(parse("the first 2 sets of squats yesterday were warm-ups"), {daysAgo:1, exercise:"squats", warmupSets:2});
+  assert.deepEqual(parse("my first two bench sets yesterday were warmups"), {daysAgo:1, exercise:"bench", warmupSets:2});
+  assert.equal(parse("the first set of bench yesterday wasn't a warm up").warmupSet, undefined);
+  const one = plan("yesterday's first bench set was a warmup set").proposal;
+  assert.deepEqual([one.op, one.setIndexes, one.rows[0].after], ["history_set_warmup", [0], "warm-up"]);
+  assert.match(one.confirm, /I’ll mark set 1 \(205 lb × 8\) as a warm-up, so 2 working sets stay\. Is that right\?/);
+  assert.deepEqual(plan("the first 2 sets of bench yesterday were warm-ups").proposal.setIndexes, [0, 1]);
+  assert.match(plan("the first 3 sets of bench yesterday were warm-ups").invalid, /would leave none/);
+  assert.match(plan("mark set 2 of bench as a warm up yesterday").question, /Were sets 1–2 of .* all warm-ups\?/);
+});
+
+test("other equipment for a past lift names one matching exercise, or nothing", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("yesterday's bench was with dumbbells"), {daysAgo:1, replaceFrom:"bench", equipment:"db"});
+  assert.deepEqual(parse("I used the smith machine for squats on Monday"), {weekday:1, replaceFrom:"squats", equipment:"sm"});
+  assert.deepEqual(parse("i did bench with dumbbells yesterday, not a barbell"), {daysAgo:1, replaceFrom:"bench", equipment:"db"});
+  assert.deepEqual([plan("yesterday's bench was with dumbbells").proposal.toId, plan("yesterday's bench was on the smith machine").proposal.toId],
+    ["dumbbell-bench-press", "smith-machine-bench-press"]);
+  assert.match(plan("yesterday's bench was with a barbell").invalid, /already logged as a barbell exercise/);
+  assert.equal(parse("yesterday's workout was with dumbbells"), null);
+});
+
+test("a name that fits two lifts in the workout asks which one", () => {
+  const row = (exId, name) => ({exId, name, kind:"strength", sets:[{t:"n", w:"135", u:"lb", r:"8", done:true}]});
+  const day = [{...SESSIONS[0], exercises:[row("barbell-bent-over-row", "Barbell bent-over row"), row("seated-cable-row", "Seated cable row")]}];
+  const plan = words => C.planHistoryCorrection(day, C.parseHistoryCorrection(words), LIB, NOW);
+  assert.match(plan("yesterday's rows were 135x10").question, /Barbell bent-over row and Seated cable row\. Which one do you mean\?/);
+  assert.match(plan("change yesterday's rows to pendlay rows").question, /Which one do you mean\?/);
+  assert.equal(plan("my seated cable row yesterday was 120 for 10").proposal.exerciseName, "Seated cable row");
+});
+
+test("short ways of naming a past lift find the lift", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("bench yesterday should be 215 for 8"), {daysAgo:1, exercise:"bench", weight:215, unit:null, reps:8});
+  assert.deepEqual(parse("bench yesterday 215x6"), {daysAgo:1, exercise:"bench", weight:215, unit:null, reps:6});
+  assert.deepEqual(parse("yesterday i benched 215"), {daysAgo:1, exercise:"bench", weight:215, unit:null});
+  assert.deepEqual(parse("i squatted 225 for 5 yesterday"), {daysAgo:1, exercise:"squat", weight:225, unit:null, reps:5});
+  assert.equal(parse("bench yesterday was 3x8"), null);
+  assert.deepEqual(parse("yesterday i benched 215 for 7 on the last set"), {daysAgo:1, set:-1, exercise:"bench", weight:215, unit:null, reps:7});
+  assert.deepEqual(parse("squat yesterday 225x5 on the second set"), {daysAgo:1, set:2, exercise:"squat", weight:225, unit:null, reps:5});
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("yesterday i benched 215 for 7"), LIB, NOW).question, /Barbell bench press/);
+});
+
+test("every set of a past lift can be given in full, in order", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my bench sets yesterday were 205x8, 215x6, 225×4"),
+    {daysAgo:1, exercise:"bench", setList:[{weight:205, reps:8}, {weight:215, reps:6}, {weight:225, reps:4}], unit:null});
+  assert.deepEqual(parse("Yesterday I did bench at 205 for 8, 8, and 6").setList.map(v => v.reps), [8, 8, 6]);
+  assert.deepEqual(parse("bench yesterday was 3 sets of 8 at 205").setList, [{weight:205, reps:8}, {weight:205, reps:8}, {weight:205, reps:8}]);
+  const p = plan("my bench sets yesterday were 205x8, 215x6, 225x4").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.values], ["history_strength_sets", [0, 1, 2], [{w:205, r:8}, {w:215, r:6}, {w:225, r:4}]]);
+  assert.match(p.confirm, /logged as 205 lb × 8, 205 lb × 8, 205 lb × 7\. I’ll change it to 205 lb × 8, 215 lb × 6, 225 lb × 4\. Is that right\?/);
+  assert.match(plan("my bench sets yesterday were 205x8 215x6").invalid, /shows 3 logged sets .* and you gave 2/);
+  assert.match(plan("yesterday i did bench at 205 for 8, 8 and 7").invalid, /already shows/);
+  assert.match(plan("my bench sets yesterday were 90 kg x 8, 95 kg x 6, 100 kg x 4").question, /logged in lb/);
+  assert.equal(plan("add a note to bench yesterday: 205x8, 215x6, 225x4").proposal.op, "history_feedback");
+  // Sets × reps at a weight, the way people say it in a gym
+  const three = [{weight:215, reps:8}, {weight:215, reps:8}, {weight:215, reps:8}];
+  for (const words of ["change yesterday's bench to 3x8 at 215", "yesterday's bench was actually 3x8 at 215", "bench yesterday was 3 x 8 @ 215",
+    "my bench yesterday should be 3 sets of 8 at 215", "i did 3x8 at 215 on bench yesterday", "yesterday i did 3 sets of 8 at 215 on bench"])
+    assert.deepEqual(parse(words)?.setList, three, words);
+  assert.equal(parse("i did 3x8 at 215 on bench"), null);
+  assert.deepEqual(plan("change yesterday's bench to 3x8 at 215").proposal.values, [{w:215, r:8}, {w:215, r:8}, {w:215, r:8}]);
+  assert.equal(parse("add 3x8 at 215 to bench yesterday").add.count, 3);
+});
+
+test("a past working set can be marked as a drop set, and notes find the lift", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("the last set of bench yesterday was a drop set"), {daysAgo:1, exercise:"bench", dropSet:true, set:-1});
+  const p = plan("the last set of bench yesterday was a drop set").proposal;
+  assert.deepEqual([p.op, p.setIndex], ["history_set_drop", 2]);
+  assert.match(p.confirm, /I’ll mark set 3 \(205 lb × 7\) as a drop set\. Is that right\?/);
+  assert.match(plan("set 1 of bench yesterday was a drop set").invalid, /first working set can’t be one/);
+  assert.match(plan("set 5 of bench yesterday was a drop set").question, /Which one was the drop set\?/);
+  assert.equal(parse("the last set of bench yesterday wasn't a drop set"), null);
+  assert.deepEqual(parse("add a note to bench yesterday: shoulder felt tight"), {daysAgo:1, feedback:"shoulder felt tight", exercise:"bench"});
+  assert.deepEqual(parse("note on set 2 of bench yesterday: grip slipped"), {daysAgo:1, set:2, exercise:"bench", feedback:"grip slipped"});
+  assert.deepEqual(parse("add a note to yesterday's workout: slept badly"), {daysAgo:1, workoutNote:"slept badly"});
+});
+
+test("effort on a past set is recorded for one named set only", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("my last bench set yesterday was rpe 9"), {daysAgo:1, set:-1, exercise:"bench", rpe:9});
+  assert.deepEqual(parse("set 2 of squats yesterday was an rpe 8.5"), {daysAgo:1, set:2, exercise:"squats", rpe:8.5});
+  const p = plan("my last bench set yesterday was rpe 9").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.rpe, p.rows[0].before], ["history_set_rpe", [2], "9", "not recorded"]);
+  assert.deepEqual(parse("every set of bench yesterday was rpe 9"), {daysAgo:1, exercise:"bench", rpe:9, allSets:true});
+  assert.deepEqual(plan("all my bench sets yesterday were rpe 8").proposal.setIndexes, [0, 1, 2]);
+  assert.match(plan("my bench yesterday was rpe 9").question, /Which set was RPE 9, or was it every set\?/);
+  assert.deepEqual(parse("my squat yesterday was 225 for 5"), {daysAgo:1, exercise:"squat", weight:225, unit:null, reps:5});
+  assert.match(p.confirm, /I’ll record RPE 9 for set 3 \(205 lb × 7\)\. Is that right\?/);
+  assert.match(plan("set 5 of bench yesterday was rpe 8").question, /only has 3 logged sets/);
+  const rated = [{...SESSIONS[0], exercises:[{...SESSIONS[0].exercises[0], sets:SESSIONS[0].exercises[0].sets.map(z => ({...z, rpe:"8"}))}]}];
+  assert.match(C.planHistoryCorrection(rated, parse("set 1 of bench yesterday was rpe 8"), LIB, NOW).invalid, /already shows RPE 8/);
+});
+
+test("a past warm-up can count as a working set again", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("my first bench set yesterday wasn't a warm up"), {daysAgo:1, exercise:"bench", toWorking:true, set:1});
+  assert.deepEqual(parse("the warm up set of bench yesterday was actually a working set"), {daysAgo:1, exercise:"bench", toWorking:true});
+  assert.deepEqual(parse("the first set of bench yesterday was a working set, not a warm-up"), {daysAgo:1, exercise:"bench", toWorking:true, set:1});
+  const ex = SESSIONS[0].exercises[0], warm = [{...SESSIONS[0], exercises:[{...ex, sets:ex.sets.map((z, i) => i ? z : {...z, t:"w"})}, SESSIONS[0].exercises[1]]}];
+  const p = C.planHistoryCorrection(warm, parse("the warm up set of bench yesterday was actually a working set"), LIB, NOW).proposal;
+  assert.deepEqual([p.op, p.setIndex, p.rows[0].after], ["history_set_working", 0, "working set"]);
+  assert.match(C.planHistoryCorrection(SESSIONS, parse("the warm up set of bench yesterday was actually a working set"), LIB, NOW).invalid, /no warm-up sets logged/);
+  assert.match(C.planHistoryCorrection(warm, parse("the second set of bench yesterday wasn't a warm up"), LIB, NOW).invalid, /already a working set/);
+});
+
+test("a past workout's start time changes only after review, keeping its day and length", () => {
+  const parse = C.parseHistoryCorrection, plan = words => C.planHistoryCorrection(SESSIONS, parse(words), LIB, NOW);
+  assert.deepEqual(parse("I started yesterday's workout at 6:30 a.m."), {daysAgo:1, startAt:{hour:6, minute:30}});
+  assert.deepEqual(parse("change the start time of yesterday's workout to 18:15"), {daysAgo:1, startAt:{hour:18, minute:15}});
+  assert.deepEqual(parse("yesterday's workout was at 7 in the evening"), {daysAgo:1, startAt:{hour:19, minute:0}});
+  assert.deepEqual(parse("yesterday's workout was on tuesday"), {daysAgo:1, moveTo:{weekday:2}});
+  const p = plan("I started yesterday's workout at 6:30 am").proposal;
+  assert.equal(p.op, "history_start");
+  const to = new Date(SESSIONS[0].start + p.delta);
+  assert.deepEqual([to.getDate(), to.getHours(), to.getMinutes()], [new Date(SESSIONS[0].start).getDate(), 6, 30]);
+  assert.match(p.confirm, /I’ll change the start to 6:30.AM and move its set times with it, so it keeps its length/);
+  const moved = C.shiftSessionTime(SESSIONS[0], p.delta);
+  assert.equal(moved.end - moved.start, SESSIONS[0].end - SESSIONS[0].start);
+  assert.match(plan("I started yesterday's workout at 7").invalid, /with am or pm/);
+  assert.match(plan("yesterday's workout started at 9 am").invalid, /already starts at 9:00.AM/);
+  const today = [{...SESSIONS[0], id:"t", start:NOW - 2 * 3600e3, end:NOW - 3600e3}];
+  assert.match(C.planHistoryCorrection(today, parse("I started my last workout at 11:30 am"), LIB, NOW).invalid, /in the future/);
+});
+
+test("a set named after the lift and day, like \"bench yesterday set 2 should be 210\", fixes that set's weight", () => {
+  for (const text of ["bench yesterday set 2 should be 210", "bench yesterday set two should've been 210", "set 2 of bench yesterday should be 210",
+    "on bench yesterday the second set was 210", "yesterday set 2 on bench was 210", "bench yesterday the second set was 210 lb"]) {
+    const request = C.parseHistoryCorrection(text);
+    assert.deepEqual({set:request?.set, ex:request?.exercise, w:request?.weight}, {set:2, ex:"bench", w:210}, text);
+    const {proposal} = C.planHistoryCorrection(SESSIONS, request, LIB, NOW);
+    assert.deepEqual(proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"210 lb × 8"}], text);
+  }
+  // A small bare number is read against the logged set: 6 on a 205 lb set is the reps, 60 could be either, so Coach asks.
+  for (const text of ["bench yesterday set 2 was 6", "set 2 of bench yesterday was 6 not 8", "my second bench set yesterday was only 6", "change set 2 of bench yesterday to 6"])
+    assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection(text), LIB, NOW).proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"205 lb × 6"}], text);
+  assert.match(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("set 2 of bench yesterday was 60"), LIB, NOW).question, /weight or the reps/);
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, C.parseHistoryCorrection("set 2 of bench yesterday was 215 not 205"), LIB, NOW).proposal.rows, [{label:"Set 2", before:"205 lb × 8", after:"215 lb × 8"}]);
+  assert.equal(C.parseHistoryCorrection("the second set of bench yesterday was 10 reps").reps, 10);
+});
+
+test("a named set with no verb, or with the day before the lift, still fixes that set", () => {
+  const P = q => C.parseHistoryCorrection(q);
+  assert.deepEqual(P("bench yesterday last set 6 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(P("yesterday's bench, set 3: 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(P("yesterday bench set 3 was 6 reps"), {daysAgo:1, set:3, exercise:"bench", reps:6});
+  assert.deepEqual(P("last set of bench yesterday 6 reps"), {daysAgo:1, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(P("bench yesterday set 2 210 lb"), {daysAgo:1, set:2, exercise:"bench", weight:210, unit:"lb"});
+  assert.equal(P("bench yesterday set 3 6 reps not 7").was, 7);
+  assert.equal(P("set 3 8 reps"), null);
+  assert.deepEqual(C.planHistoryCorrection(SESSIONS, P("yesterday bench set 3 6 reps"), LIB, NOW).proposal.rows, [{label:"Set 3", before:"205 lb × 7", after:"205 lb × 6"}]);
+});
+
+test("two sets with their own fixes in one message change both, or Coach asks for one at a time", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("set 2 of bench yesterday was 6 reps and set 3 was 5 reps"), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]});
+  const p = plan("yesterday's bench set 2 was 6 reps and set 3 was 5").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.values, p.picked], ["history_strength_sets", [1, 2], [{w:205, r:6}, {w:205, r:5}], "sets 2 and 3"]);
+  assert.match(p.confirm, /change set 2 from 205 lb × 8 to 205 lb × 6 and set 3 from 205 lb × 7 to 205 lb × 5/);
+  assert.deepEqual(plan("the second set of bench yesterday was 6 reps and the last set was 5").proposal.setIndexes, [1, 2]);
+  assert.deepEqual(P("the second set of bench yesterday was 6 reps and the third was 5"), {daysAgo:1, exercise:"bench", perSet:[{set:2, reps:6}, {set:3, reps:5}]});
+  assert.deepEqual(plan("set 2 of bench yesterday was 210 and set 3 was 215").proposal.values, [{w:210, r:8}, {w:215, r:7}]);
+  assert.deepEqual(plan("set 2 of bench yesterday was 210 lb for 6 and set 3 was 215 for 5").proposal.values, [{w:210, r:6}, {w:215, r:5}]);
+  assert.match(plan("set 2 of bench yesterday was 60 and set 3 was 5").question, /weight or the reps for set 2/);
+  assert.match(plan("set 2 of bench yesterday was 6 reps and set 7 was 5 reps").question, /Which sets/);
+  for (const q of ["set 2 of bench yesterday was 6 reps and set 3 felt hard", "remove set 3 of bench yesterday and set 2"])
+    assert.match(plan(q).question, /one set at a time/, q);
+  assert.equal(P("set 2 was 6 reps and set 3 was 5"), null);
+  assert.deepEqual(P("sets 2 and 3 of bench yesterday were 6 reps").pick, {from:2, to:3});
+});
+
+test("the last few sets of a past lift can be removed by count", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("delete the last two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropLast:2});
+  assert.deepEqual(P("remove the last 2 sets of yesterday's bench"), {daysAgo:1, exercise:"bench", dropLast:2});
+  const p = plan("delete the last two sets of bench yesterday").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.keep], ["history_trim_sets", [1, 2], 1]);
+  assert.match(plan("drop the last 3 sets of bench yesterday").invalid, /out completely/);
+  assert.deepEqual(P("the last two sets of bench yesterday were 6 reps").pick, {last:2});
+  assert.equal(P("drop the last set of bench yesterday").remove, true);
+  // "The first two sets" come off the start of the list.
+  assert.deepEqual(P("delete the first two sets of bench yesterday"), {daysAgo:1, exercise:"bench", dropFirst:2});
+  const f = plan("delete the first two sets of bench yesterday").proposal;
+  assert.deepEqual([f.op, f.setIndexes, f.keep, f.rows.map(r => r.label)], ["history_trim_sets", [0, 1], 1, ["Set 1", "Set 2"]]);
+  assert.match(f.confirm, /remove the first 2 \(205 lb × 8, 205 lb × 8\), so 1 set stays/);
+  assert.match(plan("drop the first 3 sets of bench yesterday").invalid, /out completely/);
+  assert.equal(P("remove the first set of bench yesterday").remove, true);
+});
+
+test("the middle set is found from how many sets were logged", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("the middle set of bench yesterday was 6 reps"), {daysAgo:1, set:"middle", exercise:"bench", reps:6});
+  const p = plan("the middle set of bench yesterday was 6 reps").proposal;
+  assert.deepEqual([p.op, p.setIndex, p.reps], ["history_strength", 1, 6]);
+  assert.equal(plan("remove the middle set of bench yesterday").proposal.setIndex, 1);
+  assert.deepEqual(plan("the middle set of bench yesterday was rpe 9").proposal.setIndexes, [1]);
+  // Four sets have no single middle set, so Coach asks which one.
+  const four = [bench("y", NOW - DAY - 3 * 3600e3, [[205, 8], [205, 8], [205, 7], [205, 6]])];
+  assert.match(plan("the middle set of bench yesterday was 6 reps", four).question, /isn’t one middle set/);
+  assert.equal(P("the middle set of bench yesterday was 6 reps and set 3 was 5")?.set, undefined);
+});
+
+test("a set named with only the day keeps its number, and \"add a fourth set\" adds the next set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("the second set yesterday was 6 reps"), {daysAgo:1, set:2, reps:6});
+  assert.equal(P("yesterday the first set was 215").set, 1);
+  assert.equal(P("yesterday the first set was 215").exercise, undefined);
+  assert.equal(P("my last set yesterday was 6 reps").set, -1);
+  // With two lifts that day, Coach asks which one instead of guessing.
+  const row = {exId:"barbell-row", name:"Barbell row", kind:"strength", sets:[{id:"r0", t:"n", w:"155", u:"lb", r:"10", done:true}]};
+  const two = SESSIONS.map(s => s.id === "y" ? {...s, exercises:[...s.exercises, row]} : s);
+  assert.match(plan("the second set yesterday was 6 reps", two).question || "", /Which one/);
+  // "Add a fourth set" is the next set after three logged ones; "add a third set" would be a set that's already there.
+  assert.deepEqual(P("add a fourth set to bench yesterday, 205 for 6").add, {count:1, reps:6, weight:205, unit:null, nth:4});
+  assert.equal(plan("add a fourth set to bench yesterday, 205 for 6").proposal.op, "history_add_sets");
+  assert.match(plan("add a third set to bench yesterday, 205 for 6").invalid, /a new set would be set 4/);
+});
+
+test("a set named by what was logged, like \"the 205x7\", is that set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("change the 205x7 on bench yesterday to 205x6"), {daysAgo:1, exercise:"bench", weight:205, unit:null, reps:6, fromSet:{weight:205, reps:7, unit:null}});
+  for (const q of ["change the 205x7 on bench yesterday to 205x6", "the 205 for 7 set on bench yesterday should be 205 for 6", "the 205x7 on bench yesterday was actually 205x6"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  // Two sets with those numbers: Coach asks which. None: nothing changes.
+  assert.match(plan("fix the 205x8 on bench yesterday to 215x8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
+  assert.match(plan("change the 225x7 on bench yesterday to 225x6").invalid, /so no set was 225 × 7\. Nothing changed\./);
+  // Named by its reps alone.
+  assert.deepEqual(P("the 7 on bench yesterday should be a 6"), {daysAgo:1, exercise:"bench", reps:6, fromSet:{weight:null, reps:7, unit:null}});
+  for (const q of ["the 7 on bench yesterday should be a 6", "the 7 rep set on bench yesterday should be 6", "the set of 7 on bench yesterday was really 6", "bench yesterday, the 7 should be a 6"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  assert.match(plan("fix the 8 on bench yesterday to 9").question, /Sets 1 and 2 .* were both 8 reps\. Which set/);
+  assert.match(plan("the 5 on bench yesterday should be 6").invalid, /so no set was 5 reps\. Nothing changed\./);
+  assert.equal(P("the 7 on my workout yesterday should be 6"), null, "a workout isn't a lift");
+});
+
+test("a second exercise after \"and\" is named as waiting, not dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and the treadmill was 30 minutes", "bench yesterday set 3 was 6 reps and treadmill yesterday was 30 minutes"]) {
+    assert.deepEqual(P(q), {daysAgo:1, set:3, exercise:"bench", reps:6, otherExercise:"treadmill"}, q);
+    assert.match(plan(q).proposal.confirm, /I’ll correct that to 6 reps at 205 pounds\. Is that right\? After this, tell me the treadmill change on its own\.$/, q);
+  }
+  assert.equal(P("bench yesterday set 3 was 6 reps and set 2 was 9 reps").otherExercise, undefined, "two sets of one lift stay one request");
+  assert.equal(P("the last set of bench yesterday was 6 reps and it felt hard").otherExercise, undefined);
+});
+
+test("one set's weight and reps joined by \"and\" are one change", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday set 3 was 6 reps and 225 lb", "set 3 of bench yesterday was 225 lb and 6 reps", "set 3 of bench yesterday was 225 and 6 reps",
+    "set 3 of bench yesterday was 6 reps and 225", "bench yesterday set 3 was 6 and 225", "set 3 of bench yesterday was 225 and 6"]) {
+    const r = P(q);
+    assert.deepEqual([r.set, r.reps, r.weight], [3, 6, 225], q);
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 225 pounds/, q);
+  }
+  assert.deepEqual(P("set 3 of bench yesterday was 6 reps and set 1 was 9").perSet, [{set:3, reps:6}, {set:1, reps:9}], "two sets stay two sets");
+});
+
+test("what someone did, said after the lift and day, is read for the set they name", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday I did 215 not 205 on set 2", "bench yesterday on set 2 I did 215 not 205", "set 2 of bench yesterday I did 215 not 205"])
+    assert.match(plan(q).proposal.confirm, /for set 2\. I’ll correct that to 8 reps at 215 pounds/, q);
+  for (const q of ["bench yesterday last set i did 6", "the last set of bench yesterday I only got 6", "bench yesterday I got 6 reps on the last set"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/, q);
+  // The old numbers after "not" name the set.
+  for (const q of ["I benched 215 for 6 yesterday not 205 for 7", "bench yesterday was 215x6 not 205x7"])
+    assert.match(plan(q).proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 215 pounds/, q);
+  assert.match(plan("bench yesterday was 215 for 8 not 205 for 8").question, /Sets 1 and 2 .* were both 205 × 8\. Which set/);
+});
+
+test("a set someone left out, said after the lift and day, is added", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday add a set of 6 at 205", "bench yesterday, i forgot a set of 6 at 205", "i forgot a set of 6 at 205 on bench yesterday",
+    "bench yesterday i did another set of 6 at 205", "bench yesterday there was a 4th set of 6 at 205"]) {
+    assert.deepEqual((({count, reps, weight}) => ({count, reps, weight}))(P(q).add), {count:1, reps:6, weight:205}, q);
+    assert.equal(P(q).exercise, "bench", q);
+    assert.match(plan(q).proposal.confirm, /I’ll add a set of 205 lb × 6 after them/, q);
+  }
+  assert.equal(P("bench yesterday i also did 2 more sets of 6 at 205").add.count, 2);
+  // A note keeps its own words.
+  assert.equal(P("bench yesterday add a note: felt heavy")?.add, undefined);
+});
+
+test("a list of reps alone keeps each set's weight, and fits the sets someone picked", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  for (const q of ["bench yesterday I did 8, 8 and 6", "bench yesterday reps were 8 8 6", "bench yesterday was 8, 8 and 6 reps", "yesterday on bench i did 8 8 6",
+    "i did 8 8 6 on bench yesterday", "I got 8, 8 and 6 reps on bench yesterday"]) {
+    assert.deepEqual(P(q).setList, [{weight:null, reps:8}, {weight:null, reps:8}, {weight:null, reps:6}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 205 lb × 8, 205 lb × 6\./, q);
+  }
+  assert.deepEqual(plan("bench yesterday I did 8 8 6").proposal.values, [{w:205, r:8}, {w:205, r:8}, {w:205, r:6}]);
+  // One weight after the reps is every set's weight; a list of weights alone keeps each set's reps.
+  for (const q of ["bench yesterday i did 8 8 6 at 215", "bench yesterday was 8, 8 and 6 at 215"])
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 215 lb × 8, 215 lb × 8, 215 lb × 6\./, q);
+  for (const q of ["bench yesterday the weights were 205, 215 and 225", "bench yesterday i did 205 215 and 225", "bench yesterday was 205, 215 and 225 lb"]) {
+    assert.deepEqual(P(q).setList, [{weight:205, reps:null}, {weight:215, reps:null}, {weight:225, reps:null}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 7\./, q);
+  }
+  assert.equal(P("bench yesterday i did 8 8 6 at 15"), null);
+  // A reps list and a weights list together pair up set by set, either way round; lists of different lengths aren't read.
+  for (const q of ["bench yesterday reps were 8 8 6 and weights 205 215 225", "bench yesterday the weights were 205, 215 and 225 and the reps were 8, 8 and 6",
+    "bench yesterday i did 8, 8 and 6 at 205, 215 and 225"]) {
+    assert.deepEqual(P(q).setList, [{weight:205, reps:8}, {weight:215, reps:8}, {weight:225, reps:6}], q);
+    assert.match(plan(q).proposal.confirm, /I’ll change it to 205 lb × 8, 215 lb × 8, 225 lb × 6\./, q);
+  }
+  assert.equal(P("bench yesterday i did 8 8 6 at 205 215"), null);
+  // A different count of sets changes nothing, and a list with no lift named isn't read as one.
+  assert.match(plan("bench yesterday i did 8 and 6").invalid, /shows 3 logged sets .* and you gave 2/);
+  for (const q of ["yesterday was 8 9", "the workout yesterday was 8 8 6"]) assert.equal(P(q), null, q);
+  // Picked sets take one rep count each, in order.
+  for (const q of ["my last two sets of bench yesterday were 6 and 5", "sets 2 and 3 of bench yesterday were 6 and 5"]) {
+    const p = plan(q).proposal;
+    assert.match(p.confirm, /I’ll change set 2 to 6 reps and set 3 to 5 reps, and keep the weights/, q);
+    assert.deepEqual(p.values, [{w:205, r:6}, {w:205, r:5}], q);
+  }
+  // Weights for the picked sets keep their reps, and one weight after the reps goes on each picked set.
+  for (const q of ["the last two sets of bench yesterday were 215 and 225", "sets 2 and 3 of bench yesterday were 215 and 225"])
+    assert.match(plan(q).proposal.confirm, /I’ll change set 2 to 215 lb and set 3 to 225 lb, and keep the reps/, q);
+  assert.match(plan("the last two sets of bench yesterday were 6 and 5 at 215").proposal.confirm, /I’ll change set 2 to 215 lb × 6 and set 3 to 215 lb × 5\./);
+  assert.match(plan("the last two sets of bench yesterday were 6 5 4").question, /You named 2 sets and gave 3 rep counts\./);
+  // One set with two rep counts is a question, not the first number alone.
+  assert.match(plan("set 3 of bench yesterday was 6 and 9").question, /Set 3 of Barbell bench press can show one rep count\. Was it 6 reps or 9\?/);
+});
+
+test("\"all sets\" said after the lift and day, or with no lift, still means every set", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const every = {daysAgo:1, exercise:"bench", reps:6, allSets:true};
+  for (const q of ["bench yesterday all sets were 6 reps", "bench yesterday every set was 6 reps", "bench yesterday all 3 sets 6 reps"]) assert.deepEqual(P(q), every, q);
+  assert.deepEqual(P("bench yesterday, all three sets were 215 for 6"), {daysAgo:1, exercise:"bench", weight:215, unit:null, reps:6, allSets:true});
+  assert.deepEqual(P("bench yesterday all sets rpe 8"), {daysAgo:1, exercise:"bench", rpe:8, allSets:true});
+  assert.equal(P("bench yesterday all sets at 215").bare, 215);
+  // "All my sets" and "all of my sets" name no lift: "my" is not one.
+  for (const q of ["all my sets yesterday were 6 reps", "all of my sets yesterday were 6 reps"]) assert.deepEqual(P(q), {daysAgo:1, reps:6, allSets:true}, q);
+  assert.match(plan("bench yesterday all sets were 6 reps").proposal.confirm, /I’ll change every set to 6 reps and keep the weights/);
+});
+
+test("a set number said beside the lift, before or after it, keeps both", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const want = {daysAgo:1, set:3, exercise:"bench", reps:6};
+  for (const q of ["set 3 bench yesterday 6 reps", "bench set 3 yesterday was 6 reps", "bench set 3 from yesterday 6 reps",
+    "fix bench from yesterday, third set 6 reps", "change set 3 bench yesterday to 6 reps"]) assert.deepEqual(P(q), want, q);
+  assert.match(plan("bench set 3 yesterday was 6 reps").proposal.confirm, /for set 3\. I’ll correct that to 6 reps at 205 pounds/);
+  // Words that aren't a lift stay out of the lift's name.
+  assert.equal(P("set 2 felt hard yesterday"), null);
+});
+
+test("a fix word before the lift, or a small number someone did, reads the set it names", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("change bench yesterday set 2 to 6 reps"), {daysAgo:1, set:2, exercise:"bench", reps:6});
+  assert.deepEqual([P("fix bench yesterday, the last set should be 6 reps").exercise, P("fix bench yesterday, the last set should be 6 reps").set], ["bench", -1]);
+  assert.match(plan("change bench yesterday set 2 to 6 reps").proposal.confirm, /for set 2\. I’ll correct that to 6 reps at 205 pounds/);
+  // "I did 6 on set 2" is 6 reps, not 6 pounds; "I did 215 not 205 on set 2" is the weight.
+  assert.match(plan("I did 6 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 6 not 8 on set 2 of bench yesterday").proposal.confirm, /correct that to 6 reps at 205 pounds/);
+  assert.match(plan("I did 215 not 205 on set 2 of bench yesterday").proposal.confirm, /correct that to 8 reps at 215 pounds/);
+  assert.equal(P("bench yesterday set 2 was 6 reps").exercise, "bench");
+});
+
+test("two sets named after the lift and day both change, with neither dropped", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const both = [{set:1, bare:215}, {set:2, bare:225}];
+  assert.deepEqual(P("yesterday's bench, the first set was 215 and the second was 225").perSet, both);
+  assert.deepEqual(P("yesterday's bench was 215 for the first set and 225 for the second").perSet, both);
+  assert.deepEqual(P("bench yesterday was 6 reps on the second set and 5 reps on the third").perSet, [{set:2, reps:6}, {set:3, reps:5}]);
+  assert.match(plan("yesterday's bench, the first set was 215 and the second was 225").proposal.confirm,
+    /change set 1 from 205 lb × 8 to 215 lb × 8 and set 2 from 205 lb × 8 to 225 lb × 8/);
+  // One set named that way keeps its lift, and a day alone still isn't a lift.
+  assert.equal(P("yesterday's bench, the first set was 215").exercise, "bench");
+  assert.equal(P("on bench yesterday the second set was 210").exercise, "bench");
+});
+
+test("two sets logged in the wrong order can trade places", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = (q, sessions = SESSIONS) => C.planHistoryCorrection(sessions, P(q), LIB, NOW);
+  assert.deepEqual(P("swap sets 2 and 3 of bench yesterday"), {daysAgo:1, exercise:"bench", swap:[2, 3]});
+  assert.deepEqual(P("sets 2 and 3 of bench yesterday were in the wrong order").swap, [2, 3]);
+  assert.deepEqual(P("swap the last two sets of bench yesterday").swap, [-2, -1]);
+  const p = plan("swap sets 2 and 3 of bench yesterday").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.picked], ["history_swap_sets", [1, 2], "sets 2 and 3"]);
+  assert.match(p.confirm, /swap sets 2 and 3, so set 2 shows 205 lb × 7 and set 3 shows 205 lb × 8/);
+  assert.deepEqual(plan("swap the last two sets of bench yesterday").proposal.setIndexes, [1, 2]);
+  assert.deepEqual(plan("swap set 1 and the last set of bench yesterday").proposal.setIndexes, [0, 2]);
+  // Identical sets change nothing, a set that wasn't logged is asked about, and two lifts aren't a set swap.
+  assert.match(plan("swap sets 1 and 2 of bench yesterday").invalid, /show the same thing/);
+  assert.match(plan("swap sets 2 and 5 of bench yesterday").question, /Which two sets should trade places/);
+  assert.equal(P("swap bench and squat yesterday"), null);
+});
+
+test("how hard a run of sets felt is recorded for just those sets", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  assert.deepEqual(P("the last two sets of bench yesterday were rpe 9"), {daysAgo:1, exercise:"bench", rpe:9, pick:{last:2}});
+  assert.deepEqual(P("bench yesterday sets 2 and 3 were rpe 8").pick, {from:2, to:3});
+  const p = plan("the last two sets of bench yesterday were rpe 9").proposal;
+  assert.deepEqual([p.op, p.setIndexes, p.rpe, p.picked], ["history_set_rpe", [1, 2], "9", "sets 2 and 3"]);
+  assert.match(p.confirm, /record RPE 9 for sets 2 and 3 \(205 lb × 8, 205 lb × 7\)/);
+  assert.deepEqual(plan("the first two sets of bench yesterday were rpe 7").proposal.setIndexes, [0, 1]);
+  // Effort with a new weight or reps is told one set at a time, and the plain fixes are unchanged.
+  assert.equal(P("the last two sets of bench yesterday were rpe 9 and 6 reps"), null);
+  assert.equal(P("the last two sets of bench yesterday were 6 reps").reps, 6);
+});
+
+test("a run of sets named after the lift and day is read like one named before it", () => {
+  const P = q => C.parseHistoryCorrection(q), plan = q => C.planHistoryCorrection(SESSIONS, P(q), LIB, NOW);
+  const want = {daysAgo:1, exercise:"bench", reps:6, pick:{last:2}};
+  assert.deepEqual(P("bench yesterday the last two sets were 6 reps"), want);
+  assert.deepEqual(P("yesterday's bench, the last two sets were 6 reps"), want);
+  assert.deepEqual(P("yesterday bench last two sets 6 reps"), want);
+  assert.deepEqual(P("bench yesterday sets 2 and 3 were 6 reps"), {...want, pick:{from:2, to:3}});
+  assert.deepEqual(P("bench yesterday: the last 2 sets were 200"), {daysAgo:1, exercise:"bench", weight:200, unit:null, pick:{last:2}});
+  assert.deepEqual(plan("bench yesterday the last two sets were 6 reps").proposal.setIndexes, [1, 2]);
+  // The usual order and talk that isn't about a past lift read as before.
+  assert.deepEqual(P("on monday the last two sets of squat were 5 reps").exercise, "squat");
+  assert.equal(P("today the last two sets were hard"), null);
+  // "The first two sets" is sets 1 to 2, in either order.
+  assert.deepEqual(P("the first two sets of bench yesterday were 6 reps"), {...want, pick:{from:1, to:2}});
+  assert.deepEqual(P("bench yesterday the first two sets were 6 reps"), {...want, pick:{from:1, to:2}});
+  assert.deepEqual(plan("my first 2 sets of bench yesterday were 200").proposal.setIndexes, [0, 1]);
+  assert.equal(P("the first set of bench yesterday was 6 reps").set, 1);
+});
+
+test("added sets written the way a log writes them: 3x12 at 20, 185x10, 185 x 10", () => {
+  const parse = C.parseHistoryCorrection;
+  assert.deepEqual(parse("yesterday I also did lateral raises 3x12 at 20"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
+  // The day can sit between the lift and the sets: "I also did curls yesterday, 3 sets of 12 at 30".
+  assert.deepEqual(parse("I also did curls yesterday, 3 sets of 12 at 30"), {daysAgo:1, exercise:"curls", add:{count:3, reps:12, weight:30, unit:null}});
+  assert.equal(parse("i also did hammer curls on monday, 2 sets of 10 at 25").exercise, "hammer curls");
+  assert.deepEqual(parse("I also did 3x12 lateral raises at 20 yesterday"), {daysAgo:1, exercise:"lateral raises", add:{count:3, reps:12, weight:20, unit:null}});
+  assert.deepEqual(parse("add 5x5 squats at 225 to yesterday"), {daysAgo:1, exercise:"squats", add:{count:5, reps:5, weight:225, unit:null}});
+  assert.deepEqual(parse("add a set of 185x10 to bench yesterday"), {daysAgo:1, exercise:"bench", add:{count:1, reps:10, weight:185, unit:null}});
+  assert.deepEqual(parse("add a set of 185 x 10 to bench yesterday"), {daysAgo:1, exercise:"bench", add:{count:1, reps:10, weight:185, unit:null}});
+  const {proposal} = C.planHistoryCorrection(SESSIONS, parse("add a set of 185x10 to bench yesterday"), LIB, NOW);
+  assert.match(proposal.confirm, /add a set of 185 lb × 10/);
+  // A weight × reps correction on a named set is still a correction, not an addition.
+  assert.equal(parse("squat yesterday 225x5 on the second set").add, undefined);
+});
+
+test("a scoped spoken named swap can ask for options without specifying a replacement",()=>{
+  const {runInNewContext}=require("node:vm");
+  const source=readFileSync(require.resolve("../public/app.js"),"utf8");
+  const from=source.indexOf("const groundedCurrentSwapWords=");
+  const end=source.indexOf("function groundedSwapMatch(",from);
+  assert.ok(from>=0&&end>from);
+  const request=runInNewContext(source.slice(from,end)+"\ngroundedSwapRequest",{
+    RWCoachActions:C,groundedSwapGearNames:()=>null,groundedSwapEquipmentFollowup:()=>null
+  });
+  const phrase="Can you swap out the bench press in this workout?";
+  assert.equal(C.parseReplace(phrase),null);
+  assert.equal(request(phrase)?.name,"bench press");
+  assert.equal(request("Swap out the bench press for this workout only")?.name,"bench press");
+  assert.equal(request("Swap out the bench press going forward"),null);
+  assert.equal(request("Swap out the bench press and the row in this workout"),null);
+  assert.equal(request("Swap out the bench press with dumbbell bench press in this workout"),null);
+});
+
+test("history corrections: the workout said after the lift names the day", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("the 2nd set of squats in my last workout was 225"), {last:true, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("the last set of bench in my last session was 6 reps"), {last:true, set:-1, exercise:"bench", reps:6});
+  assert.deepEqual(p("the second set of squats in yesterday's workout was 225"), {daysAgo:1, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("the second set of squats in Monday's workout was 225"), {weekday:1, set:2, exercise:"squats", weight:225, unit:null, bareWeight:true});
+  assert.deepEqual(p("I did 3 sets of bench in my last workout, not 4"), {last:true, exercise:"bench", keepSets:3, wasSets:4});
+  assert.deepEqual(p("add a note to bench in yesterday's workout: shoulder felt tight"), {daysAgo:1, feedback:"shoulder felt tight", exercise:"bench"});
+  // "The date of yesterday's workout" is the workout itself, and wordings that already read the workout as the day stay as they were.
+  assert.deepEqual(p("change the date of yesterday's workout to monday"), {daysAgo:1, moveTo:{weekday:1}});
+  assert.deepEqual(p("remove the curls from yesterday's workout"), {daysAgo:1, exercise:"curls", removeExercise:true});
+  assert.deepEqual(p("move the curls from yesterday's workout to today"), {daysAgo:1, exercise:"curls", moveTo:{daysAgo:0}, moveLift:true});
+  // A note keeps the words and capitals it was given, even when it mentions a workout.
+  assert.deepEqual(p("add a note to yesterday's workout: Felt Stronger Than In My Last Workout"), {daysAgo:1, workoutNote:"Felt Stronger Than In My Last Workout"});
+  // These wordings reach the history review in the app, which asks scopeOf first.
+  for (const q of ["the second set of squats in Monday's workout was 225", "the second set of bench in my most recent workout was 7 reps",
+    "the second set of bench in my latest workout was 7 reps", "the second set of bench in my last workout was 7 reps"]) assert.equal(C.scopeOf(q), "history", q);
+  assert.equal(C.scopeOf("swap bench for incline in Monday's workout"), null);
+  assert.equal(C.scopeOf("what did I do in my next workout"), null);
+});
+
+test("history corrections: the lift actually done, said with actually, instead of or it was", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("I actually did squats yesterday not deadlifts"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"squats"});
+  assert.deepEqual(p("I did front squats instead of back squats yesterday"), {daysAgo:1, replaceFrom:"back squats", replaceWith:"front squats"});
+  assert.deepEqual(p("on monday I did hammer curls instead of barbell curls"), {weekday:1, replaceFrom:"barbell curls", replaceWith:"hammer curls"});
+  assert.deepEqual(p("it was squats not deadlifts yesterday"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"squats"});
+  assert.deepEqual(p("yesterday the deadlifts were actually rdls"), {daysAgo:1, replaceFrom:"deadlifts", replaceWith:"rdls"});
+  assert.deepEqual(p("yesterday the bench was actually incline"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
+  // How it went is never read as a lift.
+  assert.equal(p("yesterday it was heavy not light"), null);
+  assert.equal(p("it was easy not hard yesterday"), null);
+});
+
+test("food diary edits: the day said before 'was actually'", () => {
+  assert.deepEqual(C.parseFoodLogEdit("yesterday the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"yesterday"}, loose:true});
+  assert.deepEqual(C.parseFoodLogEdit("the oatmeal was actually granola"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+});
+
+test("history corrections: a lift said as skipped is taken out of that workout", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("I skipped bench yesterday"), {daysAgo:1, exercise:"bench", removeExercise:true});
+  assert.deepEqual(p("yesterday I skipped the curls"), {daysAgo:1, exercise:"curls", removeExercise:true});
+  assert.deepEqual(p("on monday I skipped squats"), {weekday:1, exercise:"squats", removeExercise:true});
+  assert.deepEqual(p("I skipped the last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", remove:true});
+  // A skipped workout, meal, run or whole day is never read as a lift.
+  for (const t of ["I skipped leg day yesterday", "I skipped breakfast yesterday", "I skipped my run yesterday", "yesterday I skipped my workout", "I skipped the gym yesterday"])
+    assert.equal(p(t), null, t);
+});
+
+test("history corrections: sets said as forgotten are added, with a weight written straight after the reps", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  const squats = {daysAgo:1, exercise:"squats", add:{count:3, reps:5, weight:225, unit:null}};
+  assert.deepEqual(p("I forgot squats yesterday, 3 sets of 5 at 225"), squats);
+  assert.deepEqual(p("forgot to log my squats yesterday 3x5 225"), squats);
+  assert.deepEqual(p("I forgot to log squats yesterday 3 sets of 5 225 lb"), {...squats, add:{...squats.add, unit:"lb"}});
+  assert.deepEqual(p("yesterday I forgot curls, 3x10 at 30"), {daysAgo:1, exercise:"curls", add:{count:3, reps:10, weight:30, unit:null}});
+  // Forgetting something else, or a lift not done, adds nothing.
+  for (const t of ["I forgot to do squats yesterday", "I forgot my belt yesterday, 3 sets of squats felt rough", "I forgot that bench yesterday was 3 sets"])
+    assert.equal(p(t), null, t);
+});
+
+test("history corrections: a logged lift renamed is swapped for the one named", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  assert.deepEqual(p("rename yesterday's bench to incline bench"), {daysAgo:1, replaceFrom:"bench", replaceWith:"incline bench"});
+  assert.deepEqual(p("change the name of yesterday's curls to hammer curls"), {daysAgo:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  assert.deepEqual(p("rename my curls on monday to hammer curls"), {weekday:1, replaceFrom:"curls", replaceWith:"hammer curls"});
+  // "Monday's squats" alone may be the plan's Monday, so a rename said that way isn't read as the record.
+  assert.equal(p("can you rename monday's squats to front squats"), null);
+  // A weekday said with "'s" before "was actually" is a logged lift, and is routed to the record.
+  assert.deepEqual(p("monday's squats were actually front squats"), {weekday:1, replaceFrom:"squats", replaceWith:"front squats"});
+  assert.equal(C.scopeOf("monday's squats were actually front squats"), "history");
+  assert.equal(C.scopeOf("rename my curls on monday to hammer curls"), "history");
+  assert.notEqual(C.scopeOf("change monday's squats to front squats"), "history");
+  assert.notEqual(C.scopeOf("next monday's squats were actually going to be front squats"), "history");
+  // Renaming a whole workout, or with no day, is not a lift swap.
+  assert.deepEqual(p("rename yesterday's workout to push day"), {daysAgo:1, renameTo:"Push day"});
+  assert.equal(p("rename bench to incline bench"), null);
+});
+
+test("food diary edits: a day said with 's names that day's entry", () => {
+  const f = t => C.parseFoodLogEdit(t);
+  assert.deepEqual(f("rename yesterday's oatmeal to porridge").target, {name:"oatmeal", day:"yesterday"});
+  assert.deepEqual(f("yesterday's oatmeal was actually porridge").target, {name:"oatmeal", day:"yesterday"});
+});
+
+test("history corrections: a lift that ended early keeps only the sets done", () => {
+  const p = t => C.parseHistoryCorrection(t);
+  const bench = {daysAgo:1, exercise:"bench", keepSets:2};
+  for (const t of ["I stopped bench after 2 sets yesterday", "yesterday I stopped bench after 2 sets", "I quit bench after 2 sets yesterday",
+    "I stopped after 2 sets of bench yesterday", "I only got through 2 sets of bench yesterday", "I cut bench short at 2 sets yesterday", "I stopped bench yesterday after two sets"])
+    assert.deepEqual(p(t), bench, t);
+  assert.deepEqual(p("I made it through 3 sets of squats on monday"), {weekday:1, exercise:"squats", keepSets:3});
+  assert.deepEqual(p("I called it after 3 sets of deadlifts yesterday"), {daysAgo:1, exercise:"deadlifts", keepSets:3});
+  // A whole workout stopped early, or no lift named, isn't one lift's sets.
+  for (const t of ["I stopped after 2 sets yesterday", "I stopped my workout after 2 sets yesterday", "I quit the gym after 2 sets yesterday"])
+    assert.equal(p(t), null, t);
+});
+
+test("history corrections: effort said with no \"my\", or for plural sets, is read", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("bench yesterday was rpe 9"), {daysAgo:1, exercise:"bench", rpe:9});
+  assert.deepEqual(P("yesterday bench was rpe 8.5"), {daysAgo:1, exercise:"bench", rpe:8.5});
+  assert.deepEqual(P("bench on monday was rpe 9"), {weekday:1, exercise:"bench", rpe:9});
+  assert.deepEqual(P("my bench sets yesterday were rpe 8"), {daysAgo:1, exercise:"bench", rpe:8, allSets:true});
+  assert.deepEqual(P("the squat sets on monday felt like rpe 9"), {weekday:1, exercise:"squat", rpe:9, allSets:true});
+  for (const words of ["yesterday was rpe 8", "everything yesterday was rpe 8", "i was rpe 9 yesterday", "workout yesterday was rpe 8",
+    "bench yesterday was rpe 9 and 6 reps", "my warm up sets yesterday were rpe 5", "my bench sets yesterday were rpe 8 and 6 reps"])
+    assert.equal(P(words), null, words);
+});
+
+test("history corrections: a set taken to failure is RPE 10", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("the last set of squats yesterday was to failure"), {daysAgo:1, set:-1, exercise:"squats", rpe:10});
+  assert.deepEqual(P("I went to failure on my last set of bench yesterday"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("yesterday I went to failure on the last set of bench"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("my last set of bench yesterday was a failure set"), {daysAgo:1, set:-1, exercise:"bench", rpe:10});
+  assert.deepEqual(P("set 2 of squats on monday was taken to failure"), {weekday:1, set:2, exercise:"squats", rpe:10});
+  assert.deepEqual(P("all my bench sets yesterday were to failure"), {daysAgo:1, exercise:"bench", rpe:10, allSets:true});
+  for (const words of ["i went to failure yesterday", "my workout yesterday was to failure"]) assert.equal(P(words), null, words);
+  assert.equal(P("add a note to yesterday's workout: The Bench Was To Failure").workoutNote, "The Bench Was To Failure");
+  assert.equal(P("note on bench yesterday: last set was to failure").rpe, undefined);
+  assert.equal(P("feedback for squats yesterday the last set was to failure")?.rpe, undefined);
+});
+
+test("history corrections: a lift said as done on another day is moved there", () => {
+  const P = C.parseHistoryCorrection;
+  assert.deepEqual(P("I did bench on tuesday not monday"), {weekday:1, exercise:"bench", moveTo:{weekday:2}, moveLift:true});
+  assert.deepEqual(P("bench was on tuesday, not monday"), {weekday:1, exercise:"bench", moveTo:{weekday:2}, moveLift:true});
+  assert.deepEqual(P("i did bench today, not yesterday"), {daysAgo:1, exercise:"bench", moveTo:{daysAgo:0}, moveLift:true});
+  assert.equal(P("i did it on tuesday not monday"), null);
+  assert.equal(C.scopeOf("I did bench on tuesday not monday"), "history");
+});
+
+test("food diary edits: a time earlier today, a unit written with its number, and the newest entry", () => {
+  const F = C.parseFoodLogEdit;
+  assert.deepEqual(F("the oatmeal this morning was 400 calories"), {action:"values", values:{cal:400}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("my oatmeal this morning was 2 servings"), {action:"scale", servings:2, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("remove the oatmeal from this morning").target, {name:"oatmeal", day:"today"});
+  assert.deepEqual(F("the chicken was 200g"), {action:"amount", amount:{value:200, unit:"g"}, target:{name:"chicken", day:"today"}});
+  assert.deepEqual(F("change the chicken to 6oz"), {action:"amount", amount:{value:6, unit:"oz"}, target:{name:"chicken", day:"today"}});
+  assert.deepEqual(F("delete my last food entry"), {action:"remove", target:{last:true}});
+  assert.deepEqual(F("remove the most recent entry"), {action:"remove", target:{last:true}});
+});
+
+test("food diary edits: a meal beside the food, values said with \"as\", and \"X, not Y\"", () => {
+  const F = C.parseFoodLogEdit;
+  const two = {action:"scale", factor:2/3, target:{name:"eggs", day:"today"}, counts:{ate:2, logged:3}};
+  assert.deepEqual(F("I had 2 eggs for breakfast, not 3"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, for breakfast"), two);
+  assert.deepEqual(F("I had 2 eggs, not 3, at breakfast yesterday").target, {name:"eggs", day:"yesterday"});
+  assert.equal(F("I had 2 eggs, not 3, today, at breakfast yesterday"), null);
+  assert.deepEqual(F("the oatmeal for breakfast was 400 calories"), {action:"values", values:{cal:400}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("remove the eggs from breakfast").target, {name:"eggs", day:"today"});
+  // "Another oatmeal for lunch" logs a new portion; it isn't a copy of today's oatmeal.
+  assert.equal(F("I had another oatmeal for lunch"), null);
+  assert.deepEqual(F("log the oatmeal as 350 calories"), {action:"values", values:{cal:350}, target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("log that as 350 calories"), {action:"values", values:{cal:350}, target:{last:true}});
+  assert.deepEqual(F("change the oatmeal to 350 calories and 12g protein").values, {cal:350, protein:12});
+  assert.equal(F("set my dinner to 600 calories"), null);
+  assert.equal(F("change my calorie goal to 2000 calories"), null);
+  assert.deepEqual(F("I had granola, not oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}});
+  assert.deepEqual(F("I had a banana, not an apple, yesterday"), {action:"swap", food:"Banana", target:{name:"apple", day:"yesterday"}});
+  assert.deepEqual(F("it was granola, not the oatmeal"), {action:"swap", food:"Granola", target:{name:"oatmeal", day:"today"}, loose:true});
+  assert.deepEqual(F("I had 2 eggs, not 3").counts, {ate:2, logged:3});
+  assert.equal(F("it was great, not bad"), null);
+  assert.equal(F("it was yesterday, not today"), null);
+});
+
+test("plain removals leave the food diary and lasting dislikes to their own readers", () => {
+  assert.equal(C.parseExerciseListChange("remove the turkey sandwich from my food log"), null);
+  assert.equal(C.parseExerciseListChange("delete the eggs from my breakfast"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do lateral raises anymore"), null);
+  assert.equal(C.parseExerciseListChange("I don't want to do burpees ever again"), null);
+  assert.deepEqual(C.parseNeverExercise("I don't want to do lateral raises anymore"), {name:"lateral raises"});
+  assert.equal(C.parseExerciseListChange("remove lateral raises from Upper A").dayName, "upper a");
+  assert.equal(C.parseExerciseListChange("I don't want to do lunges today").skip, true);
+});
+
+test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)", () => {
+  assert.deepEqual(C.parseExerciseListChange("remove lateral raises from Upper A"), {action:"remove", exercise:"lateral raises", dow:null, scope:null, dayName:"upper a"});
+  assert.equal(C.parseExerciseListChange("add curls to upper b").dayName, "upper b");
+  assert.deepEqual(C.parseExerciseListChange("I don't want to do lunges today"), {action:"remove", exercise:"lunges", dow:"today", scope:"current", skip:true});
+  assert.equal(C.parseExerciseListChange("skip lunges today").exercise, "lunges");
+  for (const q of ["skip today", "skip the last set", "skip leg day", "skip my workout"]) assert.equal(C.parseExerciseListChange(q), null, q);
+  assert.equal(C.parseExerciseListChange("delete the lunges from my plan").plan, true);
+});
+
+test("exercise-list requests leave permanent preferences and explicit nutrition diaries to their own routes", () => {
+  for (const q of ["I don't want to do lateral raises anymore.", "I do not want to do lunges ever again"]) {
+    assert.ok(C.parseNeverExercise(q), q);
+    assert.equal(C.parseExerciseListChange(q), null, q);
+  }
+  for (const suffix of ["my food log", "the nutrition diary", "my food journal", "my diary"]) {
+    const q = "remove the turkey sandwich from " + suffix;
+    assert.equal(C.parseFoodLogEdit(q)?.action, "remove", q);
+    assert.equal(C.parseExerciseListChange(q), null, q);
+  }
+  assert.equal(C.parseExerciseListChange("remove curls from Upper A").dayName, "upper a");
+  assert.equal(C.parseExerciseListChange("I don't want to do lunges today").scope, "current");
+});
+
+test("plan prescriptions: a day said before the lift (\"Friday's curls\") is the same as one said after it", () => {
+  const r = C.parseScopedPrescription;
+  assert.deepEqual(r("make Friday's curls 4 sets of 12"), r("make curls 4 sets of 12 on Friday"));
+  assert.deepEqual(r("change Friday's curls to 4x12"), {exercise:"curls", changes:{sets:4, reps:"12"}, dow:5, scope:null});
+  assert.deepEqual(r("set Friday's squat rest to 2 minutes").changes, {rest:120});
+  assert.equal(r("make tomorrow's squats 5x5").scope, "tomorrow");
+  assert.equal(r("make my Monday's bench 3 sets of 8").dow, 1);
+  const week = r("make Friday's curls 4x12 this week");
+  assert.equal(week.exercise, "curls"); assert.equal(week.dow, 5); assert.equal(week.scope, "week");
+  // Two days, a whole workout, or no change to make are not read as a lift's prescription.
+  for (const q of ["change Friday's curls to 4x12 on Saturday", "make Friday's workout 4 sets", "change Friday's bench to 225"]) assert.equal(r(q), null, q);
+});
+
+test("history corrections: a lift's feel said in plain words is a note, and \"duration\" is the workout's length", () => {
+  const H = C.parseHistoryCorrection;
+  assert.deepEqual(H("bench felt easy yesterday"), {daysAgo:1, exercise:"bench", feedback:"felt easy"});
+  assert.deepEqual(H("my bench yesterday felt really heavy"), {daysAgo:1, exercise:"bench", feedback:"felt really heavy"});
+  assert.deepEqual(H("squats felt hard on Monday"), {weekday:1, exercise:"squats", feedback:"felt hard"});
+  assert.deepEqual(H("my knee hurt during squats yesterday"), {daysAgo:1, exercise:"squats", feedback:"knee hurt"});
+  assert.deepEqual(H("my lower back felt tight after deadlifts on Tuesday"), {weekday:2, exercise:"deadlifts", feedback:"lower back felt tight"});
+  assert.deepEqual(H("squats hurt my back yesterday"), {daysAgo:1, exercise:"squats", feedback:"hurt my back"});
+  assert.deepEqual(H("my workout yesterday felt easy"), {daysAgo:1, workoutNote:"felt easy"});
+  // With no day it's about today's workout, and a number or RPE is another kind of correction.
+  for (const q of ["bench felt easy", "it felt easy yesterday", "I felt great yesterday", "my chest felt great yesterday", "I hurt my back yesterday"]) assert.equal(H(q), null, q);
+  assert.equal(H("bench felt like rpe 8 yesterday")?.feedback, undefined);
+  assert.equal(H("the last set of bench yesterday was to failure").rpe, 10);
+  for (const q of ["change yesterday's workout duration to 60 minutes", "change the duration of yesterday's workout to 60 minutes"])
+    assert.deepEqual(H(q), {daysAgo:1, durationMin:60}, q);
+  assert.deepEqual(H("yesterday's workout duration was 50 minutes"), {daysAgo:1, durationMin:50});
 });
