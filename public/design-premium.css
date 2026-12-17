@@ -516,3 +516,5 @@ details.plan-locks[open]>summary{color:inherit}
 .studio-edit-day{min-height:52px;padding:8px 0;border-bottom:1px solid var(--pv-hair,var(--line));color:inherit;text-decoration:none}
 .studio-edit-day:last-child{border-bottom:0}
 .history-entry .history-top{display:block;color:var(--txt2,var(--txt));font-weight:600;margin-top:2px}
+.plan-finished{border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+.plan-finished h2{margin:0}

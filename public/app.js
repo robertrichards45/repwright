@@ -1534,6 +1534,23 @@ function workoutPlanLocks(program,day,week){
     <p class="small mute">Locks apply to Week ${week}. A workout lock protects the entire session. An exercise lock keeps that exercise and its targets on this day. You can still start and log the workout.</p>
     <div class="row wrap">${controls.map(item=>item.html).join("")}</div></details>`;
 }
+// After the last week a plan keeps repeating its final week. Say so, and offer the next step: a new plan built from
+// the person's log, or the same plan again from week 1 (the start date moves to this Monday; history is kept).
+function planFinished(p = prog()) {
+  if (!p || S.pause || !S.startDate) return null;
+  const week = programWeekAt(trainingDate());
+  if (week <= (p.weeksTotal || 12)) return null;
+  const ended = mondayOf(parseYmd(S.startDate)); ended.setDate(ended.getDate() + (p.weeksTotal || 12) * 7 - 1);
+  return {weeksOver: week - (p.weeksTotal || 12), ended};
+}
+function planFinishedCard(p) {
+  const done = planFinished(p);
+  if (!done) return "";
+  return `<section class="card stack plan-finished" role="status" aria-label="Plan finished"><h2>You finished ${esc(p.name)}</h2>
+    <p class="mute">All ${p.weeksTotal} weeks ended ${esc(fmtDate(done.ended))}. Until you choose what's next, workouts repeat the final week.</p>
+    <div class="row wrap"><a class="btn pri" href="#build">Build my next plan</a><button class="btn" data-act="restartPlan">Run it again from week 1</button></div>
+    <p class="small mute">Your history, records and last weights carry over either way.</p></section>`;
+}
 VIEWS.plan = () => {
   const p = prog(), library = Object.values(PROGS);
   const plans = library.filter(plan=>!RWDB.isArchivedPlan(plan)||plan.id===p?.id);
@@ -1559,6 +1576,7 @@ VIEWS.plan = () => {
   const current = curWeek(), wk = planWeek || current, block = blockFor(p,wk);
   const days = block.days.slice().sort((a,b) => (a.dow+6)%7 - (b.dow+6)%7);
   return `<div class="stack plan-view">
+    ${planFinishedCard(p)}
     <section class="card plan-overview" aria-label="Active plan">
       <span class="tag ok">Active plan</span>
       <h1>${esc(p.name)}</h1>
@@ -23725,6 +23743,8 @@ document.addEventListener("click", async e => {
       toast(`${PROGS[plan.id].name} is active.`);
       break;
     }
+    case "restartPlan": { if (!planFinished()) break; const before = S.startDate; S.startDate = ymd(mondayOf(new Date())); planWeek = null; await saveState();
+      toast(`Week 1 starts this week. The old start date was ${fmtDate(parseYmd(before))}; change it in Program settings if needed.`); render(); break; }
     case "saveProgSettings": { const entered = $("#startDate").value; if (entered) S.startDate = entered; planWeek = null; await saveState(); toast("Saved"); render(); break; }
     case "reviewArchiveActive": {
       const saved=prog();
