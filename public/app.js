@@ -1788,7 +1788,8 @@ VIEWS.edit = () => {
     editBuf = {key:routeArg(), programId:p.id, expectedProgram:JSON.stringify(p), day:JSON.parse(JSON.stringify(d)),scope:scope==="week"||scope==="today"?"week":"phase",today:scope==="today"};
   const D = editBuf.day;
   return `<div class="stack"><div><span class="tag">${esc(b.name)}</span><h1 style="margin-top:8px">${editBuf.today ? "Edit today’s workout" : "Edit " + esc(d.name)}</h1><p class="small mute">${editBuf.today ? `Changes apply to today’s ${esc(d.name)} only. Other weeks stay as planned, and Start workout uses what you save here.` : "Saved workouts and your active session don’t change."} The original plan and earlier versions stay in Edit history.</p></div>
-  ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
+  ${b.weeks.length>1 && !editBuf.today ? `<label class="f">Apply changes to<select id="edScope"><option value="phase" ${editBuf.scope!=="week" ? "selected" : ""}>All weeks in this phase (${weekSpan(b.weeks)})</option><option value="week" ${editBuf.scope==="week" ? "selected" : ""}>Week ${wk} only</option></select></label>` : ""}
+  ${!editBuf.today ? (others => others.length ? `<p class="small mute" data-other-phases>${others.map(o => `${esc(o.name)} (${weekSpan(o.weeks)})`).join(", ")} ${others.length === 1 ? "has its own version" : "have their own versions"} of this day. Edit ${others.length === 1 ? "it" : "them"} from ${others.length === 1 ? "that week" : "those weeks"} in Plan.</p>` : "")(p.blocks.filter(o => o !== b && o.weeks.some(w => w > Math.max(...b.weeks)) && o.days.some(x => x.dow === d.dow))) : ""}
   <div class="card grid2"><label class="f">Name<input type="text" id="ed_name" value="${esc(D.name)}"></label><label class="f">Day of week<select id="ed_dow">${DOWL.map((l, i) => `<option value="${i}" ${i === D.dow ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
   ${window.RWWorkoutPhases?.targetFields("edit",editBuf.phaseTargetValues||RWWorkoutPhases.scheduledTargets(D)||{})||""}
   ${window.RWWorkoutPhases?.activityFields(editBuf.phaseActivityValues||RWWorkoutPhases.scheduledActivities(D)||{},id=>plannedPhaseActivityFits(id,p))||""}
@@ -1863,6 +1864,8 @@ function planTempo(raw){
   if(text.length>24||parts.length<3||parts.length>4||parts.some(part=>!/^(?:\d{1,2}|x)$/i.test(part)))return false;
   return parts.map(part=>part.toUpperCase()).join("-");
 }
+// "weeks 1–2", "week 3"
+const weekSpan = weeks => { const w = [...weeks].sort((a, b) => a - b); return w.length > 1 ? `weeks ${w[0]}–${w[w.length - 1]}` : `week ${w[0]}`; };
 async function persistDayEdit(copy=false) {
   const p=prog(),edit=editBuf;
   if(planEditSaving||!edit)return;
@@ -9003,7 +9006,7 @@ function milestonesCard() {
   const diff = (a, b, unit) => b ? `${a > b ? "up" : a < b ? "down" : "level"} from ${b}${unit}` : "";
   const vol = lb => Math.round(S.settings.units === "kg" ? lb * KG : lb).toLocaleString();
   const weekLine = m.thisWeek.workouts
-    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
+    ? `This week: ${m.thisWeek.workouts} workout${m.thisWeek.workouts === 1 ? "" : "s"}, ${m.thisWeek.sets} sets, ${vol(m.thisWeek.volumeLb)} ${S.settings.units} lifted${m.lastWeek.workouts && m.lastWeek.sets ? ` (${diff(m.thisWeek.sets, m.lastWeek.sets, " sets")} last week)` : ""}.`
     : m.lastWeek.workouts ? `Nothing logged yet this week. Last week: ${m.lastWeek.workouts} workout${m.lastWeek.workouts === 1 ? "" : "s"}, ${m.lastWeek.sets} sets.` : "A fresh week. Rest weeks are part of training.";
   return `<section class="card stack" aria-labelledby="msHd" style="gap:10px"><h3 id="msHd" style="margin:0">Milestones</h3>
     <div class="row between" style="flex-wrap:nowrap"><span><b>Active in ${m.activeWeeks} of the last ${m.weeks} weeks</b><span class="small mute" style="display:block">Counts weeks with any workout. Rest days never count against you.</span></span>
@@ -9141,7 +9144,7 @@ VIEWS.progress = () => {
   const monthKey = ymd(now).slice(0,7);
   const monthN = SESS.filter(x => workoutRecordDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
-  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Personal records</span></div></div></section>
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Records set</span></div></div></section>
   ${milestonesCard()}
   ${trainingLoadCard()}
   ${workoutTargetsCard(new Date())}
@@ -15329,9 +15332,14 @@ async function readNextSetTarget(metric,{withSpeech=false}={}) {
       else return uncertain;
     }
     const lead=paused?"After your paused rest, the next lifting set is ":resting?"After your current rest, the next lifting set is ":"Next lifting set: ";
-    const text=`${lead}${name}, ${label}.`;
-    const speech=typeof safeName==="string"&&safeName.length<=75?`${lead}${safeName}, ${label}.`:null;
-    return withSpeech?{text,speech}:text;
+    // The next row and its target were matched against durable storage above.
+    // Only read a canonical working-set prescription, not a generic tip.
+    const planned=e.target?.tempo;
+    const tempo=(z.t==="n"||z.t==="a")&&!e.timed&&typeof planned==="string"&&planned&&planTempo(planned)===planned?planned:"";
+    const text=`${lead}${name}, ${label}.`+(tempo?` Planned tempo: ${tempo}.`:"");
+    const speech=typeof safeName==="string"&&safeName.length<=75?
+      `${lead}${safeName}, ${label}.`+(tempo?` Planned tempo: ${tempo.split("-").join(", ")}.`:""):null;
+    return withSpeech?{text,speech,stableTempoClock:!!tempo}:text;
   }
   if(e.kind!=="strength"||!z||z.t!=="n"||z.side||e.sides||z.at!=null||typeof z.id!=="string"||!z.id||
      rows.flatMap(item=>item.sets).filter(item=>item.id===z.id).length!==1)return uncertain;

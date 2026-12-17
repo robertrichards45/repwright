@@ -259,3 +259,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Scoped to `public/guided-session.js` and the Guided phase browser fixture. When overall-only check-ins are enabled and feedback already exists for a completed lift, show the next exercise or planned cool-down rather than leaving the old lift in the cue. Preserve current rest, pain handling, existing feedback, and exact set identity. No repeat prompt or native audio changes.
 - Verify with mocked iPhone bridge and local workout data. Installed iPhone, headphones, lock screen, and external music still require physical testing.
+
+## Dot · next-set tempo readback
+
+- Guided can include a canonically saved tempo when asked for the next working lift. The exact current workout and next set must match durable storage; warm-ups, timed sets and missing or malformed tempo do not inherit it. Custom exercise names remain on-screen, and the spoken answer stays quiet near timer transitions. No changes to Plan editing, timers, or native audio.
+- No-provider browser coverage is in `test/coach_local_set_accept.py`. Physical iPhone voice and music behavior are separate acceptance checks.

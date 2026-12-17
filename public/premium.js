@@ -1128,6 +1128,7 @@ window.RWPremium = (() => {
       [/\bbench(?: press)?\b/, ["barbell bench press"]], [/\bsquats?\b/, ["back squat","goblet squat"]], [/\bdead ?lifts?\b/, ["conventional deadlift","trap bar deadlift"]],
       [/\b(?:overhead|military|shoulder) press\b|\bohp\b/, ["overhead press"]], [/\bhip thrusts?\b/, ["barbell hip thrust","hip thrust"]], [/\bdips?\b/, ["dip"]],
       [/\brows?\b/, ["barbell row","one-arm dumbbell row"]], [/\bplanks?\b/, ["front plank"]], [/\blunges?\b/, ["walking lunge","reverse lunge"]]];
+    const SHIFT_WORK = /\b(?:night|nights|overnight|graveyard|rotating|swing|12[- ]?hour) shifts?\b|\bshift ?work(?:er|ers)?\b|\bwork(?:ing)? (?:nights|overnights)\b|\bmidnight shifts?\b/;
     function interpretAnswers(cfg, candidates) {
       const said = [cfg.outcome, cfg.history].map(x => String(x || "").toLowerCase().replaceAll("’", "'")).join(" . ");
       const out = {priority:[], groups:[], lines:[], unused:[]};
@@ -1150,7 +1151,7 @@ window.RWPremium = (() => {
         out.lines.push(`You mentioned losing fat, but your primary goal is ${String(metricLabels[cfg.goal] || cfg.goal).toLowerCase()}. Choose Fat loss as the primary goal if that matters most; Coach didn't change it for you.`);
       if (/\b(?:run|running|5k|10k|marathon|race|endurance|stamina|cardio)\b/.test(said) && !["conditioning","fatloss"].includes(cfg.goal))
         out.lines.push("You mentioned running or endurance: choose Endurance & conditioning as the goal, or tick Cycling or Other cardio under What do you enjoy, to get more cardio.");
-      if (!out.lines.length) out.unused.push("Coach couldn't turn what you wrote into a specific change on this device, so the plan comes from the choices above. It's saved with the plan, and AI Coach can use it when AI is on.");
+      if (!out.lines.length && !SHIFT_WORK.test(said)) out.unused.push("Coach couldn't turn what you wrote into a specific change on this device, so the plan comes from the choices above. It's saved with the plan, and AI Coach can use it when AI is on.");
       cfg.prefer = [cfg.prefer, ...out.priority].filter(Boolean).join(", ");
       return out;
     }
@@ -1531,6 +1532,13 @@ window.RWPremium = (() => {
       if (saysIndoorOnly(cfg) || cfg.indoorOnly) cfg.indoorOnly = true;
       // A returning client's log shapes the plan: familiar exercises are favored and a long break starts gently.
       const logged = window.RWBuilderHistory?.summarize(state().SESS, {lookup:exOf}) || null;
+      // Shift work: sleep is often short or broken, so an unanswered recovery question is treated as limited.
+      const shiftLines = [];
+      if (SHIFT_WORK.test([cfg.outcome, cfg.history, cfg.activityNotes].map(x => String(x || "").toLowerCase().replaceAll("’", "'")).join(" . "))) {
+        if (cfg.recovery === "unknown") { cfg.recovery = "limited";
+          shiftLines.push("You mentioned shift work, so recovery is treated as limited: fewer sets per exercise, more reps in reserve and easier conditioning. Set recovery to Recovering well if you sleep well."); }
+        shiftLines.push("If you sometimes train after midnight, set Start of workout day in Settings so those workouts count for the day you started.");
+      }
       if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
       const candidates = buildCandidates(cfg, new Set(logged?.familiar || []));
       if (!candidates.length) throw new Error("No exercises match your activity choices, equipment and exclusions. Check which equipment you can use or broaden your activity choices.");
@@ -1612,7 +1620,7 @@ window.RWPremium = (() => {
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
-      planDraft.answers = [...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI}) || []), ...answers.unused];
+      planDraft.answers = [...shiftLines, ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI}) || []), ...answers.unused];
       planDraft.why = [...(window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [])];
       draftPhaseValues = {};
       if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);

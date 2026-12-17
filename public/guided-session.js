@@ -4881,7 +4881,7 @@ window.RWGuidedSession = (() => {
         status(message);
         // Keep numerical readbacks off the voice channel near a timer
         // transition. Never keep speaking them on a different clock.
-        const measuredVoiceClockSafe=lead=>!measuredRead||(state().restEnd===deadline&&
+        const measuredVoiceClockSafe=lead=>!(measuredRead||answer?.stableTempoClock===true)||(state().restEnd===deadline&&
           state().restPaused===restPaused&&(!deadline||restPaused||deadline-Date.now()>=lead));
         const cueReady=()=>optionalWorkoutCueAudioReady?.()===true||
           (!measuredRead&&!lastSetStatus&&preserveWakeMusic&&automaticEffortPhoneAllowed()&&
