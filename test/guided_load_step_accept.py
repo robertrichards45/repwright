@@ -36,6 +36,11 @@ async def main():
   await pg.wait_for_function("""async()=>(await RWDB.get('kv','active')).exercises[0].sets[2].w==='190'""")
   assert await pg.evaluate(SETS)=='[[true,"185"],[false,"190"],[false,"190"]]',await pg.evaluate(SETS)
   await expect(pg.locator("#guidedStatus")).to_contain_text("now 190 lb (was 185)")
+  # Questions the device can answer from the athlete's logs are answered in Guided too, with no AI call.
+  await command("what weight should I use")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("There’s no logged Barbell bench press weight yet")
+  await command("what's the next exercise")
+  await expect(pg.locator("#guidedStatus")).to_contain_text("Next lifting set: Barbell bench press, set 2")
   # "Pause the timer" names no timer; with only the lifting rest running, Guided treats it as that rest.
   await pg.evaluate("""async()=>{const a=await RWDB.get('kv','active'),now=Date.now();a.exercises[0].sets[1].done=true;a.exercises[0].sets[1].at=now-500;
     a.restEnd=now+90000;a.restSource={exercise:'lift',set:'b',at:now-500};await RWDB.put('kv','active',a);}""")

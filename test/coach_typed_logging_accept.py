@@ -11,7 +11,7 @@ ACTIVE = """async(withWeight)=>{const now=Date.now();const s=await RWDB.get('kv'
  await RWDB.put('sessions','prev-sq',{id:'prev-sq',source:'repwright',name:'Lower A',start:now-3*864e5,end:now-3*864e5+3600e3,swaps:[],
   exercises:[{uid:'p1',exId:'back-squat',name:'Back squat',kind:'strength',sets:[205,205,195].map((w,i)=>({id:'p'+i,t:'n',w:String(w),u:'lb',r:'5',done:true,at:now-3*864e5+i*6e4}))}]});
  await RWDB.put('kv','active',{id:'wt',name:'Lower A',start:now-120e3,swaps:[],
- exercises:[{uid:'a1',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:3,reps:'5',rest:150},sets:[1,2,3].map(n=>({id:'s'+n,t:'n',w:withWeight?'185':'',u:'lb',r:'',done:false}))}]});}"""
+ exercises:[{uid:'a1',exId:'back-squat',name:'Back squat',kind:'strength',target:{sets:3,reps:'5',rest:600},sets:[1,2,3].map(n=>({id:'s'+n,t:'n',w:withWeight?'185':'',u:'lb',r:'',done:false}))}]});}"""
 SETS = "async()=>JSON.stringify((await RWDB.get('kv','active')).exercises[0].sets.map(z=>[z.done,z.w,z.r]))"
 
 async def main():
@@ -93,7 +93,7 @@ async def main():
                 await ask("what's my squat PR")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("heaviest logged back squat set is 205 lb for 5 reps")
                 print("  ok 'what did I squat last time' and 'what's my squat PR' answer from the logs on-device")
-                for q in ("what weight should I use","should I go up in weight on squats"):
+                for q in ("what weight should I use","should I go up in weight on squats","how much weight should I use for my next lift"):
                     await ask(q)
                     await expect(page.locator("#chat .msg.a").last).to_contain_text("your heaviest Back squat set was 205 lb for 5 reps. Start there")
                 await ask("what weight should I use for curls")

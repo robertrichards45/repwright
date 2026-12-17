@@ -26,7 +26,7 @@ async def main():
         await page.goto(BASE + "/#train"); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         await page.evaluate("""async (gym)=>{const st=(await RWDB.get('kv','state'))||JSON.parse(JSON.stringify(window.__rw.state.S));
           Object.assign(st,{welcomeDismissed:true}); Object.assign(st.profile,{goals:['muscle'],experience:'intermediate',equipment:gym,limits:[]});
-          Object.assign(st.settings,{aiConsent:false,guideAutoStart:false,readinessCheckIn:false}); await RWDB.put('kv','state',st);}""", GYM)
+          Object.assign(st.settings,{aiConsent:false,guideAutoStart:false,readinessCheckIn:false,units:"lb"}); await RWDB.put('kv','state',st);}""", GYM)
         await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         await page.goto(BASE + "/#train")
         # 1. Blank workout → Let Coach build today's workout → Add to this workout
@@ -42,12 +42,34 @@ async def main():
         await page.get_by_role("button", name="Build my workout").click()
         await expect(page.get_by_role("region", name="Today's workout")).to_be_visible()
         check(await page.evaluate("()=>window.__rw.state.ACTIVE.exercises.length") == 0, "nothing is added before Add")
+        # Seed two actual movements from the reviewed draft with saved loads. The
+        # capped exercise must be held; an in-range weight should still be prefilled.
+        capped, in_range = await page.evaluate("""async gym=>{
+          const raw = new Map(RW.EX_RAW.map(([name,,,,pattern])=>[name,pattern]));
+          const strength=[...document.querySelectorAll('.today-preview .builder-ex > span')]
+            .map(row=>row.firstChild.textContent.trim()).filter(name=>raw.has(name)&&!['cardio','mobility'].includes(raw.get(name)))
+            .map(name=>({id:name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')}));
+          const [capped,inRange]=strength;
+          const state=window.__rw.state.S;
+          state.guidedLoads={...state.guidedLoads,__custom__:{
+            [capped.id]:{weight:300,unit:'lb'},[inRange.id]:{weight:100,unit:'lb'}}};
+          await RWDB.put('kv','gymProfiles',[{id:'home',label:'Home',equipment:gym,
+            loadLimits:[capped,inRange].map(ex=>({exerciseId:ex.id,basis:'',weight:250,unit:'lb'}))}]);
+          return [capped.id,inRange.id];
+        }""", GYM)
         await page.get_by_role("button", name="Add to this workout").click()
         await page.wait_for_function("()=>window.__rw.state.ACTIVE.exercises.length>0")
         active = await page.evaluate("()=>({id:window.__rw.state.ACTIVE.id,n:window.__rw.state.ACTIVE.exercises.length,name:window.__rw.state.ACTIVE.name})")
         check(active["id"] == wid and active["n"] >= 3, "the exercises are added to the same blank workout: %s" % active)
         saved = await page.evaluate("async()=>(await RWDB.get('kv','active'))?.exercises?.length||0")
         check(saved == active["n"], "the filled workout is saved on the device")
+        loads=await page.evaluate("""async ids=>{
+          const workout=await RWDB.get('kv','active');
+          return ids.map(id=>workout.exercises.find(ex=>ex.exId===id).sets
+            .filter(set=>set.t==='n').map(set=>set.w));
+        }""",[capped,in_range])
+        check(loads[0] and all(weight=="" for weight in loads[0]), "over-limit saved weights are held")
+        check(loads[1] and all(weight=="100" for weight in loads[1]), "in-range saved weights remain available")
         await expect(page.locator(".blank-build")).to_have_count(0)
         # A workout with exercises can't be refilled.
         await page.evaluate("()=>sheet('<button id=tw data-act=todayWorkout>x</button>')"); await page.locator("#tw").click()

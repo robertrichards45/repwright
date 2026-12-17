@@ -936,7 +936,11 @@ window.RWPremium = (() => {
     const isPowerlift = exercise => /^(?:back squat|barbell bench press|conventional deadlift)$/i.test(exercise.n);
     const {withActivityPreferences, exerciseModes} = RW;
     function preferredActivity(x,cfg) { return exerciseModes(x,cfg.gear).some(mode=>cfg.activities.includes(mode)); }
-    function buildCandidates(cfg, familiar = new Set()) {
+    // These movements depend on specific strength or skill that training age alone does not establish.
+    const higherSkillLifts = new Set(["sissy-squat","nordic-hamstring-curl","glute-ham-raise","handstand-push-up","weighted-pull-up","weighted-dip"]);
+    const foundationalPulls = new Set(["pull-up","chin-up","neutral-grip-pull-up","chest-dip","triceps-dip"]);
+    function buildCandidates(cfg, familiar = new Set(), {automatic = false} = {}) {
+      const beginnerDraft = automatic && foundational(cfg);
       const prof = trainingProfile({preferences:cfg},state().S.profile);
       const preferred = cfg.prefer.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
       // Exercise preferences: "keep out of my plans" removes an exercise; a favorite wins ties.
@@ -945,7 +949,13 @@ window.RWPremium = (() => {
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg)) + Number(favs.has(x.id)) +
         // Exercises from the person's own log (done regularly, no pain) are favored like a favorite.
         Number(familiar.has(x.id));
-      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)))
+      const fitsSkill = x => {
+        if (!automatic) return true;
+        if (beginnerDraft) return !higherSkillLifts.has(x.id) && !foundationalPulls.has(x.id) && x.p !== "olympic";
+        if (!higherSkillLifts.has(x.id) || cfg.experience !== "intermediate") return true;
+        return familiar.has(x.id) || preferred.some(term=>x.n.toLowerCase().includes(term));
+      };
+      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x))
         .sort((a,b) => priority(b) - priority(a));
     }
     // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
@@ -1495,7 +1505,9 @@ window.RWPremium = (() => {
       const chosen = muscleGroups.length ? {focus:"muscles", reason:""} : focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
         recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, focusGroups:muscleGroups, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
-      const candidates = buildCandidates(cfg);
+      const logged = window.RWBuilderHistory?.summarize(state().SESS, {lookup:exOf});
+      if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
+      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
         const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
@@ -1550,7 +1562,7 @@ window.RWPremium = (() => {
         shiftLines.push("If you sometimes train after midnight, set Start of workout day in Settings so those workouts count for the day you started.");
       }
       if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
-      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []));
+      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your activity choices, equipment and exclusions. Check which equipment you can use or broaden your activity choices.");
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());

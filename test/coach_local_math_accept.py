@@ -72,7 +72,9 @@ async def main():
         await page.goto(BASE+"/#settings")
         await page.get_by_label("Allow AI features to send the needed data to OpenAI").check()
         await page.goto(BASE+"/#coach")
-        await ask("How much weight should I use for my next lift?", "Fixture general advice.",local=False)
+        # "What weight should I use (for my next lift)?" now answers on-device from the logs; an open training
+        # question still goes to Coach with AI.
+        await ask("Is 225 a good bench for my age?", "Fixture general advice.",local=False)
         assert len(sent)==1 and sent[0]["task"]=="coach"
         assert errors==[]
         await b.close()
