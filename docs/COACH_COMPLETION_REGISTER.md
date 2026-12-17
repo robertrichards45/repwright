@@ -29,5 +29,5 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 
 1. Run the directive phrase battery against an active workout with AI off and AI mocked (`/tmp`-style probe: type
    each phrase, print the reply and the saved workout); fix the first failing P0 phrase, add it to a browser test.
-2. Done: typed "what's next" / "next exercise" answer on-device. Next P0: time-cut requests ("I only have 20 minutes") and pain replies with safety wording.
+2. Done: typed "what's next" / "next exercise" answer on-device. Time cuts ("I only have 20 minutes") already review a shortened workout; without AI, pain reports get the safety answer (`coach_typed_logging_accept`). Next P0: audit timers and music coordination (CO-§23), session persistence (CO-§32).
 3. Keep this table honest: move a row only with a test name or device note.

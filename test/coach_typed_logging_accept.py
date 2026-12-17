@@ -78,6 +78,12 @@ async def main():
                 await send("what's next")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Next lifting set: Back squat, set 1.")
                 print("  ok empty weights fill from last time after a yes; 'what's next' / 'next exercise' answer on-device")
+                for q in ("I hurt my shoulder","my left knee is bothering me"):
+                    await send(q)
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("Stop the movement if it hurts")
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text("get it checked by a clinician")
+                assert await page.evaluate(SETS) == '[[false,"205",""],[false,"205",""],[false,"205",""]]'
+                print("  ok without AI, a pain report still gets the safety answer and changes nothing")
             await ctx.close()
         assert not errors, errors
         await browser.close()

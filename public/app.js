@@ -22495,7 +22495,16 @@ async function askUnwatched(q,{typedHere=false}={}) {
     }
     if(await coachChangeTurn(q,"requests"))return;
   }
+  // Without AI (offline, paused or not set up), a pain or injury report still gets the safety answer instead of a toast.
+  if(!aiReady()&&coachOfflinePainReport(q)){await coachPost(q,presentPainReadOnly+" If the pain is sharp, spreading or doesn’t ease with rest, get it checked by a clinician.",{movementNoWriteAt:Date.now()});return;}
   await askCloudCoach(q);
+}
+const coachPainParts="(?:(?:upper|lower|middle) )?back|knees?|shoulders?|wrists?|elbows?|hips?|ankles?|feet|foot|hands?|neck|forearms?|calf|calves|thighs?|heels?|hamstrings?|groin|chest|quads?|glutes?|biceps?|triceps?|traps?|lats?|achilles";
+function coachOfflinePainReport(q){
+  const t=String(q||"").toLowerCase().replace(/[’‘]/g,"'");
+  if(t.length>160)return false;
+  return new RegExp(`\\b(?:hurt|hurts|hurting|pain|painful|injur\\w*|tweak\\w*|pulled|strain\\w*|sprain\\w*|bothering|killing|sharp|popped|aching|aches)\\b`).test(t)&&
+    new RegExp(`\\b(?:my|the) (?:(?:left|right) )?(?:${coachPainParts})\\b`).test(t);
 }
 
 /* ================= CAMERA COACH (on-device; module loaded on demand) ================= */
