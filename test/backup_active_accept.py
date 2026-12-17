@@ -77,10 +77,39 @@ async def most_recent_backup_selection(browser, errors):
         await page.context.close()
 
 
+async def reject_invalid_workout_rows(browser, errors):
+    page = await phone(browser, errors)
+    try:
+        await page.goto(BASE + "/#settings")
+        await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
+        read = """async () => ({active:await RWDB.get('kv','active'),
+            sessions:await RWDB.all('sessions'), plans:await RWDB.all('programs'),
+            meals:await RWDB.all('meals'), state:await RWDB.get('kv','state')})"""
+        before = await page.evaluate(read)
+        workout = {"id":"synthetic-workout", "start":1765195200000, "exercises":[None]}
+        valid_session = {"id":"otherwise-valid-workout", "start":1765195200000, "exercises":[]}
+        for kind, override in [
+            ("open workout", {"active":workout}),
+            ("finished workout", {"sessions":[valid_session,workout]}),
+            ("workout set", {"active":{**workout,"exercises":[{"name":"Synthetic bench","sets":[None]}]}}),
+        ]:
+            data = {"app":"Repwright","version":1,"programs":[],"sessions":[valid_session],
+                    "meals":{"2026-12-07":[{"id":"synthetic-meal","name":"Synthetic apple","cal":90}]},
+                    **override}
+            await page.locator("#restore").set_input_files({"name":"malformed-workout.json",
+                "mimeType":"application/json","buffer":json.dumps(data).encode()})
+            await expect(page.get_by_text("Backup contains invalid workout entries. No records changed.",exact=True)).to_be_visible(timeout=2000)
+            await expect(page.locator("#restoreConfirm")).to_have_count(0)
+            assert await page.evaluate(read) == before, kind
+    finally:
+        await page.context.close()
+
+
 async def main():
     errors = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
+        await reject_invalid_workout_rows(browser, errors)
         await most_recent_backup_selection(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")
@@ -193,6 +222,15 @@ async def main():
             "buffer":json.dumps(ambiguous).encode()
         })
         await expect(c.get_by_text("Backup contains duplicate workout records. No records changed.", exact=True)).to_be_visible()
+        await expect(c.locator("#restoreConfirm")).to_have_count(0)
+        assert await c.evaluate(state_snapshot) == before
+        # A legacy file with damaged Nutrition rows must not stage a restore.
+        malformed_diary = {**ambiguous, "sessions": [], "meals": {"2026-12-23": [None]}}
+        await c.locator("#restore").set_input_files({
+            "name":"damaged-diary-backup.json","mimeType":"application/json",
+            "buffer":json.dumps(malformed_diary).encode()
+        })
+        await expect(c.get_by_text("Backup contains invalid meal log entries. No records changed.", exact=True)).to_be_visible(timeout=2000)
         await expect(c.locator("#restoreConfirm")).to_have_count(0)
         assert await c.evaluate(state_snapshot) == before
         preview = await restore(c, path)
