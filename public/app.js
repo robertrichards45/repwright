@@ -8873,7 +8873,15 @@ function hasFinishableWorkoutLog(workout,{allowFeedbackOnly=false}={}) {
     Object.values(window.RWWorkoutPhases?.records(workout) || {}).some(row => row.status === "performed");
 }
 let finishingWorkout = false;
-async function finishWorkout(expected,{spokenRecap=false}={}) {
+let workoutFinishVisit = 0;
+window.addEventListener("hashchange",()=>{workoutFinishVisit++;});
+window.addEventListener("pagehide",()=>{workoutFinishVisit++;});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)workoutFinishVisit++;});
+function captureWorkoutFinishPresentation(){
+  const path=location.hash, visit=workoutFinishVisit, visible=!document.hidden;
+  return ()=>visible&&!document.hidden&&path===location.hash&&visit===workoutFinishVisit;
+}
+async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorkoutFinishPresentation()}={}) {
   const A = ACTIVE, end = Date.now();
   if (!A || guidedWorkoutKey(A)!==expected || !hasFinishableWorkoutLog(A,{allowFeedbackOnly:true}) ||
       A.interval || A.outdoorRun || window.RWWorkoutPhases?.timer(A) || pendingSetFeedbackDrafts().length ||
@@ -8906,8 +8914,9 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   if (!await RWDB.commitFinishedWorkout(expected,sess)) return false;
   if (ACTIVE !== A) return false;
   // RW-P52.03: optional spoken recognition, only after the session is saved and only when the person asked for it.
+  const present=mayPresent();
   let recordSpeechIssued=false;
-  if (S.settings.announceRecords && !S.settings.guideQuiet && prs.length && !document.hidden) try {
+  if (present && S.settings.announceRecords && !S.settings.guideQuiet && prs.length) try {
     const line = `New record on ${prs[0].name}${prs.length > 1 ? ` and ${prs.length - 1} more` : ""}.`;
     const cue=passiveWorkoutPhoneCue(line);
     if(cue){window.speechSynthesis.speak(cue);recordSpeechIssued=true;}
@@ -8916,6 +8925,14 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
   void syncHeartRate();
   ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
+  const completePresentation=()=>{
+    if(present||route()==="train"||route()==="history")render();
+    if(sess.coachReview?.status==="pending")resumeWorkoutReviews(sess,true);
+    return true;
+  };
+  // A confirmed finish can still save in History, but its recap cannot
+  // take focus on a screen the user entered while the commit was pending.
+  if(!present)return completePresentation();
   const swaps = (A.swaps || []).filter(s => s.from !== s.to);
   const swapPlan=A.programId&&PROGS[A.programId];
   const expectedSwapPlan=swapPlan?JSON.stringify(swapPlan):null;
@@ -8964,9 +8981,7 @@ async function finishWorkout(expected,{spokenRecap=false}={}) {
     }catch(error){warnSave(error);}
     finally{planEditSaving=false;apply.disabled=false;}
   };
-  render();
-  if (sess.coachReview?.status === "pending") resumeWorkoutReviews(sess,true);
-  return true;
+  return completePresentation();
 }
 function pickExercise(title, {pattern = null, exclude = [], profile = trainingProfile(), replacement = null, detail = ""} = {}, cb) {
   sheet(`<h3>${esc(title)}</h3><input type="search" id="pickQ" placeholder="Search ${EX.length} exercises" style="margin:10px 0" autocomplete="off">${replacement ?
@@ -23880,6 +23895,7 @@ document.addEventListener("click", async e => {
       closeSheet(); const e=newManualExercise(b.dataset.ex); ACTIVE.exercises.push(e); await saveActive(); go("train"); break; }
     case "finishW": {
       if (!A || finishingWorkout) break;
+      const mayPresent=captureWorkoutFinishPresentation();
       if(workoutPhaseWrite||guidedWrite||equipmentTodayWrite){toast("Finish the current save first.");break;}
       if(window.RWWorkoutPhases?.timer(A)){toast("Review or discard the warm-up/cool-down timer before finishing.");break;}
       if (A.interval) await tickIntervals(Date.now());
@@ -23903,7 +23919,7 @@ document.addEventListener("click", async e => {
           await openExactMissedHeartRate(A,unsavedBpm.exercise,unsavedBpm.set);
           break;
         }
-        if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A))) {
+        if (ACTIVE!==A || !await finishWorkout(guidedWorkoutKey(A),{mayPresent})) {
           queueOtherWindowRefresh();
           toast("The workout changed. Review the saved log before finishing.");
         }
