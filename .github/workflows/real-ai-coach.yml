@@ -1,0 +1,72 @@
+name: BeyondRep real-AI Coach test (paid)
+# Paid, on demand only: never on ordinary pushes or pull requests. Start it from the Actions tab, or by pushing a tag
+# named real-ai-<anything> (repository writers only). It signs in to the live server with a short-lived GitHub OIDC
+# token (no stored secret; the server accepts only this workflow from this repository), uses a fresh browser
+# profile so every workout is synthetic and local to the test, and stops at the request cap or the cumulative budget.
+on:
+  workflow_dispatch:
+    inputs:
+      ai_cap:
+        description: "Most AI requests this run"
+        default: "40"
+      budget_usd:
+        description: "Cumulative real-AI test budget in USD"
+        default: "5"
+  push:
+    tags: ['real-ai-*']
+permissions:
+  contents: read
+  actions: read      # read the previous run's cost ledger
+  id-token: write    # short-lived OIDC token for the server
+concurrency:
+  group: real-ai-coach
+  cancel-in-progress: false
+jobs:
+  real-ai:
+    if: github.repository == 'robertrichards45/repwright'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      REPWRIGHT_LIVE_URL: https://repwright-production.up.railway.app
+      REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || '40' }}
+      REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '5' }}
+      REPWRIGHT_LIVE_LEDGER: ${{ github.workspace }}/ledger/real-ai-ledger.json
+      REPWRIGHT_LIVE_REPORT: ${{ github.workspace }}/report/real-ai-report.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          python -m playwright install --with-deps chromium
+      - name: Carry forward the cumulative cost ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ledger report
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=real-ai-ledger&per_page=1" --jq '.artifacts[0].id // empty' || true)
+          if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > /tmp/ledger.zip && unzip -o -q /tmp/ledger.zip -d ledger || true; fi
+          [ -f ledger/real-ai-ledger.json ] && python -c "import json;d=json.load(open('ledger/real-ai-ledger.json'));print(f'Spent so far: \${d.get(\"spent_usd\",0):.3f}')" || echo "No earlier ledger"
+      - name: Real-AI Coach conversation
+        run: python test/real_ai_coach_conversation.py
+      - name: Show the report (no secrets in it)
+        if: always()
+        run: |
+          [ -f report/real-ai-report.json ] && python -c "import json;d=json.load(open('report/real-ai-report.json'));print(json.dumps(d,indent=1))" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-ai-report-${{ github.run_id }}
+          path: report/
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-ai-ledger
+          path: ledger/real-ai-ledger.json
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: ignore

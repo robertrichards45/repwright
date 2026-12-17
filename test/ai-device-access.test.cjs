@@ -64,3 +64,42 @@ test("requests expire, sessions renew only while valid, malformed stores and pub
   assert.equal(createDeviceAccess(file,key,{publicDir}).enabled,false);
   assert.equal(createDeviceAccess(path.join(publicDir,"forbidden.json"),key,{publicDir}).enabled,false);
 });
+
+test("verified workflow OIDC remains separately capped and cannot migrate to device access",async t=>{
+  const {generateKeyPairSync,sign}=require("node:crypto");
+  const {spawn}=require("node:child_process");
+  const {ISSUER,AUDIENCE}=require("../test-oidc");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"rw-oidc-access-"));
+  const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+  const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",alg:"RS256",use:"sig"};
+  const enc=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+  const at=Math.floor(Date.now()/1000), repository="fixture/beyondrep";
+  const data=enc({alg:"RS256",kid:"fixture"})+"."+enc({iss:ISSUER,aud:AUDIENCE,repository,
+    ref:"refs/heads/main",workflow_ref:repository+"/.github/workflows/real-ai-coach.yml@refs/heads/main",
+    iat:at-1,exp:at+300,run_id:"1"});
+  const credential=data+"."+sign("RSA-SHA256",Buffer.from(data),privateKey).toString("base64url");
+  const source=`
+    const http=require("http"), listen=http.Server.prototype.listen;
+    http.Server.prototype.listen=function(...args){this.once("listening",()=>console.log("PORT="+this.address().port));return listen.apply(this,args);};
+    global.fetch=async url=>String(url).startsWith("https://token.actions.githubusercontent.com/")
+      ? Response.json({keys:[JSON.parse(process.env.FIXTURE_JWK)]}) : new Response("",{status:404});
+    require("./server");`;
+  const child=spawn(process.execPath,["-e",source],{cwd:path.resolve(__dirname,".."),env:{
+    PATH:process.env.PATH,PORT:"0",OPENAI_API_KEY:"fixture-only",APP_PASSCODE:"fixture-legacy",
+    RW_AI_ACCESS_FILE:path.join(dir,"access.json"),RW_AI_ACCESS_ADMIN_KEY:key,
+    TEST_OIDC_REPOSITORY:repository,TEST_AI_DAILY_REQUESTS:"2",FIXTURE_JWK:JSON.stringify(jwk)
+  },stdio:["ignore","pipe","pipe"]});
+  t.after(()=>{child.kill();fs.rmSync(dir,{recursive:true,force:true});});
+  const port=await new Promise((resolve,reject)=>{
+    let output=""; const timer=setTimeout(()=>reject(Error("fixture server did not start")),5000);
+    child.stdout.on("data",data=>{output+=data;const match=/PORT=(\d+)/.exec(output);if(match){clearTimeout(timer);resolve(Number(match[1]));}});
+    child.on("error",error=>{clearTimeout(timer);reject(error);});
+  });
+  const post=(route,pass,body={})=>fetch("http://127.0.0.1:"+port+route,{method:"POST",
+    headers:{"content-type":"application/json","x-rw-provider":"openai","x-rw-pass":pass},body:JSON.stringify(body)});
+  assert.equal((await post("/api/ai-access/migrate",credential)).status,401);
+  for(const status of [200,200,429]){
+    assert.equal((await post("/api/model-check",credential,{kind:"catalog"})).status,status);
+  }
+  assert.equal((await post("/api/model-check","fixture-legacy",{kind:"catalog"})).status,200);
+});

@@ -22,6 +22,17 @@ from playwright.async_api import async_playwright
 BASE = os.environ.get("REPWRIGHT_LIVE_URL", "").rstrip("/")
 PASS_FILE = os.environ.get("REPWRIGHT_LIVE_PASSCODE_FILE", "")
 PASS = open(PASS_FILE).read().strip() if PASS_FILE and os.path.exists(PASS_FILE) else os.environ.get("REPWRIGHT_LIVE_PASSCODE", "")
+# In GitHub Actions the run signs in with a short-lived OIDC token instead (refreshed every few minutes).
+OIDC_URL, OIDC_REQ = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+_oidc = {"token":"", "at":0.0}
+def oidc_token():
+    if not (OIDC_URL and OIDC_REQ): return ""
+    if _oidc["token"] and time.time() - _oidc["at"] < 180: return _oidc["token"]
+    import urllib.request
+    req = urllib.request.Request(OIDC_URL + "&audience=beyondrep-real-ai", headers={"Authorization":"Bearer " + OIDC_REQ})
+    _oidc["token"] = json.load(urllib.request.urlopen(req, timeout=15))["value"]; _oidc["at"] = time.time()
+    return _oidc["token"]
+if not PASS and OIDC_URL: PASS = "github-oidc"
 CAP = int(os.environ.get("REPWRIGHT_LIVE_AI_CAP", "40"))
 BUDGET = float(os.environ.get("REPWRIGHT_LIVE_BUDGET_USD", "5"))
 LEDGER = os.path.expanduser(os.environ.get("REPWRIGHT_LIVE_LEDGER", "~/.beyondrep-real-ai-ledger.json"))
@@ -30,7 +41,7 @@ PRICE_IN, PRICE_OUT = 0.0004 * 2, 0.0016 * 2
 CLAIM = re.compile(r"\b(?:i(?:'ve| have)|i just|done[,.!]? i)\s+(?:added|changed|updated|saved|removed|swapped|replaced|logged|moved|shortened|eased)\b", re.I)
 
 SEED = """async([pass,auto])=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
- Object.assign(s,{imported:true,welcomeDismissed:true,coachMemory:[]});Object.assign(s.settings,{coachAutoApply:auto,units:'lb',aiConsent:true,aiPass:pass,guideAutoStart:false,automaticWorkoutReviews:false});
+ Object.assign(s,{imported:true,welcomeDismissed:true,coachMemory:[]});Object.assign(s.settings,{coachAutoApply:auto,units:'lb',aiConsent:true,aiConsentProvider:'openai',aiPass:pass,guideAutoStart:false,automaticWorkoutReviews:false});
  s.profile={...(s.profile||{}),goals:['strength'],daysPerWeek:4,sessionMin:60,experience:'intermediate',equipment:['bb','rk','bn','db','cb','mc','pb','bk']};
  await RWDB.put('kv','state',s);
  for(const [i,w] of [[11,170],[4,175]])await RWDB.put('sessions','rai-'+i,{id:'rai-'+i,source:'repwright',name:'Upper A',start:now-i*864e5,end:now-i*864e5+3600e3,swaps:[],
@@ -91,7 +102,8 @@ async def main():
                 if req.url.startswith(BASE + "/api/") and req.method == "POST" and "/api/report" not in req.url and "/api/diagnostic" not in req.url:
                     if len(calls) >= CAP or book["spent_usd"] + cost[0] >= BUDGET: return await route.abort()
                     calls.append(req.url)
-                    resp = await route.fetch()
+                    token = oidc_token()
+                    resp = await route.fetch(headers={**req.headers, "x-rw-pass":token}) if token else await route.fetch()
                     body = await resp.text()
                     cost[0] += len(req.post_data or "") / 4000 * PRICE_IN + len(body) / 4000 * PRICE_OUT
                     return await route.fulfill(response=resp, body=body)

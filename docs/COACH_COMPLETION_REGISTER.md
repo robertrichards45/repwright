@@ -48,6 +48,17 @@ Evidence: `test/coach-intent.test.cjs` (paraphrase families, negatives, held-out
 workout, no AI call), `test/real_ai_coach_conversation.py` (paid, owner-run against the live server: no unconfirmed changes,
 no false completion claims).
 
+## Verification records (kept separate; never combined into one claim)
+
+| Record | Status (2026-12-17) | Evidence |
+|---|---|---|
+| Mocked browser tests (Chromium) | Passing: every `coach_*`, `guided_*` and `session_adjust` suite, plus `coach_conversation_accept`, `coach_auto_apply_accept` (both modes) | Local run before each push; GitHub "full browser acceptance" |
+| Real-AI conversation tests | **Not run yet.** Test credential is live on Railway (hash only); the workspace cannot reach the production host (agent network allow-list), and auto mode blocked storing the credential as a GitHub secret. | `test/real_ai_coach_conversation.py`, ledger `~/.beyondrep-real-ai-ledger.json` |
+| Backend execution and persistence | Server change covered by `test/test-credential.test.cjs`; Coach writes verified by readback in browser suites | — |
+| Physical iPhone | **Not done** | `docs/COACH_DEVICE_TEST_PROCEDURE.md` |
+| Native TestFlight functionality | **Not done.** No native change in this session; procedure covers native speech, wake, music, notifications | same |
+| Full hands-free workout | **Not done** (needs the iPhone procedure, section B) | same |
+
 ## Physical-device acceptance (iPhone, TestFlight) — outstanding
 
 | Check | Why it can't be proven in the browser |
