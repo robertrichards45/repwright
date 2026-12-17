@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb" and "my squat should be 3x5 at 235"; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench" and "my squat should be 3x5 at 235"; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -144,6 +144,32 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the possessive-day lunges")
 
+        # A weight after "at" with no unit is in the person's own units
+        r = await say(f"Make squats 3x5 at 235 on {DOWL[nxt]}")
+        await expect(r).to_contain_text(f"every {DOWL[nxt]}")
+        await r.locator('[data-act="coachChoice"]', has_text=f"Next {DOWL[nxt]} only").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squat_loads = await page.evaluate("""async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.flatMap(d => d.items.filter(i => i.exId === 'back-squat').map(i => i.load)))""")
+        check(squat_loads.count("235 lb") == 1, f"only the next back squat is 235 lb {squat_loads}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the unitless squat weight")
+
+        # "Take a set off lunges from now on" removes the last planned set, like "remove the last set of lunges"
+        card = await say("Take a set off lunges from now on")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the set removal saves nothing before Save")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        rows = await page.evaluate(ITEMS, "dumbbell-walking-lunge")
+        check(all(x[2] == 2 for x in rows if 4 in x[0]), f"later lunges have 2 sets {rows}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the lunge sets")
+
         # Out-of-range numbers change nothing
         r = await say("Make barbell bench press 12 sets this week")
         await expect(r).to_contain_text("1 to 10 sets")
@@ -232,6 +258,34 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the next squat weight")
+
+        # Reps said as a change ("add 2 reps to bench") start from the planned reps
+        r = await say("Add 2 reps to bench")
+        await expect(r).to_contain_text("planned for 8 reps")
+        await expect(r).to_contain_text("10 reps")
+        check(await page.evaluate(BLOCKS) == original, "the relative-reps question saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text="Every workout from now on").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await page.wait_for_function("async () => (await RWDB.get('programs','pa')).blocks.some(b => b.weeks.includes(4) && b.days.some(d => d.items.some(i => i.exId === 'barbell-bench-press' && i.reps === '10')))")
+        bench = await page.evaluate(ITEMS, "barbell-bench-press")
+        check(all(x[2] == 3 and x[3] == "10" for x in bench if 4 in x[0]), f"later bench is 3x10 {bench}")
+        check(all(x[2] == "185 lb" for x in await page.evaluate(LOADS, "barbell-bench-press")), "bench keeps 185 lb")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the bench reps")
+
+        card = await say("take a rep off squats next time")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(len([x for x in squats if x[3] == "4"]) == 1 and all(x[3] in ("4", "5") for x in squats), f"only the next back squat is 4 reps {squats}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the next squat reps")
 
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")

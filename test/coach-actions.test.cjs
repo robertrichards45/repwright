@@ -1850,6 +1850,10 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseSetTargetChange("make the final warm-up set of squat 60 kg"), {action:"edit", set:-1, warmup:true, exercise:"squat", changes:{weight:60, unit:"kg"}, scope:null});
     assert.deepEqual(C.parseSetTargetChange("add a warm-up set to bench press"), {action:"add", warmup:true, exercise:"bench press", changes:{}, scope:null});
     assert.deepEqual(C.parseSetTargetChange("remove the last set of curls from now on"), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"});
+    for (const q of ["drop a set from curls from now on", "remove one set of curls from now on", "take a set off curls from now on", "take one set off of curls from now on"])
+      assert.deepEqual(C.parseSetTargetChange(q), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"}, q);
+    assert.equal(C.parseSetTargetChange("cut a warm-up set from bench").warmup, true);
+    assert.equal(C.parseSetTargetChange("drop a set"), null);
     assert.equal(C.parseSetTargetChange("change the third set of bench to 185").ambiguous, 185);
     assert.equal(C.parseSetTargetChange("should I change the second set of bench to 10 reps"), null);
     assert.equal(C.parseSetTargetChange("change the second set of bench to 185 and then remove squats"), null);
@@ -2049,6 +2053,9 @@ test("reads one-day and one-week prescription changes and leaves open-ended ones
   assert.equal(r("change bench to 12 sets this week").invalid, true);
   for (const q of ["make bench 0 reps tomorrow", "make bench 3x0 this week", "make bench 3x0-8 this week", "make bench 3x10-8 this week"])
     assert.equal(r(q).invalid, true, q);
+  assert.deepEqual(r("make squats 3x5 at 225 on Friday", {units:"lb"}).changes, {sets:3, reps:"5", load:"225 lb"}, "a bare weight after \"at\" is in the person's units");
+  assert.equal(r("make Friday's squats 3x5 at 100", {units:"kg"}).changes.load, "100 kg");
+  assert.equal(r("make squats 3x5 at 225 on Friday"), null, "with no units known a bare weight is not read");
   for (const q of ["make rows 3x8", "change bench to 4 sets from now on", "make the second set of bench 10 reps tomorrow", "should I make rows 3x8 this week", "make curls easier this week"])
     assert.equal(r(q), null, q);
 });
@@ -3700,6 +3707,20 @@ test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\"
   // Food targets, body weight, a day, sets, a second lift and questions are left to other readers.
   for (const q of ["lower my calories by 200", "increase my protein by 20", "reduce weight by 5 pounds", "increase Monday's bench by 5",
     "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
+});
+
+test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "take a rep off squats every week" read the lift and the signed reps', () => {
+  const read = q => JSON.parse(JSON.stringify(C.parseRelativeLoad(q)));
+  assert.deepEqual(read("add 2 reps to bench"), {exercise:"bench", repDelta:2, scope:null});
+  assert.deepEqual(read("add two reps to bench every week"), {exercise:"bench", repDelta:2, scope:"program"});
+  assert.deepEqual(read("do 2 more reps on curls"), {exercise:"curls", repDelta:2, scope:null});
+  assert.deepEqual(read("do one fewer rep on squats"), {exercise:"squats", repDelta:-1, scope:null});
+  assert.deepEqual(read("take a rep off squats next time"), {exercise:"squats", repDelta:-1, scope:"occurrence"});
+  assert.deepEqual(read("increase bench by 2 reps"), {exercise:"bench", repDelta:2, scope:null});
+  assert.deepEqual(read("remove 2 reps from bench each week"), {exercise:"bench", repDelta:-2, scope:"program"});
+  assert.deepEqual(read("add 20 reps to bench"), {exercise:"bench", scope:null, reps:true, invalid:true});
+  for (const q of ["do I add reps to bench", "should I add 2 reps to bench", "add 2 reps to all my lifts", "add a rep to Monday bench"])
+    assert.equal(C.parseRelativeLoad(q), null, q);
 });
 
 test("best-lift questions read the heaviest logged set",()=>{

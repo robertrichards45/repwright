@@ -76,7 +76,7 @@ async def run(browser,mode):
         else:
             assert all(row["w"]=="" for exercise in workout["exercises"] for row in exercise["sets"]),workout["exercises"]
             assert workout["exercises"][1]["target"]["load"]==""
-            await expect(page.get_by_text("Coach left some weights blank",exact=False)).to_be_visible()
+            await expect(page.get_by_text("Some scheduled weights were left blank.",exact=False)).to_be_visible()
     assert await read_plan()==plan
     assert await page.evaluate("()=>RWDB.all('sessions')")==[]
     await context.close()

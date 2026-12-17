@@ -936,7 +936,18 @@ window.RWPremium = (() => {
     const isPowerlift = exercise => /^(?:back squat|barbell bench press|conventional deadlift)$/i.test(exercise.n);
     const {withActivityPreferences, exerciseModes} = RW;
     function preferredActivity(x,cfg) { return exerciseModes(x,cfg.gear).some(mode=>cfg.activities.includes(mode)); }
-    function buildCandidates(cfg, familiar = new Set()) {
+    function wantsFunctionalBalance(cfg,profile) {
+      const outcome = String(cfg.outcome || "").replaceAll("’","'");
+      if (/\b(?:no|avoid|skip|exclude|don't want|do not want|not interested in) (?:any |functional |standing )?balance\b/i.test(outcome)) return false;
+      const olderGeneral = Number(profile.age) >= 65 && ["general","consistency"].includes(cfg.goal);
+      const requested = /\b(?:walking confidence|standing balance|functional balance|balance training|(?:improve|build|practice|develop|better) (?:my )?balance)\b/i.test(outcome);
+      return olderGeneral || requested;
+    }
+    // These movements depend on specific strength or skill that training age alone does not establish.
+    const higherSkillLifts = new Set(["sissy-squat","nordic-hamstring-curl","glute-ham-raise","handstand-push-up","weighted-pull-up","weighted-dip"]);
+    const foundationalPulls = new Set(["pull-up","chin-up","neutral-grip-pull-up","chest-dip","triceps-dip"]);
+    function buildCandidates(cfg, familiar = new Set(), {automatic = false} = {}) {
+      const beginnerDraft = automatic && foundational(cfg);
       const prof = trainingProfile({preferences:cfg},state().S.profile);
       const preferred = cfg.prefer.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
       // Exercise preferences: "keep out of my plans" removes an exercise; a favorite wins ties.
@@ -945,7 +956,14 @@ window.RWPremium = (() => {
         3 * Number(preferred.some(term => x.n.toLowerCase().includes(term))) + 2 * Number(preferredActivity(x,cfg)) + Number(favs.has(x.id)) +
         // Exercises from the person's own log (done regularly, no pain) are favored like a favorite.
         Number(familiar.has(x.id));
-      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)))
+      const fitsSkill = x => {
+        if (!automatic) return true;
+        if (balanceDrillIds.has(x.id)) return cfg.functionalBalance === true;
+        if (beginnerDraft) return !higherSkillLifts.has(x.id) && !foundationalPulls.has(x.id) && x.p !== "olympic";
+        if (!higherSkillLifts.has(x.id) || cfg.experience !== "intermediate") return true;
+        return familiar.has(x.id) || preferred.some(term=>x.n.toLowerCase().includes(term));
+      };
+      return EX.filter(x => !x.custom && !kept.has(x.id) && allowed(x,prof) && !(cfg.indoorOnly && isOutdoor(x)) && fitsSkill(x))
         .sort((a,b) => priority(b) - priority(a));
     }
     // Outdoor exercises (outdoor cycling, outdoor runs and walks). Someone who says they train indoors never gets them.
@@ -1008,6 +1026,7 @@ window.RWPremium = (() => {
       focusPanelHeading("rwBuildPreview");
     }
     const foundational = cfg => ["new","returning"].includes(cfg.experience) || cfg.returningFromBreak === true;
+    const balanceDrillIds = new Set(["supported-balance-side-steps","supported-balance-heel-to-toe-walk"]);
     const timedIntervals = x => x.p === "cardio" && /interval|circuit/i.test(x.n);
     function movementFor(x, cfg, phase = 0) {
       if (timedIntervals(x)) {
@@ -1022,6 +1041,11 @@ window.RWPremium = (() => {
         const minutes=endurance ? Math.min(conservative?20:45,Math.max(6,Math.floor(Number(cfg.minutes)*0.6))) : Math.min(18,Math.max(6,Math.floor(Number(cfg.minutes)/3)));
         return {ex:x.n,exId:x.id,kind:"cardio",sets:1,reps:`${minutes} min`,rest:0,load:conservative?"Easy to moderate conversational effort":"Steady effort",note:"Keep the effort sustainable; adjust duration to current capacity."};
       }
+      if (balanceDrillIds.has(x.id)) return {ex:x.n,exId:x.id,kind:"mobility",sets:1,
+        reps:x.id==="supported-balance-side-steps"?"10 steps total":"5 steps",rest:30,load:"Slow steps with support",
+        note:x.id==="supported-balance-side-steps"
+          ?"Take five small steps each way beside a fixed rail or counter. Keep support within reach and stop if you cannot stay steady."
+          :"Take five controlled steps alongside a fixed rail or counter, with the heel close to the other toes. Use support and stop if you cannot stay steady."};
       if (x.p === "mobility") return {ex:x.n, exId:x.id, kind:"mobility", sets:1, reps:"8–10", rest:40, load:"Controlled range", note:""};
       const novice = foundational(cfg), limited = cfg.recovery === "limited";
       const advanced = ["advanced","competitive","professional"].includes(cfg.experience);
@@ -1445,6 +1469,39 @@ window.RWPremium = (() => {
         return {name,note:"",weeks:phases[phase],days};
       });
     }
+    // Complete the same balance objective in offline and AI drafts. Keep the selected
+    // resistance/cardio work and the time reserved for warm-up and cool-down.
+    function addFunctionalBalance(blocks,cfg,candidates,reserve) {
+      if (!cfg.functionalBalance) return "";
+      const drills = candidates.filter(x=>balanceDrillIds.has(x.id));
+      const targetDays = Math.min(3,cfg.weekdays.length);
+      if (!drills.length) return "Supported balance practice is unavailable with your current exercise and activity exclusions.";
+      const preferred = cfg.prefer.toLowerCase().split(",").map(term=>term.trim()).filter(Boolean);
+      let minimum = targetDays;
+      for (const block of blocks) {
+        let daysCovered = block.days.filter(day=>day.items.some(item=>balanceDrillIds.has(item.exId))).length;
+        for (const day of block.days) {
+          if (daysCovered >= targetDays) break;
+          if (day.items.some(item=>balanceDrillIds.has(item.exId))) continue;
+          const drill = movementFor(drills[daysCovered % drills.length],cfg);
+          const fits = items => items.length <= 6 &&
+            estMinutes({...day,items,phaseTargets:phaseTargetsOf(reserve)}) <= Number(cfg.minutes);
+          let items = [drill,...day.items];
+          if (!fits(items)) {
+            const index = day.items.findLastIndex(item=>item.kind==="mobility"&&!item.group&&
+              !preferred.some(term=>String(item.ex).toLowerCase().includes(term)));
+            if (index < 0) continue;
+            items = [drill,...day.items.filter((_,i)=>i!==index)];
+          }
+          if (fits(items)) { day.items = items; daysCovered++; }
+        }
+        minimum = Math.min(minimum,daysCovered);
+      }
+      if (!minimum) return "One or more phases have no room for supported balance practice. Allow more session time to include it.";
+      return minimum < targetDays
+        ? `Supported balance practice fits on at least ${minimum} of ${targetDays} planned days per week. Allow more time or adjust exclusions to fit more.`
+        : `Supported balance practice is included on at least ${targetDays} scheduled days each week. Use a fixed support and build confidence gradually.`;
+    }
     // Shared generated-plan contract: reject malformed scheduling and incomplete phases
     // before publishing a preview. These are product constraints, not medical thresholds.
     function auditGeneratedPlan(blocks,cfg,candidates,phases) {
@@ -1495,7 +1552,9 @@ window.RWPremium = (() => {
       const chosen = muscleGroups.length ? {focus:"muscles", reason:""} : focus === "auto" ? autoFocus(feeling, now) : {focus, reason:""};
       const cfg = withActivityPreferences({...builderDefaults(), days:"1", minutes:String(m), weekdays:[new Date(now).getDay()],
         recovery:feeling === "tired" ? "limited" : feeling === "fresh" ? "good" : "unknown", focus:chosen.focus, focusGroups:muscleGroups, ...(Array.isArray(gear) ? {gear:[...gear]} : {})});
-      const candidates = buildCandidates(cfg);
+      const logged = window.RWBuilderHistory?.summarize(state().SESS, {lookup:exOf});
+      if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
+      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your equipment and exclusions. Check your fitness profile.");
       for (const reserve of [recommendedPhases(cfg), {warmup:0,cooldown:0}]) {
         const budget = {...cfg, minutes:String(Math.max(5, m - reserve.warmup - reserve.cooldown))};
@@ -1550,7 +1609,8 @@ window.RWPremium = (() => {
         shiftLines.push("If you sometimes train after midnight, set Start of workout day in Settings so those workouts count for the day you started.");
       }
       if (logged?.returning && !foundational(cfg)) cfg.returningFromBreak = true;
-      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []));
+      cfg.functionalBalance = wantsFunctionalBalance(cfg,profile);
+      const candidates = buildCandidates(cfg, new Set(logged?.familiar || []), {automatic:true});
       if (!candidates.length) throw new Error("No exercises match your activity choices, equipment and exclusions. Check which equipment you can use or broaden your activity choices.");
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
@@ -1558,9 +1618,10 @@ window.RWPremium = (() => {
       const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
       let blocks, research, phaseDefaults = null;
       if (useAI) {
-        const groups = candidates.reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
+        const groups = candidates.filter(x=>!balanceDrillIds.has(x.id)).reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
         // Preserve movement diversity while exposing more eligible alternatives to the planner.
         const shortlist = Object.values(groups).flatMap(group=>group.slice(0,14));
+        if (!shortlist.length) throw new Error("The remaining exercises are supported balance drills. Use the on-device Builder to review those exercises.");
         const keys = new Map(shortlist.map(x=>[x.id,x]));
         const planInput = {goal:metricLabels[cfg.goal],secondaryGoals:(profile.goals || []).slice(1),experience:RW.TRAINING_LEVELS[cfg.experience],
           outcome:cfg.outcome,preferredExercises:cfg.prefer,sex:cfg.trainingSex || undefined,sexSpecificContext:cfg.sexNotes,
@@ -1632,8 +1693,9 @@ window.RWPremium = (() => {
           JSON.stringify(readBuilder()) !== originalInputs||
           (rebuildExpected!==null&&(routeArg()!=="rebuild"||JSON.stringify(prog())!==rebuildExpected)))
         throw new Error("Your preferences or plan changed. Build again to use the latest settings.");
-      auditGeneratedPlan(blocks,cfg,candidates,phases);
       if (!phaseDefaults) { const reserve = recommendedPhases(cfg); phaseDefaults = blocks.every(block=>block.days.every(day=>estMinutes({...day,phaseTargets:phaseTargetsOf(reserve)})<=Number(cfg.minutes))) ? reserve : {warmup:0,cooldown:0}; }
+      const balanceSummary = addFunctionalBalance(blocks,cfg,candidates,phaseDefaults);
+      auditGeneratedPlan(blocks,cfg,candidates,phases);
       const reviewed = window.RWBuilderQuality?.review(withPhases(blocks,phaseDefaults), cfg, {lookup:exOf, estMinutes, eligible:new Set(candidates.map(x=>x.id))});
       if (reviewed?.critical.length) {
         // A generated plan that fails its own safety and fit checks is a builder defect, not the person's choice.
@@ -1646,7 +1708,7 @@ window.RWPremium = (() => {
         desc:`${cfg.days} sessions per week · up to ${cfg.minutes} minutes each`,
         blocks,original:copy(blocks),revisions:[],preferences:cfg,research,referenceVersion:window.RWProgramEvidence.version,preferenceSummary,tradeoffs,
         quality:reviewed?{warnings:reviewed.warnings,checks:reviewed.checks}:null};
-      planDraft.answers = [...shiftLines, ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI,daysPerWeek:(cfg.weekdays||[]).length||Number(cfg.days)||0}) || []), ...answers.unused];
+      planDraft.answers = [...shiftLines, ...(balanceSummary ? [balanceSummary] : []), ...answers.lines, ...(window.RWBuilderHistory?.explain(logged,{gentleStart:!useAI,daysPerWeek:(cfg.weekdays||[]).length||Number(cfg.days)||0}) || []), ...answers.unused];
       planDraft.why = [...(window.RWBuilderQuality?.explainPlan(planDraft,cfg,{lookup:exOf,keptOut:(state().S.avoidExercises||[]).length}) || [])];
       draftPhaseValues = {};
       if (phaseDefaults.warmup) draftPhaseValues.warmup = String(phaseDefaults.warmup);

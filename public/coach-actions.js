@@ -2429,6 +2429,10 @@
       return {action:"add", warmup:/warm/.test(m[1] || ""), exercise:m[2].trim(), changes:{}, scope};
     } else if ((m = new RegExp(String.raw`^(?:remove|drop|delete|cut|take off|take out) (?:the |my |one )?${ord} ${kind}set (?:of|from|on|for) ${name}${tail}`).exec(t))) {
       return {action:"remove", set:ordNum(m[1]), warmup:/warm/.test(m[2] || ""), exercise:m[3].trim(), scope};
+    } else if ((m = new RegExp(String.raw`^(?:(?:remove|drop|delete|cut|take off|take out|lose) (?:a|one|1) ${kind}set (?:of|from|on|for|off(?: of)?) ${name}|take (?:a|one|1) ${kind}set (?:off|away from|out of)(?: of)? ${name})${tail}`).exec(t))) {
+      // "Drop a set from bench" takes the last one, as "drop the last set of bench" does.
+      const warmup = /warm/.test(m[1] || m[3] || "");
+      return {action:"remove", set:-1, warmup, exercise:(m[2] || m[4]).trim(), scope};
     } else return null;
     if (!Number.isInteger(n) || (n !== -1 && (n < 1 || n > MAX_PLANNED_SETS))) return null;
     const [amount, unit, reps] = rawValue;
@@ -3121,7 +3125,8 @@
   // "Make rows 3x8 this week", "change curls to 4 sets of 12 on Thursday", "set bench to 185 lb tomorrow",
   // "change the rest on squats to 3 minutes next week". Needs a day or week; "from now on" stays with the
   // future-lift editor. changes holds sets, reps, load and/or rest (seconds).
-  function parseScopedPrescription(text) {
+  // units: the person's weight unit, so "3x5 at 225" with no unit can be read as theirs.
+  function parseScopedPrescription(text, {units} = {}) {
     const t = listWords(text);
     if (!t || ADVICE.test(t) || /\b(?:and then|also|instead|rather| or |if|maybe|swap|replace|every (?:set|exercise|lift))\b/.test(t) || String(text).includes("?")) return null;
     let tail = null, day = null, body = t, m;
@@ -3152,8 +3157,9 @@
     if ((m = new RegExp(lead + String.raw`(?:the )?rest (?:on|for|between sets of) (.+?) (?:to )?${restUnit}$`).exec(body))
       || (m = new RegExp(lead + String.raw`(.+?)(?:'s)? rest (?:to )?${restUnit}$`).exec(body))) {
       name = m[1]; changes.rest = restSecs(m[2], m[3]);
-    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} ?(?:x|by|sets? of) ?${range}(?: reps?)?(?: (?:at|with|using) ${load})?$`).exec(body))) {
+    } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} ?(?:x|by|sets? of) ?${range}(?: reps?)?(?: (?:at|with|using) ${load}| at (\d{1,4}(?:\.\d{1,2})?))?$`).exec(body))) {
       name = m[1]; changes.sets = num(m[2]); changes.reps = /^\d/.test(m[3]) ? m[3].replace(/ ?[-–] ?/, "-") : String(num(m[3])); if (m[4]) changes.load = m[4];
+      if (m[5]) { if (units !== "lb" && units !== "kg") return null; changes.load = `${m[5]} ${units}`; }
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${n} sets?$`).exec(body))) {
       name = m[1]; changes.sets = num(m[2]);
     } else if ((m = new RegExp(lead + String.raw`(.+?) (?:to |at )?${range} reps?$`).exec(body))) {
@@ -3733,9 +3739,10 @@
   // it changes from. A day, a set or a second lift is left to the other readers.
   function parseRelativeLoad(text) {
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
-    if (!t || t.length > 120 || ADVICE.test(t)) return null;
+    // "Do 2 more reps on curls" is a change, though questions also start with "do".
+    if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )reps? (?:on|for|of) /.test(t)) return null;
     let scope = null, body = t;
-    const later = / (?:from now on|going forward|moving forward|for good|permanently|(?:in |for )?every (?:workout|session|time)|(?:in |for )?all (?:my )?(?:future )?workouts)$/.exec(body);
+    const later = / (?:from now on|going forward|moving forward|for good|permanently|(?:in |for )?every (?:workout|session|time|week)|each week|(?:in |for )?all (?:my )?(?:future )?workouts)$/.exec(body);
     const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
     if (later) { scope = "program"; body = body.slice(0, later.index); }
     else if (next) { scope = "occurrence"; body = body.slice(0, next.index); }
@@ -3750,6 +3757,27 @@
       [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
       [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
     ];
+    // Reps: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps".
+    const r = String.raw`(\d{1,2}|a|an|${Object.keys(NUM).join("|")})`;
+    const repForms = [
+      [new RegExp(String.raw`^(add|do) ${r} (?:more |extra )?reps? (?:to|on|for|onto) ${lift}$`), 3, 2],
+      [new RegExp(String.raw`^do ${r} (fewer|less) reps? (?:on|for|of) ${lift}$`), 3, 1, 2],
+      [new RegExp(String.raw`^(take|drop|cut|remove|knock) ${r} reps? (?:off(?: of)?|from) ${lift}$`), 3, 2],
+      [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
+      [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
+    ];
+    for (const [re, liftAt, amountAt, dirAt] of repForms) {
+      const m = re.exec(body);
+      if (!m) continue;
+      const exercise = m[liftAt].trim();
+      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
+          new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
+      const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
+      const down = /^(?:decrease|lower|reduce|drop|cut|take|remove|knock|fewer|less)$/.test(word);
+      const amount = /^an?$/.test(m[amountAt]) ? 1 : num(m[amountAt]);
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 10) return {exercise, scope, reps:true, invalid:true};
+      return {exercise, repDelta:down ? -amount : amount, scope};
+    }
     for (const [re, liftAt, amountAt, unitAt, dirAt] of forms) {
       const m = re.exec(body);
       if (!m) continue;
@@ -4268,7 +4296,7 @@
   function coachWorkoutRemainingRequested(words){
     if(typeof words!=="string"||words.length>105)return false;
     const q=normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
-    return /^(?:what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
+    return /^(?:what(?:'s| is) (?:still )?(?:left|remaining)|what do i (?:still )?have left|how many (?:exercises|lifts|movements) (?:are |do i have )?left(?: in (?:my |this |the |today's )?(?:workout|session))?|what(?:'s| is) (?:still )?(?:left|remaining) (?:in|for|of) (?:my |this |the |today's )?(?:workout|session)|what do i (?:still )?have left in (?:my |this |the )?workout|how many (?:working )?sets (?:are left|do i have left)(?: in (?:my |this |the )?workout)?|show (?:me )?what(?:'s| is) left in (?:my |this |the )?workout)$/.test(q);
   }
 
   // Guided's typed check-in permits exactly one diary preview plus a

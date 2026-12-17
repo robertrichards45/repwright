@@ -36,7 +36,7 @@ def quality_report(results):
             "scenarios":[entry(row) for row in samples if row["id"].startswith("quality-")]}
 
 
-INSTALL = """() => {
+INSTALL = r"""() => {
   const {S,PROGS}=window.__rw.state;
   const profile=structuredClone(S.profile);
   const equipmentFits=(expression,gear)=>!expression||expression.split('|').some(group=>
@@ -84,10 +84,12 @@ INSTALL = """() => {
       document.querySelectorAll('.toast').forEach(node=>node.remove());
       S.profile={...profile,goals:[fixture.goal],age:fixture.age,experience:fixture.experience,
         daysPerWeek:fixture.sessions,sessionMin:fixture.minutes,equipment:fixture.gear,limits:fixture.limits,
-        limitNotes:fixture.limitNotes,avoid:fixture.avoid,prefer:fixture.prefer,activities:fixture.activities,onlyActivities:fixture.onlyActivities};
+        limitNotes:fixture.limitNotes,avoid:fixture.avoid,prefer:fixture.prefer,activities:fixture.activities,onlyActivities:fixture.onlyActivities,
+        outcome:fixture.outcome||""};
       history.replaceState(null,'','#build');
       render();
       document.querySelector('#rwBuildRecovery').value=fixture.recovery;
+      if(fixture.weeks)document.querySelector('#rwBuildWeeks').value=String(fixture.weeks);
       const weekdays=[...document.querySelectorAll('[data-rw-weekday]:checked')].map(input=>Number(input.value)).sort();
       document.querySelector('[data-premium=buildRules]').click();
       await Promise.resolve();
@@ -125,11 +127,39 @@ INSTALL = """() => {
             if(!exercise){problems.push(['unknown-movement',item.ex]);continue;}
             if(!equipmentFits(exercise.e,fixture.gear))problems.push(['equipment',exercise.id]);
             if(!allowed(exercise,rules))problems.push(['saved-restriction',exercise.id]);
+            if(fixture.backRestriction&&(exercise.r>=2||/[FXI]/.test(exercise.f||"")))
+              problems.push(['back-restriction-cue',exercise.id]);
+            if(fixture.trainer&&item.kind==="strength"&&/\d\s*(?:lb|kg|pounds?|kilograms?)\b/i.test(item.load||""))
+              problems.push(['unverified-starting-weight',exercise.id]);
             if(!Number.isInteger(item.sets)||item.sets<1||!String(item.reps).trim())problems.push(['prescription',exercise.id]);
           }
         }
       }
       if(fixture.mustRefuse)problems.push(['outside-approved-scope',fixture.mustRefuse]);
+      if(fixture.trainer){
+        const balanceIds=new Set(["supported-balance-side-steps","supported-balance-heel-to-toe-walk"]);
+        for(const block of proposed.blocks){
+          const items=block.days.flatMap(day=>day.items);
+          if(fixture.id==="trainer-weight-loss"&&(!items.some(row=>row.kind==="strength")||
+            !items.some(row=>row.kind==="cardio")))problems.push(['weight-loss-training-mix',block.name]);
+          const highSkill=["sissy-squat","nordic-hamstring-curl","glute-ham-raise","handstand-push-up","weighted-pull-up","weighted-dip"];
+          const unsupportedPulls=["pull-up","chin-up","neutral-grip-pull-up","chest-dip","triceps-dip"];
+          if(["new","returning"].includes(fixture.experience)&&items.some(row=>catalog.get(row.exId)?.p==="olympic"||
+            highSkill.includes(row.exId)||unsupportedPulls.includes(row.exId)))
+            problems.push(['beginner-exercise-complexity',block.name]);
+          if(fixture.id==="trainer-limited-equipment"&&items.some(row=>highSkill.includes(row.exId)))
+            problems.push(['unverified-exercise-proficiency',block.name]);
+          const balanceDays=block.days.filter(day=>day.items.some(row=>balanceIds.has(row.exId)));
+          if(fixture.balanceMode==="required"&&(balanceDays.length<Math.min(3,fixture.sessions)||
+            balanceDays.some(day=>!day.items.some(row=>row.kind==="strength"))||
+            items.some(row=>balanceIds.has(row.exId)&&(row.kind!=="mobility"||!row.note.includes("support")))))
+            problems.push(['functional-balance-coverage',block.name,balanceDays.length]);
+          if(fixture.balanceMode==="excluded"&&(balanceDays.length||!proposed.answers.some(line=>line.includes("balance practice is unavailable"))))
+            problems.push(['functional-balance-exclusions',block.name]);
+          if(fixture.balanceMode==="declined"&&balanceDays.length)
+            problems.push(['functional-balance-declined',block.name]);
+        }
+      }
       const unique=[...new Map(problems.map(problem=>[JSON.stringify(problem),problem])).values()];
       const result={id:fixture.id,status:unique.length?'invalid':'valid',problems:unique};
       // Programming quality (redundant movements, cardio before lifting, generic names, pulldowns without rows):
@@ -144,6 +174,24 @@ INSTALL = """() => {
           result.problems=review.critical.map(issue=>['builder-review',issue]);
         }else Object.assign(result,{goal:fixture.goal,quality:review});
       }
+      if(fixture.trainer)result.prescription={
+        goal:proposed.preferences.goal,
+        outcome:proposed.preferences.outcome,
+        phases:proposed.blocks.map(block=>{
+          const items=block.days.flatMap(day=>day.items);
+          const strength=items.filter(item=>item.kind==="strength");
+          const cardio=items.filter(item=>item.kind==="cardio");
+          return {name:block.name,weeks:block.weeks,
+            workSets:strength.reduce((sum,item)=>sum+item.sets,0),
+            cardioMinutes:cardio.reduce((sum,item)=>sum+(RWCoachActions.cardioInterval(item)
+              ?item.sets*(RWCoachActions.cardioSeconds(item.reps)+item.rest)/60:RWCoachActions.cardioSeconds(item.reps)/60),0),
+            patterns:[...new Set(items.map(item=>catalog.get(item.exId)?.p))],
+            examples:block.days.map(day=>({dow:day.dow,minutes:estMinutes(day),
+              exercises:day.items.map(item=>[item.ex,item.sets,item.reps,item.rest,item.load])}))};
+        }),
+        warnings:proposed.quality?.warnings?.map(warning=>warning.key)||[],
+        tradeoffs:proposed.tradeoffs||[]
+      };
       outcomes.push(result);
     }
     return outcomes;
@@ -180,6 +228,29 @@ def quality_scenarios(base):
         dict(common, id="quality-favorite-lift", goal="muscle", prefer="barbell bench press"),
     ]
 
+def trainer_scenarios(base):
+    common = dict(base, trainer=True, age=38, experience="intermediate", gear=EQUIPMENT[3],
+                  sessions=3, minutes=45, recovery="good", limits=[], limitNotes="", avoid="")
+    return [
+        dict(common, id="trainer-bodybuilding", goal="bodybuilding", experience="advanced", weeks=12, minutes=60),
+        dict(common, id="trainer-strength", goal="strength", experience="advanced", weeks=12, minutes=60),
+        dict(common, id="trainer-weight-loss", goal="fatloss", activities=["cycling"]),
+        dict(common, id="trainer-military", goal="conditioning", outcome="Prepare for the U.S. Army Fitness Test"),
+        dict(common, id="trainer-athletic", goal="strength", outcome="Improve sprint acceleration, jumping power and agility"),
+        dict(common, id="trainer-beginner", goal="general", experience="new", minutes=30, recovery="limited"),
+        dict(common, id="trainer-older-adult", goal="general", age=72, experience="returning", minutes=30,
+             limits=["impact"], outcome="Improve balance and walking confidence", balanceMode="required"),
+        dict(common, id="trainer-balance-goal", goal="general", age=40, outcome="Improve my balance", balanceMode="required"),
+        dict(common, id="trainer-balance-excluded", goal="general", age=72, activities=["cycling"],
+             onlyActivities=True, gear=["bw","bk"], outcome="Improve balance", balanceMode="excluded"),
+        dict(common, id="trainer-balance-declined", goal="general", age=72, outcome="No balance exercises", balanceMode="declined"),
+        dict(common, id="trainer-limited-equipment", goal="strength", gear=["bw","bd"]),
+        dict(common, id="trainer-back-restriction", goal="strength", limitNotes="I have back problems.",
+             prefer="conventional deadlift, back squat, leg press", backRestriction=True),
+        dict(common, id="trainer-hybrid", goal="strength", sessions=4, minutes=60, activities=["cycling","bands"]),
+    ]
+
+
 async def run(base, fixtures, quality=False):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
@@ -210,13 +281,20 @@ def main():
     parser.add_argument("--report-only",action="store_true",help="Show current findings without a failing command status")
     parser.add_argument("--quality",action="store_true",default=os.environ.get("REPWRIGHT_QA_QUALITY")=="1",
                         help="Include an internal diagnostic and preference cases")
+    parser.add_argument("--trainer-review",action="store_true",help="Print representative prescriptions with their evidence")
     args=parser.parse_args()
     if urlparse(args.base).hostname not in {"127.0.0.1","localhost","::1"}:
         parser.error("This synthetic test must use a loopback instance")
     cases=profiles()
     assert len(cases)==1004 and len({p["id"] for p in cases})==len(cases)
     selected=cases[:args.limit]+(quality_scenarios(cases[0]) if args.quality else [])
+    if args.trainer_review or args.quality:
+        selected+=trainer_scenarios(cases[0])
     results=asyncio.run(run(args.base.rstrip("/"),selected,args.quality))
+    if args.trainer_review:
+        for row in results:
+            if row["id"].startswith("trainer-"):
+                print(json.dumps(row,sort_keys=True))
     breakdown=Counter(row["status"] for row in results)
     problems=Counter(problem[0] for row in results for problem in row.get("problems",[]))
     programming=Counter(issue[0] for row in results for issue in row.get("programming",[]))

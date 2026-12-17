@@ -2386,3 +2386,9 @@ test("history of one lift in everyday words names the lift",()=>{
     assert.deepEqual(RWGuided.parse(words),{type:"get_exercise_history",exercise},words);
   assert.deepEqual(RWGuided.parse("what did I lift last time"),{type:"get_exercise_history"});
 });
+
+test("a bare rep count logs the next set like 'I did N'",()=>{
+  assert.deepEqual(RWGuided.parse("8 reps"),RWGuided.parse("I did 8"));
+  assert.deepEqual(RWGuided.parse("twelve reps"),RWGuided.parse("I did twelve"));
+  assert.equal(RWGuided.parse("more reps").type,"question");
+});

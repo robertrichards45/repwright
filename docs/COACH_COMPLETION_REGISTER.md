@@ -43,12 +43,36 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   "make it lighter" / "change the weight to 200" (unfinished sets of the current lift), "add 2 sets to lunges" /
   "take a set off squats" (Adjust-today review), "how many sets left on lunges", "how long have I been working out".
 
+- Live voice: "that felt too heavy" / "change the weight to 200" / "I'm done with squats" stage the same yes/no change
+  (`coach_live_handoff_accept`); reads and Adjust-today sheets stay in typed Coach. Guided answers "how many sets left".
+
+- 2026-12-17 batch D1 (client memory, on-device, `coach_memory_words_accept`): "remember that I hate lunges" / "I prefer
+  dumbbells" save a Coach memory note after a yes (typed and voice); "forget that …" deletes one matching note after a
+  yes; "what do you know about me" reads goals, schedule and notes. All coach + Guided suites pass after this batch.
+
+- 2026-12-17 batch D2 (adaptation and safety, on-device, `coach_checkin_reference_accept`): mid-workout "I'm tired" /
+  "I didn't sleep well" / "really sore" / "take it easy" offer the pre-workout check-in's conservative change for
+  unfinished sets only, after a yes (typed and voice); warning signs (dizziness, chest pain, trouble breathing, numbness)
+  always get the stop-and-get-help answer first, with or without AI; "how do I do lunges" / "what muscles does this work"
+  answer from the exercise guide (typed and Guided).
+
+- 2026-12-17 batch B3 (workout floor 2, `coach_workout_floor_accept`, `coach_typed_logging_accept`,
+  `guided_load_step_accept`): "8 reps" logs the next set at its entered weight (review); "same as last set" repeats the
+  last set's reps and weight (review); "start my rest" starts the lift's planned rest (review); "switch to lunges" / "do
+  lunges next" move an unstarted lift up (Adjust-today review); "what set am I on", "what weight is my next set", "how
+  much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
+  with last time per lift. Guided's shared engine gets "change the weight to 200".
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
   3x5 at 225 on Friday"). This session keeps to the running workout, logging, timers and voice to avoid overlap.
 
 ## Efficiency notes
+
+- After each batch run every `test/coach_*_accept.py` and `test/guided_*_accept.py` once (about 25 minutes); a shared
+  typed-Coach change broke `coach_limit_plan_accept` once and only CI caught it. `coach_body_measurement_accept` is flaky
+  at "the other tab's measurement survives" (passes on rerun).
 
 - Long suites (`coach_local_set_accept`, `coach_change_accept`) exceed ship's per-suite timeout: run them standalone once
   per batch, ship with the targeted suites.
