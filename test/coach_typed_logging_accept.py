@@ -59,6 +59,14 @@ async def main():
                 await expect(page.locator("#sheet .sheet")).to_contain_text("Add 30 seconds to rest?")
                 await page.locator("#sheet [data-act=close]").click()
                 print("  ok 'give me another 30 seconds' during rest reviews the rest timer")
+                for q, text in (("pause the timer","Pause the current rest timer?"),("skip the timer","Skip the current rest timer?"),
+                                ("resume the timer","The rest timer is already running.")):
+                    await ask(q)
+                    await expect(page.locator("#chat .msg.a").last).to_contain_text(text)
+                    if await page.locator("[data-act=coachChangeCancel]").count():
+                        await page.locator("[data-act=coachChangeCancel]").last.click()
+                assert await page.evaluate("async()=>(await RWDB.get('kv','active')).restEnd>Date.now()"), "the rest keeps running"
+                print("  ok 'pause/skip/resume the timer' mean the lifting rest when it is the only timer")
                 await send("same weight as last time")
                 await expect(page.locator("#chat .msg.a").last).to_contain_text("Change the next 2 sets of Back squat from 190 to 205 pounds?")
                 await page.locator("[data-act=coachChangeCancel]").last.click()
