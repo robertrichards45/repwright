@@ -16861,6 +16861,11 @@ function offerCoachChange(q, proposal, apply, say = null) {
   return coachPost(q, say || proposal.confirm || `${proposal.title}. Should I make this change?`, {change,...(proposal.rankedSubstitute?{rankedReviewId:id}:{})});
 }
 async function confirmCoachChange(id, trusted=false) {
+  const result=await confirmCoachChangeOnce(id,trusted);
+  await coachRunCompoundNext();
+  return result;
+}
+async function confirmCoachChangeOnce(id, trusted=false) {
   const message = CHAT.find(m => m.change?.id === id), handler = coachChangeHandlers.get(id);
   if (!message || !handler) { toast("That suggestion has expired. Ask Coach again."); return {ok:false}; }
   if (message.change.status !== "pending" || coachChangeBusy || message.change.rankedSubstitute&&!trusted) return {ok:false};
@@ -16935,6 +16940,10 @@ async function confirmCoachChange(id, trusted=false) {
   return result || {ok:false};
 }
 async function cancelCoachChange(id) {
+  await cancelCoachChangeOnce(id);
+  await coachRunCompoundNext();
+}
+async function cancelCoachChangeOnce(id) {
   const message = CHAT.find(m => m.change?.id === id);
   if (!message || message.change.status !== "pending") return;
   message.change.status = "cancelled";
@@ -19361,7 +19370,53 @@ async function coachChangeTurnWithFallback(q, stage){
   await coachCloudInstead(q);
   return true;
 }
-async function coachChangeTurn(q, stage = "all") { return coachChangeTurnWithFallback(q, stage); }
+// Several changes in one typed message ("swap squats for leg press and remove the lunges") are reviewed one at a
+// time, in order: each gets its own card, and the next is shown once the athlete answers the previous one.
+let coachCompound=null;
+const COACH_EDIT_VERB="(?:remove|drop|take out|add|swap|replace|switch|change|make|move|put|skip|cut|delete|increase|decrease|lower|raise|bump|give me|do)";
+function splitCoachCompound(q){
+  const t=String(q||"").trim().replace(/[.!]+$/,"");
+  if(t.length>300||!new RegExp(`^(?:(?:please|can you|could you)\\s+)?${COACH_EDIT_VERB}\\b`,"i").test(t))return null;
+  const parts=t.split(new RegExp(`\\s*(?:,\\s*|;\\s*|\\.\\s+|\\s+)(?:(?:and then|and also|and|then|also|plus)\\s+)?(?=${COACH_EDIT_VERB}\\b)`,"i"))
+    .map(x=>x.trim().replace(/^(?:and|then|also|plus)\s+/i,"").replace(/[,;]+$/,"")).filter(Boolean);
+  if(parts.length<2||parts.length>5||parts.some(x=>x.split(/\s+/).length<2))return null;
+  // "It"/"them" in a later part means the exercise named in the part before it, when that is clear.
+  const names=(ACTIVE?.exercises||[]).map(e=>e.name).filter(Boolean);
+  for(let i=1;i<parts.length;i++){
+    if(!/\b(?:it|them)\b/i.test(parts[i]))continue;
+    const prev=RWCoachActions.normalize(parts[i-1]);
+    const hit=names.filter(n=>{const k=RWCoachActions.normalize(n);return prev.includes(k)||k.split(" ").some(w=>w.length>3&&new RegExp(`\\b${w}s?\\b`).test(prev));});
+    if(hit.length===1)parts[i]=parts[i].replace(/\b(?:it|them)\b/i,hit[0]);
+  }
+  return parts;
+}
+async function coachRunCompoundClause(clause){
+  coachReplay=true;
+  let handled;
+  try{handled=await coachChangeTurnWithFallback(clause,"requests");}
+  finally{coachReplay=false;}
+  if(!handled)await coachPost(null,`I couldn’t do “${clause}” here. Nothing changed for that part. Ask for it on its own, or change it in Train.`);
+  if(!pendingCoachChange()&&!coachChangeQuestion)await coachRunCompoundNext();
+}
+async function coachRunCompoundNext(){
+  const c=coachCompound;
+  if(!c)return;
+  if(!c.rest.length||Date.now()-c.at>10*60e3){coachCompound=null;return;}
+  if(pendingCoachChange()||coachChangeQuestion)return;
+  const next=c.rest.shift();
+  if(!c.rest.length)coachCompound=null;
+  await coachPost(null,`Next: “${next}”.`);
+  await coachRunCompoundClause(next);
+}
+async function coachChangeTurn(q, stage = "all") {
+  const parts=!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
+  if(!parts)return coachChangeTurnWithFallback(q, stage);
+  coachCompound={rest:parts.slice(1),at:Date.now()};
+  await chatAppend({role:"user",content:q,local:true});
+  await coachPost(null,`That’s ${parts.length} changes. I’ll review them one at a time, starting with “${parts[0]}”.`);
+  await coachRunCompoundClause(parts[0]);
+  return true;
+}
 async function coachChangeTurnInner(q, stage = "all") {
   // Before any pending review reads it as an answer, so "undo that" never cancels a review it can't undo.
   if(coachUndoWords(q)){await coachUndoTurn(q);return true;}
@@ -19468,8 +19523,26 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
   const order=C.parseExerciseOrder(q);
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
-  const scopedRx=C.parseScopedPrescription(q);
+  let scopedRx=C.parseScopedPrescription(q);
+  // During a workout, "make back squat 4 sets" with no day means today's workout when that lift is in it.
+  // The card says "This workout only"; the plan changes only when the athlete names the plan or a day.
+  if(!scopedRx&&ACTIVE&&stage!=="answers"&&!/\b(?:plan|program|routine|every|always|from now on|going forward|week)\b/i.test(q)){
+    const today=C.parseScopedPrescription(q.replace(/[.!]+$/,"")+" today");
+    const key=today&&RWCoachActions.normalize(today.exercise);
+    if(key&&ACTIVE.exercises.filter(e=>!e.skipped&&[e.name,EXI.get(e.exId)?.n].some(l=>typeof l==="string"&&RWCoachActions.normalize(l)===key)).length===1)scopedRx=today;
+  }
   // A running workout gets the handler's own refusal for today, and a bare weekday still gets its question.
+  // Sets and reps for a lift in the running workout use the same reviewed "Adjust today" sheet as Coach with AI.
+  if(scopedRx&&ACTIVE&&scopedRx.dow==="today"&&scopedRx.scope==="current"&&!ACTIVE.interval&&!ACTIVE.outdoorRun&&
+     Object.keys(scopedRx.changes).length&&Object.keys(scopedRx.changes).every(k=>k==="sets"||k==="reps")){
+    const ops=[];
+    if(scopedRx.changes.sets)ops.push({op:"sets",exercise:scopedRx.exercise,sets:scopedRx.changes.sets,why:"today only"});
+    if(scopedRx.changes.reps)ops.push({op:"reps",exercise:scopedRx.exercise,reps:scopedRx.changes.reps,why:"today only"});
+    const shown=showTodayChanges(ACTIVE,ops,"Only today’s workout changes. Finished sets stay as logged.",null,"Change today’s workout");
+    await coachPost(q,shown?.diff?.length?"Review the change for today’s workout and tap Accept to apply it.":
+      `I couldn’t change that in today’s workout${shown?.rejected?.length?`: ${shown.rejected.slice(0,2).join("; ")}`:""}. Nothing changed.`,{movementNoWriteAt:Date.now()});
+    return true;
+  }
   if(scopedRx){await coachScopedPrescription(q,scopedRx);return true;}
   const namedCorrection=coachNamedSetCorrectionRequest(q);
   // A named set on another day ("change set 3 bench yesterday to 6 reps") isn't today's set: the record correction reads it.
@@ -23499,10 +23572,11 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
   for (const c of (r.changes || []).slice(0, 8)) {
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
-    if (started(e) && c.op !== "sets") { rejected.push(`${e.name} already has logged sets`); continue; }
+    if (started(e) && c.op !== "sets" && c.op !== "reps") { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
+    else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
     else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
     else rejected.push(`unknown change "${c.op}"`);
   }

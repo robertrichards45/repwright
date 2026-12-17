@@ -12,11 +12,11 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 
 | ID | Requirement (short) | Pri | Status | Evidence / tests | Remaining |
 |---|---|---|---|---|---|
-| CO-§5 | Natural phrasing for changes and questions | P1 | In progress | `coach_plain_change_accept`, `coach_remove_accept`, `coach_weekday_swap_accept` | Battery of directive example phrases with AI mocked; multi-instruction sentences |
+| CO-§5 | Natural phrasing for changes and questions | P1 | In progress | `coach_plain_change_accept`, `coach_remove_accept`, `coach_weekday_swap_accept`, `coach_compound_today_accept` (several changes in one message, reviewed in order; "it" = the lift named before) | Battery of directive example phrases with AI mocked; compound messages in voice |
 | CO-§6 | Typed and voice share one execution path; no false "done" | P0 | In progress | `coach_change_accept` (claimed-change guard), `coach_typed_logging_accept` | Route remaining Guided workout commands (skip rest, add/remove weight) through typed chat; voice parity audit |
 | CO-§12 | Weight/rep logging from everyday words | P0 | In progress | `guided-coach.test.cjs` (aliases), `coach_typed_logging_accept`, `coach_local_set_accept` | Weight steps done in typed, Guided voice (`guided_load_step_accept`) and Live voice, which stages a yes/no change (`coach_live_handoff_accept`); "same weight as last time" typed and Live (reviewed, `coach_typed_logging_accept`); partial/unilateral |
 | CO-§13 | End-of-exercise feedback carried forward | P1 | Automated tests pass | `feedback_carryover_accept` | Device check |
-| CO-§14 | Edit active/upcoming workout (add/remove/replace/sets/reps) | P0 | In progress | `coach_remove_accept`, `coach_plain_change_accept`, `coach_scoped_prescription_accept` | Compound instructions in one sentence; reorder; tempo via Coach |
+| CO-§14 | Edit active/upcoming workout (add/remove/replace/sets/reps) | P0 | In progress | `coach_remove_accept`, `coach_plain_change_accept`, `coach_scoped_prescription_accept`, `coach_compound_today_accept` (sets/reps of a running workout from plain words) | Reorder; tempo via Coach; load via scoped words |
 | CO-§15 | Temporary vs permanent program edits, undo | P1 | Automated tests pass | scope questions + Edit history; `plan_day_swap_accept` | "Never give me X again" end to end with Builder |
 | CO-§20 | Warm-up/cool-down as tracked rows | P1 | Automated tests pass | `phase_items_accept` | Coach guidance through each row (Guided) |
 | CO-§22 | Timer commands and accuracy | P0 | In progress | Guided parser has explicit rest-timer commands; typed "pause/skip/resume the timer" mean the lifting rest when it is the only timer (`coach_typed_logging_accept`), and Guided voice the same (`guided_load_step_accept`) | Live voice keeps the written review; "start a 2 minute timer" / "set a timer for 90 seconds" review a rest of that length | "Restart/reset the timer" |
@@ -33,6 +33,10 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   ("what's my squat PR"); load advice from the athlete's own logs ("what weight should I use", "should I go up on
   squats", same evidence as Train's progression card, never changes a load). All answered without an AI call (lower operating cost). Evidence: `coach_typed_logging_accept`,
   `guided_load_step_accept`, `coach_live_handoff_accept`, `coach_draft_persist_accept`, unit tests. Device check pending.
+
+- 2026-12-17 batch A (conversational editing, on-device): several changes in one typed message are split and reviewed
+  one at a time; "make back squat 4 sets of 8" / "change back squat to 6 reps" during a workout open the reviewed
+  Adjust-today sheet (new `reps` change), instead of refusing; unscoped means today only when that lift is running.
 
 ## Efficiency notes
 
