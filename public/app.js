@@ -846,7 +846,9 @@ function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
     const W = el.clientWidth, Hh = el.clientHeight; if (!W) return;
     if (pts.length < 2) { el.innerHTML = `<p class="mute small" style="padding:12px">Not enough data yet — this chart needs at least 2 sessions.</p>`; return; }
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
+    const x0 = Math.min(...xs), x1 = Math.max(...xs); let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // A flat or nearly flat line gets a sensible range (at least 8% of the value) so the axis doesn't read 284, 285, 286.
+    const minSpan = Math.max(4, Math.abs(y1) * .08); if (y1 - y0 < minSpan) { const mid = (y0 + y1) / 2; y0 = mid - minSpan / 2; y1 = mid + minSpan / 2; } const padY = (y1 - y0) * .12; y0 -= padY; y1 += padY;
     const L = 46, R = 12, T = 10, B = 24;
     const X = x => L + (x - x0) / ((x1 - x0) || 1) * (W - L - R), Y = y => T + (1 - (y - y0) / ((y1 - y0) || 1)) * (Hh - T - B);
     const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
@@ -1748,10 +1750,19 @@ VIEWS.planstudio=()=>{
       ${detailViews||`<p class="card empty">${review.mode==="rebuild"?"The rebuilt draft matches the eligible workouts. Try another design to review different exercises.":"No changes to apply. Log comparable working sets and effort to give Coach new evidence."}</p>`}
       ${review.details.length?`<div class="studio-footer"><button class="btn pri" data-act="studioApply" ${studioBusy?"disabled":""}>${review.mode==="rebuild"?"Save rebuilt plan":"Apply reviewed changes"}</button>
         <button class="btn ghost" data-act="studioDiscard" ${studioBusy?"disabled":""}>Discard review</button></div>`:""}</section>`:
-      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'}
+      '<section class="card stack"><h2>Keep training what works</h2><p class="mute">Coach reviews completed sets and recorded effort for your next targets. Rebuild refreshes the remaining schedule while keeping protected workouts and exercises.</p></section>'+studioEditList(program)}
     ${review?actions:""}
   </div>`;
 };
+// Manual editing from the studio: this week's workouts, each opening the day editor (exercises, sets, tempo, day).
+function studioEditList(program){
+  const wk=Math.min(Math.max(1,curWeek()),program.weeksTotal||1), block=blockFor(program,wk);
+  const days=[...(block?.days||[])].sort((a,b)=>((a.dow+6)%7)-((b.dow+6)%7));
+  if(!days.length)return "";
+  return `<section class="card stack studio-edit" aria-label="Edit workouts yourself"><h2>Edit workouts yourself</h2>
+    <p class="mute small">Week ${wk}${block?.name?` · ${esc(block.name)}`:""}. Change exercises, sets, reps, rest, tempo or the day; you choose whether it applies to this week or the whole phase.</p>
+    <div class="list">${days.map(d=>`<a class="row between studio-edit-day" href="#edit/${wk}:${d.dow}"><span><b>${esc(d.name)}</b><span class="small mute"> · ${DOWL[d.dow]} · ${(d.items||[]).length} exercise${(d.items||[]).length===1?"":"s"}</span></span><span class="btn sm">Edit</span></a>`).join("")}</div></section>`;
+}
 async function reviewStudioAdapt(){
   if(studioBusy)return;
   studioBusy=true;studioReview=null;studioMessage="";render();

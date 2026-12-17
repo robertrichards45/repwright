@@ -3127,6 +3127,12 @@
     if(basis)body=body.slice(0,basis.index);
     const s = / (this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
+    // "Make Friday's curls 4 sets of 12", "set tomorrow's squat rest to 2 minutes": a day said before the lift is the same day said after it.
+    const owned = /^((?:change|make|set|put|adjust|update|bump|drop|lower|raise) )(?:my |the )?(today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)'s (?!(?:workout|session|plan|program)s?\b)(.+)$/.exec(body);
+    if (owned) {
+      if (/ (?:on|for|in) (?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)days?)\b/.test(owned[3])) return null;
+      body = `${owned[1]}${owned[3]} on ${owned[2]}`;
+    }
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body)
       || / ((?:today|tomorrow))$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day || day.plan) return null; body = body.slice(0, d.index); }
