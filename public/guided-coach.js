@@ -397,7 +397,26 @@
        workout.restSource?.exercise===exercise.uid)return null;
     return {exercise,index:workout.exercises.indexOf(exercise)};
   }
+  // Everyday ways of saying the same workout command, rewritten to the phrasing the parser already reads exactly
+  // ("log 5 reps at 225", "I only got six", "actually that was 12, not 10", "undo my last set"). "The timer" stays
+  // unmapped on purpose: it could be a rest, cardio or warm-up timer.
+  const ALIASES=[
+    [/^log (\d+|[a-z]+) reps? (?:at|with|@) (\d+(?:\.\d+)?)(\s*(?:pounds?|lbs?|kg|kilograms?))?$/,(m)=>`I did ${m[1]} reps at ${m[2]}${m[3]||""}`],
+    [/^log (\d+(?:\.\d+)?)(\s*(?:pounds?|lbs?|kg|kilograms?))? (?:for|x|times) (\d+|[a-z]+)(?: reps?)?$/,(m)=>`I did ${m[3]} reps at ${m[1]}${m[2]||""}`],
+    [/^(?:i )?(?:only )?got (\d+|[a-z]+)(?: reps?)?$/,(m)=>`I did ${m[1]}`],
+    [/^(?:actually,? )?(?:that was|it was|make (?:that|it)) (\d+|[a-z]+)(?: reps?)?,? not (?:\d+|[a-z]+)(?: reps?)?$/,(m)=>`that was ${m[1]} reps`],
+    [/^actually,? (?:that was |it was |make (?:that|it) )?(\d+|[a-z]+) reps?$/,(m)=>`that was ${m[1]} reps`],
+    [/^(?:undo|delete|remove|scratch) (?:that|my|the) last set$/,()=>"undo the last set"],
+  ];
+  function aliasCommand(input){
+    const text=String(input||"").trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/,"").replace(/[.!?]+$/,"").replaceAll("’","'");
+    if(text.length>80)return null;
+    for(const [pattern,write] of ALIASES){const m=pattern.exec(text);if(m)return write(m);}
+    return null;
+  }
   function parse(input, checkCompound=true) {
+    const alias=aliasCommand(input);
+    if(alias&&alias!==String(input).trim().toLowerCase())return parse(alias,checkCompound);
     const physicalField=savedPhysicalQuestion(input);
     if(physicalField)return {type:"get_saved_physical_field",field:physicalField};
     const text = input.trim().toLowerCase().replace(/^[\s]*(?:okay|ok|hey) coach[,.:]?\s+/, "").replace(/[.!?]+$/, "").replaceAll("’", "'");

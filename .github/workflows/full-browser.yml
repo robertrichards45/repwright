@@ -170,6 +170,7 @@ jobs:
             test/plan_day_swap_accept.py \
             test/plan_finished_accept.py \
             test/coach_weekday_swap_accept.py \
+            test/coach_typed_logging_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \
             test/feedback_carryover_accept.py \
