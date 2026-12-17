@@ -54,6 +54,11 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 - `public/app.js`: compact Train and Quick Log match ordinary previous working loads to verified original set numbers where available. A workout whose first set was unlogged cannot fill that gap from a later recorded set. Historical records and saved programming remain unchanged.
 - Browser coverage: `test/guided_question_lifecycle_accept.py` and `test/coach_local_reference_accept.py`. Keep native dictation readiness and phase timer ownership separate.
 
+## Dot · natural spoken swap and uncertain set receipt
+
+- The deliberate native Guided shortcut in Train can ask for choices with “swap out <exercise>” when the name resolves to one exercise with open sets. It goes through the existing durable equipment/restriction review and explicit confirmation, for this workout only. Compound, future and unmatched requests do not enter that scoped shortcut; Coach chat parsing is unchanged.
+- Browser coverage in `test/coach_change_accept.py` exercises this route. `test/coach_local_set_accept.py` additionally proves that a native-confirmed set can persist even when its immediate readback is unavailable; the app reports uncertainty and a consumed response cannot write again. This is mocked voice and exact local data evidence, not an installed-device audio pass.
+
 ## Recent verified handoff
 
 - [#537](https://github.com/robertrichards45/repwright/pull/537): automatic next-exercise cue after warm-up and installed bridge token compatibility. Live on the web deployment at `22916d8`. Physical-device audio and lock-screen behavior are not verified.

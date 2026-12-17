@@ -1882,6 +1882,8 @@ async def default_music_source_in_settings(browser):
     await panel.get_by_role("link",name="Change default in Settings").click()
     await expect(panel).to_have_count(0)
     await expect(default).to_have_value("apple")
+    # The deep link focuses the section heading on the next animation frame.
+    await expect(page.locator("#settingsMusic")).to_be_focused()
     await default.press("End")
     await page.wait_for_function("()=>localStorage.getItem('br-workout-music-source-v1')==='files'")
     await page.goto(BASE+"/#train")

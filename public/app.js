@@ -17227,7 +17227,7 @@ function coachSubstitutes(exercise, limit = 3, busy = false) {
 // Local exercise choices are suggestions constrained by saved rules, not
 // medical clearance. In particular, planned equipment is not inventory.
 const groundedCurrentSwapWords=/^(?:(?:this|that)(?: (?:exercise|one|movement))?|current (?:exercise|movement))$/;
-function groundedSwapRequest(words){
+function groundedSwapRequest(words, guidedWorkout=null){
   const text=RWCoachActions.normalize(words).replace(/^(?:hey(?: coach)?|okay coach|ok coach) /,"").replace(/[.!?]+$/,"");
   if(!text||text.length>240||/\b(?:all (?:future|my)|entire|whole program|moving forward|going forward|from now on|tomorrow|next week|future workouts?)\b/.test(text))return null;
   const suffix=/^(.+?) without (?:using )?(.+?)(?: please)?$/.exec(text);
@@ -17252,12 +17252,16 @@ function groundedSwapRequest(words){
     (unavailable&&/^(?:i )?(?:don't|do not|can't|cannot) (?:want to )?(?:do|use) (.+?) because .+$/.exec(lead))||
     (unavailable&&/^(.+?) (?:is not available|isn't available|is unavailable|not available|is broken)$/.exec(lead));
   if(!m){
-    // In an explicit current-workout request, “swap out X” can ask for
-    // options without already knowing a replacement. It never approves one.
-    if(!current||!/(?: in this workout| for this workout| today)(?: only)?(?: please)?$/.test(lead))return null;
+    // Explicit current-workout requests and a deliberate in-Train shortcut
+    // can ask for options without already knowing a replacement.
+    if(!current)return null;
+    const explicit=/(?: in this workout| for this workout| today)(?: only)?(?: please)?$/.test(lead);
     const name=current[1].replace(/^(?:the|my) /,"");
     if(!/^[a-z][a-z0-9 ()'-]{1,80}$/.test(name)||
        /\b(?:and|or|then|also|instead|rather|with|for|to|all|every|except)\b/.test(name))return null;
+    if(!explicit&&(!guidedWorkout||!/^(?:(?:i wanna|i (?:want|need) to|i'd like to|can you|could you|please) )?swap out /.test(local)||
+       /\b(?:next|last|this week|always|permanent(?:ly)?|program|plan|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(name)||
+       !groundedSwapMatch(guidedWorkout,name)))return null;
     return request({name});
   }
   const name=m[1].replace(/^(?:the|my|a) /,"").replace(/ (?:just )?(?:today|in this workout|for this workout)$/,"");
@@ -17494,10 +17498,10 @@ function groundedSwapGearNames(raw){
   return [...new Set(names.map(name=>aliases[name]))];
 }
 
-function makeGroundedSwapConversation(visible){
+function makeGroundedSwapConversation(visible,{guidedShortcut=false}={}){
   let thread=null, receipt=null, turn=0;
   return async (words, current=()=>true)=>{
-    let requested=groundedSwapRequest(words);
+    let requested=groundedSwapRequest(words,guidedShortcut&&visible()?ACTIVE:null);
     const text=RWCoachActions.normalize(words).replace(/[.!?]+$/,""),
       yes=/^(?:yes|yeah|yep|(?:yes|yeah|yep) that sounds good|that sounds good|sounds good|sure|confirm|do it|go ahead)$/.test(text),
       no=/^(?:no|nope|cancel|never mind|leave it)$/.test(text),
@@ -17699,7 +17703,7 @@ function makeGroundedSwapConversation(visible){
 const groundedGuidedSwaps=new WeakMap();
 function coachGroundedGuidedSwap(words,session,current){
   if(!groundedGuidedSwaps.has(session))
-    groundedGuidedSwaps.set(session,makeGroundedSwapConversation(()=>route()==="train"&&!S.settings.coachMicMuted));
+    groundedGuidedSwaps.set(session,makeGroundedSwapConversation(()=>route()==="train"&&!S.settings.coachMicMuted,{guidedShortcut:true}));
   return groundedGuidedSwaps.get(session)(words,current);
 }
 let groundedTypedSwapVisit=null, groundedTypedSwap=null;
