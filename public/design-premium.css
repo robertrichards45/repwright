@@ -505,3 +505,5 @@ main :is(.card,.fp-card)>h3:first-child::before{content:"";position:absolute;lef
 details.plan-locks{margin-top:10px;padding-top:8px;border-top:1px solid var(--pv-hair,var(--line))}
 details.plan-locks>summary{min-height:44px;display:flex;align-items:center;gap:6px;font-size:calc(13px * var(--ts,1));font-weight:600;color:var(--pv-mute2,var(--mute));cursor:pointer}
 details.plan-locks[open]>summary{color:inherit}
+.builder-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.builder-other-ways .row .btn{flex:1 1 140px}

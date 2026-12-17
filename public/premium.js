@@ -604,9 +604,9 @@ window.RWPremium = (() => {
         <nav class="builder-modes" aria-label="Builder mode">
           <a class="btn" href="#build" ${manual||rebuild ? "" : 'aria-current="page"'}>Coach builder</a>
           <a class="btn" href="#build/manual" ${manual ? 'aria-current="page"' : ""}>Manual builder</a>
-          ${rebuild?'<a class="btn" href="#build/rebuild" aria-current="page">Rebuild</a>':goLink("profile","Fitness profile")}
+          ${rebuild?'<a class="btn" href="#build/rebuild" aria-current="page">Rebuild</a>':""}
         </nav>
-        ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button></div></div>`}
+        ${rebuild?"":`<div class="builder-other-ways"><span class="small mute">Other ways</span><div class="row"><a class="btn sm ghost" href="#coach">Plan it in Coach chat</a><button type="button" class="btn sm ghost" data-act="todayWorkout">One workout for today</button><a class="btn sm ghost" href="#profile">Edit fitness profile</a></div></div>`}
         ${rebuild?'<p class="small mute">Rebuild uses this plan’s goal and calendar. Logged workouts and locked sessions stay in place. Compare the new workouts before saving a version.</p>':""}
       </section>
       ${planDraft ? builderPreview(rebuild) + `<p class="small mute builder-change-note">Want something different? Change your choices below and build again; this preview stays until you do.</p>` : ""}
