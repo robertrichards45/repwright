@@ -920,6 +920,7 @@ window.RWPremium = (() => {
         clearBuilderPreview();
       });
     };
+    const LOWER_HEAVY = ["squat","hinge","legpress","lunge"];
     const patternsByRole = [
       ["squat","legpress","lunge","stepup","legext"], ["hpush","ipush","vpush","push","chest"],
       ["hpull","hrow","vpull","row","pull","upperback"], ["hinge","glute","ham","legcurl","hamcurl"],
@@ -1320,7 +1321,9 @@ window.RWPremium = (() => {
         const usedPatterns = new Set(day.items.map(i => movementFamily(exOf(i.exId)?.p)).filter(Boolean));
         const fresh = fitting.filter(x => !usedPatterns.has(movementFamily(x.p)));
         const rested = (fresh.length ? fresh : fitting).filter(x => !(cfg.prevDayIds || []).includes(x.id));
-        const allChoices = rested.length ? rested : fresh.length ? fresh : fitting;
+        const choices0 = rested.length ? rested : fresh.length ? fresh : fitting;
+        const legsRested = choices0.filter(x => !(cfg.prevLowerHeavy || []).includes(x.p));
+        const allChoices = legsRested.length ? legsRested : choices0;
         // Every other pick favors what they enjoy, so liked activities show up often without taking over the plan.
         const liked = allChoices.filter(x=>preferredActivity(x,cfg));
         const choices = liked.length && (cfg.onlyActivities || day.items.length % 2 === 0) ? liked : allChoices;
@@ -1573,7 +1576,10 @@ window.RWPremium = (() => {
         const make = (variation, budget) => {
           // Days are built in order so each can avoid repeating the previous training day's exercises.
           const baseDays=[]; let prevDayIds=[];
-          cfg.weekdays.forEach((dow,index)=>{ const day=splitCardioDay(offlineDay(candidates,{...budget,prevDayIds},dow,index,0,variation),candidates,budget); baseDays.push(day); prevDayIds=day.items.map(i=>i.exId); });
+          cfg.weekdays.forEach((dow,index)=>{
+            // Legs get a day between heavy patterns: the day after one that squatted, hinged, pressed or lunged picks other leg work when it can.
+            const prev=baseDays[baseDays.length-1], prevLowerHeavy=prev&&(dow-prev.dow+7)%7===1?[...new Set(prev.items.filter(i=>i.kind==="strength").map(i=>exOf(i.exId)?.p).filter(p=>LOWER_HEAVY.includes(p)))]:[];
+            const day=splitCardioDay(offlineDay(candidates,{...budget,prevDayIds,prevLowerHeavy},dow,index,0,variation),candidates,budget); baseDays.push(day); prevDayIds=day.items.map(i=>i.exId); });
           const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
           return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
           note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
