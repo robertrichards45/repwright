@@ -42,6 +42,7 @@ async def main():
 
         await expect(await ask("how many sets left on lunges")).to_contain_text("Dumbbell walking lunge: 3 unfinished sets.")
         await expect(await ask("how long have I been working out")).to_contain_text("You’ve been training for 25 minutes, with 1 working set logged.")
+        await expect(await ask("how many sets do I have left")).to_contain_text("Not marked complete: 5 working sets. Back squat (2 sets)")
         print("  ok sets-left and time-in-workout are on-device reads")
 
         await expect(await ask("that was too heavy")).to_contain_text("Change the next 2 sets of Back squat from 185 to 180 pounds?")

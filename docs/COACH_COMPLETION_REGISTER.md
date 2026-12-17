@@ -43,12 +43,19 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   "make it lighter" / "change the weight to 200" (unfinished sets of the current lift), "add 2 sets to lunges" /
   "take a set off squats" (Adjust-today review), "how many sets left on lunges", "how long have I been working out".
 
+- Live voice: "that felt too heavy" / "change the weight to 200" / "I'm done with squats" stage the same yes/no change
+  (`coach_live_handoff_accept`); reads and Adjust-today sheets stay in typed Coach. Guided answers "how many sets left".
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
   3x5 at 225 on Friday"). This session keeps to the running workout, logging, timers and voice to avoid overlap.
 
 ## Efficiency notes
+
+- After each batch run every `test/coach_*_accept.py` and `test/guided_*_accept.py` once (about 25 minutes); a shared
+  typed-Coach change broke `coach_limit_plan_accept` once and only CI caught it. `coach_body_measurement_accept` is flaky
+  at "the other tab's measurement survives" (passes on rerun).
 
 - Long suites (`coach_local_set_accept`, `coach_change_accept`) exceed ship's per-suite timeout: run them standalone once
   per batch, ship with the targeted suites.

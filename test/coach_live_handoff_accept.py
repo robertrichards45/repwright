@@ -1343,12 +1343,21 @@ async def main():
         await tool("beyondrep_change","load-step","Put another five pounds on there")
         staged=await output("load-step")
         assert "from 135 to 140 pounds" in staged["say"] and staged["saved"] is False and staged["awaitingAnswer"] is True,staged
-        assert (await sets())[1]["w"]==""
+        assert (await sets())[1]["w"]=="","'no' changes nothing"
         await tool("beyondrep_confirm","load-step-yes","yes","heard")
         applied=await output("load-step-yes")
         assert applied["saved"] is True and "now 140 lb" in applied["say"],applied
         assert (await sets())[1]["w"]=="140" and (await sets())[0]["w"]=="135" and not (await sets())[1]["done"]
         await page.evaluate("""async()=>{const e=await RWDB.get('kv','active');e.exercises[0].sets[1].w='';await RWDB.put('kv','active',e);}""")
+        # "That felt too heavy" stages one smaller step on the same yes/no path; "no" changes nothing.
+        await tool("beyondrep_change","too-heavy","That last set felt too heavy")
+        heavy=await output("too-heavy")
+        import re as _re
+        step=_re.search(r"from (\d+) to (\d+) pounds",heavy["say"])
+        assert step and int(step[1])-int(step[2])==5 and heavy["saved"] is False and heavy["awaitingAnswer"] is True,heavy
+        await tool("beyondrep_confirm","too-heavy-no","no","heard")
+        assert (await output("too-heavy-no"))["saved"] is False
+        assert (await sets())[1]["w"]==""
         saved_workout = await page.evaluate("()=>RWDB.get('kv','active')")
         # The answer comes from the current saved log, not the conversation's
         # opening snapshot or a copy of the earlier staged set.
