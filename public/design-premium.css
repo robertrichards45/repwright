@@ -515,3 +515,4 @@ details.plan-locks[open]>summary{color:inherit}
 #pf-goals,#pf-equipment,#pf-body,#pf-limits,#pf-food{scroll-margin-top:calc(var(--hdr-h,60px) + 64px)}
 .studio-edit-day{min-height:52px;padding:8px 0;border-bottom:1px solid var(--pv-hair,var(--line));color:inherit;text-decoration:none}
 .studio-edit-day:last-child{border-bottom:0}
+.history-entry .history-top{display:block;color:var(--txt2,var(--txt));font-weight:600;margin-top:2px}

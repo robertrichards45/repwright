@@ -8643,6 +8643,15 @@ function workoutEntryCounts(session) {
   if(total!==null&&represented!==total)return fallback;
   return {breakdown:true,strength,cardio,other};
 }
+// History rows: the workout's heaviest finished working set, so progress shows at a glance ("Back squat 230 lb × 6").
+function historyTopSet(session) {
+  let best = null;
+  for (const e of session?.exercises || []) for (const z of e.sets || []) {
+    if (z?.done !== true || z.t === "w" || !(Number(z.w) > 0) || !(Number(z.r) > 0)) continue;
+    if (!best || Number(z.w) > best.w) best = {w:Number(z.w), r:Number(z.r), u:z.u || S.settings.units, name:e.name};
+  }
+  return best ? `${best.name} ${best.w} ${best.u} × ${best.r}` : "";
+}
 function workoutRecapLoggedWork(session) {
   const work=workoutEntryCounts(session);
   if(!work.breakdown)return work.total>0?`${work.total} entr${work.total===1?"y":"ies"} (no detailed breakdown)`:"";
@@ -9314,14 +9323,14 @@ VIEWS.history = () => {
       ${[...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,sessions]) => {
         const label = date === trainingDay() ? "Today" : fmtDate(parseYmd(date));
         return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
-          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2><span class="small mute">${sessions.length} workout${sessions.length === 1 ? "" : "s"}</span></div>
+          <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2>${sessions.length > 1 ? `<span class="small mute">${sessions.length} workouts</span>` : ""}</div>
             <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share workouts from ${esc(label)}">Share day</button>
           </div>
           <div class="list fp-hist">${sessions.map(session => {
             const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
             const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
             return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
-              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span></span>
+              <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span>${historyTopSet(session) ? `<span class="small history-top" data-history-top>${esc(historyTopSet(session))}</span>` : ""}</span>
               ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
           }).join("")}</div>
         </section>`;
