@@ -12,6 +12,7 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
+import { classifyLaunchLink, type LaunchLink } from './launch-link';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
@@ -52,42 +53,53 @@ export default function App() {
   const musicGeneration = useRef(0);
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
-  const pendingToday = useRef(false);
+  const pendingNavigation = useRef<Exclude<LaunchLink, 'check-in'> | null>(null);
+  const launchEpoch = useRef(0);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
   const checkIn = useCallback(() => {
     if (!ready.current || AppState.currentState !== 'active') return;
-    if (pendingToday.current && ref.current) {
-      pendingToday.current = false;
-      ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+    const next = pendingNavigation.current;
+    if (next && ref.current) {
+      pendingNavigation.current = null;
+      if (next === 'workout') emitGuided('rw-open-workout-shortcut');
+      else {
+        emitGuided('rw-clear-workout-shortcut');
+        ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+      }
     }
     if (!pendingCheckIn.current) return;
     pendingCheckIn.current = false;
+    emitGuided('rw-clear-workout-shortcut');
+    const accepted = launchEpoch.current;
     setTimeout(() => {
+      if (launchEpoch.current !== accepted) return;
       if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-wake');
       else pendingCheckIn.current = true;
     }, 350);
   }, [emitGuided]);
   useEffect(() => {
-    let mounted = true;
+    let mounted = true, seenLiveLink = false;
     const link = (url: string | null | undefined) => {
-      if (!mounted) return;
-      if (url === 'repwright://today' || url === 'repwright://today/') pendingToday.current = true;
-      else if (url === 'repwright://coach/check-in' || url === 'repwright://coach/check-in/') pendingCheckIn.current = true;
-      else return;
+      const next = classifyLaunchLink(url);
+      if (!mounted || !next) return false;
+      launchEpoch.current++;
+      pendingCheckIn.current = next === 'check-in';
+      pendingNavigation.current = next === 'check-in' ? null : next;
       checkIn();
+      return true;
     };
-    const urls = Linking.addEventListener('url', event => link(event.url));
+    const urls = Linking.addEventListener('url', event => { if (link(event.url)) seenLiveLink = true; });
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
         if (ready.current) emitGuided('rw-health-resume');
       } else stopGuidedNative();
     });
-    void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+    void Linking.getInitialURL().then(url => { if (!seenLiveLink) link(url); }).catch(() => {});
+    return () => { mounted = false; launchEpoch.current++; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
