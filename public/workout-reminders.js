@@ -143,7 +143,7 @@
     if(minutes(c.start)>end&&localMinutes(now)<end) opened.setDate(opened.getDate()-1);
     return opened;
   }
-  function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
+  function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[],completedDates=[]}={}){
     if(!(now instanceof Date)||!Number.isFinite(now.getTime())||active||paused||!state?.settings?.enabled)return null;
     let c;try{c=normalize(state.settings);}catch{return null;}
     const m=localMinutes(now),start=minutes(c.start),end=minutes(c.end),overnight=start>end;
@@ -153,6 +153,9 @@
     const configuredDay=c.mode==='rotation'?rotatesOn(c.rotation,scheduled):c.mode==='program'?isPlanned(d):c.days.includes(d.getDay());
     if(!configuredDay||isRest(scheduled)||c.pauseThrough&&scheduled<=c.pauseThrough)return null;
     if(action?.skipped===true||Number.isFinite(action?.until)&&action.until>now.getTime())return null;
+    // A date-only History entry has no reliable time (its stored timestamp can be a placeholder).
+    // Only credit the calendar date that opened this reminder; do not infer an overnight time.
+    if(completedDates.includes(scheduled))return null;
     if(starts.some(t=>{
       if(!Number.isFinite(t)||t>now.getTime())return false;
       const placed=new Date(t), day=key(placed);
