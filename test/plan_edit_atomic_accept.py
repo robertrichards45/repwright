@@ -1,4 +1,4 @@
-"""The saved plan editor names a day swap before saving, refuses stale writes, and keeps edit history."""
+"""The saved plan editor refuses stale writes, including weekday swaps, retaining edit history."""
 import asyncio, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
@@ -24,13 +24,12 @@ async def main():
         }""")
         await page.goto(BASE+"/#edit/1:1");await page.reload()
         d=page.get_by_label("Day of week")
-        # A taken weekday now swaps the two workouts on save, so the editor names that swap before anything is saved.
-        await expect(d.locator("option[value='3']")).to_contain_text("swaps with Other fixture")
+        # A taken weekday swaps the two workouts on save; name it before any write.
+        await expect(d.locator('option[value="3"]')).to_contain_text("swaps with Other fixture")
         await d.select_option("3")
         get=lambda:page.evaluate("()=>RWDB.get('programs','fixture-plan')")
         assert [x["dow"] for x in (await get())["blocks"][0]["days"]]==[1,3]
         assert (await get())["revisions"]==[]
-        await d.select_option("5")
         await page.evaluate("""async()=>{
           const x=await RWDB.get('programs','fixture-plan');
           await RWDB.put('programs',x.id,{...x,name:'Newer name from another tab'});
@@ -39,6 +38,7 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("changed in another tab")
         assert (await get())["name"]=="Newer name from another tab"
         assert [x["dow"] for x in (await get())["blocks"][0]["days"]]==[1,3]
+        assert (await get())["revisions"]==[]
         await page.reload()
         await d.select_option("5")
         await page.get_by_role("button",name="Save changes").click()
@@ -143,7 +143,7 @@ async def main():
         assert (await page.evaluate("()=>RWDB.get('sessions','past-kept')"))==before[1]
         assert not errors,errors
         await b.close()
-    print("PASS Chromium: plan-day collisions and stale saves refused; valid edit and history preserved")
+    print("PASS Chromium: stale weekday swaps and saves refused; valid edit and history preserved")
 
 if __name__=="__main__":
     asyncio.run(main())

@@ -5131,8 +5131,8 @@ async def guided_superset_set_order(browser, voice_case=None):
     await page.clock.install()
     await page.goto(BASE+"/#train")
     await page.wait_for_function("()=>!!window.__rw?.state.S")
-    async def setup(out_of_order=False):
-        await page.evaluate("""async ([invalid,voiceCase])=>{
+    async def setup(out_of_order=False, shape="paired"):
+        await page.evaluate("""async ([invalid,voiceCase,shape])=>{
           const s=await RWDB.get('kv','state') ?? window.__rw.state.S;
           Object.assign(s.settings,{aiConsent:false,guideAutoStart:false,guideSpoken:false,guideEffort:false,
             guidedWarmupOffer:false,guideConfirmationMic:!!voiceCase,deviceRoutineReadback:voiceCase&&voiceCase!=="off",deviceVoiceFallback:voiceCase!=="off"});
@@ -5144,14 +5144,20 @@ async def guided_superset_set_order(browser, voice_case=None):
           const now=Date.now(),set=id=>({id,t:'n',done:false,r:'',w:'',u:'lb'});
           const a=[set('a1'),set('a2')];
           if(invalid) a.forEach((row,i)=>Object.assign(row,{done:true,r:'8',w:'85',at:now-70000+1000*i}));
-          await RWDB.put('kv','active',{id:invalid?'superset-invalid':'superset-exact',
+          const active={id:invalid?'superset-invalid':'superset-exact',
             name:'Paired strength fixture',start:now-180000,swaps:[],exercises:[
               {uid:'A',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:20},sets:a},
               {uid:'B',exId:voiceCase==='custom'?'c-private-row':'barbell-bent-over-row',name:voiceCase==='custom'?'Private journal marker':'Barbell bent-over row',kind:'strength',role:'main',group:'paired',
                 target:{sets:2,reps:'8',rest:40},sets:[set('b1'),set('b2')]}
-            ]});
-        }""",[out_of_order,voice_case])
+            ]};
+          if(shape!=="paired") active.exercises.forEach(e=>delete e.group);
+          if(shape==="sided"){
+            active.exercises[0].sides=true;
+            active.exercises[0].sets[0].side="L";active.exercises[0].sets[1].side="R";
+          }
+          await RWDB.put('kv','active',active);
+        }""",[out_of_order,voice_case,shape])
         await page.reload()
         await page.get_by_role("button",name="Guided Coach",exact=True).click()
         await page.get_by_label("Speak workout cues",exact=True).set_checked(bool(voice_case))
@@ -5162,10 +5168,10 @@ async def guided_superset_set_order(browser, voice_case=None):
     bridge=lambda:page.evaluate("()=>supersetBridge.filter(m=>['restStart','guidedListen'].includes(m.type))")
     status=page.locator("#guidedStatus")
     confirm=page.locator('[data-act="guideConfirm"]')
-    async def input_set():
+    async def input_set(text="I did 8 reps at 95 pounds"):
         await page.get_by_role("button",name="Type check-in",exact=True).click()
         checkin=page.get_by_role("dialog",name="Coach check-in")
-        await checkin.locator("#guideInput").fill("I did 8 reps at 95 pounds")
+        await checkin.locator("#guideInput").fill(text)
         await checkin.get_by_role("button",name="Send",exact=True).click()
         await expect(checkin).to_have_count(0)
 
@@ -5426,6 +5432,11 @@ async def guided_superset_set_order(browser, voice_case=None):
         return
 
     await setup()
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("both exercises")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before and await bridge()==[]
     first=await log(0,0,"Barbell bench press")
     assert not first.get("restEnd") and await bridge()==[]
     paired=await log(1,0,"Barbell bent-over row")
@@ -5449,8 +5460,28 @@ async def guided_superset_set_order(browser, voice_case=None):
     await expect(status).not_to_contain_text("All planned sets are logged")
     await expect(confirm).to_have_count(0)
     assert await read()==before and await bridge()==[]
+    await setup(shape="sided")
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("both sides")
+    await expect(confirm).to_have_count(0)
+    assert await read()==before and await bridge()==[]
+
+    await setup(shape="ordinary")
+    before=await read()
+    await input_set("Add another set")
+    await expect(status).to_contain_text("Add a set to Barbell bench press?")
+    await expect(confirm).to_be_visible()
+    assert await read()==before
+    await confirm.click()
+    await expect(status).to_contain_text("Added a set to Barbell bench press.")
+    after=await read()
+    assert len(after[0]["exercises"][0]["sets"])==3
+    assert after[0]["exercises"][0]["sets"][:2]==before[0]["exercises"][0]["sets"]
+    assert after[0]["exercises"][1]==before[0]["exercises"][1] and after[1]==before[1] and await bridge()==[]
     assert not unexpected and not errors,(unexpected,errors)
     await ctx.close()
+    print("PASS Guided adding a set protects paired and sided rows and saves one ordinary set.")
 
 
 async def written_preview_is_not_spoken_echo(browser):

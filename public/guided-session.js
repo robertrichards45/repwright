@@ -3220,7 +3220,13 @@ window.RWGuidedSession = (() => {
       pending.abort();
       if (scope.status === "Thinking…") status("That question was interrupted. Ask again when you’re ready.");
     }
+    function cancelDepartedLoad(){
+      if(session?.pending?.kind!=="load")return;
+      session.pending=null;
+      status("Weight review closed. Nothing was saved.");
+    }
     window.addEventListener("hashchange",event=>{
+      cancelDepartedLoad();
       cancelDepartedQuestion();
       clearPhysicalReadback();
       phaseCueVisitStarted=Date.now();
@@ -3237,6 +3243,7 @@ window.RWGuidedSession = (() => {
       }
     });
     window.addEventListener("pagehide",()=>{
+      cancelDepartedLoad();
       cancelDepartedQuestion();
       clearPhysicalReadback();
       routeEpoch++;
@@ -3247,6 +3254,7 @@ window.RWGuidedSession = (() => {
     document.addEventListener("visibilitychange", () => {
       phaseCueVisitStarted=Date.now();
       if(document.hidden){
+        cancelDepartedLoad();
         cancelDepartedQuestion();
         clearPhysicalReadback();
       }
@@ -3778,6 +3786,13 @@ window.RWGuidedSession = (() => {
         return say(old.value === "minimal" ? "Okay, I’ll talk less." : "Okay, more encouragement.",true);
       }
       if (old.kind === "load") {
+        const owner=session;
+        const current=()=>session===owner&&state().ACTIVE===ACTIVE&&!document.hidden&&
+          old.visit===routeEpoch&&old.path===window.location?.hash;
+        if(!current()){
+          render();
+          return status("Weight review closed. Nothing was saved.");
+        }
         const target = ACTIVE.exercises.find(e => e.uid === old.exercise && !e.skipped);
         if (!target || (old.target != null && old.target !== workoutTarget(ACTIVE)) || !target.sets.some(z => z.id === old.set && z.done)) {
           render(); return say("That completed set has changed. No load was saved.");
@@ -3795,9 +3810,11 @@ window.RWGuidedSession = (() => {
             if (previous) saved[target.exId] = previous;
             else delete saved[target.exId];
           }
+          if(!current())return;
           render();
           return say("I couldn’t save that weight. Check in again to retry.",true);
         }
+        if(!current())return;
         render();
         return say(`Saved ${old.weight} ${old.unit === "kg" ? "kilograms" : "pounds"} for the next time you do ${target.name} ${ACTIVE.programId ? "in this program" : "in a custom workout"}.`);
       }
@@ -5424,6 +5441,14 @@ window.RWGuidedSession = (() => {
         if (command.type === "extend_rest_timer" && state().restEnd <= Date.now()) return reply("No rest timer is running. Say start rest and the duration.",true);
         if (command.type === "start_rest_timer" && state().restEnd > Date.now()) return reply("Rest is already running. Say how much time to add.",true);
         if (["add_set","skip_exercise"].includes(command.type) && !set) return reply("There’s no next exercise to change.",true);
+        if(command.type==="add_set"&&(n.e.group||n.e.sides||n.e.sets.some(row=>row.side))){
+          const previous=session.pending;
+          session.pending=null;
+          if(previous&&currentPrompt()&&prompted.type==="confirmation")clearPrompt();
+          if(previous)render();
+          return reply(n.e.group?"To keep this superset matched, add a set to both exercises in Train. Nothing was added."
+            :"Add the set in Train so both sides stay matched. Nothing was added.",true);
+        }
         const prompt = command.type === "add_set" ? `Add a set to ${n.e.name}?`
           : command.type === "skip_exercise" ? `Skip ${n.e.name}? Previously logged sets will be kept.`
           : command.type === "extend_rest_timer" ? `Add ${command.seconds} seconds to your rest?`
@@ -5503,7 +5528,8 @@ window.RWGuidedSession = (() => {
           return reply(`That change would exceed today’s equipment limit of ${limit.weight} ${limit.unit}. I won’t suggest a load above that limit.`);
         }
         const units = result.unit === "kg" ? "kilograms" : "pounds";
-        return propose({kind:"load", exercise:last.e.uid, set:last.z.id, target:workoutTarget?.(ACTIVE), ...result},
+        return propose({kind:"load", exercise:last.e.uid, set:last.z.id, target:workoutTarget?.(ACTIVE),
+          visit:routeEpoch, path:window.location?.hash, ...result},
           `${last.e.name} felt ${command.easy ? "easy" : "hard"}. Consider going ${command.easy ? "up" : "down"} ${result.step} ${units}, to ${result.weight}. Confirm to save it for a future workout, or cancel.`);
       }
       if (!command.text) return;

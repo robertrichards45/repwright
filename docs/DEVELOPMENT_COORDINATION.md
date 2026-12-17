@@ -275,3 +275,17 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Delayed Guided cue audio and playback errors stay within the screen visit that requested them. Leaving, returning, or a page hide invalidates the old cue without changing workout or timer state. The same uninterrupted visit still receives its cue. Already-playing audio and native hardware behavior are outside this change.
 - The Phase 2 regression uses mocked audio and a held response. No provider calls, native build, or physical-device claim.
+
+## Dot · durable finish and recap screen ownership
+
+- A confirmed Finish still saves the exact workout once when the user leaves during storage. Automatic recap and optional spoken record stay on the original visible workout visit. History still shows the saved session; no native or AI review policy changes. Phase 2 uses a held local commit with a same-screen control and away, return, and page-hide cases.
+
+## Dot · expire stale Guided future weight reviews
+
+- The Guided future-weight review expires after leaving or hiding the workout screen. A new review is required before confirming; an already-authorized write may finish, but its old spoken receipt does not follow the user to another screen. Current sets, rest timers and entered weights are unchanged.
+- Device-independent regression: `test/guided_load_visit_accept.py`. Installed voice and music are separate checks.
+
+## Dot · preserve paired rounds when adding Guided sets
+
+- The ordinary Guided “add another set” action must not add a row to only one superset member or append a side-less row to a sided lift. Before review and at the durable write boundary it now refuses these shapes and directs users to add the matching rows in Train.
+- Ordinary ungrouped set additions still save exactly one row. Browser tests prove the refusal leaves History, other rows and timer unchanged, and all original A1/B1/A2/B2 rows still log in order. No change to manual editing, native audio or device testing.
