@@ -179,6 +179,10 @@ async def main():
           for (const b of p.blocks) for (const d of b.days) if (d.items.some(i => i.exId === 'back-squat'))
             d.items.unshift({exId:'hack-squat-machine', ex:'Hack squat (machine)', kind:'acc', sets:3, reps:'10', load:'', rest:90});
           await RWDB.put('programs','pa',p); }""")
+        # The app reads the saved plan at launch, so reload it with the hack squat in place.
+        await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await expect(field).to_be_visible()
         original = await page.evaluate(BLOCKS)
         r = await say("Make squats 5x5")
         await expect(r).to_contain_text("Back squat")
