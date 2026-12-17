@@ -3548,3 +3548,12 @@ test("food diary edits: a time earlier today, a unit written with its number, an
   assert.deepEqual(F("delete my last food entry"), {action:"remove", target:{last:true}});
   assert.deepEqual(F("remove the most recent entry"), {action:"remove", target:{last:true}});
 });
+
+test("plain removals: plan day names and skip phrasing (owner report 2026-12-16)", () => {
+  assert.deepEqual(C.parseExerciseListChange("remove lateral raises from Upper A"), {action:"remove", exercise:"lateral raises", dow:null, scope:null, dayName:"upper a"});
+  assert.equal(C.parseExerciseListChange("add curls to upper b").dayName, "upper b");
+  assert.deepEqual(C.parseExerciseListChange("I don't want to do lunges today"), {action:"remove", exercise:"lunges", dow:"today", scope:"current", skip:true});
+  assert.equal(C.parseExerciseListChange("skip lunges today").exercise, "lunges");
+  for (const q of ["skip today", "skip the last set", "skip leg day", "skip my workout"]) assert.equal(C.parseExerciseListChange(q), null, q);
+  assert.equal(C.parseExerciseListChange("delete the lunges from my plan").plan, true);
+});

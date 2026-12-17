@@ -19086,7 +19086,24 @@ async function coachChangeTurnInner(q, stage = "all") {
   const pastSet=setTarget?.scope==="history"&&C.parseHistoryCorrection(q);
   if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
-  const listChange=C.parseExerciseListChange(q);
+  let listChange=C.parseExerciseListChange(q);
+  if(listChange?.dayName){
+    // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
+    const hit=coachPlanDayByName(listChange.dayName);
+    if(!hit){
+      const names=prog()?[...new Set((blockFor(prog(),curWeek())?.days||[]).map(d=>d.name))]:[];
+      await coachPost(q,prog()?`I couldn’t find a day called “${listChange.dayName}” in your plan.${names.length?` Your days are ${names.join(", ")}.`:""} Which one did you mean? Nothing changed.`
+        :"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+      return true;
+    }
+    if(hit.ambiguous){await coachPost(q,`More than one day matches “${listChange.dayName}”: ${hit.ambiguous.map(d=>`${d.name} (${DOWL[d.dow]})`).join(", ")}. Which one? Nothing changed.`);return true;}
+    const {dayName,...rest}=listChange;
+    listChange={...rest,dow:hit.dow,scope:"program"};
+  }
+  // With a workout open, "get rid of the lunges" or "take lunges out of today" means the workout being done now.
+  if(listChange&&ACTIVE&&listChange.action==="remove"&&!listChange.plan&&(listChange.scope==null||listChange.scope==="current")){
+    if(await coachActiveRemove(q,listChange))return true;
+  }
   if(listChange&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(listChange.scope))){await coachExerciseList(q,listChange);return true;}
   const move=C.parseExerciseMove(q);
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
@@ -20053,6 +20070,38 @@ async function coachExerciseList(q,request){
     reason:add&&plan.created?`${named} had no workout, so it becomes a short cardio day with just ${ex.n}. Your other days and completed workouts stay as they are.`:add?"Only that exercise is added. Your other exercises and completed workouts stay as they are. You can change its sets and weight in Plan.":
       "Only that exercise comes out. Your other exercises and completed workouts stay as they are.",
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${label.toLowerCase()}). Should I save it? Earlier versions stay in Edit history.`});
+}
+// A plan day said by name ("Upper A", "push day"): an exact name first, then the start of a name, then the kind of day.
+function coachPlanDayByName(words){
+  const p=prog(); if(!p)return null;
+  const days=blockFor(p,curWeek())?.days||[], norm=v=>RWCoachActions.normalize(String(v||"")).replace(/\s(?:workouts?|sessions?|days?)$/,"").trim();
+  const want=norm(words), uniq=list=>list.filter((d,i)=>list.findIndex(x=>x.dow===d.dow)===i).map(d=>({dow:d.dow,name:d.name}));
+  for(const test of [d=>norm(d.name)===want,d=>norm(d.name).startsWith(want+" ")||norm(d.name).startsWith(want),d=>norm(d.name).includes(want)]){
+    const found=uniq(days.filter(test));
+    if(found.length===1)return found[0];
+    if(found.length>1)return {ambiguous:found};
+  }
+  return RWCoachActions.namedPlanDay(p,want,curWeek());
+}
+// "Get rid of the lunges" during a workout: that exercise comes out of the open workout after a review. Asked for by
+// name, a main lift can come out too. Returns false when the exercise isn't in the open workout and no day was said,
+// so the request goes on to the plan.
+async function coachActiveRemove(q,request){
+  const P0=ACTIVE, lib=coachKnownExercises(), open=P0.exercises.filter(e=>!e.skipped);
+  const named=RWCoachActions.matchExercise(request.exercise,lib,open.map(e=>e.exId));
+  const want=RWCoachActions.normalize(request.exercise).replace(/s$/,"");
+  const hits=open.filter(e=>named&&e.exId===named.id||RWCoachActions.normalize(e.name).includes(want));
+  if(!hits.length){
+    if(request.scope!=="current")return false;
+    await coachPost(q,`${request.exercise[0].toUpperCase()+request.exercise.slice(1)} isn’t in the workout you’re doing now (${open.map(e=>e.name).join(", ")}). Which one should come out? Nothing changed.`);
+    return true;
+  }
+  if(hits.length>1){await coachPost(q,`More than one exercise matches: ${hits.map(e=>e.name).join(", ")}. Which one should come out? Nothing changed.`);return true;}
+  const e=hits[0];
+  if(started(e)){await coachPost(q,`${e.name} already has logged sets, so I kept it in this workout. You can leave its remaining sets unticked. Nothing changed.`);return true;}
+  await coachPost(q,`Here’s ${P0.name||"your workout"} without ${e.name}. Tap Accept to take it out of this workout; your plan stays the same.`,{movementNoWriteAt:Date.now()});
+  if(route()==="coach"||coachCapture)showTodayChanges(P0,[{op:"remove",exercise:e.name,why:"you asked to take it out",explicit:true}],`${e.name} comes out of this workout only.`,null,`Remove ${e.name} from this workout`);
+  return true;
 }
 // "Move curls to Friday": one exercise, with its sets, reps and weights, from the day that
 // has it to another weekday, through the same review card, read-back and undo.
@@ -22917,7 +22966,7 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && c.op !== "sets") { rejected.push(`${e.name} already has logged sets`); continue; }
-    if (c.op === "remove") { if (e.role === "main") { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
+    if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:"", u:S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
