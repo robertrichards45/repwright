@@ -20772,7 +20772,11 @@ async function coachSetTarget(q,request){
   const p=prog(),lib=coachKnownExercises();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
-  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  // "Squats" with a back squat and a hack squat in the plan is the lift the name fits best, or a question.
+  const matches=coachPlanLiftMatches(p,{name:request.exercise});
+  if(matches.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...matches.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
+  const [found]=matches;
+  const ex=found?(lib.find(e=>e.id===found[0])||{id:found[0],n:found[1]}):RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
   if(!plannedSetsSupported({exId:ex.id,ex:ex.n}))return coachPost(q,`${ex.n} uses the same target for every set because it’s a per-side, assisted or timed lift. I can change its sets, reps or weight for all sets instead. Nothing changed.`);
   let changes={...(request.changes||{})};
