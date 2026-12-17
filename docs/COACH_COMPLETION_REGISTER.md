@@ -14,7 +14,7 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 |---|---|---|---|---|---|
 | CO-§5 | Natural phrasing for changes and questions | P1 | In progress | `coach_plain_change_accept`, `coach_remove_accept`, `coach_weekday_swap_accept` | Battery of directive example phrases with AI mocked; multi-instruction sentences |
 | CO-§6 | Typed and voice share one execution path; no false "done" | P0 | In progress | `coach_change_accept` (claimed-change guard), `coach_typed_logging_accept` | Route remaining Guided workout commands (skip rest, add/remove weight) through typed chat; voice parity audit |
-| CO-§12 | Weight/rep logging from everyday words | P0 | In progress | `guided-coach.test.cjs` (aliases), `coach_typed_logging_accept`, `coach_local_set_accept` | Weight steps done in typed and Guided voice (`guided_load_step_accept`); "same weight as last time" typed; partial/unilateral |
+| CO-§12 | Weight/rep logging from everyday words | P0 | In progress | `guided-coach.test.cjs` (aliases), `coach_typed_logging_accept`, `coach_local_set_accept` | Weight steps done in typed, Guided voice (`guided_load_step_accept`) and Live voice, which stages a yes/no change (`coach_live_handoff_accept`); "same weight as last time" typed; partial/unilateral |
 | CO-§13 | End-of-exercise feedback carried forward | P1 | Automated tests pass | `feedback_carryover_accept` | Device check |
 | CO-§14 | Edit active/upcoming workout (add/remove/replace/sets/reps) | P0 | In progress | `coach_remove_accept`, `coach_plain_change_accept`, `coach_scoped_prescription_accept` | Compound instructions in one sentence; reorder; tempo via Coach |
 | CO-§15 | Temporary vs permanent program edits, undo | P1 | Automated tests pass | scope questions + Edit history; `plan_day_swap_accept` | "Never give me X again" end to end with Builder |
@@ -29,5 +29,5 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 
 1. Run the directive phrase battery against an active workout with AI off and AI mocked (`/tmp`-style probe: type
    each phrase, print the reply and the saved workout); fix the first failing P0 phrase, add it to a browser test.
-2. Next P0: typed rest-timer commands that name the timer; Live (realtime) Coach tool for weight steps.
+2. Next P0: typed "same weight as last time", "start the next set" / "next exercise", time-cut requests ("I only have 20 minutes") and pain replies with safety wording.
 3. Keep this table honest: move a row only with a test name or device note.

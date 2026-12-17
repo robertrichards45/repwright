@@ -14938,6 +14938,20 @@ async function reviewCoachLoadStep(question,step){
     render();
   };
 }
+async function offerCoachLoadStep(q,step){
+  const preview=await dispatchGuidedAction({type:"preview_open_load_step",delta:step.delta,unit:step.unit});
+  if(!preview.ok)return coachPost(q,preview.message,{movementNoWriteAt:Date.now()});
+  const u=S.settings.units, word=u==="kg"?"kilograms":"pounds";
+  const which=preview.count===1?`set ${preview.firstLabel}`:`the next ${preview.count} sets`;
+  return offerCoachChange(q,{title:`${preview.exercise}: ${preview.base} → ${preview.after} ${u}`,scopeLabel:"Today only",
+    rows:[{label:preview.count===1?`Set ${preview.firstLabel}`:`${preview.count} unfinished sets`,before:`${preview.base} ${u}`,after:`${preview.after} ${u}`}],
+    reason:"Finished sets stay as logged. Your plan doesn’t change.",
+    confirm:`Change ${which} of ${preview.exercise} from ${preview.base} to ${preview.after} ${word}? Say yes or no.`},
+    async()=>{
+      const result=await dispatchGuidedAction({type:"apply_open_load_step",target:preview.target,exercise:preview.exerciseId,base:preview.base,after:preview.after});
+      return result.ok?{ok:true,message:result.message}:{ok:false,stale:true,message:result.message};
+    });
+}
 async function reviewCoachSet(question,repeatCommand=null) {
   const compound=RWGuided.splitSetEffort(question);
   const feedback=compound&&RWGuided.setEffortFeedback(compound.note);
@@ -19246,6 +19260,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   const C = window.RWCoachActions;
   if (!C) return false;
   const text = C.normalize(q), parsed = RWGuided.parse(q);
+  // A weight step ("put five more pounds on") from typed review answers or the live voice Coach: the same validated
+  // preview and apply as the typed review sheet, offered as a yes/no change so a voice answer can confirm it.
+  if(stage!=="answers"&&parsed.type==="adjust_open_load"&&ACTIVE){await offerCoachLoadStep(q,parsed);return true;}
   // "Clear today's food diary" asked again after the diary changed under its review gets a fresh review here too.
   const wholeDiary = stage !== "answers" ? C.parseBulkRemoval(q) : null;
   if (wholeDiary?.whole && wholeDiary.scope === "food") { await coachBulkRemovalAnswer(q, wholeDiary); return true; }
