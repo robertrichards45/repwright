@@ -19688,8 +19688,8 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
   if (asked.kind === "scopedPrescription") return coachScopedPrescription(q, {...asked.request, scope});
   if (asked.kind === "openLiftTargets") return scope === "occurrence"
-    ? coachScopedPrescription(q, {exercise:asked.request.name, changes:asked.request.changes, dow:null, scope:"occurrence"})
-    : coachFutureLiftTargets(q, asked.request);
+    ? coachScopedPrescription(q, {exercise:asked.request.name, exId:asked.request.exId, changes:asked.request.changes, dow:null, scope:"occurrence"})
+    : coachFutureLiftTargets(q, {...asked.request, reviewContext:{exerciseId:asked.request.exId}});
   if (asked.kind === "swapScope") return coachSwapScoped(q, asked, scope);
   if (asked.kind === "substitute") {
     if(asked.rankedOffer)return coachChooseRankedSubstitute(q,asked.rankedOffer,[],scope);
@@ -20442,7 +20442,8 @@ async function coachScopedPrescription(q,request){
   const p=prog(),lib=coachKnownExercises();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
-  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  // A lift already settled by an earlier question keeps its exact id, so the answer can't pick a different squat.
+  const ex=request.exId&&lib.find(x=>x.id===request.exId)||RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
   if(request.invalid)return coachPost(q,"I can set 1 to 10 sets, reps like 8 or 8-10, up to 10 minutes of rest, or a positive weight up to 2,000 lb or kg. Nothing changed.");
   const named=typeof request.dow==="number"?DOWL[request.dow]:null;
@@ -21015,13 +21016,13 @@ async function coachOpenLiftTargets(q,request){
   if(!available.size)return false;
   if(request.invalid)return coachFutureLiftTargets(q,request);
   if(available.size>1)return coachFutureLiftTargets(q,request);
-  const [[,name]]=available, c=request.changes, parts=[];
+  const [[exId,name]]=available, c=request.changes, parts=[];
   if(c.sets!=null)parts.push(c.reps!=null?`${c.sets}×${c.reps}`:`${c.sets} ${c.sets===1?"set":"sets"}`);
   else if(c.reps!=null)parts.push(`${c.reps} reps`);
   if(c.load)parts.push(c.load);
   if(c.rest!=null)parts.push(c.rest>=60&&c.rest%60===0?`${c.rest/60} min rest`:`${c.rest}s rest`);
   await coachAsk(q,`Should I change ${name} to ${parts.join(", ")} for your next workout only, or in every workout from now on?`,
-    {kind:"openLiftTargets",request:{name:request.name,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
+    {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
 async function coachFutureLiftTargets(q,request){

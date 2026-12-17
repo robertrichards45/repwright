@@ -162,6 +162,26 @@ async def main():
         r = await say("Make deadlifts 5x5")
         await expect(r).not_to_contain_text("next workout only")
         check(await page.evaluate(BLOCKS) == original, "a lift that isn't planned changes nothing")
+
+        # The lift named in the question is the one changed, even when another squat comes first in the plan
+        await page.evaluate("""async () => { const p = await RWDB.get('programs','pa');
+          for (const b of p.blocks) for (const d of b.days) if (d.items.some(i => i.exId === 'back-squat'))
+            d.items.unshift({exId:'hack-squat-machine', ex:'Hack squat (machine)', kind:'acc', sets:3, reps:'10', load:'', rest:90});
+          await RWDB.put('programs','pa',p); }""")
+        original = await page.evaluate(BLOCKS)
+        r = await say("Make squats 5x5")
+        await expect(r).to_contain_text("Back squat")
+        await r.locator('[data-act="coachChoice"]', has_text="Next workout only").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(len([x for x in squats if x[2] == 5 and x[3] == "5"]) == 1, f"one back squat is 5×5 {squats}")
+        check(all(x[2] == 3 and x[3] == "10" for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat is unchanged")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the back squat")
         check(not errors, f"no page errors {errors}")
         check(not blocked, f"no network outside the app {blocked}")
         await ctx.close(); await browser.close()
