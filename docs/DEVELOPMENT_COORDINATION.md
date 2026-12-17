@@ -279,3 +279,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · durable finish and recap screen ownership
 
 - A confirmed Finish still saves the exact workout once when the user leaves during storage. Automatic recap and optional spoken record stay on the original visible workout visit. History still shows the saved session; no native or AI review policy changes. Phase 2 uses a held local commit with a same-screen control and away, return, and page-hide cases.
+
+## Dot · expire stale Guided future weight reviews
+
+- The Guided future-weight review expires after leaving or hiding the workout screen. A new review is required before confirming; an already-authorized write may finish, but its old spoken receipt does not follow the user to another screen. Current sets, rest timers and entered weights are unchanged.
+- Device-independent regression: `test/guided_load_visit_accept.py`. Installed voice and music are separate checks.
