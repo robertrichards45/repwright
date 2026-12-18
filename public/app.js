@@ -12940,6 +12940,38 @@ function openManualFoodCorrection(day,index,id){
     finally{save.disabled=false;}
   };
 }
+function chooseFuelJournalDate() {
+  if(route()!=="fuel"||!S.settings.nutritionOn||$("#sheet"))return;
+  if(foodDraft||$("#mealText")?.value.trim())return toast("Finish or clear the meal you’re working on before changing dates.");
+  const sourceDay=fuelDate;
+  const ui=sheet(`<h3>Choose journal date</h3><form id="fuelDateJump" class="stack" novalidate>
+    <label class="f">Journal date<input name="day" type="date" max="${esc(ymd())}" value="${esc(sourceDay)}"></label>
+    <div class="row"><button class="btn pri" type="submit">Show date</button><button class="btn" type="button" name="today">Today</button><button class="btn ghost" type="button" data-act="close">Cancel</button></div>
+    <p class="small mute" role="status"></p></form>`);
+  const form=ui.querySelector("form"), status=ui.querySelector("[role=status]");
+  const show=form.querySelector("[type=submit]"),today=form.elements.today,field=form.elements.day;
+  const current=()=>ui.isConnected&&$("#sheet")===ui&&route()==="fuel"&&S.settings.nutritionOn&&fuelDate===sourceDay&&!foodDraft&&!$("#mealText")?.value.trim();
+  let loading=false;
+  const jump=async day=>{
+    if(!current()||loading)return;
+    if(!localFoodIntakeDay(day)||day>ymd()){status.textContent="Choose today or an earlier date.";return;}
+    loading=true;show.disabled=today.disabled=field.disabled=true;status.textContent="Opening journal…";
+    try{
+      const stored=await RWDB.get("meals",day);
+      if(!current())return;
+      if(day>ymd()){status.textContent="The date changed. Choose today or an earlier date.";return;}
+      FOOD[day]=Array.isArray(stored)?stored:[];
+      fuelDate=day;fuelFollowsToday=day===ymd();
+      closeSheet();render();$("#chooseFuelDate")?.focus({preventScroll:true});
+    }catch{
+      if(current())status.textContent="Couldn’t open that day. Try again.";
+    }finally{
+      loading=false;show.disabled=today.disabled=field.disabled=false;
+    }
+  };
+  form.onsubmit=e=>{e.preventDefault();void jump(field.value);};
+  today.onclick=()=>void jump(ymd());
+}
 VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty">Nutrition is hidden. Turn it on in <a href="#settings">Settings</a>.</div>`;
   if (fuelFollowsToday) fuelDate = ymd(); // left open past midnight: keep logging to the real today
   const t = targets(), items = FOOD[fuelDate] || [], tot = foodLogSummary(items);
@@ -12966,6 +12998,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </div></header>
   <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
   <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
+  <div><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button></div>
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
@@ -25642,6 +25675,7 @@ document.addEventListener("click", async e => {
       download(`beyondrep-food-${ymd()}.csv`,rows.map(row=>row.map(value=>csvEsc(feedbackExportCell(value))).join(",")).join("\n"),"text/csv");
       break;
     }
+    case "chooseFuelDate": { chooseFuelJournalDate(); break; }
     case "fuelDay": { if(foodDraft?.saving)break;clearFoodDraft();const d = parseYmd(fuelDate); d.setDate(d.getDate() + +b.dataset.d); if (ymd(d) <= ymd()) { fuelDate = ymd(d); fuelFollowsToday = fuelDate === ymd(); } render(); break; }
     case "mealText": {
       const text=$("#mealText").value.trim().slice(0,1200);
