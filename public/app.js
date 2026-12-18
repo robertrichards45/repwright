@@ -21689,7 +21689,11 @@ async function coachSetTarget(q,request){
   const p=prog(),lib=coachKnownExercises();
   if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const context=p.blocks.flatMap(b=>b.days.flatMap(d=>d.items.map(i=>i.exId)));
-  const ex=RWCoachActions.matchExercise(request.exercise,lib,context);
+  // "Squats" with a back squat and a hack squat in the plan is the lift the name fits best, or a question.
+  const matches=coachPlanLiftMatches(p,{name:request.exercise});
+  if(matches.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...matches.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
+  const [found]=matches;
+  const ex=found?(lib.find(e=>e.id===found[0])||{id:found[0],n:found[1]}):RWCoachActions.matchExercise(request.exercise,lib,context);
   if(!ex||!context.includes(ex.id))return coachPost(q,`I couldn’t find “${request.exercise}” in your plan. What’s it called there? Nothing changed.`);
   if(!plannedSetsSupported({exId:ex.id,ex:ex.n}))return coachPost(q,`${ex.n} uses the same target for every set because it’s a per-side, assisted or timed lift. I can change its sets, reps or weight for all sets instead. Nothing changed.`);
   let changes={...(request.changes||{})};
@@ -22624,7 +22628,7 @@ async function coachRelativeLoad(q,request){
   if(!available.size)return false;
   if(available.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...available.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
   const [[exId,name]]=available, units=S.settings.units;
-  if(request.reps||request.repDelta)return coachRelativeReps(q,request,program,exId,name);
+  if(request.reps||request.repDelta||request.sets||request.setDelta)return coachRelativeReps(q,request,program,exId,name);
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
   if(request.unit&&request.unit!==units)return coachPost(q,`Your weights are in ${units}. Say the change in ${units}, for example “increase ${name.toLowerCase()} by ${units==="kg"?"2.5 kg":"5 lb"}.” Nothing changed.`);
   // The weight it changes from: the next planned workout's own weight when it has one.
@@ -22657,6 +22661,7 @@ async function coachRelativeLoad(q,request){
 }
 // "Add 2 reps to bench": the reps change from the next planned workout's reps, a range moving as a whole ("8-10" becomes "10-12").
 async function coachRelativeReps(q,request,program,exId,name){
+  if(request.sets||request.setDelta)return coachRelativeSets(q,request,program,exId,name);
   if(request.invalid)return coachPost(q,`I can change a lift’s reps by up to 10 at a time. Nothing changed.`);
   let from=null;
   const today=trainingDate(new Date());
@@ -22675,6 +22680,29 @@ async function coachRelativeReps(q,request,program,exId,name){
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
+    {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
+  return true;
+}
+// "Add 2 sets to bench": the sets change from the next planned workout's sets.
+async function coachRelativeSets(q,request,program,exId,name){
+  if(request.invalid)return coachPost(q,`I can change a lift’s sets by up to 5 at a time. Nothing changed.`);
+  let from=null;
+  const today=trainingDate(new Date());
+  for(let offset=0;offset<14&&from==null;offset++){
+    const date=addDays(today,offset), scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
+    const matching=scheduled?.day.items.filter(item=>item.exId===exId)||[];
+    if(!matching.length)continue;
+    const sets=Number(matching[0].sets);
+    if(matching.length===1&&Number.isInteger(sets)&&sets>0)from=sets;
+    break;
+  }
+  if(from==null)return coachPost(q,`I don’t have planned sets for ${name} to change from. Say the sets you want, for example “make ${name.toLowerCase()} 4 sets of 8 next workout.” Nothing changed.`);
+  const sets=from+request.setDelta;
+  if(sets<1||sets>10)return coachPost(q,`That would take ${name} to ${sets} ${sets===1?"set":"sets"}, which I can’t plan. Nothing changed.`);
+  const changes={sets};
+  if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
+  await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
 }
