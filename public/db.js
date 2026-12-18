@@ -829,6 +829,29 @@ window.RWDB = (() => {
       if(result.saved)announce("kv");
       return result;
     },
+    async updateReviewedMealPreset({id,expected,operation,name,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(typeof id!=="string"||!id||typeof expected!=="string"||typeof stillCurrent!=="function"||
+         !["rename","remove"].includes(operation)||
+         (operation==="rename"&&(typeof name!=="string"||!name.trim()||name.trim().length>60)))return fail("invalid");
+      const result=await tx("kv","readwrite",async store=>{
+        const latest=await req(store.get("state"));
+        if(!stillCurrent()||latest?.settings?.nutritionOn===false)return fail("scope");
+        const presets=latest?.savedMeals;
+        if(!Array.isArray(presets))return fail("preset");
+        const indexes=presets.flatMap((row,i)=>row?.id===id?[i]:[]);
+        const index=indexes[0], original=presets[index];
+        if(indexes.length!==1||JSON.stringify(original)!==expected)return fail("preset");
+        const savedMeals=presets.slice();
+        if(operation==="remove")savedMeals.splice(index,1);
+        else savedMeals[index]={...original,name:name.trim()};
+        if(!stillCurrent())return fail("scope");
+        await req(store.put({...latest,savedMeals},"state"));
+        return {saved:true,savedMeals};
+      },undefined,false);
+      if(result.saved)announce("kv");
+      return result;
+    },
     canCorrectManualFoodEntry, previewManualFoodCorrection,
     async correctManualFoodEntry({day,id,expected,changes}={}){
       if(!foodCorrectionDay(day)||typeof id!=="string"||!id.trim()||typeof expected!=="string")
