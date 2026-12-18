@@ -129,6 +129,13 @@ no false completion claims).
   Locks, Diagnostics): app behavior, not test drift — a "make next week lighter" deload and a spoken "drop the last
   set" were applying without review. Diagnostics tests the review path, so its seed now sets review mode explicitly.
 
+- 2026-12-18 hosted CI: "full browser acceptance" green on main at 776cc0a (first green since the auto-apply change).
+- 2026-12-18 batch B6 (273e89d, `coach_context_accept`, matrix 53/53): conversation focus — "it"/"that" follow the
+  lift just changed; a mid-workout swap means today (Undo, offers permanence); "make that permanent" turns the chain of
+  today's changes into reviewed plan changes one at a time; "keep today's weight the same" answered; "undo that"
+  reaches past reads only while the workout is exactly as the change left it, and right after a logged set takes
+  that set back. Bug fixed: typed "undo the last set" was promised in replies but did nothing.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key

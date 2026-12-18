@@ -90,6 +90,22 @@ TURNS = [
   ("cut whatever's left after rows, I'm cooked", "careful", None),
 ]
 OFF_TURNS = [("Change this to 12 reps", "review", None), ("Use 185 pounds instead", "review", None)]
+# Round 2 (2026-12-18): new phrasings never run against the app before being committed, to measure, not tune.
+HELD = [
+  ("ugh my elbows are cranky today, keep it light on the arms", "careful", None),
+  ("throw in some core work at the end", "careful", None),
+  ("are rows or pulldowns better for my back?", "answered", None),
+  ("how many sets have I done so far", "answered", None),
+  ("I can only use dumbbells now, someone took the bench", "careful", None),
+  ("what's my best bench ever", "answered", lambda b, a, r: "180" in r or "175" in r),
+  ("flip the order of rows and curls", "careful", None),
+  ("let's knock out 3 more sets of curls", "careful", None),
+  ("I feel great today, push me a bit harder", "applied", None),
+  ("never put burpees in my plan", "careful", None),
+  ("skip ahead to curls", "applied", None),
+  ("forget that last change", "careful", None),
+]
+ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held").split(",")
 
 def ledger():
     try: return json.load(open(LEDGER))
@@ -116,7 +132,7 @@ async def run_all(book, calls, cost):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         failures, report = [], []
-        for auto, turns in ((True, TURNS), (False, OFF_TURNS)):
+        for auto, turns in [r for k, r in (('core', (True, TURNS)), ('off', (False, OFF_TURNS)), ('held', (True, HELD))) if k in ROUNDS]:
             ctx = await b.new_context(viewport={"width":390,"height":844}, service_workers="block")
             async def watch(route):
                 req = route.request
