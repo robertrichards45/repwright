@@ -2405,12 +2405,22 @@
   // "Make the second set of bench 10 reps tomorrow", "set 3 of squats to 225 for 5", "add a warm-up set to rows",
   // "remove the last set of curls from now on". Returns null for anything else. Scope is null when unsaid.
   function parseSetTargetChange(text) {
+    const request = setTargetChange(text);
+    if (!request) return request;
+    // "Add a set to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
+    // Past words ("I did", "was") keep a logged workout.
+    const t = normalize(text);
+    const m = /\b(?:(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)\b/.exec(t);
+    if (m && (request.scope !== "history" || !/\b(?:yesterday|ago|i did|i logged|i recorded|was|were|had|did)\b/.test(t))) return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1] || m[2] || m[3])};
+    return request;
+  }
+  function setTargetChange(text) {
     if (typeof text !== "string" || text.length > 240 || /[\r\n]/.test(text)) return null;
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "");
     if (ADVICE.test(t) || /\b(?:and then|also| or )\b/.test(t)) return null;
     // "Every week" or "each week" with no day is every workout, as "from now on" is.
     const scope = scopeOf(t) || (/ (?:every|each) week$/.test(t) ? "program" : null);
-    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
+    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|(?:every |each )(?:sun|mon|tues|wednes|thurs|fri|satur)day|on (?:sun|mon|tues|wednes|thurs|fri|satur)days|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
     const ord = String.raw`(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|last|final)`;
     const ordNum = w => ORD[w] ?? ({seventh:7, eighth:8, ninth:9, tenth:10, "7th":7, "8th":8, "9th":9, "10th":10})[w];
     const words = Object.keys(NUM).join("|");
