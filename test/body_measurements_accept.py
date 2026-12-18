@@ -95,6 +95,41 @@ async def main():
         await restored.goto(BASE+"/#settings");await restored.locator("#restore").set_input_files(path);await restored.locator("#restoreConfirm").click()
         await expect(restored.locator(".toast")).to_contain_text("conflicting measurement fields")
         assert (await state(restored))["body"][0]["weight"]==206
+        # Optional measurements have their own comparisons, using only like methods.
+        await restored.goto(BASE+"/#body")
+        await expect(restored.locator("#bodyDate")).to_be_visible()
+        first, middle, latest=await restored.evaluate("""() => [14,7,0].map(n => {
+            const d=new Date(); d.setDate(d.getDate()-n);
+            return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+        })""")
+        for date,left,right,method in [(first,"15","17","tape"),(middle,"14","16","tape"),(latest,"13","18","clinical")]:
+            await restored.locator("#bodyDate").fill(date)
+            if not await restored.locator("#b_leftArm").is_visible():
+                await restored.locator("#bodyOptional summary").click()
+            await restored.locator("#b_leftArm").fill(left)
+            await restored.locator("#b_rightArm").fill(right)
+            await restored.locator("#bodyLengthMethod").select_option(method)
+            await save(restored)
+        additional=restored.get_by_text("More measurement trends",exact=True)
+        await additional.click()
+        left=restored.get_by_role("region",name="Left upper arm",exact=True)
+        await expect(left).to_contain_text("No comparable previous reading")
+        await expect(left).not_to_contain_text("since baseline")
+        await expect(restored.get_by_role("region",name="Left thigh",exact=True)).to_have_count(0)
+        # Correct only today's left arm's method. The right arm remains clinical.
+        if not await restored.locator("#b_leftArm").is_visible():
+            await restored.locator("#bodyOptional summary").click()
+        await restored.locator("#b_leftArm").fill("13")
+        await restored.locator("#bodyLengthMethod").select_option("tape")
+        await save(restored)
+        if not await left.is_visible():
+            await additional.click()
+        await expect(left).to_contain_text("-1 in since previous matching-method reading")
+        await expect(left).to_contain_text("-2 in since baseline")
+        right=restored.get_by_role("region",name="Right upper arm",exact=True)
+        await expect(right).to_contain_text("No comparable previous reading")
+        await expect(left.get_by_role("img",name="Left upper arm (in) trend")).to_be_visible()
+        assert (await state(restored))["body"][0]["measurementMeta"]["rightArm"]["method"]=="clinical"
         assert not errors,errors
         await browser.close()
     print("PASS real app: Body UI, partial saves, units, trend math, failed write, cross-tab conflict, undo, offline, backup roundtrip")

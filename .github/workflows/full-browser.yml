@@ -174,8 +174,20 @@ jobs:
             test/coach_draft_persist_accept.py \
             test/coach_compound_today_accept.py \
             test/coach_workout_floor_accept.py \
+            test/coach_floor_intents_accept.py \
+            test/coach_matrix_accept.py \
+            test/coach_context_accept.py \
+            test/coach_review_accept.py \
+            test/coach_phase_accept.py \
+            test/coach_compound_five_accept.py \
+            test/coach_redesign_accept.py \
+            test/coach_schedule_words_accept.py \
+            test/coach_ai_today_accept.py \
+            test/native_passcode_accept.py \
             test/coach_memory_words_accept.py \
             test/coach_checkin_reference_accept.py \
+            test/coach_conversation_accept.py \
+            test/coach_auto_apply_accept.py \
             test/guided_load_step_accept.py \
             test/phase_items_accept.py \
             test/music_player_accept.py \

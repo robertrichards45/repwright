@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { timingSafeEqual } = require("node:crypto");
+const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
@@ -24,7 +24,53 @@ const fitnessReferenceStatus=createReferenceStatus();
 const PORT = process.env.PORT || 3000;
 const PROVIDER = selectProvider(process.env);
 const PASS = process.env.APP_PASSCODE || "";
+// Owner-approved test credential for automated real-AI tests (2026-12-17). Railway stores only its SHA-256
+// (TEST_PASSCODE_SHA256), never the credential. It works only on the AI routes below, needs at least 32 characters,
+// has its own daily request cap (TEST_AI_DAILY_REQUESTS, default 150) and never replaces the app passcode.
+const TEST_PASS_HASH = /^[0-9a-f]{64}$/.test(process.env.TEST_PASSCODE_SHA256 || "") ? Buffer.from(process.env.TEST_PASSCODE_SHA256, "hex") : null;
+const TEST_DAILY_CAP = Math.max(0, Math.min(2000, Number(process.env.TEST_AI_DAILY_REQUESTS) || 150));
+const testUse = {day:"", count:0};
+// The real-AI test workflow can also sign in with a GitHub OIDC token (no stored secret; see test-oidc.js).
+// Off unless TEST_OIDC_REPOSITORY is set; it shares the test credential's daily cap.
+const { createGithubOidcVerifier } = require("./test-oidc.js");
+const testOidc = createGithubOidcVerifier({repository:process.env.TEST_OIDC_REPOSITORY || "", workflowPath:".github/workflows/real-ai-coach.yml"});
+// Owner-approved (2026-12-17): the iPhone app carries its own AI key so nobody who installs it types a passcode.
+// The key never leaves the server except to that build. The TestFlight upload workflow fetches it at build time with a GitHub OIDC
+// token from that workflow on main (no stored GitHub secret), and the app sends it like the passcode. Rotate it by
+// changing APP_BUILD_KEY_VERSION on Railway and rebuilding; the web app keeps using APP_PASSCODE.
+// The key is derived on the server from the app passcode (bump APP_BUILD_KEY_VERSION to rotate), so no new secret
+// is ever typed or copied anywhere; it is off unless APP_BUILD_KEY_REPOSITORY is set.
+const BUILD_KEY = !process.env.APP_BUILD_KEY_REPOSITORY ? "" : (process.env.APP_BUILD_KEY || "").length >= 32 ? process.env.APP_BUILD_KEY
+  : PASS ? createHmac("sha256", PASS).update(`beyondrep-app-build-key:${process.env.APP_BUILD_KEY_VERSION || "1"}`).digest("base64url") : "";
+const buildKeyOidc = createGithubOidcVerifier({repository:process.env.APP_BUILD_KEY_REPOSITORY || "", workflowPath:".github/workflows/ios-testflight.yml",
+  audience:"beyondrep-app-build-key", refPattern:/^refs\/heads\/main$/});
+function buildKeyMatches(header) {
+  if (!BUILD_KEY || typeof header !== "string") return false;
+  const a = Buffer.from(header), b = Buffer.from(BUILD_KEY);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function testCredential(header) {
+  if (!TEST_PASS_HASH || typeof header !== "string" || header.length < 32 || header.length > 256) return false;
+  return timingSafeEqual(createHash("sha256").update(header).digest(), TEST_PASS_HASH);
+}
+function testBudgetLeft(now = new Date()) {
+  const day = now.toISOString().slice(0, 10);
+  if (testUse.day !== day) { testUse.day = day; testUse.count = 0; }
+  if (testUse.count >= TEST_DAILY_CAP) return false;
+  testUse.count++;
+  return true;
+}
 const PUB = path.join(__dirname, "public");
+const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
+const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
+function sameDeviceOrigin(req){
+  if(req.headers["sec-fetch-site"]==="cross-site")return false;
+  if(!req.headers.origin)return true;
+  try{
+    const origin=new URL(req.headers.origin), host=process.env.RAILWAY_PUBLIC_DOMAIN||req.headers.host;
+    return origin.host===host&&(!process.env.RAILWAY_PUBLIC_DOMAIN||origin.protocol==="https:");
+  }catch{return false;}
+}
 // RW-VOICE.17: the generic audio cache folder is created privately at startup (Railway containers start empty).
 const AUDIO_CACHE_DIR = process.env.RW_GENERIC_AUDIO_CACHE_DIR?.trim() || "";
 let audioCacheReady = false;
@@ -103,6 +149,9 @@ const allowDiagnostics = createRouteWindow({requests:60});
 const allowOwner = createRouteWindow({requests:30});
 const allowBarcode = createRouteWindow({requests:PER_MINUTE});
 const allowAI = createRouteWindow({requests:PER_MINUTE});
+const allowDeviceAccess = createRouteWindow({requests:40});
+const allowDeviceRequest = createRouteWindow({requests:4});
+const allowDeviceAdmin = createRouteWindow({requests:20});
 
 // Security headers on every response (audit): no framing by other sites, no referrer leaks, only the device
 // features the app uses (camera, microphone, location for outdoor runs), HTTPS remembered by the browser.
@@ -215,14 +264,55 @@ const server = http.createServer(async (req, res) => {
       if(url.search||!Object.hasOwn(fitnessReferences,id))return send(res,404,{error:"Unknown fitness reference."},undefined,media);
       return send(res,200,await fitnessReferenceStatus(id),undefined,media);
     }
-    if (p === "/api/health") return send(res, 200, {
-      ok:true, ai:!!(PROVIDER && PASS && !requestGate.paused), aiPaused:requestGate.paused, passcode:!!PASS, model:PASS ? PROVIDER?.model || null : null,
-      provider:PASS ? PROVIDER?.name || null : null, reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
-      limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
-      disabled:SWITCHES.disabled,
-      // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
-      commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null
-    }, undefined, {"Cache-Control":"no-store"});
+    if (p === "/api/health") {
+      const device=DEVICE_ACCESS.enabled?DEVICE_ACCESS.status(req.headers):null;
+      const protectedAI=!!(PASS||DEVICE_ACCESS.enabled);
+      return send(res, 200, {
+        ok:true, ai:!!(PROVIDER && protectedAI && !requestGate.paused), aiPaused:requestGate.paused,
+        passcode:protectedAI&&!device?.authorized, model:protectedAI ? PROVIDER?.model || null : null,
+        provider:protectedAI ? PROVIDER?.name || null : null,
+        ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
+        reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
+        limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
+        disabled:SWITCHES.disabled,
+        // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
+        commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null
+      }, undefined, {"Cache-Control":"no-store",...(device?.renewCookie?{"Set-Cookie":device.renewCookie}:{})});
+    }
+    if (p.startsWith("/api/ai-access/")) {
+      const noStore={"Cache-Control":"no-store"};
+      if(!DEVICE_ACCESS.enabled)return send(res,503,{error:"Trusted device access is unavailable."},undefined,noStore);
+      const ip=String(req.headers["x-forwarded-for"]||req.socket.remoteAddress).split(",")[0];
+      const admin=p.startsWith("/api/ai-access/admin/");
+      if(!(admin?allowDeviceAdmin:allowDeviceAccess)(ip))return send(res,429,{error:"Please wait before requesting access again."},undefined,noStore);
+      if(admin&&!DEVICE_ACCESS.adminAuthorized(req.headers["x-rw-access-key"]))return send(res,401,{error:"Access administrator required."},undefined,noStore);
+      if(p==="/api/ai-access/admin/list"&&req.method==="GET")return send(res,200,DEVICE_ACCESS.list(),undefined,noStore);
+      if(req.method!=="POST"||!/^application\/json(?:;|$)/i.test(req.headers["content-type"]||"")||
+         !sameDeviceOrigin(req))return send(res,400,{error:"Invalid access request."},undefined,noStore);
+      const body=await readBody(req,4096);
+      if(!body||typeof body!=="object"||Array.isArray(body))return send(res,400,{error:"Invalid access request."},undefined,noStore);
+      if(admin){
+        const ok=p==="/api/ai-access/admin/approve"?DEVICE_ACCESS.approve(body.id):
+          p==="/api/ai-access/admin/revoke"?DEVICE_ACCESS.revoke(body.id):false;
+        return send(res,ok?200:404,{ok},undefined,noStore);
+      }
+      if(p==="/api/ai-access/disconnect")return send(res,200,{status:"disconnected"},undefined,{...noStore,"Set-Cookie":DEVICE_ACCESS.disconnect(req.headers)});
+      if(DEVICE_ACCESS.authorized(req.headers))return send(res,200,{status:"connected"},undefined,noStore);
+      let result;
+      const agent=String(req.headers["user-agent"]||"");
+      if(p==="/api/ai-access/request"){
+        if(!allowDeviceRequest(ip))return send(res,429,{error:"Please wait before requesting access again."},undefined,noStore);
+        result=DEVICE_ACCESS.request(req.headers,agent);
+      }else if(p==="/api/ai-access/redeem")result=DEVICE_ACCESS.redeem(req.headers,agent);
+      else if(p==="/api/ai-access/migrate"){
+        if(!equalSecret(req.headers["x-rw-pass"],PASS))return send(res,401,{error:"Request trusted device access in Settings."},undefined,noStore);
+        result=DEVICE_ACCESS.migrate(agent);
+      }else return send(res,404,{error:"Unknown access request."},undefined,noStore);
+      const {cookie:issued,...response}=result;
+      const cookies=issued?(result.status==="connected"?[issued,cookie(PENDING_COOKIE,"",0)]:issued):null;
+      const status={connected:200,pending:202,expired:410,full:429}[result.status];
+      return send(res,status,response,undefined,{...noStore,...(cookies?{"Set-Cookie":cookies}:{})});
+    }
     if (p === "/api/diagnostics" && req.method === "POST") {
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (!allowDiagnostics(ip)) return send(res, 429, {error:"Too many diagnostic batches."});
@@ -272,16 +362,26 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
+    if (p === "/api/app-build-key" && req.method === "POST") {
+      const auth = String(req.headers.authorization || "");
+      const claims = BUILD_KEY && buildKeyOidc && auth.startsWith("Bearer eyJ") ? await buildKeyOidc(auth.slice(7)) : null;
+      if (!claims) return send(res, 403, {error:"Not allowed."}, undefined, {"Cache-Control":"no-store"});
+      return send(res, 200, {key:BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
+    }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
-      if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
+      if (!PROVIDER || !(PASS||DEVICE_ACCESS.enabled)) return send(res, 503, {error:"AI needs an API key and authorized access in Railway."});
       const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress).split(",")[0];
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
-      const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
-      const expected = Buffer.from(PASS);
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-        return send(res, 401, {error:"Wrong or missing app passcode. Enter it in Settings → AI."});
+      const passHeader=typeof req.headers["x-rw-pass"]==="string"?req.headers["x-rw-pass"]:"";
+      const deviceAuthorized=DEVICE_ACCESS.enabled&&sameDeviceOrigin(req)&&DEVICE_ACCESS.authorized(req.headers);
+      const appPass=equalSecret(passHeader,PASS)||buildKeyMatches(passHeader);
+      const testPass=!deviceAuthorized&&!appPass&&(testCredential(passHeader)||
+        (!!testOidc&&passHeader.startsWith("eyJ")&&!!(await testOidc(passHeader))));
+      if (!deviceAuthorized&&!appPass&&!testPass) {
+        return send(res,401,{error:DEVICE_ACCESS.enabled?"Connect this device in Settings → AI features.":"Wrong or missing app passcode. Enter it in Settings → AI."});
       }
+      if (testPass && !testBudgetLeft()) return send(res, 429, {error:"The test credential's daily AI limit is used up."});
       if (req.headers["x-rw-provider"] !== PROVIDER.name) {
         return send(res, 409, {error:"The AI provider has changed. Close and reopen BeyondRep to review the updated AI settings."});
       }
@@ -418,7 +518,7 @@ const server = http.createServer(async (req, res) => {
     console.error("BeyondRep request failed.");
     return send(res, 500, {error:"BeyondRep couldn’t complete that request."});
   }
-}).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && PASS ? `(AI: ${PROVIDER.name})` : "(AI off)"));
+}).listen(PORT, () => console.log("BeyondRep on :" + PORT, PROVIDER && (PASS||DEVICE_ACCESS.enabled) ? `(AI: ${PROVIDER.name})` : "(AI off)"));
 // Graceful stop: Railway sends SIGTERM to the old copy on every deploy. Stop taking new connections, let
 // in-flight requests (AI replies, ledger and feedback appends) finish, then exit cleanly instead of being killed.
 let stopping = false;

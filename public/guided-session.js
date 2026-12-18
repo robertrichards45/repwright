@@ -1,6 +1,6 @@
 window.RWGuidedSession = (() => {
   function install(api) {
-    const {state, localRestReview, restTimerEditIntent, restTimerAlias, localQuestionAnswer, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, guidedPlanReview, voicePlanReview, renderInlinePlanReview, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, openRecoveredRestFeedback, restFeedbackPolicyWriter, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, prepareGuidedCooldownRoutine, offerGuidedExactSkipUndo, namedSetCorrectionIntent, pastNamedSetCorrection, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
+    const {state, localRestReview, restTimerEditIntent, restTimerAlias, localQuestionAnswer, intentClassify, intentActionText, localIntervalReview, intervalEditIntent,currentSet,guidedSetIssue, lastLoggedSet, setFeedbackStatus,nextSetIdentityRequested,readNextSetIdentity,guidedLastSetStatusMode,readGuidedLastSetStatus,setRirStatusRequested,privateSetStatusRequested=setRirStatusRequested, incompleteNumberedSetHelp, typedReviewHint, repeatSameLoadIntent, repeatSameLoadHelp, actualRirIntent, rirReviewHelp, completeSetRirHelp, cardioMetricPairHelp, cardioMetricPairIntent, openWorkoutEditor, changeTurn, guidedPlanReview, voicePlanReview, renderInlinePlanReview, musicTurn, noteReportedCoachCutoff, briefTurn, intervalNextRead, restFollowingTurn, savedPortionTurn, phaseGuideTurn, captureAuthoredPhaseStep, prepareSpokenNumberedSide, prepareSpokenAmrap, captureBrowserGpsShortcut, startCompletedRecapVoice, openRecoveredRestFeedback, restFeedbackPolicyWriter, optionalWorkoutCueAudioReady, steadyHandoffAudioReady, workingSetSkipIntent, prepareWorkingSetSkip, prepareGuidedOccupiedSubstitute, prepareGuidedWarmupSet, prepareGuidedCardioSplit, prepareGuidedFutureCardioSplit, prepareGuidedCooldownRoutine, offerGuidedExactSkipUndo, namedSetCorrectionIntent, pastNamedSetCorrection, prepareNamedSetCorrection, offerGuidedNamedCorrectionUndo, builtInTimedHold, setNumber, previousLoad, dispatchAction, adjustForTime, actionTarget, workoutTarget, previewOccupiedNextStation, supportsIncrease, saveState, render, sheet, closeSheet, toast, esc, native, aiCall, coachSystem, blobToB64, playWorkoutPrompt, playRestWorkoutClip, savePromptAnswer, enableGuidanceForWorkout, refreshSetFeedbackDrafts, phaseActivityFits, presentPainReadOnly} = api;
     const privateSetVoiceReview=p=>p?.kind==="named-set-voice"||p?.kind==="planned-set-skip-voice"||p?.kind==="warmup-set-voice"||p?.kind==="occupied-substitute-voice"||p?.kind==="cardio-split-voice"||p?.kind==="cooldown-routine-voice";
     const privateMetric=type=>type==="record_cardio_metric_pair"||type==="record_set_rir";
     const restEdit=type=>restTimerEditIntent?.(type)??type==="skip_rest_timer";
@@ -4746,6 +4746,7 @@ window.RWGuidedSession = (() => {
       }
       let command = RWGuided.parse(text);
       if (command.type === "ignore") return;                     // RW-08.03: no AI call, no change
+
       // "Pause/skip the timer" names no timer: when the lifting rest is the only timer, it means that rest.
       if(command.type==="question"){const alias=restTimerAlias?.(text);if(["pause_rest_timer","resume_rest_timer","skip_rest_timer"].includes(alias))command={type:alias};}
       const restFollowing=RWGuided.restFollowingRead?.(text);
@@ -5252,6 +5253,19 @@ window.RWGuidedSession = (() => {
               await speakGroundedSwapWithMusic(result,owner,visible,id);
             return;
           }
+        }
+      }
+      // Everyday wording that no exact Guided command or reader took: the shared intent layer names the workout action
+      // ("give me a minute", "throw another 10 on", "got eight at one thirty five") and Guided runs that command
+      // through this same path, before the shared Coach engine or any AI question.
+      if(command.type==="question"&&!session.pending&&!currentPrompt()&&!session.intentDepth){
+        const hit=intentClassify?.(text);
+        if(hit?.action&&!hit.canonical){const said=await intentActionText?.(hit);if(said)return reply(said);}
+        if(hit?.canonical){
+          if(hit.action==="break")await intentActionText?.(hit);
+          session.intentDepth=1;
+          try{return await submit(hit.canonical,expectedPrompt,explicitFeedback,scopedReviewOrigin,nativeReview,preserveWakeMusic);}
+          finally{session.intentDepth=0;}
         }
       }
       // Coach-modification directive: change requests and answers to a proposed change use the shared Coach engine,

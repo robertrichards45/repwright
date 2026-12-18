@@ -94,6 +94,7 @@ jobs:
             test/fitness_builder_handoff_accept.py \
             test/migration_accept.py \
             test/onboarding_accept.py \
+            test/ai_device_access_accept.py \
             test/release_notes_accept.py \
             test/strength_trend_accept.py \
             test/outage_accept.py

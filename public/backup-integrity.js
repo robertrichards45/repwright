@@ -35,10 +35,43 @@
       ids.add(record.id);
     }
   }
+  const recordRow=row=>!!row&&typeof row==="object"&&!Array.isArray(row);
+  function hasUnreadableWorkoutRows(workout){
+    return Array.isArray(workout?.exercises)&&workout.exercises.some(exercise=>
+      !recordRow(exercise)||(exercise.sets!=null&&
+        (!Array.isArray(exercise.sets)||exercise.sets.some(set=>!recordRow(set)))));
+  }
+  function hasRepeatedIdentity(rows,key){
+    if(!Array.isArray(rows))return false;
+    const seen=new Set();
+    return rows.some(row=>{
+      const value=row?.[key];
+      if(typeof value!=="string"||!value)return false;
+      if(seen.has(value))return true;
+      seen.add(value);
+      return false;
+    });
+  }
   function verifyRestoreRecords(payload){
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Do not import sparse or damaged workout rows that Train or History
+    // cannot render. Keep optional sets and unfamiliar older fields intact.
+    if(hasUnreadableWorkoutRows(payload.active)||
+       Array.isArray(payload.sessions)&&payload.sessions.some(hasUnreadableWorkoutRows))
+      throw Error("Backup contains invalid workout entries. No records changed.");
+    // Active timer and set controls must have an unambiguous saved owner.
+    const active=payload.active?.exercises;
+    if(hasRepeatedIdentity(active,"uid")||
+       Array.isArray(active)&&active.some(row=>hasRepeatedIdentity(row.sets,"id")))
+      throw Error("Backup contains ambiguous active workout entries. No records changed.");
+    // Restore only imports dated meal arrays. Keep older entry fields intact,
+    // but never stage a row that the Nutrition diary cannot read as a record.
+    for(const [day,rows] of Object.entries(payload.meals||{})){
+      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(rows)&&rows.some(row=>!recordRow(row)))
+        throw Error("Backup contains invalid meal log entries. No records changed.");
+    }
   }
   async function verify(record,digest=browserDigest){
     const {integrity,payload}=payloadOf(record);
@@ -53,7 +86,18 @@
     verifyRestoreRecords(payload);
     return "checked";
   }
-  const api={add,verify};
+  function mergeMealDay(local,incoming){
+    const identities=rows=>{
+      if(!Array.isArray(rows)||rows.some(row=>!recordRow(row)||typeof row.id!=="string"||!row.id.trim()))return null;
+      const ids=new Set(rows.map(row=>row.id));
+      return ids.size===rows.length?ids:null;
+    };
+    const existing=identities(local);
+    if(!existing||!identities(incoming))return null;
+    const added=incoming.filter(row=>!existing.has(row.id));
+    return added.length?{expected:JSON.stringify(local),next:[...local,...added],added:added.length}:null;
+  }
+  const api={add,verify,mergeMealDay};
   if(typeof module==="object"&&module.exports)module.exports=api;
   else root.RWBackupIntegrity=api;
 })(typeof window==="undefined"?globalThis:window);

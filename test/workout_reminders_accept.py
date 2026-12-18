@@ -6,8 +6,54 @@ from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
 
+
+async def completed_history_accept(pw):
+    browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+    for name,now,hour_window,record_date,record_time in [
+        ("early same-day",datetime(2026,12,7,7,40,tzinfo=timezone.utc),("07:00","09:00"),"2026-12-07",""),
+        ("overnight exact time",datetime(2026,12,8,0,45,tzinfo=timezone.utc),("22:00","02:00"),"2026-12-08","00:20"),
+        ("overnight opening date",datetime(2026,12,8,0,45,tzinfo=timezone.utc),("22:00","02:00"),"2026-12-07",""),
+    ]:
+        ctx=await browser.new_context(timezone_id="UTC")
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page()
+        await page.clock.set_fixed_time(now)
+        await page.goto(BASE+"/#settings")
+        config=page.get_by_role("region",name="Workout reminder settings")
+        await config.locator("#workoutReminderEnabled").check()
+        await config.locator("#workoutReminderMode").select_option("custom")
+        for switch in await config.locator("[data-workout-reminder-day]").all():
+            await switch.set_checked(await switch.get_attribute("data-workout-reminder-day")=="1")
+        await config.locator("#workoutReminderStart").fill(hour_window[0])
+        await config.locator("#workoutReminderEnd").fill(hour_window[1])
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        reminder=page.get_by_role("region",name="Workout reminder",exact=True)
+        await page.goto(BASE+"/#today")
+        await expect(reminder).to_be_visible()
+        await page.goto(BASE+"/#history")
+        await page.get_by_role("button",name="Add past workout",exact=True).click()
+        form=page.locator("#pastForm")
+        await form.get_by_label("Workout name").fill("Completion without set details")
+        await form.get_by_label("Actual workout date").fill(record_date)
+        if record_time: await form.get_by_label("Start time").fill(record_time)
+        await form.get_by_role("button",name="Save selected workouts").click()
+        await expect(form).to_have_count(0)
+        await expect(page.get_by_text("Completion without set details",exact=True)).to_be_visible()
+        await page.goto(BASE+"/#today")
+        await expect(page.locator("#workoutReminderHost")).to_be_attached()
+        await expect(reminder).to_have_count(0,timeout=1800)
+        await page.clock.set_fixed_time(now+timedelta(days=7))
+        await page.reload()
+        await expect(reminder).to_be_visible()
+        await ctx.close()
+        print("PASS actual saved workout suppresses only its reminder:",name)
+    await browser.close()
+
+
 async def main():
     async with async_playwright() as pw:
+        await completed_history_accept(pw)
         b=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
@@ -237,6 +283,41 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("settings saved")
         assert await lookup()==saved_state and await saved_presets()==original_presets
         await saved_pick.select_option("Day rotation")
+        # Updating a preset is explicit and never changes the active schedule.
+        await config.get_by_role("button",name="Load into draft").click()
+        await config.locator("#workoutReminderStart").fill("09:00")
+        update=config.get_by_role("button",name="Update saved schedule",exact=True)
+        await expect(update).to_be_visible(timeout=3000)
+        await update.click()
+        review=page.get_by_role("dialog",name="Update saved schedule?")
+        await expect(review).to_contain_text("08:00")
+        await expect(review).to_contain_text("09:00")
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        assert await lookup()==saved_state and await saved_presets()==original_presets
+        await update.click()
+        # Change just the sibling in IndexedDB after review. A stale overwrite cannot erase it.
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('kv','workoutReminderPresets');
+          stored.presets[0].schedule.start='21:00';
+          await RWDB.put('kv','workoutReminderPresets',stored);
+        }""")
+        await review.get_by_role("button",name="Update preset",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("another tab")
+        peer_presets=await saved_presets()
+        assert peer_presets["presets"][0]["schedule"]["start"]=="21:00"
+        assert peer_presets["presets"][1]==original_presets["presets"][1] and await lookup()==saved_state
+        await page.reload()
+        await profiles.click()
+        await saved_pick.select_option("Day rotation")
+        await config.get_by_role("button",name="Load into draft").click()
+        await config.locator("#workoutReminderStart").fill("09:00")
+        await update.click()
+        await review.get_by_role("button",name="Update preset",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Schedule preset updated")
+        original_presets=await saved_presets()
+        assert original_presets["presets"][0]==peer_presets["presets"][0]
+        assert original_presets["presets"][1]["schedule"]["start"]=="09:00"
+        assert await lookup()==saved_state
         # Deleting a selected copy requires confirmation and preserves the current schedule.
         await config.get_by_role("button",name="Delete saved schedule").click()
         remove=page.get_by_role("dialog")

@@ -121,6 +121,13 @@
     if(list.length>=MAX_PRESETS)throw Error('Delete an unused preset before saving another.');
     return {presets:[...list,{name,schedule:presetSchedule(draft)}]};
   }
+  function replacePreset(state,name,draft){
+    const list=editablePresets(state), index=list.findIndex(x=>x.name===name);
+    if(index<0)throw Error('The saved schedule was not found.');
+    const schedule=presetSchedule(draft);
+    if(JSON.stringify(list[index].schedule)===JSON.stringify(schedule))throw Error('This draft already matches the saved schedule.');
+    return {presets:list.map((entry,i)=>i===index?{name:entry.name,schedule}:entry)};
+  }
   function removePreset(state,name){
     const list=editablePresets(state);
     if(!list.some(x=>x.name===name))throw Error('The saved schedule was not found.');
@@ -143,7 +150,7 @@
     if(minutes(c.start)>end&&localMinutes(now)<end) opened.setDate(opened.getDate()-1);
     return opened;
   }
-  function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[]}={}){
+  function decide(state,now,{active=false,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[],completedDates=[]}={}){
     if(!(now instanceof Date)||!Number.isFinite(now.getTime())||active||paused||!state?.settings?.enabled)return null;
     let c;try{c=normalize(state.settings);}catch{return null;}
     const m=localMinutes(now),start=minutes(c.start),end=minutes(c.end),overnight=start>end;
@@ -153,6 +160,9 @@
     const configuredDay=c.mode==='rotation'?rotatesOn(c.rotation,scheduled):c.mode==='program'?isPlanned(d):c.days.includes(d.getDay());
     if(!configuredDay||isRest(scheduled)||c.pauseThrough&&scheduled<=c.pauseThrough)return null;
     if(action?.skipped===true||Number.isFinite(action?.until)&&action.until>now.getTime())return null;
+    // A date-only History entry has no reliable time (its stored timestamp can be a placeholder).
+    // Only credit the calendar date that opened this reminder; do not infer an overnight time.
+    if(completedDates.includes(scheduled))return null;
     if(starts.some(t=>{
       if(!Number.isFinite(t)||t>now.getTime())return false;
       const placed=new Date(t), day=key(placed);
@@ -166,6 +176,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,replacePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);

@@ -21,6 +21,16 @@ window.RWDB = (() => {
   // reloads before it can overwrite newer work. BroadcastChannel never delivers to the sender.
   let channel = null;
   try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("beyondrep-data") : null; } catch {}
+  const reviewedMealOutlineSnapshot=state=>({
+    outline:JSON.stringify([state?.mealOutline??null,state?.mealOutlineTimes??null]),
+    preferences:JSON.stringify(state?.profile?.foodPreferences??{})
+  });
+  const foodExportAmount=value=>{
+    if(typeof value==="number")return Number.isFinite(value)&&value>=0?value:null;
+    if(typeof value!=="string"||!/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))return null;
+    const n=Number(value);
+    return Number.isFinite(n)?n:null;
+  };
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
   // Local diagnostic bookkeeping holds no workout or settings state. Broadcasting it
   // as a workout write can revoke a microphone, readback, or timer in another tab.
@@ -659,24 +669,42 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),
-    importFoodDays: byDay => tx("meals","readwrite",async store=>{
+    importFoodDays: (byDay,{exactExport=false}={}) => tx("meals","readwrite",async store=>{
       const days=[];
       let added=0;
       // Identity includes the source, so re-importing the app’s own export is a
       // no-op instead of a second copy of every row. Any row already on that day
       // with the same name, calories and source is the same entry.
       const amount=value=>{const n=Number(value);return Number.isFinite(n)?Math.round(n*10)/10:0;};
-      const key=entry=>JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
+      const key=entry=>exactExport?
+        JSON.stringify([entry.name,...["cal","protein","carbs","fat"].map(n=>foodExportAmount(entry[n])),typeof entry.src==="string"?entry.src.trim():""]):
+        JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
       try {
         for(const [day,entries] of byDay) {
           const current=await req(store.get(day));
           const list=Array.isArray(current)?current:[];
-          const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
-          const additions=entries.filter(entry=>{
-            const signature=key(entry);
-            if(seen.has(signature))return false;
-            seen.add(signature);return true;
-          });
+          let additions;
+          if(exactExport){
+            const available=new Map();
+            for(const entry of list){
+              if(!entry||typeof entry!=="object"||Array.isArray(entry))continue;
+              const signature=key(entry);
+              available.set(signature,(available.get(signature)||0)+1);
+            }
+            additions=entries.filter(entry=>{
+              const signature=key(entry),matches=available.get(signature)||0;
+              if(!matches)return true;
+              available.set(signature,matches-1);
+              return false;
+            });
+          }else{
+            const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
+            additions=entries.filter(entry=>{
+              const signature=key(entry);
+              if(seen.has(signature))return false;
+              seen.add(signature);return true;
+            });
+          }
           if(!additions.length){days.push([day,list]);continue;}
           const next=[...list,...additions];
           await req(store.put(next,day));
@@ -689,6 +717,8 @@ window.RWDB = (() => {
         throw error;
       }
     }),
+    foodExportAmount,
+    importExactFoodExport: byDay => window.RWDB.importFoodDays(byDay,{exactExport:true}),
     appendFoodEntries: (day, entries) => tx("meals","readwrite",async store=>{
       const current=await req(store.get(day));
       const list=Array.isArray(current)?current:[];
@@ -776,6 +806,106 @@ window.RWDB = (() => {
         await req(store.put(next,day));
         return {saved:true,duplicate:false,meals:next};
       },owned?"kv":undefined);
+    },
+    async appendReviewedMealPreset({day,id,expected,entries,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(!foodCorrectionDay(day)||typeof id!=="string"||!id||typeof expected!=="string"||
+         typeof stillCurrent!=="function"||!Array.isArray(entries)||!entries.length||
+         entries.some(x=>!x||typeof x.id!=="string"||!x.id.trim())||
+         new Set(entries.map(x=>x.id)).size!==entries.length)return fail("invalid");
+      const result=await tx("meals","readwrite",async (store,kv)=>{
+        const state=await req(kv.get("state"));
+        const prior=await req(store.get(day));
+        if(!stillCurrent()||state?.settings?.nutritionOn===false)return fail("scope");
+        const matches=(Array.isArray(state?.savedMeals)?state.savedMeals:[]).filter(row=>row?.id===id);
+        if(matches.length!==1||JSON.stringify(matches[0])!==expected)return fail("preset");
+        if(prior!==undefined&&!Array.isArray(prior))return fail("diary");
+        const meals=prior||[],ids=new Set(meals.map(row=>row?.id));
+        if(entries.some(entry=>ids.has(entry.id)))return fail("duplicate");
+        if(!stillCurrent())return fail("scope");
+        const next=[...meals,...entries];
+        await req(store.put(next,day));
+        return {saved:true,meals:next};
+      },"kv",false);
+      if(result.saved)announce("meals");
+      return result;
+    },
+    async saveReviewedMealPreset({day,expectedDiary,expectedPresets,id,name,indexes,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(!foodCorrectionDay(day)||typeof expectedDiary!=="string"||typeof expectedPresets!=="string"||
+         typeof id!=="string"||!id||typeof name!=="string"||!name.trim()||name.trim().length>60||
+         !Array.isArray(indexes)||!indexes.length||new Set(indexes).size!==indexes.length||
+         indexes.some(i=>!Number.isSafeInteger(i)||i<0)||typeof stillCurrent!=="function")return fail("invalid");
+      const result=await tx("kv","readwrite",async (store,meals)=>{
+        const latest=await req(store.get("state"));
+        const rows=await req(meals.get(day));
+        if(!stillCurrent()||latest?.settings?.nutritionOn===false)return fail("scope");
+        if(!Array.isArray(rows)||JSON.stringify(rows)!==expectedDiary)return fail("diary");
+        const presets=latest?.savedMeals??[];
+        if((latest!=null&&(typeof latest!=="object"||Array.isArray(latest)))||!Array.isArray(presets)||JSON.stringify(presets)!==expectedPresets||
+           presets.length>=100||presets.some(p=>p?.id===id))return fail("presets");
+        const items=[];
+        for(const i of indexes){
+          const row=rows[i];
+          if(!row||typeof row!=="object"||Array.isArray(row))return fail("invalid");
+          const {id:sourceId,...item}=row;
+          items.push(item);
+        }
+        if(!stillCurrent())return fail("scope");
+        const savedMeals=[...presets,{id,name:name.trim(),items}];
+        await req(store.put({...latest,savedMeals},"state"));
+        return {saved:true,savedMeals};
+      },"meals",false);
+      if(result.saved)announce("kv");
+      return result;
+    },
+    reviewedMealOutlineSnapshot,
+    async saveReviewedMealOutline({expected,schedule,times,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      const count=schedule?.[0]?.length;
+      if(typeof expected?.outline!=="string"||typeof expected?.preferences!=="string"||
+         typeof stillCurrent!=="function"||!Array.isArray(schedule)||![1,2,3,5,7].includes(schedule.length)||
+         ![2,3,4,5,6].includes(count)||!schedule.every(day=>Array.isArray(day)&&day.length===count&&
+           new Set(day).size===count&&day.every(id=>typeof id==="string"&&/^[a-z0-9-]{1,80}$/.test(id)))||
+         !Array.isArray(times)||times.length!==count||!times.every(time=>time===""||
+           typeof time==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)))return fail("invalid");
+      const mealOutline=schedule.map(day=>day.slice());
+      const mealOutlineTimes={outlineKey:JSON.stringify(mealOutline),slots:times.slice()};
+      const result=await tx("kv","readwrite",async store=>{
+        const state=await req(store.get("state"));
+        if(!stillCurrent()||state?.settings?.nutritionOn===false)return fail("scope");
+        if(state!=null&&(typeof state!=="object"||Array.isArray(state)))return fail("invalid");
+        const snapshot=reviewedMealOutlineSnapshot(state);
+        if(snapshot.preferences!==expected.preferences)return fail("preferences");
+        if(snapshot.outline!==expected.outline)return fail("outline");
+        await req(store.put({...state,mealOutline,mealOutlineTimes},"state"));
+        return {saved:true,mealOutline,mealOutlineTimes};
+      },undefined,false);
+      if(result.saved)announce("kv");
+      return result;
+    },
+    async updateReviewedMealPreset({id,expected,operation,name,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(typeof id!=="string"||!id||typeof expected!=="string"||typeof stillCurrent!=="function"||
+         !["rename","remove"].includes(operation)||
+         (operation==="rename"&&(typeof name!=="string"||!name.trim()||name.trim().length>60)))return fail("invalid");
+      const result=await tx("kv","readwrite",async store=>{
+        const latest=await req(store.get("state"));
+        if(!stillCurrent()||latest?.settings?.nutritionOn===false)return fail("scope");
+        const presets=latest?.savedMeals;
+        if(!Array.isArray(presets))return fail("preset");
+        const indexes=presets.flatMap((row,i)=>row?.id===id?[i]:[]);
+        const index=indexes[0], original=presets[index];
+        if(indexes.length!==1||JSON.stringify(original)!==expected)return fail("preset");
+        const savedMeals=presets.slice();
+        if(operation==="remove")savedMeals.splice(index,1);
+        else savedMeals[index]={...original,name:name.trim()};
+        if(!stillCurrent())return fail("scope");
+        await req(store.put({...latest,savedMeals},"state"));
+        return {saved:true,savedMeals};
+      },undefined,false);
+      if(result.saved)announce("kv");
+      return result;
     },
     canCorrectManualFoodEntry, previewManualFoodCorrection,
     async correctManualFoodEntry({day,id,expected,changes}={}){
@@ -1209,17 +1339,25 @@ window.RWDB = (() => {
       await req(store.put({...state,lastBackup:summary},"state"));
       return summary;
     }),
-    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[]) => {
+    supportsBackupMealMerges: true,
+    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[],mealMerges=[]) => {
       const keys=new Set(["workoutTargets","workoutReminderPresets"]);
       if(!Array.isArray(extraMerges)||extraMerges.length>2||
           extraMerges.some(x=>!keys.has(x?.key))||new Set(extraMerges.map(x=>x.key)).size!==extraMerges.length)
         throw Error("Invalid local backup records.");
+      if(!Array.isArray(mealMerges)||mealMerges.some(x=>!foodCorrectionDay(x?.day)||typeof x.expected!=="string"||!Array.isArray(x.next))||
+          new Set(mealMerges.map(x=>x.day)).size!==mealMerges.length||
+          (mealMerges.length&&![...(changes.meals||[])].every(([day])=>!mealMerges.some(x=>x.day===day))))
+        throw Error("Invalid meal restore review.");
 
       const db = await open();
       return new Promise((resolve, reject) => {
         const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
         const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
+        const emptyDeviceSlots = ["chat","workoutReminders","bodyReminder"]
+          .filter(key=>(changes.kv||[]).some(([incoming])=>incoming===key));
         const stores = new Set(Object.keys(changes));
+        if(mealMerges.length)stores.add("meals");
         if(selectedPlan)stores.add("programs");
         if(importedActive)stores.add("sessions");
         const tx = db.transaction([...stores], "readwrite");
@@ -1230,6 +1368,7 @@ window.RWDB = (() => {
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
           if(gymMerge)tx.objectStore("kv").put(gymMerge.next,"gymProfiles");
           for(const extra of extraMerges)tx.objectStore("kv").put(extra.next,extra.key);
+          for(const merge of mealMerges)tx.objectStore("meals").put(merge.next,merge.day);
           for (const [store, entries] of Object.entries(changes)) {
             for (const [key, value] of entries) {
               const target=tx.objectStore(store);
@@ -1288,8 +1427,33 @@ window.RWDB = (() => {
             mergeAndWrite();
           }catch(error){conflict=error;tx.abort();}};
         };
+        const checkEmptyDeviceSlots=index=>{
+          if(index>=emptyDeviceSlots.length)return checkActive();
+          // Recheck these fill-only slots in the restore transaction.
+          const read=tx.objectStore("kv").get(emptyDeviceSlots[index]);
+          read.onerror=()=>reject(read.error);
+          read.onsuccess=()=>{
+            const local=read.result;
+            if(local!=null&&!(Array.isArray(local)&&!local.length)){
+              conflict=Error("Backup records changed during restore");
+              tx.abort();
+              return;
+            }
+            checkEmptyDeviceSlots(index+1);
+          };
+        };
+        const checkMealDays=index=>{
+          if(index>=mealMerges.length)return checkEmptyDeviceSlots(0);
+          const merge=mealMerges[index],read=tx.objectStore("meals").get(merge.day);
+          read.onsuccess=()=>{
+            if(JSON.stringify(read.result)!==merge.expected){
+              conflict=Error("Backup records changed during restore");tx.abort();return;
+            }
+            checkMealDays(index+1);
+          };
+        };
         const checkExtras=index=>{
-          if(index>=extraMerges.length)return checkActive();
+          if(index>=extraMerges.length)return checkMealDays(0);
           const extra=extraMerges[index];
           return check(extra.key,extra,"Backup records changed during restore",()=>checkExtras(index+1));
         };

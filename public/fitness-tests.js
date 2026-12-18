@@ -233,6 +233,28 @@
     }
     return S.analyzeVerifiedPreparation(test,{baseline,goal,testDate,asOf});
   }
+  function recentAttemptChanges(test,results,today){
+    if(!test?.spec||!validDate(today)||!Array.isArray(results))return null;
+    const dates=new Map(), {spec,fingerprint}=test;
+    for(const row of results){
+      if(row?.fingerprint!==fingerprint||row.testId!==spec.id||row.testVersion!==spec.version||
+        row.protocolConfirmed!==true||!validDate(row.date)||row.date>today)continue;
+      const list=dates.get(row.date)||[];
+      list.push(row);dates.set(row.date,list);
+    }
+    const [latestDate,previousDate]=[...dates.keys()].sort().reverse();
+    if(!previousDate)return null;
+    if(dates.get(latestDate).length!==1||dates.get(previousDate).length!==1)
+      return {latestDate,previousDate,ambiguous:true};
+    const old=S.scoreCustomTest(spec,dates.get(previousDate)[0].readings);
+    const next=S.scoreCustomTest(spec,dates.get(latestDate)[0].readings);
+    const events=spec.events.map((event,i)=>{
+      const previous=old.events[i],latest=next.events[i];
+      return {label:event.label,unit:event.unit,previous,latest,
+        change:previous.value===null||latest.value===null||event.unit==="bool"?null:latest.value-previous.value};
+    });
+    return {latestDate,previousDate,events};
+  }
   function mount(host,{load,commit,today,makeId,download,digest=browserDigest,openBuilder,availableGear=[],initialFingerprint=""}){
     let state=blank(),raw=null,draft=null,active=null,readings=Object.create(null),resultDate=today(),confirmed=false,confirmRules=false,notice='',error='',busy=false,ready=false,preview=null;
     let comparison=null,compareId='',goalKind='pass',goalPoints='',goalTier='',targetDate='',showOnToday=false;
@@ -248,6 +270,25 @@
     }
     const attempts=()=>state.results.filter(r=>r.fingerprint===active.fingerprint&&r.date<=today()).slice().sort((a,b)=>b.date.localeCompare(a.date));
     const scoreDetail=s=>s.total===null?'':(' · '+s.total+' points'+(s.tier?' · '+s.tier:''));
+    function renderAttemptChanges(){
+      const summary=recentAttemptChanges(active,state.results,today());
+      if(!summary)return "";
+      const header='<section class="card stack" aria-label="Recent attempt changes"><h3>Recent attempt changes</h3>';
+      const dates=`<p>${escape(summary.previousDate)} to ${escape(summary.latestDate)} · This rules version only</p>`;
+      if(summary.ambiguous)return header+dates+'<p>More than one attempt was recorded on one of these dates. No automatic comparison is shown.</p></section>';
+      const rows=summary.events.map(({label,unit,previous,latest,change})=>{
+        let detail;
+        if(previous.value===null||latest.value===null)detail="Not recorded in both attempts";
+        else if(latest.value===previous.value)detail="No change";
+        else if(unit==="bool")detail="Changed";
+        else {
+          const magnitude=Number(Math.abs(change).toFixed(6));
+          detail=magnitude?`${change>0?"+":"−"}${magnitude} ${unit}`:`Change smaller than 0.000001 ${unit}`;
+        }
+        return `<div class="li"><span class="grow"><b>${escape(label)}</b><span class="small mute">${escape(resultValue(previous))} → ${escape(resultValue(latest))}</span></span><span>${escape(detail)}</span></div>`;
+      }).join("");
+      return header+dates+rows+'<p class="small mute">Recorded results only. This is not an official score, readiness decision, or predicted result.</p></section>';
+    }
     function renderComparison(){
       const a=attempts();
       let goalFields='';
@@ -344,7 +385,7 @@
       else if(draft){
         html=`<h2>${draft.id?'New version':'Create a custom test'}</h2><label class="f">Test name<input id="ftName" maxlength="160" value="${escape(draft.label)}"></label><label class="f">Scoring mode<select id="ftMode">${option('pass-fail','Event minimums only',draft.mode)}${option('points','Points and event minimums',draft.mode)}</select></label>${draft.mode==='points'?`<p class="small mute">Enter the overall passing score and optional classifications. Each scoring row is one threshold,points pair, easiest to hardest.</p><label class="f">Passing points<input id="ftPassPoints" inputmode="decimal" value="${escape(draft.passPoints)}"></label><label class="f">Classifications (optional: name,points per line)<textarea id="ftTiers" rows="3" maxlength="100000">${escape(draft.tierText)}</textarea></label>`:''}${draft.events.map((e,i)=>`<fieldset class="fs"><legend>Event ${i+1}</legend><div class="stack"><label class="f">Event name<input data-ft-row="${i}" data-ft-key="label" maxlength="160" value="${escape(e.label)}"></label><label class="f">Protocol and conditions<textarea data-ft-row="${i}" data-ft-key="protocol" maxlength="500" rows="2">${escape(e.protocol)}</textarea></label><div class="grid2"><label class="f">Unit<select data-ft-row="${i}" data-ft-key="unit">${Object.entries(units).map(([v,l])=>option(v,l,e.unit)).join('')}</select></label><label class="f">Required result<select data-ft-row="${i}" data-ft-key="direction">${option('at-least','At least',e.direction)}${option('at-most','At most',e.direction)}</select></label></div><label class="f">Threshold (0 or 1 for pass/fail)<input data-ft-row="${i}" data-ft-key="minimum" inputmode="decimal" value="${escape(e.minimum)}"></label>${draft.mode==='points'?`<label class="f">Points below first scoring threshold<input data-ft-row="${i}" data-ft-key="defaultPoints" inputmode="decimal" value="${escape(e.defaultPoints)}"></label><label class="f">Scoring rows (threshold,points)<textarea data-ft-row="${i}" data-ft-key="bandText" rows="4" maxlength="100000" placeholder="30,40&#10;40,60">${escape(e.bandText)}</textarea></label>`:''}${draft.events.length>1?button('remove_'+i,'Remove event '+(i+1)):''}</div></fieldset>`).join('')}<div class="row wrap">${draft.events.length<20?button('add','Add event'):''}</div><label class="row"><input type="checkbox" id="ftConfirmRules" ${confirmRules?'checked':''}> I checked these custom rules and their units against my authorized source. This is not an official BeyondRep score table.</label><div class="row wrap">${button('saveRules','Save confirmed rules',true)}${button('cancel','Cancel')}</div>`;
       }else if(active){
-        html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderComparison()}${renderIntake()}`;
+        html=`<h2>${escape(active.spec.label)}</h2><p class="small mute">Version ${escape(active.spec.version)} · custom, unverified by any agency. Record prior results, not a requirement to perform a maximal test now.</p><label class="f">Result date<input type="date" id="ftDate" max="${escape(today())}" value="${escape(resultDate)}"></label>${active.spec.events.map((e,i)=>`<div class="card stack"><b>${escape(e.label)}</b><p class="small mute">${escape(e.protocol)} · ${e.direction==='at-least'?'At least':'At most'} ${escape(e.minimum)} ${escape(e.unit)}</p><label class="f">Actual result (leave blank if unknown)${e.unit==='bool'?`<select data-ft-reading="${i}">${option('','Unknown',readings[e.id]??'')}${option('1','Completed',readings[e.id]??'')}${option('0','Not completed',readings[e.id]??'')}</select>`:`<input data-ft-reading="${i}" inputmode="decimal" value="${escape(readings[e.id]??'')}">`}</label></div>`).join('')}<label class="row"><input type="checkbox" id="ftProtocol" ${confirmed?'checked':''}> These results used this version's stated protocol, not an unrelated practice effort.</label><div class="row wrap">${button('preview','Review results',true)}${button('revise','New rules version')}${button('back','Back to tests')}</div>${preview?`<div class="card stack"><h3>${escape(scoreText(preview.score)+scoreDetail(preview.score))}</h3>${preview.score.events.map((r,i)=>`<div class="li"><span class="grow">${escape(active.spec.events[i].label)}</span><span>${escape(resultValue(r))} · ${escape(r.status)}${r.points===null?'':' · '+escape(r.points)+' points'}</span></div>`).join('')}${button('saveResult','Save reviewed result',true)}</div>`:''}<h3>Recorded results for this version</h3>${state.results.filter(r=>r.fingerprint===active.fingerprint).slice().reverse().map(r=>`<div class="li"><span class="grow">${escape(r.date)} · ${escape(scoreText(S.scoreCustomTest(active.spec,r.readings))+scoreDetail(S.scoreCustomTest(active.spec,r.readings)))}</span>${button('deleteResult_'+r.id,'Delete result')}</div>`).join('')||'<p class="small mute">No saved results.</p>'}${renderAttemptChanges()}${renderComparison()}${renderIntake()}`;
       }else{
         html=`<h2>Custom tests</h2><p class="small mute">Create your own confirmed event thresholds for a military, police, fire or other fitness goal. No official standards are asserted. Supports manual event minimums, point tables and classifications.</p>${sourceDirectory(today(),referenceChecks)}${button('new','Create custom test',true)}${state.tests.slice().reverse().map((t,i)=>`<div class="li"><span class="grow"><b>${escape(t.spec.label)}</b><span class="small mute">${escape(t.spec.version)} · ${t.spec.events.length} events</span></span>${button('open_'+(state.tests.length-1-i),'Open')}</div>`).join('')}<div class="row wrap">${button('export','Export fitness tests')}<label class="btn">Import fitness tests<input type="file" id="ftImport" accept=".json,application/json" hidden></label></div><p class="small mute">Saved on this device, separate from workout history. Included in regular BeyondRep backups; you can also export just the fitness tests. No data is sent to Coach or an agency.</p><a class="btn" href="#build">Open regular program builder</a>`;
       }
@@ -473,6 +514,6 @@
     void (async()=>{try{raw=await load();state=await validateState(raw,digest);ready=true;
       if(hash(initialFingerprint)){active=state.tests.find(t=>t.fingerprint===initialFingerprint)||null;if(active)restoreGoal();}}catch(e){error=e.message||'Could not open test records';}draw();})();
   }
-  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,saveGoal,removeGoal,upcomingTodayGoal,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,mount};
+  const api={blank,snapshot,verify,validateState,addVersion,normalizeReadings,addResult,mergeHistories,saveGoal,removeGoal,upcomingTodayGoal,prepareBackupMerge,parseRows,draftToSpec,editDraft,compareAttempt,recentAttemptChanges,mount};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWFitnessTests=api;
 })(typeof window==='undefined'?globalThis:window);

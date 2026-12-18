@@ -25,6 +25,56 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
 | CO-§40 | AI unavailable: workout still usable, nothing typed lost | P0 | In progress | `coach_weekday_swap_accept` (draft kept), `coach_draft_persist_accept` (unsent text survives the app closing) | Offline coverage of all local commands |
 | Others (§7–§11, §16–§19, §21, §24–§30, §32–§39, §41–§45) | | | Not audited | | Audit in priority order (P0 first) |
 
+## Architecture (2026-12-17, owner directive: intent, not phrases)
+
+Coach understanding now has three layers, tried in order for typed, Guided and Live input:
+
+1. **Exact handlers** (existing, safety-tuned grammar in `guided-coach.js`, `coach-actions.js`, `app.js`).
+2. **Intent layer** `public/coach-intent.js` (`RWCoachIntent.classify(text, context)`): normalizes speech
+   (spoken numbers such as "one thirty five", contractions, fillers), recognizes the workout intent (break, back, rest
+   skip/more/start/left, set logged, weight up/down/set/feel, next, finish lift/workout, skip lift, undo, correction),
+   extracts entities (reps, weight, unit, seconds, exercise, "it" = the current lift) using live workout state, and
+   returns the canonical command the exact handlers already execute. Questions are never turned into actions. It never
+   executes; `app.js` (`coachIntentTyped`, Live `changeTurn`) and `guided-session.js` (late, before the shared engine)
+   run the result through the same paths, and the chat shows what the athlete actually said.
+3. **AI** (cloud Coach) for everything else.
+
+Owner clarification (2026-12-18): the AI trainer is the foundation of Coach's intelligence; layers 1–2 are a fast,
+free path for simple, unambiguous requests only. Anything conversational, ambiguous, contextual or a coaching question
+goes to the AI with the conversation, the workout and the plan as context, and the AI acts through the same structured
+change protocol the app verifies before Coach confirms anything. Accuracy is measured on whole conversations, not on
+phrase lists.
+
+Routine, undoable workout changes (rest pause/resume/skip/start/extend, a set stated with reps and weight, weight steps
+of up to 10 lb / 5 kg) apply at once with Undo when **Settings → Coach → Do routine workout changes without asking** is on
+(owner decision: default on). Plan edits, deleting, finishing a lift or workout, and anything unclear still ask.
+
+Evidence: `test/coach-intent.test.cjs` (paraphrase families, negatives, held-out phrasings ≥85%),
+`test/coach_conversation_accept.py` (a whole workout conversation in everyday words, results checked in the saved
+workout, no AI call), `test/real_ai_coach_conversation.py` (paid, owner-run against the live server: no unconfirmed changes,
+no false completion claims).
+
+## Verification records (kept separate; never combined into one claim)
+
+| Record | Status (2026-12-17) | Evidence |
+|---|---|---|
+| Mocked browser tests (Chromium) | `coach_matrix_accept`: 53 everyday requests, each on a fresh workout, judged on saved state (53/53). Passing: every `coach_*`, `guided_*` and `session_adjust` suite, plus `coach_conversation_accept`, `coach_auto_apply_accept` (both modes) | Local run before each push; GitHub "full browser acceptance" |
+| Real-AI conversation tests | **Running on GitHub** (`real-ai-coach.yml`, GitHub OIDC sign-in, no stored secret; cumulative ledger ~$0.04 of the owner's $5). Sample: 20 turns per run (17 auto-apply, 2 review-mode, 1 read), live production server, real OpenAI. Run 1: 9/15 (fixes shipped). Run 2 (be467b6): 19/20 — one test-check gap (rest clock not in snapshot). Run 3: harness crash on the new snapshot shape, 0 AI calls (fixed; `REAL_AI_DRY=1` local dry run added so harness bugs never cost a paid run). Run 4 (0042641, 7 AI requests, ~$0.022): **19/20**; pain → AI removed shoulder-loading lifts and asked first; poor sleep → eased-today review; "make that permanent" → AI proposed the plan change and asked; the one miss ("got eight at 180 but could have done two more" answered with advice, no log) is now on-device (81ad0fd) Run 5 (16309de, 4 AI requests, ~$0.012; cumulative ~$0.05): **20/20**, verified on saved state; 16 of 20 turns needed no AI. Caveat: these 20 turns have been used to find and fix bugs, so they are no longer held-out; the next real-AI round must add unseen phrasings before any accuracy claim (target ≥98% on a larger, held-out sample). | `test/real_ai_coach_conversation.py`; report artifact `real-ai-report-<run>`; ledger artifact `real-ai-ledger` |
+| Backend execution and persistence | Server change covered by `test/test-credential.test.cjs`; Coach writes verified by readback in browser suites | — |
+| Physical iPhone | **Not done** | `docs/COACH_DEVICE_TEST_PROCEDURE.md` |
+| Native TestFlight functionality | **Not done.** No native change in this session; procedure covers native speech, wake, music, notifications | same |
+| Full hands-free workout | **Not done** (needs the iPhone procedure, section B) | same |
+
+## Physical-device acceptance (iPhone, TestFlight) — outstanding
+
+| Check | Why it can't be proven in the browser |
+|---|---|
+| Hands-free workout with Guided voice: "give me a minute", "I'm back", "got eight at one thirty five", "throw another 10 on" | Real speech recognition, mic, audio session |
+| Live voice with music playing (CO-§23) | iOS audio session, interruptions, Bluetooth |
+| Rest timer accuracy with the phone locked / app backgrounded | Native timer and notifications |
+| iPhone Duo fold/unfold mid-workout (CO-§31) | Hardware |
+| TestFlight delivery: web changes arrive after reopening; native changes need a new build | Build pipeline |
+
 ## Batch log
 
 - 2026-12-17 batch B (hands-free reliability, on-device): Live weight steps; "same weight as last time"; "what's next" /
@@ -63,7 +113,132 @@ owner's iPhone (TestFlight). All web/browser evidence below is Chromium, not dev
   much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
   with last time per lift. Guided's shared engine gets "change the weight to 200".
 
+- 2026-12-17 real-AI run 2 (GitHub OIDC, 5 AI requests, ~$0.015; cumulative ~$0.015 of $5): 19/20. The one failure
+  ("give me another minute of rest") was a check gap — the snapshot didn't include the rest clock; it does now.
+  Follow-ups shipped (a032300): poor-sleep phrasing ("barely slept") offers the eased-today change; pain reports and
+  "make that permanent" go to AI with context, and without AI pain gets the safe answer first.
+- 2026-12-17 passcode (c2d1778, `native_passcode_accept`): owner chose "built into the iPhone app". The TestFlight
+  upload build reads GitHub secret BEYONDREP_APP_PASSCODE into the app config; the shell gives it only to the BeyondRep
+  page, which saves it as the passcode. Revised: no GitHub secret — the server derives a separate app key from the
+  passcode (APP_BUILD_KEY_VERSION rotates it), and only the TestFlight upload workflow on main can fetch it, with a
+  GitHub OIDC token. Every install gets AI without typing; the website still uses the passcode. Needs a new TestFlight
+  upload build. Web/PWA still shows the passcode field. Not yet verified on an iPhone.
+
+- 2026-12-18 batch B5 (81ad0fd, `coach_floor_intents_accept`, intent unit tests): one sentence carrying a set and its
+  effort ("got 8 at 180, could have done 2 more", "2 in the tank", "rpe 8") logs the set with reps in reserve;
+  "add/finish with N minutes on the bike/rower/treadmill/cardio" adds one steady block to today (library, equipment
+  and avoidance rules apply, Undo); "cut whatever's left after rows" / "I'm done after rows" skips only unstarted
+  lifts after rows. Bug fixed: "drop everything after rows" used to skip rows itself.
+- 2026-12-18 confirmation policy (CO-§8): plan-wide changes (future workouts, deload weeks) always ask; spoken requests
+  keep their yes/no step; typed routine changes to today's workout apply at once with Undo when the setting is on.
+  This was the root cause of the five hosted failures (Recovery Check, Cardio Countdown, Plan Set Targets, Program
+  Locks, Diagnostics): app behavior, not test drift — a "make next week lighter" deload and a spoken "drop the last
+  set" were applying without review. Diagnostics tests the review path, so its seed now sets review mode explicitly.
+
+- 2026-12-18 hosted CI: "full browser acceptance" green on main at 776cc0a (first green since the auto-apply change).
+- 2026-12-18 batch B6 (273e89d, `coach_context_accept`, matrix 53/53): conversation focus — "it"/"that" follow the
+  lift just changed; a mid-workout swap means today (Undo, offers permanence); "make that permanent" turns the chain of
+  today's changes into reviewed plan changes one at a time; "keep today's weight the same" answered; "undo that"
+  reaches past reads only while the workout is exactly as the change left it, and right after a logged set takes
+  that set back. Bug fixed: typed "undo the last set" was promised in replies but did nothing.
+
+- 2026-12-18 real-AI run 6 (a687da0, 12 AI requests, ~$0.038; cumulative ~$0.09): core 20/20; **held-out round of
+  12 new phrasings committed before running: 12/12 by the harness's lenient checks, but a manual read of the replies
+  found 4 real failures** — "skip ahead to curls" removed curls; "forget that last change" was read as a memory delete;
+  "let's knock out 3 more sets of curls" and "flip the order of rows and curls" got AI replies announcing changes
+  ("Adding 3 more sets…", "I'll swap the order…") with nothing applied or offered (false acknowledgments the claim guard
+  missed); "I can only use dumbbells now, someone took the bench" got a text list, no change. Honest held-out result:
+  8/12 = 67%. All five fixed in B7; the harness checks for these turns are tightened so they can't pass on wording.
+- 2026-12-18 batch B7: "skip ahead/jump to X" switches to X; "flip the order of X and Y" / "do X before Y" reorder
+  today (Undo); "knock out/squeeze in N more sets of X"; "forget that last change" undoes; today-only equipment from
+  "I can only use dumbbells now, someone took the bench"; the claimed-change guard now also catches "I'll swap…" and
+  "Adding 3 more sets…" without a change block (asks the AI once for the change, else says nothing changed).
+  Matrix 60/60; `coach_change_accept` and 12 related suites pass.
+
+- 2026-12-18 real-AI run 7 (f2cf642, 15 AI requests, ~$0.049; cumulative ~$0.14 of $5): core 20/20, review-mode 2/2,
+  round-2 phrasings 12/12 after B7 (no longer held-out), **plan-level held-out round 9/10**. Miss: "never schedule outdoor
+  running again" → AI replied "I will ensure outdoor running is not scheduled" with nothing saved. Fixed (B8): that
+  wording now reaches the on-device preference (and only outdoor running is kept out, not every outdoor activity);
+  "I'll ensure / make sure" announcements trigger the claimed-change guard; "can we move tomorrow's workout to
+  Friday?" reaches the day-move path. Running tally of held-out real-AI turns judged before fixes: 17/22 = 77%.
+
+- 2026-12-18 batch B9 (`coach_review_accept`): post-workout review (CO-§21) — "how did I do?", "how was my workout",
+  "did I improve?", "give me a recap", "how did today go" all answer on-device; each lift's top set and volume against
+  the last time it was logged, a new heaviest set when it is one, "first time logged" when there's nothing to compare.
+  Facts only from saved sets; recommendations stay separate.
+
+- 2026-12-18 batch B10–B11 (matrix 92/92, full local regression): typed Coach now handles on-device — correcting the
+  last logged set ("that set was 6 reps not 8", "change my last set to 7 reps at 175"; Undo restores it; it no longer
+  edits a set from an older workout); weight for a named lift ("bump bench up to 190", "make curls 30 pounds"); rest
+  targets ("make the rest 2 minutes", "60 seconds rest on curls", "shorter rest"); adding a library exercise ("add
+  lateral raises"); removing the last exercise; "something else instead of rows"; "I don't have a cable machine today";
+  "end the workout early" (asks); "go back to bench"; reads of the next set's reps/weight, today's total volume and
+  time left; interval blocks ("30 seconds hard and 60 easy for 10 rounds on the bike") using the interval data model.
+  Bugs fixed: that interval sentence started a 30-second rest timer; "what's my target weight" opened the body-weight
+  goal mid-workout. Warm-up/cool-down from Coach followed in B12.
+
+- 2026-12-18 batch B12 (`coach_phase_accept`): warm-up/cool-down from typed Coach (CO-§17) — "skip the warm-up"
+  (Undo), "start my warm-up" / "add a 5 minute warm-up on the bike" (phase timer), "I did a 5 minute warm-up" (record),
+  "warm up done" asks for minutes; same phase records and rules as the Train card, never sets.
+
+- 2026-12-18 real-AI run 8 (64c2995, 30 AI requests, ~$0.079; cumulative ~$0.22 of $5): **held-out round 4: 9/12**.
+  Misses: "ok that last set was actually 7" (AI replied as if corrected; nothing saved), "let's add some tricep
+  pushdowns" (matched a library entry the gym can't do), "tabata on the bike… 20 on 10 off" (AI asked instead of
+  doing it). All three fixed (B13) with matrix cases. Two plan-round "failures" were harness gaps — a reply with
+  choice buttons counts as asking now — and today being Friday changed one answer, which now offers the swap as a
+  choice. Held-out tally judged before fixes: 26/34 = 76%. Matrix 96/96.
+
+- 2026-12-18 batch B14 (`coach_compound_five_accept`): five changes in one message all run (CO-§11) — each part now
+  gets the intent layer as well as the change handlers, "keep it under 45 minutes" is a time check, and named-lift
+  prescriptions ("make bench 4 sets", "do curls for 15 reps") work. Before: 2 of 5 parts were done. `coach_change`
+  test wording for its AI claim-guard cases now names program scope, since the plain wording is handled on-device.
+
+- 2026-12-18 batch B15 (`coach_redesign_accept`, full local regression): redesign today from plain words with the
+  Workout Builder (CO-§9, §20) — "make today an upper-body workout", "replace today's workout with cardio", "make this a
+  recovery workout", "give me something different today", "keep the first two exercises and change everything else"
+  are reviewed (replacing several lifts is a big change), built from this workout's equipment, the athlete's rules and
+  the time left; lifts with logged sets always stay; upper-body redesign verified to add no lower-body lift. "Add more
+  chest work" adds 1–2 Builder-picked chest lifts at once (Undo); "make this harder without adding weight" adds a set
+  and trims rest on lifts not started. Bug fixed: any sentence containing "chest" was treated as a possible symptom
+  and skipped all on-device handling; only chest pain/tightness/pressure wording is now.
+
+- 2026-12-18 batch B16 (`coach_schedule_words_accept`, full local regression): plan and schedule words without a
+  running workout — week read (moved / not-logged days), tomorrow / weekday / next-workout reads, "skip my workout on
+  Saturday" / "skip leg day this week" (reviewed, one week), "I missed yesterday's workout" (the Today card's do-it-today
+  / skip choice), "change my split to push pull legs" (offers the Builder), "make all my workouts 45 minutes".
+
+- 2026-12-18 batch B17 (owner clarification 09:31: a conversational trainer, not a phrase assistant). Routing: a typed
+  message that the on-device layers do not recognize with confidence now goes to the AI trainer instead of a "what
+  should I change?" prompt; only a bare "change my workout" asks. The AI's today changes (swap, remove, add, order,
+  sets/reps/weight/rest) are applied by the app through the same verified path as on-device changes (routine and auto
+  apply on: applied with Undo after the reply is saved; big changes, voice and auto apply off: review); the reply's own
+  "I've changed…" sentences are removed so only the app's verified result claims a change. The AI sees which lift the
+  conversation is about (references: "it", "the other one", "do that tomorrow too", "go back to what we had").
+  Evidence: `coach_ai_today_accept` (mocked AI). New paid suite: 100 multi-turn conversations (`test/coach_dialogues.py`,
+  554 turns, 5–12 exchanges each, committed before any run) judged on saved state per turn, plus a separate
+  conversational-quality pass (`test/coach_dialogue_quality.py`: transcripts, rubric, automatic flags).
+
+- 2026-12-18 real-AI dialogue run 1 (d001–d046 reached; 250 AI requests, ~$0.60, cumulative ~$0.82 of $5): 13/46
+  conversations fully correct, 172/261 turns, **30/99 instructions executed** — far below target. Turns d033–d046 had no
+  reply because the harness counted every POST (sync too) against the request cap and then blocked the AI; fixed (only
+  AI endpoints count; AI raw text and toasts are now recorded per turn). Real defects found and fixed in B18:
+  * the AI's own change block was often dropped: protocol synonyms (`update`, `weight`, `swap`…) not accepted; a retried
+    block for today was reported as "Nothing was changed" even when it applied; "Updating… doing it now" style claims
+    weren't caught; no-op parts (same sets/reps) are now ignored instead of cluttering the result;
+  * any message starting with "ok"/"no" counted as yes/no for a waiting change ("ok which is better for me" applied a
+    swap) — approval must now be the whole message;
+  * "let's do 4 sets of bench" added 4 sets (now: total 4); "that's too light, 105" and "still too light" (about curls)
+    stepped bench up (now: a number, or talk about another lift, goes to the AI with the conversation); "make it 4"
+    was read as 4 reps (now ambiguous → AI); "no it was 6" skipped bench; "I'm gonna do overhead press now instead"
+    didn't switch; "undo again" didn't undo.
+  One expectation was wrong rather than the app: d003.1 "I only have like 30 min left" — the workout already fit
+  (~26 min) and Coach said so; kept as written, counted as a harness miss in this note.
+
 ## Coordination
+- 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
+  workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
+  route shipped 96553ad; whoever merges second must keep both: the iPhone build key for TestFlight installs, trusted
+  devices for the web), #901 (Dot, non-Coach maintenance).
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
   3x5 at 225 on Friday"). This session keeps to the running workout, logging, timers and voice to avoid overlap.

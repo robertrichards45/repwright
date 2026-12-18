@@ -15,6 +15,14 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 
 Codex owns the progression and planned-duration regression work. [#737](https://github.com/robertrichards45/repwright/pull/737) covers compatible regeneration and equipment-cap rep progression in Plan Studio. The duration branch covers the shared planned-workout estimate and Coach's shortening proposal. Claude owns the Builder experience. Dot owns live voice, Guided workout state, phase-timer operation and music. [Program Builder release register](PROGRAM_BUILDER_REGISTER.md)
 
+## Codex · trusted-device AI access · 2026-12-17
+
+- Owner reported the Talk to Coach sheet requiring the shared passcode during TestFlight. The current server uses `APP_PASSCODE`, and Apple/TestFlight identity is not yet a verified BeyondRep account. This beta repair adds one-time operator-approved trusted-device access, a private revocable session store on the existing Railway volume, automatic migration of previously authorized devices, and a Settings/Coach connection action. It does not alter workout data or provider request budgets.
+- Scope: `ai-device-access.js`, authorization and new access routes in `server.js`, health/access controls in `public/app.js`, link and status copy in `public/live-coach.js` and `public/premium.js`, and isolated no-provider fixtures. No native changes, no public secrets or open AI route. Existing Coach parsing/phase/voice execution stays with Claude and Dot. Full customer identity and subscription entitlements remain a separate release gate.
+- Operator activation uses `RW_AI_ACCESS_FILE` on the existing private volume and a dedicated high-entropy `RW_AI_ACCESS_ADMIN_KEY`. Use the admin list and approve routes with the protected operator credential and the exact request ID shown by the requesting device. Revoke a lost device from the admin route. Do not put credentials in logs, the repository, device backups or support messages. The trusted-device store keeps random-token hashes, expiration and device labels only. Browser fixtures prove an approved client can reach a protected AI route, an unapproved client cannot, and access persists and can be revoked. Physical device approval and deployed verification remain open.
+- Integration with the current main preserves Claude's independently capped test credential for AI requests. The test credential cannot migrate into durable trusted-device access; only the legacy app authorization or deliberate device approval can establish that session. The exact browser fixture checks the separate cap and the continued access of an approved device. The later GitHub OIDC workflow credential remains restricted to its existing test route and daily cap, with a synthetic signed-token regression proving it cannot migrate. Codex owns the shared server authorization dispatch until #898's release checks and deployment complete; defer overlapping edits to that specific dispatch during verification.
+- Latest native handoff: Claude's build-key route and TestFlight shell remain supported. The signed 1.5.1 build 1000.17.1 successfully uploaded after fetching its separate app key in Actions run 50192386337. Native installs use the built-in key without requiring trusted-device approval. Existing installs and web users may request revocable trusted-device access. The built-in app key cannot mint a durable trusted-device session. The integrated browser test exercises both paths, and the native passcode fixture still passes. Actual iPhone installation and Coach access await owner confirmation.
+
 ## Codex · trainer acceptance and functional balance · 2026-12-17
 
 - [#748](https://github.com/robertrichards45/repwright/pull/748) is merged and verified on Railway at `d9f1a14`, with the equipment-bound starting loads, proficiency restrictions and 1,018-profile suite. Both hosted checks passed; exact integrated and production browser tests also passed. See [trainer acceptance](TRAINER_PROGRAM_ACCEPTANCE.md).
@@ -306,3 +314,50 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - During an opted-in installed Workout Coach Check-in, an explicit “add a superset round” can name the verified active pair and ask for a second, fresh named confirmation. Only the selected device voice and a quiet, sufficiently long workout interval are eligible; if the review cannot be spoken safely, keep the existing Add round control in Train. Generic replies and stale or echoed transcripts never approve it.
 - Manual and spoken Train now use one exact atomic writer. The speech policy and unchanged reviewed rows are checked in the write transaction. No extra listening or audio calls over detected workout music, no timer or History changes, and no provider use. Browser tests mock the installed bridge; this is not physical microphone, lock-screen, or headphone proof.
+
+## Dot · optional body measurement trends · 2026-12-18
+
+- Scope: read-only trend presentation in `public/body-measurements.js` and the Body chart mount in `public/app.js`, with the existing body measurement unit and browser fixtures. Optional recorded measurements get their own comparisons instead of appearing only in raw History. Like methods and sides stay separate. No measurement writer, backup format, Coach action, or native bridge changes.
+- Acceptance: a local browser fixture saves and revisits both arms with differing methods; only comparable readings show a delta and plotted trend. Browser and unit evidence do not establish physical iPhone behavior.
+
+## Dot · Nutrition journal date navigation · 2026-12-18
+
+- Scope: the Daily log date picker and read-only day selection in `public/app.js`, plus the existing Nutrition browser fixture. No changes to nutrition writes, photo/barcode processing, Coach, or native code.
+- Acceptance: navigate directly to an older diary date, return to local Today after midnight, preserve an unsaved meal description, and leave both saved days untouched.
+
+## Dot · move-aware calendar export · 2026-12-18
+
+- Scope: Connections calendar preview and local calendar file generation in `public/app.js`; the existing one-time schedule move browser fixture. Approved moves retain their original occurrence IDs and rest dates are not exported. Time-zone conversion uses the chosen local time and emits UTC event times. No calendar API or workout schedule write.
+- Acceptance: reviewed dates match the downloaded file after a real in-app move, changing an input requires a new preview, and export does not edit the saved schedule.
+
+## Dot · saved reminder schedule updates · 2026-12-18
+
+- Scope: the existing Settings reminder preset UI and pure preset logic in `public/app.js` and `public/workout-reminders.js`, with their current tests. The update compares the exact saved list in IndexedDB, changes only the reviewed preset, and never activates the draft. No changes to reminder delivery, Coach routes, or native code.
+
+## Dot · backup meal diary overlap review · 2026-12-18
+
+- Scope: the Settings backup review in `public/app.js`, read-only overlap planning in `public/backup-integrity.js`, and the existing atomic restore in `public/db.js`. The optional merge appends identifiable new meal rows only after approval and an exact local day check; existing IDs and legacy days stay untouched. No automatic merging, backup file format, Coach, or native changes.
+
+## Dot · versioned fitness test progress · 2026-12-18
+
+- Scope: read-only recent-attempt differences in `public/fitness-tests.js` and the existing custom fitness unit/browser fixtures. Comparisons use the last two unambiguous dates on the same saved rules version and normalize compatible units. Missing results stay unknown. No new rules or official readiness claims, writes, Coach, or native changes.
+
+## Dot · reusable meals from exact diary rows · 2026-12-18
+
+- Scope: `public/premium.js` Saved Meals review and `public/db.js` local save, plus the existing Nutrition browser fixture. The selected journal date, exact displayed entries, and current saved list are checked together; a stale review saves nothing. No meal diary, Coach, provider, or native changes.
+
+## Dot · review a saved meal portion · 2026-12-18
+
+- Scope: Saved Meals in `public/premium.js`, offline portion arithmetic in `public/nutrition-review.js`, and exact local append in `public/db.js`. Full-portion Log still works; a separate portion review shows the dated journal and does not write until confirmed. Only recorded amounts scale; missing nutrients stay missing. No changes to Coach, dietary guidance, provider or native behavior.
+
+## Dot · manage reusable meals without changing the diary · 2026-12-18
+
+- Scope: existing Saved Meals sheet in `public/premium.js`, exact local preset update in `public/db.js`, and `test/premium.py`. Review a rename or removal before writing; compare the exact preset and keep neighboring presets, diary entries and other settings unchanged. No Coach, native or provider changes.
+
+## Dot · keep a reviewed meal outline and its times together · 2026-12-18
+
+- Scope: Nutrition's existing meal outline save in `public/premium.js`, field-scoped local write in `public/db.js`, and Nutrition browser fixtures. Reject stale outline or food preferences without editing the diary or preferences; keep local clock times aligned with the reviewed slot order. No changes to meal generation, Coach actions, providers, or native code.
+
+## Dot · keep Nutrition CSV amounts intact · 2026-12-18
+
+- Scope: BeyondRep diary CSV re-import in `public/app.js`, local append in `public/db.js`, and the Nutrition browser fixture. Restore exact recorded amounts and missing values, preserving repeated portions without duplicating a re-import. Keep third-party CSV normalization and the export format unchanged. CSV remains a diary export, not a full backup of contextual metadata.

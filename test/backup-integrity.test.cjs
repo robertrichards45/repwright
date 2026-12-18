@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
-const {add,verify}=require('../public/backup-integrity');
+const {add,verify,mergeMealDay}=require('../public/backup-integrity');
 const digest=async s=>createHash('sha256').update(s).digest('hex');
 const record=()=>({app:'Repwright',version:1,state:{settings:{unit:'lb',name:'fixture'}},programs:[],sessions:[{id:'a',exercises:[]}]});
 test('new backup checksums survive JSON formatting and reordered object keys',async()=>{
@@ -72,4 +72,72 @@ test('restore rejects ambiguous duplicate IDs in checksummed and legacy backups'
   const input=record();
   input.programs.push({id:input.sessions[0].id});
   assert.equal(await verify(input,digest),'legacy','Different collections have independent IDs');
+});
+
+test('restore refuses unreadable meal rows but accepts dates with older record shapes',async()=>{
+  for(const row of [null,[],17,"old-entry"]){
+    const source={...record(),meals:{"2026-12-07":[{name:"Valid row"},row]}};
+    const checked=await add(source,digest);
+    for(const backup of [source,checked]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid meal log entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const older={...record(),meals:{"2026-12-07":[{name:"Older entry",cal:25}],"2026-12-08":[]}};
+  assert.equal(await verify(older,digest),"legacy");
+  assert.equal(await verify(await add(older,digest),digest),"checked");
+});
+
+test('unreadable active and finished exercise or set rows fail before restore',async()=>{
+  for(const exercise of [null,[],3,{sets:"not rows"},{sets:[null]},{sets:[2]},{sets:[[]]}]){
+    for(const area of ["active","sessions"]){
+      const draft=record(), workout={id:"bad",exercises:[exercise]};
+      if(area==="active")draft.active=workout;
+      else draft.sessions.push(workout);
+      for(const backup of [draft,await add(draft,digest)]){
+        const before=JSON.stringify(backup);
+        await assert.rejects(verify(backup,digest),/invalid workout entries. No records changed/);
+        assert.equal(JSON.stringify(backup),before);
+      }
+    }
+  }
+  const legacy=record();
+  legacy.sessions[0].exercises=[{name:"Phase"},{sets:null,olderFlag:true},{sets:[{r:"8"}]}];
+  assert.equal(await verify(legacy,digest),"legacy");
+  assert.equal(await verify(await add(legacy,digest),digest),"checked");
+});
+
+test('unambiguous active restore preserves legacy rows and scopes set IDs to one exercise',async()=>{
+  for(const exercises of [
+    [{uid:"same",name:"First"},{uid:"same",name:"Second"}],
+    [{uid:"one",sets:[{id:"same",r:"5"},{id:"same",r:"8"}]}],
+  ]){
+    const source={...record(),active:{id:"running",exercises}};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/ambiguous active workout entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const source={...record(),active:{id:"running",exercises:[
+    {uid:"first",exId:"bench",sets:[{id:"one"},{r:"5"},{r:"8"}]},
+    {uid:"second",exId:"bench",sets:[{id:"one"}]},
+    {name:"Old exercise"},{name:"Older exercise"}]}};
+  assert.equal(await verify(source,digest),"legacy");
+  assert.equal(await verify(await add(source,digest),digest),"checked");
+});
+
+test('meal overlap keeps local entries and adds only distinct precise IDs',()=>{
+  const local=[{id:'same-date-local',name:'Kept',cal:100}];
+  const incoming=[{id:'same-date-local',name:'Do not overwrite',cal:200},{id:'new-row',name:'Add',cal:210,source:'manual'}];
+  const before=JSON.stringify(local);
+  const result=mergeMealDay(local,incoming);
+  assert.deepEqual(result,{expected:before,next:[local[0],incoming[1]],added:1});
+  assert.equal(JSON.stringify(local),before);
+  assert.equal(mergeMealDay(result.next,incoming),null);
+  for(const ambiguous of [[{name:'legacy'}],[{id:''}],[{id:'duplicate'},{id:'duplicate'}],[null]]){
+    assert.equal(mergeMealDay(local,ambiguous),null);
+    assert.equal(mergeMealDay(ambiguous,incoming),null);
+  }
 });

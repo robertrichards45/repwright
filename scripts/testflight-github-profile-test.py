@@ -45,6 +45,32 @@ class GithubSigningPolicy(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 module.export_policy({**self.profile, "Entitlements": {**self.profile["Entitlements"], **changes}}, self.team, self.now)
 
+    def widget(self, **changes):
+        base = {
+            "UUID": "1d2c3b4a-0000-4b4e-976a-cf17662766c8", "ExpirationDate": dt.datetime(2027, 1, 1), "TeamIdentifier": [self.team],
+            "Entitlements": {"application-identifier": self.team + "." + module.WIDGET,
+                             "com.apple.security.application-groups": [module.APP_GROUP]},
+        }
+        return {**base, **changes}
+
+    def test_widget_profile_is_mapped_when_both_profiles_have_the_app_group(self):
+        app = {**self.profile, "Entitlements": {**self.profile["Entitlements"], "com.apple.security.application-groups": [module.APP_GROUP]}}
+        policy = module.export_policy(app, self.team, self.now, self.widget())
+        self.assertEqual(policy["provisioningProfiles"], {module.BUNDLE: app["UUID"], module.WIDGET: self.widget()["UUID"]})
+        self.assertEqual(module.export_policy(self.profile, self.team, self.now)["provisioningProfiles"], {module.BUNDLE: self.profile["UUID"]})
+
+    def test_refuses_mismatched_widget_signing(self):
+        app = {**self.profile, "Entitlements": {**self.profile["Entitlements"], "com.apple.security.application-groups": [module.APP_GROUP]}}
+        with self.assertRaises(ValueError):
+            module.export_policy(self.profile, self.team, self.now, self.widget())  # app lacks the App Group
+        for widget in [
+            self.widget(Entitlements={"application-identifier": self.team + "." + module.BUNDLE, "com.apple.security.application-groups": [module.APP_GROUP]}),
+            self.widget(Entitlements={"application-identifier": self.team + "." + module.WIDGET}),
+            self.widget(ProvisionedDevices=["x"]), self.widget(ExpirationDate=self.now), self.widget(UUID="bad"),
+        ]:
+            with self.subTest(widget=widget), self.assertRaises(ValueError):
+                module.export_policy(app, self.team, self.now, widget)
+
 
 if __name__ == "__main__":
     unittest.main()

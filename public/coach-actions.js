@@ -2776,7 +2776,9 @@
   function parseGearToday(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
-    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(t);
+    // "I can only use dumbbells now, someone took the bench": the reason after a comma or "because" is dropped.
+    const lead = t.replace(/\bcan only use\b/, "can use only").replace(/\bcan only do\b/, "can use only").split(/,|;| (?:because|since|cause|cuz|someone|somebody|some guy|the \w+ (?:is|are) (?:taken|busy|broken)) /)[0].trim();
+    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|now|at the moment|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(lead);
     if (!m) return null;
     const words = m[1].split(/,? and |, | & | plus /).map(w => w.replace(/^(?:a |an |some |my |the )/, "").trim()).filter(Boolean);
     const gear = [];
@@ -2789,7 +2791,7 @@
     if (!t || String(text).includes("?")) return null;
     if (/\b(?:today|tonight|right now|this (?:morning|evening|afternoon|week))\b/.test(t)) return null;
     return /^(?:i )?(?:don'?t|do not|never|no longer) (?:want to |like to |wanna )?(?:work ?out|train|exercise|run|ride|bike|cycle|do (?:cardio|anything|workouts?)) (?:outside|outdoors)(?: anymore| again)?$/.test(t)
-      || /^(?:no more|stop giving me|stop programming|never program) outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)$/.test(t)
+      || /^(?:no more|stop giving me|stop programming|stop scheduling|never program|never schedule|never plan|never put|never give me|don'?t (?:schedule|program|give me|put)|do not (?:schedule|program|give me|put)) (?:any )?outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)(?: (?:again|anymore|ever|in my plan|in my program))*$/.test(t)
       || /^(?:keep me|i want to train|i only (?:want to )?(?:train|work ?out)) indoors?(?: only)?$/.test(t) ? {} : null;
   }
   // "Build me a chest workout for today", "make me a 30 minute leg workout", "give me a workout for today":
@@ -4111,6 +4113,9 @@
 
   function parseTime(text) {
     const t = normalize(text);
+    // "Make (all) my workouts 45 minutes" / "keep my workouts under 45 minutes": every workout in the plan.
+    const plural = /^(?:make|keep|set|cap|limit|change|get) (?:all (?:of )?)?(?:my |the |every )?(?:workouts|sessions|training days|lifting days)(?: (?:to|at|under|around|about|below|within))? (\d{2,3}) ?(?:min|mins|minutes)(?: (?:long|each|max|or less|tops))*$/.exec(t);
+    if (plural) return {minutes:Number(plural[1]), remaining:false, scope:"program"};
     if (!/\b(?:only (?:have|got)|i(?:'ve| have) (?:only )?got|have (?:only )?got|only)\b.*\b(?:min|minutes?|hour)|\b(?:shorter|too long|take too long|takes too long)\b/.test(t)) return null;
     const m = /\b(\d{2,3}|[a-z]+(?: [a-z]+)?) ?(?:min|minutes?)\b/.exec(t);
     let minutes = m ? (num(m[1]) || num(m[1].split(" ")[0]) + (num(m[1].split(" ")[1]) || 0)) : /\ban hour\b/.test(t) ? 60 : /\bhalf (?:an )?hour\b/.test(t) ? 30 : NaN;

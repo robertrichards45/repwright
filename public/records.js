@@ -72,6 +72,37 @@
     return out;
   }
 
+  // Chart one best measured set per completed session and load convention.
+  // Never join per-dumbbell, total, or ambiguous historical weights.
+  function strengthEstimateSeries(sessions, exId, {now = Date.now(), basis = basisOf, day = s => s.start} = {}) {
+    const grouped = new Map();
+    for (const session of sessions || []) {
+      if (!session || session.completionOnly || !validTime(session.start) || session.start > now ||
+          !Array.isArray(session.exercises)) continue;
+      const best = new Map();
+      for (const exercise of session.exercises) {
+        if (exercise?.exId !== exId) continue;
+        const key = basis(exercise) ?? "";
+        if (!["", "each", "total"].includes(key)) continue;
+        for (const set of workingSets(exercise)) {
+          if (set.r > MAX_E1RM_REPS) continue;
+          const estimate = e1rm(set.lb, set.r);
+          if (!Number.isFinite(estimate) || estimate <= (best.get(key)?.estimate || 0)) continue;
+          best.set(key,{estimate,loadLb:set.lb,reps:set.r});
+        }
+      }
+      if (!best.size) continue;
+      const date = day(session);
+      if (!validTime(date)) continue;
+      for (const [key,point] of best) {
+        if (!grouped.has(key)) grouped.set(key,[]);
+        grouped.get(key).push({date,start:session.start,...point,sessionId:session.id});
+      }
+    }
+    return [...grouped].map(([basis,points])=>({basis,points:points.sort((a,b)=>a.date-b.date||a.start-b.start)}))
+      .sort((a,b)=>b.points.length-a.points.length||a.basis.localeCompare(b.basis));
+  }
+
   // Short, specific text in the athlete's display unit.
   function describe(record, units) {
     const show = lb => { const v = units === "kg" ? lb * KG : lb; return String(Math.round(v * 2) / 2).replace(/\.0$/, ""); };
@@ -154,7 +185,7 @@
     return rows.filter(row => row.id === moved.id || originals.get(row.id) !== JSON.stringify(row));
   }
 
-  const api = Object.freeze({find, describe, workingSets, milestones, shareText, mondayOf, correctedHistory, movedHistory});
+  const api = Object.freeze({find, describe, workingSets, strengthEstimateSeries, milestones, shareText, mondayOf, correctedHistory, movedHistory});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWRecords = api;
 })(typeof window !== "undefined" ? window : globalThis);

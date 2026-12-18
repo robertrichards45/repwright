@@ -348,6 +348,205 @@ async def correct_exact_manual_diary_entry(browser):
     await ctx.close()
 
 
+async def jump_to_saved_diary_date(browser):
+    ctx=await browser.new_context(viewport={"width":320,"height":700},timezone_id="America/New_York",service_workers="block")
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            posts.append(r.request.method)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    await page.clock.install(time="2026-12-09T23:58:00-05:00")
+    await page.goto(BASE+"/#fuel")
+    await page.evaluate("""async()=>{
+      await RWDB.put('meals','2026-10-17',[{id:'older',name:'October lunch',cal:250,protein:12}]);
+      await RWDB.put('meals','2026-12-09',[{id:'today',name:'December dinner',cal:470,protein:20}]);
+    }""")
+    await page.reload()
+    journal=page.get_by_role("region",name="Daily log")
+    choose=page.get_by_role("button",name="Choose journal date",exact=True)
+    await expect(journal).to_contain_text("December dinner")
+    before=await page.evaluate("()=>RWDB.all('meals')")
+    await expect(choose).to_be_visible(timeout=3000)
+    draft=page.get_by_role("textbox",name="Describe a meal")
+    await draft.fill("Unsaved meal")
+    await choose.click()
+    await expect(page.get_by_role("dialog",name="Choose journal date")).to_have_count(0)
+    await expect(draft).to_have_value("Unsaved meal")
+    await draft.fill("")
+    await choose.click()
+    dialog=page.get_by_role("dialog",name="Choose journal date")
+    field=dialog.get_by_label("Journal date")
+    await field.fill("2026-12-12")
+    await dialog.get_by_role("button",name="Show date").click()
+    await expect(dialog.get_by_role("status")).to_contain_text("today or an earlier date")
+    await field.fill("2026-10-17")
+    await expect(journal).to_contain_text("December dinner")
+    await dialog.get_by_role("button",name="Show date").click()
+    await expect(dialog).to_have_count(0)
+    await expect(journal).to_contain_text("October lunch")
+    await expect(journal).not_to_contain_text("December dinner")
+    await expect(choose).to_be_focused()
+    await page.clock.fast_forward(130_000)
+    await page.evaluate("()=>window.dispatchEvent(new Event('focus'))")
+    await expect(journal).to_contain_text("October lunch")
+    await choose.click()
+    await dialog.get_by_role("button",name="Today",exact=True).click()
+    await expect(journal).to_contain_text("Nothing logged.")
+    await choose.click()
+    await expect(field).to_have_value("2026-12-10")
+    await dialog.get_by_role("button",name="Cancel").click()
+    await page.get_by_role("button",name="Previous day").click()
+    await expect(journal).to_contain_text("December dinner")
+    assert await page.evaluate("()=>RWDB.all('meals')")==before and not posts
+    await ctx.close()
+
+async def save_reusable_meal_from_exact_diary(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    page=await ctx.new_page()
+    page.set_default_timeout(6500)
+    await page.clock.set_fixed_time("2026-12-09T12:00:00Z")
+    await page.goto(BASE+"/#fuel")
+    day="2026-12-09"
+    await page.evaluate("""async day=>{
+      const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      await RWDB.put('kv','state',{...state,savedMeals:[]});
+      await RWDB.put('meals',day,[{id:'appeared',name:'Turkey wrap',cal:200},{id:'other',name:'Apple',cal:80}]);
+    }""",day)
+    await page.reload()
+    open_saved=page.get_by_role("button",name="Saved meals",exact=True)
+    dialog=page.get_by_role("dialog",name="Saved meals")
+    await open_saved.click()
+    await expect(dialog.get_by_label("Turkey wrap")).to_be_checked()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    # The durable day changes after the sheet opened; the checkbox still shows Turkey wrap.
+    await page.evaluate("""async day=>{
+      const items=await RWDB.get('meals',day);
+      await RWDB.put('meals',day,[{id:'replacement',name:'Soup',cal:160},items[1]]);
+    }""",day)
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("The diary changed",timeout=3500)
+    assert (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]==[]
+    await page.reload()
+    await open_saved.click()
+    await expect(dialog.get_by_label("Soup")).to_be_checked()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    # A newer reusable meal from another window cannot be replaced either.
+    await page.evaluate("""async()=>{
+      const state=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...state,savedMeals:[{id:'peer-preset',name:'Peer meal',items:[{name:'Orange',cal:80}]}]});
+    }""")
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("Saved meals changed")
+    assert [row["id"] for row in (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]]==["peer-preset"]
+    await page.reload()
+    await open_saved.click()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    before=await page.evaluate("d=>RWDB.get('meals',d)",day)
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("Meal saved.")
+    result=(await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]
+    assert len(result)==2 and result[0]["id"]=="peer-preset" and result[1]["name"]=="Lunch"
+    assert result[1]["items"]==[{"name":"Soup","cal":160}]
+    assert await page.evaluate("d=>RWDB.get('meals',d)",day)==before
+    await ctx.close()
+
+async def protect_reviewed_meal_outline(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="America/New_York",service_workers="block")
+    mock_ai=False
+    mock_calls=[]
+    async def local(r):
+        url=r.request.url.split("?")[0]
+        if url==BASE+"/api/ai" and r.request.method=="POST" and mock_ai:
+            mock_calls.append(r.request.post_data_json["task"])
+            return await r.fulfill(json={"json":{"schedule":[["lentils","chickpeas","beans"]]}})
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mock_ai,"provider":"openai" if mock_ai else None,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    peer=await ctx.new_page()
+    await peer.route("**/outline-peer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await peer.goto(BASE+"/outline-peer")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    await page.goto(BASE+"/#fuel")
+    async def build():
+        await page.get_by_role("button",name="Meal planning",exact=True).click()
+        await page.get_by_role("button",name="Open meal planner",exact=True).click()
+        sheet=page.get_by_role("dialog",name="Meal planner")
+        await sheet.get_by_text("Set meal times (optional)",exact=True).click()
+        await sheet.get_by_label("Meal 1 time").fill("22:00")
+        await sheet.get_by_label("Meal 2 time").fill("02:00")
+        await sheet.get_by_role("button",name="Build offline",exact=True).click()
+        await expect(sheet.locator("time").first).to_have_text("22:00")
+        return sheet.get_by_role("button",name="Save this meal outline",exact=True)
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state')||{};
+      const mealOutline=[['peer-a','peer-b']];
+      await RWDB.put('kv','state',{...s,mealOutline,mealOutlineTimes:{outlineKey:JSON.stringify(mealOutline),slots:['20:00','23:00']}});
+    }""")
+    await save.click()
+    await expect(page.locator("#mpPreview")).to_contain_text("A saved meal outline changed")
+    pair=await peer.evaluate("""async()=>{const s=await RWDB.get('kv','state');return [s.mealOutline,s.mealOutlineTimes.slots]}""")
+    assert pair==[[["peer-a","peer-b"]],["20:00","23:00"]]
+    await page.reload()
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...s,profile:{...s.profile,foodPreferences:{diet:'vegan',avoid:'egg'}},settings:{...s.settings,peerSetting:true}});
+    }""")
+    await save.click()
+    await expect(page.locator("#mpPreview")).to_contain_text("Your saved food choices changed")
+    assert await peer.evaluate("async()=> (await RWDB.get('kv','state')).profile.foodPreferences.diet")=="vegan"
+    await page.reload()
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...s,settings:{...s.settings,anotherSetting:'keep'},savedMeals:[{id:'peer-preset',name:'Peer meal',items:[]}]});
+    }""")
+    await save.evaluate("b=>{b.click();b.click();}")
+    await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    saved=await peer.evaluate("()=>RWDB.get('kv','state')")
+    assert saved["profile"]["foodPreferences"]=={"diet":"vegan","avoid":"egg"}
+    assert saved["settings"]["anotherSetting"]=="keep" and saved["savedMeals"][0]["id"]=="peer-preset"
+    assert saved["mealOutline"]!=pair[0] and saved["mealOutlineTimes"]["slots"][:2]==["22:00","02:00"]
+    # A fresh intentional review in the same sheet may replace its own previous save.
+    await page.get_by_label("Meal 1 time").fill("21:45")
+    await page.get_by_role("button",name="Build offline",exact=True).click()
+    await page.get_by_role("button",name="Save this meal outline",exact=True).click()
+    await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    await page.reload()
+    await page.get_by_role("button",name="Meal planning",exact=True).click()
+    await page.get_by_role("button",name="Open meal planner",exact=True).click()
+    await page.get_by_role("button",name="View saved outline",exact=True).click()
+    await expect(page.locator("#mpPreview time").first).to_have_text("21:45")
+    # The existing optional assisted preview still survives its consent sheet; HTTP is mocked.
+    mock_ai=True
+    await page.reload()
+    await page.get_by_role("button",name="Meal planning",exact=True).click()
+    await page.get_by_role("button",name="Open meal planner",exact=True).click()
+    await page.get_by_label("Meals per day").select_option("3")
+    await page.get_by_role("button",name="Build with AI",exact=True).click()
+    await page.get_by_role("button",name="Allow AI features",exact=True).click()
+    plan=page.get_by_role("dialog",name="Meal plan")
+    await expect(plan.locator("time").first).to_have_text("21:45")
+    await plan.get_by_role("button",name="Save this meal outline",exact=True).click()
+    await expect(plan.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    assert mock_calls==["json"]
+    assert await page.evaluate("()=>RWDB.all('meals')")==[]
+    await ctx.close()
+    print("PASS exact meal outline and overnight times survive, preserving recent peer settings and rejecting stale reviews")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -458,6 +657,23 @@ async def main():
         # A different source with the same name and amount is a different entry.
         await import_csv(b"Date,Food,Calories,Source\n2026-12-04,Round trip bar,120.4,import\n")
         await page.wait_for_function("()=>/Imported 1 food entr/.test(document.querySelector('.toast')?.innerText||'')")
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
+
+        # BeyondRep CSV keeps unknown distinct from zero and retains repeated portions.
+        precise=b"Date,Food,Calories,Protein (g),Carbs (g),Fat (g),Source,Meal,Saved portions\n2026-12-04,Portion,50.125,,0,1.125,manual,,\n2026-12-04,Portion,50.125,,0,1.125,manual,,\n2026-12-04,Portion,50.125,0,0,1.125,manual,,\n"
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 3 food entries")).to_be_visible()
+        precise_rows=await page.evaluate("()=>RWDB.get('meals','2026-12-04')")
+        assert [r.get("protein") for r in precise_rows]==[None,None,0],precise_rows
+        assert [r["cal"] for r in precise_rows]==[50.125]*3 and [r["fat"] for r in precise_rows]==[1.125]*3
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('meals','2026-12-04')")==precise_rows
+        await page.evaluate("async()=>{await RWDB.put('meals','2026-12-04',[(await RWDB.get('meals','2026-12-04'))[0]]);}")
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 2 food entries")).to_be_visible()
+        partial=await page.evaluate("()=>RWDB.get('meals','2026-12-04')")
+        assert partial[0]==precise_rows[0] and [r.get("protein") for r in partial]==[None,None,0]
         await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
 
         # Failure after the first write rolls the entire file back.
@@ -885,8 +1101,11 @@ async def main():
         assert await coach.evaluate("()=>!__nutritionPhoneSpeech.length&&!__nutritionNative.some(m=>m.type==='guidedCue')")
         assert not requests,requests
         await coach_ctx.close()
+        await save_reusable_meal_from_exact_diary(browser)
+        await jump_to_saved_diary_date(browser)
         await direct_train_typed_portion(browser)
         await correct_exact_manual_diary_entry(browser)
+        await protect_reviewed_meal_outline(browser)
         await browser.close()
     print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import, atomic rollback, and reviewed offline Coach portion intake")
 
