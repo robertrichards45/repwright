@@ -35,12 +35,12 @@ struct TodayProvider: TimelineProvider {
     TodayEntry(date: Date(), summary: TodaySummary(name: "Today's workout", when: "Today", minutes: 45, exercises: 8, done: 0, planned: 4, active: false))
   }
   func getSnapshot(in context: Context, completion: @escaping (TodayEntry) -> Void) {
-    completion(TodayEntry(date: Date(), summary: loadSummary() ?? placeholder(in: context).summary))
+    completion(TodayEntry(date: Date(), summary: nil))
   }
   func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
     // The app reloads the widget whenever its data changes; refresh hourly as a fallback.
     let next = Calendar.current.date(byAdding: .hour, value: 1, to: Date()) ?? Date().addingTimeInterval(3600)
-    completion(Timeline(entries: [TodayEntry(date: Date(), summary: loadSummary())], policy: .after(next)))
+    completion(Timeline(entries: [TodayEntry(date: Date(), summary: nil)], policy: .after(next)))
   }
 }
 
@@ -117,22 +117,31 @@ struct TodayWidgetView: View {
   }
 }
 
-struct TodayWidget: Widget {
-  var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "BeyondRepToday", provider: TodayProvider()) { entry in
-      TodayWidgetView(entry: entry)
-        .widgetURL(URL(string: "repwright://today"))
-        .containerBackground(for: .widget) { forged }
+// First release is a Home Screen shortcut. Keep titles and workout
+// progress out of the widget until their visibility is deliberately enabled.
+struct WorkoutShortcutView: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label("BEYONDREP", systemImage: "figure.strengthtraining.traditional")
+        .font(.caption.weight(.bold)).foregroundStyle(crimson)
+      Spacer(minLength: 0)
+      Text("Open workout").font(.headline).foregroundStyle(steel)
+      Text("Today or in progress").font(.caption).foregroundStyle(steel)
     }
-    .configurationDisplayName("Today's workout")
-    .description("Your next BeyondRep workout and this week's progress.")
-    .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    .padding(12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
   }
 }
 
-@main
-struct BeyondRepWidgets: WidgetBundle {
-  var body: some Widget {
-    TodayWidget()
+struct TodayWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: "BeyondRepToday", provider: TodayProvider()) { _ in
+      WorkoutShortcutView()
+        .widgetURL(URL(string: "repwright://workout"))
+        .containerBackground(for: .widget) { forged }
+    }
+    .configurationDisplayName("BeyondRep Workout")
+    .description("Open today's workout or return to one in progress.")
+    .supportedFamilies([.systemSmall, .systemMedium])
   }
 }
