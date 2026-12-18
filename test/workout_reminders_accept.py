@@ -102,8 +102,21 @@ async def main():
         await page.goto(BASE+"/#today")
         await expect(card).to_be_visible()
         await expect(card).to_contain_text("Ready to move? This is your workout window.")
+        # A second window must hide the card after the first snoozes it,
+        # without a reload, a click on stale controls, or unrelated data writes.
+        peer=await ctx.new_page()
+        await peer.clock.set_fixed_time(datetime(2026,12,7,23,50,tzinfo=timezone.utc))
+        await peer.goto(BASE+"/#today")
+        peer_card=peer.get_by_role("region",name="Workout reminder",exact=True)
+        await expect(peer_card).to_be_visible()
+        await page.bring_to_front()
         await card.get_by_role("button",name="Snooze 15 min").click()
         await expect(card).to_have_count(0)
+        await peer.bring_to_front()
+        await expect(peer_card).to_have_count(0,timeout=4000)
+
+        await peer.close()
+
         # Changing wording alone must not reset today's snooze or the release window.
         await page.goto(BASE+"/#settings")
         tone=config.get_by_label("Reminder tone")

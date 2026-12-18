@@ -880,6 +880,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
   }
+  if(event?.store==="kv")void syncTodayWorkoutReminder();
   // Diary writes in another window refresh the Nutrition journal here right away (workout data reloads below).
   if(event?.store==="meals"&&typeof refreshFuelDay==="function")void refreshFuelDay();
   queueOtherWindowRefresh();
@@ -1159,6 +1160,23 @@ function refreshWorkoutReminder(){
   const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
+// A snooze or skip in another window is device-local, but applies to Today
+// here as well. Do not rebuild Settings or adopt a read that predates a local save.
+let reminderReadRun=0;
+async function syncTodayWorkoutReminder(){
+  const canRead=()=>appLoaded&&route()==="today"&&!document.hidden&&!workoutReminderSaving;
+  if(!canRead())return;
+  const before=workoutReminders,run=++reminderReadRun;
+  let stored;
+  try{stored=await RWDB.get("kv","workoutReminders");}catch{return;}
+  if(run!==reminderReadRun||!canRead()||workoutReminders!==before)return;
+  const next=stored??null;
+  if(!sameJson(next,before))workoutReminders=next;
+  refreshWorkoutReminder();
+}
+window.addEventListener("focus",()=>void syncTodayWorkoutReminder());
+window.addEventListener("hashchange",()=>void syncTodayWorkoutReminder());
+document.addEventListener("visibilitychange",()=>void syncTodayWorkoutReminder());
 // Connection/health redraws must not replace the local reminder form before an explicit Save.
 const workoutReminderDraftBaselines=new WeakMap();
 function workoutReminderDraftStamp(form){

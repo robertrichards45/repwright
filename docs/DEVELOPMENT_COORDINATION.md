@@ -373,3 +373,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep dated workout records visible immediately in Progress · 2026-12-18
 
 - Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.
+
+### Dot · foreground reminder synchronization · 2026-12-18
+
+- Scope: Today's workout reminder card and the existing reminder browser fixture. A snooze in another window is reflected on Today without reloading or using a stale button. Only the reminder card refreshes; the Settings draft, other reminders, workout plan/history, and existing durable write guards are unchanged. No notifications, native code or Coach changes.
