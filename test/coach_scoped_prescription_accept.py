@@ -351,6 +351,20 @@ async def main():
         await expect(r).to_contain_text(f"None of your {squat_day} workouts include")
         check(await page.evaluate(BLOCKS) == original, "a weekday difference without the lift saves nothing")
 
+        # "Remove the last set of squats on Saturday" is an instruction about the plan: "the last set" is not "last Saturday".
+        card = await say(f"remove the last set of squats on {squat_day}")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the next-weekday set review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        changed = [x for x in squats if x[2] == 2]
+        check(len(changed) == 1 and len(changed[0][0]) == 1 and all(x[2] == 3 for x in squats if x not in changed), f"only the next {squat_day} back squat lost a set {squats}")
+        check(all(x[2] == 3 for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat keeps 3 sets")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the next-weekday squat sets")
+
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
