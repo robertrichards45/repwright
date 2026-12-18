@@ -77,3 +77,21 @@ test('restoring a missing legacy value cannot inherit unrelated stale measuremen
   assert.equal(local[0].measurementMeta.weight.original,94);
   assert.equal(B.mergeBackup([],result.records).records[0].weight,210);
 });
+
+test('additional trend cards show valid recorded measurements without pairing sides',()=>{
+  const readings=[
+    {date:'2026-11-15',leftArm:15,rightArm:17,measurementMeta:{leftArm:{method:'tape'},rightArm:{method:'clinical'}}},
+    {date:'2026-12-01',leftArm:14,measurementMeta:{leftArm:{method:'tape'}}},
+    {date:today,leftArm:13,rightArm:18,rightThigh:Infinity,leftThigh:'23',measurementMeta:{leftArm:{method:'tape'},rightArm:{method:'tape'}}},
+    {date:'invalid',hips:36}
+  ];
+  assert.deepEqual(B.trendKeys(readings),['weight','bodyFatPct','waist','leftArm','rightArm']);
+  const left=B.trend(readings,'leftArm','cm');
+  assert.equal(left.change,-2.54);
+  assert.equal(left.baselineChange,-5.08);
+  assert.equal(B.trend(readings,'rightArm','cm').change,null);
+  const view=B.render(readings,today,{bodyLengthUnit:'cm'});
+  assert.match(view,/-5\.08 cm since baseline/);
+  assert.match(view,/id="bodyChart_leftArm"/);
+  assert.doesNotMatch(view,/id="bodyChart_rightArm"|aria-label="Left thigh"/);
+});

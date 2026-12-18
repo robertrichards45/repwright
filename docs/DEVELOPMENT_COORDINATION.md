@@ -314,3 +314,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - During an opted-in installed Workout Coach Check-in, an explicit “add a superset round” can name the verified active pair and ask for a second, fresh named confirmation. Only the selected device voice and a quiet, sufficiently long workout interval are eligible; if the review cannot be spoken safely, keep the existing Add round control in Train. Generic replies and stale or echoed transcripts never approve it.
 - Manual and spoken Train now use one exact atomic writer. The speech policy and unchanged reviewed rows are checked in the write transaction. No extra listening or audio calls over detected workout music, no timer or History changes, and no provider use. Browser tests mock the installed bridge; this is not physical microphone, lock-screen, or headphone proof.
+
+## Dot · optional body measurement trends · 2026-12-18
+
+- Scope: read-only trend presentation in `public/body-measurements.js` and the Body chart mount in `public/app.js`, with the existing body measurement unit and browser fixtures. Optional recorded measurements get their own comparisons instead of appearing only in raw History. Like methods and sides stay separate. No measurement writer, backup format, Coach action, or native bridge changes.
+- Acceptance: a local browser fixture saves and revisits both arms with differing methods; only comparable readings show a delta and plotted trend. Browser and unit evidence do not establish physical iPhone behavior.
