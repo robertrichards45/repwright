@@ -265,6 +265,8 @@
     // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
     const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));
     if (tl && ctx.active && !asks) { const n = Number(tl[1]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }
+    const keep = /^(?:keep|make|get) (?:it|this|the workout|today|everything|the whole thing|the session)(?: all)? (?:under|to|within|at|below) (?:about )?(\d{1,3}) ?(?:minutes?|mins?)$|^(?:under|in under|within) (\d{1,3}) ?(?:minutes?|mins?)(?: total| please)?$/.exec(t);
+    if (keep && ctx.active && !asks) { const n = Number(keep[1] || keep[2]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }
     // Navigation and finishing.
     if (/^(?:what is next|what now|what am i doing next|what is coming up|what is up next|whats next|next|what next|what do i do now|what do i do next|now what)$/.test(t))
       return out("next_info", "what's next");
@@ -308,6 +310,9 @@
     m = /^(?:change|make|set|switch|do|bump|drop|put) (this|it|that)(?: exercise| lift| one)? (?:to |at )?(\d{1,2}) (reps?|sets?)(?: (?:instead|today|now))?$/.exec(t);
     const referent = m && (m[1] !== "this" && ctx.focus || ctx.current);
     if (m && ctx.active && referent) return out("prescribe", `change ${referent} to ${Number(m[2])} ${/^r/.test(m[3]) ? "reps" : "sets"}`, {exercise:referent});
+    // A named lift: "make bench 4 sets", "do curls for 15 reps", "change rows to 12 reps".
+    m = /^(?:make|change|set|do|put|switch|give)(?: me)? (?:the |my )?(.+?) (?:to |at |for |with )?(\d{1,2}) (reps?|sets?)(?: (?:instead|today|now|this time))?$/.exec(t);
+    if (m && ctx.active && !/^(?:this|it|that)\b/.test(m[1])) { const named = exerciseIn(m[1], ctx); if (named) return out("prescribe", `change ${named} to ${Number(m[2])} ${/^r/.test(m[3]) ? "reps" : "sets"}`, {exercise:named}); }
     // "Make that permanent" / "keep it like that from now on": the change just made, for future workouts too.
     if (/^(?:actually |ok |okay |and |also |yes |yeah )?(?:make|keep|do) (?:that|it|this|those|the change|that change|these changes|those changes)(?: change| changes)? (?:permanent(?:ly)?|for good|from now on|going forward|every (?:week|time)|for (?:all )?future workouts|in (?:my|the) (?:plan|program))(?: (?:for|in) (?:all )?(?:future workouts|my (?:plan|program)|the (?:plan|program)))?(?: too| as well)?$|^(?:keep|leave) it (?:like that|that way) (?:from now on|for good|going forward)$|^(?:do|use) (?:that|this|it) (?:from now on|every time|every week|going forward|in future workouts)$/.test(t))
       return out("make_permanent", null, {action:"make_permanent"});

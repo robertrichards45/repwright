@@ -182,6 +182,11 @@ no false completion claims).
   choice buttons counts as asking now — and today being Friday changed one answer, which now offers the swap as a
   choice. Held-out tally judged before fixes: 26/34 = 76%. Matrix 96/96.
 
+- 2026-12-18 batch B14 (`coach_compound_five_accept`): five changes in one message all run (CO-§11) — each part now
+  gets the intent layer as well as the change handlers, "keep it under 45 minutes" is a time check, and named-lift
+  prescriptions ("make bench 4 sets", "do curls for 15 reps") work. Before: 2 of 5 parts were done. `coach_change`
+  test wording for its AI claim-guard cases now names program scope, since the plain wording is handled on-device.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
