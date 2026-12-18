@@ -70,10 +70,11 @@
   // Which records the person means. null = unclear (ask, only if the request needs it).
   function scopeOf(text) {
     const t = normalize(text);
-    // "Swap bench for dumbbell press on Monday" plans ahead: an exercise swap, add or removal said as an instruction
-    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log.
-    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take out|put|move)\b/.test(t)
-      && !/\b(?:yesterday|last|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
+    // "Swap bench for dumbbell press on Monday" or "take a set off bench on Monday" plans ahead: an exercise swap, add or removal said as an instruction
+    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log;
+    // "the last set" is a set, not a past day.
+    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take|put|move)\b/.test(t)
+      && !/\b(?:yesterday|last(?! (?:sets?|reps?|warm ?ups?|warmups?|exercises?|lifts?)\b)|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
     if (!planSwapOnDay && /\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
@@ -3827,6 +3828,18 @@
     const to = num(m[2] || m[3] || m[4] || m[5]), from = m[1] ? num(m[1]) : null;
     return Number.isInteger(to) && to >= 1 && to <= 7 ? {days:to, from} : null;
   }
+  // "Add another training day on Saturday", "add a workout on Saturdays": a new planned day, filled from an existing one.
+  // scope is "program" with "every", a plural or "from now on", "week" with "this week", otherwise null (asked).
+  function parseAddTrainingDay(text) {
+    if (typeof text !== "string" || text.includes("?")) return null;
+    const t = normalize(text).replace(/[.!]+$/, "").replace(/ please$/, "");
+    if (ADVICE.test(t)) return null;
+    const m = /^(?:please |can you |could you |would you |i want to |i'd like to |id like to |let's |lets )?add (?:another|a|an|one more|1 more|an extra|one extra|a new) (?:extra |new )?(?:training day|training session|workout day|workout|session|lifting day|lifting session|gym day|day of training) (?:on|for) (?:a |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)day(s)?(?: (every week|each week|from now on|going forward|this week|this week only|next week))?(?: (?:to|in) my (?:plan|program|schedule|week))?$/.exec(t);
+    if (!m) return null;
+    const dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1]);
+    const every = m[2] || /^add [a-z0-9 ]+ (?:on|for) (?:every|each) /.test(t) || /^(?:every week|each week|from now on|going forward)$/.test(m[3] || "");
+    return {dow, scope:every ? "program" : /^this week/.test(m[3] || "") ? "week" : m[3] === "next week" ? "week" : null, ...(m[3] === "next week" ? {nextWeek:true} : {})};
+  }
   const CARDIO_MACHINE = [
     [/\b(?:treadmill)\b/, "treadmill"], [/\b(?:bike|cycling|bicycle)\b/, "bike"],
     [/\b(?:elliptical)\b/, "elliptical"], [/\b(?:rower|rowing|row machine)\b/, "rowing"],
@@ -5160,7 +5173,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

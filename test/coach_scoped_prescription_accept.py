@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -350,6 +350,43 @@ async def main():
         r = await say(f"add 2 sets to bench every {squat_day}")
         await expect(r).to_contain_text(f"None of your {squat_day} workouts include")
         check(await page.evaluate(BLOCKS) == original, "a weekday difference without the lift saves nothing")
+
+        # "Remove the last set of squats on Saturday" is an instruction about the plan: "the last set" is not "last Saturday".
+        card = await say(f"remove the last set of squats on {squat_day}")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the next-weekday set review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        changed = [x for x in squats if x[2] == 2]
+        check(len(changed) == 1 and len(changed[0][0]) == 1 and all(x[2] == 3 for x in squats if x not in changed), f"only the next {squat_day} back squat lost a set {squats}")
+        check(all(x[2] == 3 for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat keeps 3 sets")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the next-weekday squat sets")
+
+        # "Add another training day on <free day>" asks which workout to repeat there, then copies it through the day review.
+        free = DOWL[(today + 3) % 7]
+        r = await say(f"add another training day on {free}")
+        await expect(r).to_contain_text(f"Which workout should I repeat on {free}")
+        check(await page.evaluate(BLOCKS) == original, "the which-workout question saves nothing")
+        await r.locator('[data-act="coachChoice"]', has_text="Upper A").click()
+        await expect(answers.last).to_contain_text("every week")
+        await answers.last.locator('[data-act="coachChoice"]', has_text="Every week").click()
+        card = answers.last
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the new-day review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        days = await page.evaluate(DAYS)
+        check(any(4 in d[0] and d[1] == (today + 3) % 7 and "barbell-bench-press" in d[2] for d in days), f"later weeks have Upper A on {free} {days}")
+        check(any(4 in d[0] and d[1] == today and "barbell-bench-press" in d[2] for d in days), f"Upper A stays on {DOWL[today]} {days}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo removed the new training day")
+        r = await say(f"add another training day on {DOWL[today]}")
+        await expect(r).to_contain_text(f"{DOWL[today]} already has Upper A")
+        check(await page.evaluate(BLOCKS) == original, "a day that already has a workout saves nothing")
 
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")

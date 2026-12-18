@@ -16,8 +16,11 @@ on:
         description: "conversation (short rounds) or dialogues (multi-turn conversations)"
         default: "conversation"
       dialogues:
-        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 (empty = all)"
+        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
         default: ""
+      dialogue_set:
+        description: "Which conversations: core (d001-d100), app (a001-a040, whole-app control) or all"
+        default: "core"
   push:
     tags: ['real-ai-*']
 permissions:
@@ -34,7 +37,10 @@ jobs:
     timeout-minutes: 170
     env:
       REPWRIGHT_LIVE_URL: https://repwright-production.up.railway.app
-      REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || '40' }}
+      REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || (contains(github.ref_name, 'dialogues') && '600') || '40' }}
+      # A tag such as real-ai-dialogues-all-<n> runs the dialogue suite (all / app / core conversations) without the form.
+      SUITE: ${{ github.event.inputs.suite || (contains(github.ref_name, 'dialogues') && 'dialogues') || 'conversation' }}
+      DIALOGUE_SET: ${{ github.event.inputs.dialogue_set || (contains(github.ref_name, '-all-') && 'all') || (contains(github.ref_name, '-app-') && 'app') || 'core' }}
       REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '5' }}
       REPWRIGHT_LIVE_LEDGER: ${{ github.workspace }}/ledger/real-ai-ledger.json
       REPWRIGHT_LIVE_REPORT: ${{ github.workspace }}/report/real-ai-report.json
@@ -63,6 +69,7 @@ jobs:
         if: ${{ github.event.inputs.suite == 'dialogues' }}
         env:
           DIALOGUES: ${{ github.event.inputs.dialogues }}
+          DIALOGUE_SET: ${{ github.event.inputs.dialogue_set }}
         run: |
           python test/real_ai_coach_dialogues.py || status=$?
           python test/coach_dialogue_quality.py report/real-ai-report.json report/dialogue-transcripts.md || true

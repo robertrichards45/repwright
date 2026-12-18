@@ -2,6 +2,20 @@
 set -euo pipefail
 
 mode=${1:-}
+# Scope this extra check to the existing widget draft. The shared upload job,
+# signing settings, and normal host-only verification are unchanged.
+if [[ "$mode" == verify && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "${GITHUB_REPOSITORY:-}" == robertrichards45/repwright &&
+      "${GITHUB_REF:-}" == refs/pull/920/merge &&
+      "${GITHUB_HEAD_REF:-}" == dot/widget-ready-review-1930 ]]; then
+  mode=verify-widget
+  echo "Widget draft: compiling the existing target without credentials."
+fi
+# Deliberate unsigned widget compile only; no trigger or upload mode is enabled.
+if [[ "$mode" == verify-widget ]]; then
+  unset BEYONDREP_APP_PASSCODE
+  export BEYONDREP_WIDGET=1
+fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 output="${RUNNER_TEMP:?}/beyondrep-testflight"
 cd "$repo"
@@ -46,12 +60,12 @@ case "$mode" in
   prepare)
     prepare
     ;;
-  verify)
+  verify|verify-widget)
     prepare
     workspace_and_scheme
     if ! xcodebuild -workspace "$IOS_WORKSPACE" -scheme "$IOS_SCHEME" -configuration Release \
       -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$output/unsigned" \
-      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/beyondrep-unsigned.log" 2>&1; then
+      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > "$RUNNER_TEMP/beyondrep-unsigned.log" 2>&1; then
       tail -n 65 "$RUNNER_TEMP/beyondrep-unsigned.log"
       exit 1
     fi
@@ -61,7 +75,13 @@ case "$mode" in
     [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$expected" ]]
     exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
     xcrun lipo "$app/$exe" -verify_arch arm64
-    echo 'Unsigned arm64 iPhone compile verified on GitHub-hosted macOS.'
+    if [[ "$mode" == verify-widget ]]; then
+      widget_exe=$(python3 -B "$repo/scripts/testflight-check-widget-app.py" "$app" --print-executable)
+      xcrun lipo "$widget_exe" -verify_arch arm64
+      echo 'Unsigned arm64 iPhone app and embedded workout widget verified.'
+    else
+      echo 'Unsigned arm64 iPhone app verified.'
+    fi
     ;;
   upload)
     [[ "${GITHUB_REF:-}" == refs/heads/main ]]
@@ -138,7 +158,7 @@ PY
     fastlane ios internal_testflight
     ;;
   *)
-    echo 'Usage: scripts/testflight-github-build.sh verify|prepare|upload'
+    echo 'Usage: scripts/testflight-github-build.sh verify|verify-widget|prepare|upload'
     exit 2
     ;;
 esac

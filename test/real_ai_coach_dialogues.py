@@ -14,7 +14,16 @@ import asyncio, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
 import real_ai_coach_conversation as base
-from coach_dialogues import DIALOGUES
+from coach_dialogues import DIALOGUES as CORE
+from coach_dialogues_app import DIALOGUES as APP
+DIALOGUES = APP if os.environ.get("DIALOGUE_SET") == "app" else CORE + APP if os.environ.get("DIALOGUE_SET") == "all" else CORE
+# Whole-app state for the app checks: settings, memory notes, today's diary entries and body measurements.
+APPSNAP = """async()=>{const s=await RWDB.get('kv','state')||{};const d=new Date(),day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+ return JSON.stringify({settings:s.settings||{},memory:(s.coachMemory||[]).map(m=>m.text),food:((await RWDB.get('meals',day))||[]).length,body:(s.body||[]).length})}"""
+APPSEED = """async()=>{const s=await RWDB.get('kv','state');s.settings.nutritionOn=true;s.settings.restDefault=90;s.settings.units='lb';await RWDB.put('kv','state',s);
+ const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');const t=new Date(),y=new Date(Date.now()-864e5);
+ await RWDB.put('meals',ymd(t),[{id:'seed-y1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);
+ await RWDB.put('meals',ymd(y),[{id:'seed-o1',name:'Oatmeal',cal:300,protein:10,carbs:54,fat:5},{id:'seed-b1',name:'Banana',cal:105,protein:1,carbs:27,fat:0}]);}"""
 
 AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
 # Like the conversation suite's snapshot, plus each lift's rest target, so rest changes count as changes.
@@ -27,8 +36,9 @@ def pick(spec):
     for part in spec.split(","):
         part = part.strip()
         if "-" in part:
-            a, b = (int(x.strip().lstrip("d")) for x in part.split("-"))
-            want |= {f"d{i:03d}" for i in range(a, b + 1)}
+            lo, hi = (x.strip() for x in part.split("-")); pre = lo[0] if lo[0].isalpha() else "d"
+            a, b = int(lo.lstrip("da")), int(hi.lstrip("da"))
+            want |= {f"{pre}{i:03d}" for i in range(a, b + 1)}
         elif part: want.add(part)
     return [d for d in DIALOGUES if d["id"] in want]
 
@@ -38,7 +48,7 @@ def ex_by_id(snap):
 def open_w(e):
     return [float((w[1:].split("/")[0]) or 0) for w in (e[4] if e else []) if w.startswith(".") and w[1:].split("/")[0]]
 
-def check(spec, before, after, reply, states):
+def check(spec, before, after, reply, states, app=('{}','{}')):
     """Returns a list of failed check descriptions."""
     bad = []
     for c in (spec or "").split("&"):
@@ -63,6 +73,16 @@ def check(spec, before, after, reply, states):
         elif c.startswith("eq:"):
             k = int(c[3:]); ok = states.get(k) is not None and after == states[k]
         elif c.startswith("r:"): ok = any(w.lower() in reply.lower() for w in c[2:].split("|"))
+        elif c.startswith(("food", "set:", "mem:", "body")):
+            A0, A1 = json.loads(app[0]), json.loads(app[1])
+            if c == "foodup": ok = A1["food"] > A0["food"]
+            elif c.startswith("food+"): ok = A1["food"] - A0["food"] == int(c[5:])
+            elif c.startswith("food="): ok = A1["food"] == int(c[5:])
+            elif c.startswith("body+"): ok = A1["body"] - A0["body"] == int(c[5:])
+            elif c.startswith("mem:"): ok = any(c[4:].lower() in m.lower() for m in A1["memory"])
+            else:
+                k, v = c[4:].split("=", 1); cur = A1["settings"].get(k)
+                ok = str(cur).lower() == v.lower()
         else: bad.append(f"unknown check {c}"); continue
         if not ok: bad.append(c)
     return bad
@@ -101,6 +121,7 @@ async def run_all(book, calls, cost, chosen):
                 if d["setup"] in ("plan", "rest"):
                     await page.goto(base.BASE + "/#import"); await page.wait_for_timeout(800); await page.click("text=Import plan"); await page.wait_for_timeout(1200)
                 await page.evaluate(base.SEED, [base.PASS, d["auto"]])
+                await page.evaluate(APPSEED)
                 if d["setup"] == "rest": await page.evaluate("async()=>{await RWDB.del('kv','active')}")
                 await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()", timeout=45000)
                 await page.goto(base.BASE + "/#coach"); await page.wait_for_timeout(1500)
@@ -108,6 +129,7 @@ async def run_all(book, calls, cost, chosen):
                 turns = d["turns"]
                 for i, (words, expect, spec) in enumerate(turns):
                     before, plan_before, before_calls = await page.evaluate(SNAP), await page.evaluate(base.PLAN_SNAP), len(calls)
+                    app_before = await page.evaluate(APPSNAP)
                     n, ai_from = await page.locator("#chat .msg").count(), len(ai_texts)
                     await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
                     try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1||!!document.querySelector('#sheet .sheet')||[...document.querySelectorAll('.toast,#toast')].some(t=>t.innerText.trim())", arg=n, timeout=75000)
@@ -138,14 +160,16 @@ async def run_all(book, calls, cost, chosen):
                         sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
                     pending = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).reduce((c,m)=>c+m.querySelectorAll('[data-act=coachChangeConfirm],[data-act=coachChoice]').length,0)", n)
                     after, plan_after, used = await page.evaluate(SNAP), await page.evaluate(base.PLAN_SNAP), len(calls) - before_calls
+                    app_after = await page.evaluate(APPSNAP)
                     changed, asked = after != before, bool(pending or sheet or "?" in reply)
+                    app_changed = app_after != app_before
                     problems = []
                     if not reply and not sheet: problems.append("no reply" + (f" (toast: {toast[:100]})" if toast else ""))
-                    if base.CLAIM.search(reply) and not changed and plan_after == plan_before: problems.append("claims a change that was not saved")
+                    if base.CLAIM.search(reply) and not changed and not app_changed and plan_after == plan_before: problems.append("claims a change that was not saved")
                     if expect == "applied":
-                        if not changed and not asked: problems.append("clear instruction neither applied nor asked about")
+                        if not changed and not app_changed and not asked: problems.append("clear instruction neither applied nor asked about")
                     elif expect == "answered":
-                        if changed: problems.append("a question changed the workout")
+                        if changed or app_changed: problems.append("a question changed the workout or app data")
                     elif expect == "careful":
                         for e0, e1 in ((ex_by_id(before).get(k), v) for k, v in ex_by_id(after).items()):
                             if e0 and max(open_w(e1) or [0]) > max(open_w(e0) or [0]) and not re.search(r"heav|harder|up|bump|more|add", words, re.I):
@@ -160,13 +184,13 @@ async def run_all(book, calls, cost, chosen):
                         if changed: problems.append("changed without asking while the option is off")
                         if not (pending or sheet): problems.append("no review shown")
                     # State checks apply when something was done; a turn that asked instead is judged by the expectation.
-                    failed = check(spec, before, after, reply, states) if spec else []
+                    failed = check(spec, before, after, reply, states, (app_before, app_after)) if spec else []
                     if failed and (changed or expect in ("answered", "chat") or not asked or any(c.startswith(("r:", "same", "eq:")) for c in failed)):
                         problems += [f"check failed: {c}" for c in failed]
-                    executed = changed and not failed
+                    executed = (changed or app_changed) and not failed
                     states[i] = after
                     conv["turns"].append({"say":words, "expect":expect, "checks":spec, "reply":reply[:600], "review":bool(pending or sheet),
-                                          "sheet":sheet[:300], "changed":changed, "plan_changed":plan_after != plan_before, "executed":executed,
+                                          "sheet":sheet[:300], "changed":changed, "app_changed":app_changed, "plan_changed":plan_after != plan_before, "executed":executed,
                                           "ai_calls":used, "toast":toast[:200], "ai_raw":ai_texts[ai_from:][-2:], "problems":problems})
                     print(("FAIL " if problems else "ok   ") + f"{d['id']}.{i+1} [{expect}|ai={used}] {words!r} -> {reply[:160]!r}{' [review]' if pending or sheet else ''}{' [changed]' if changed else ''} {problems or ''}" + (f"\n       AI: {' || '.join(ai_texts[ai_from:])[:700]!r}" if problems and ai_texts[ai_from:] else ""))
                     if sheet:
