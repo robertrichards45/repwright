@@ -31,7 +31,10 @@ for (const event of ["rw-native","rw-guided-wake","rw-guided-result","rw-health-
   has(app, event, "native event " + event);
   has(hosts, event, "web counterpart " + event);
 }
-has(app, "repwright://coach/check-in", "exact native Shortcut link");
+const launchLink=read("mobile/launch-link.ts");
+has(launchLink, "repwright://coach/check-in", "exact native Coach Shortcut link");
+has(launchLink, "repwright://workout", "exact native Workout Shortcut link");
+has(app, "classifyLaunchLink(url)", "native validated launch link dispatch");
 has(app, "url?.split('#')[0] !== APP_URL", "native privileged origin guard sentinel");
 has(app, "else stopGuidedNative()", "native background capture stop sentinel");
 has(app, "id: m.id", "correlated dictation result");

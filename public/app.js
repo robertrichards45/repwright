@@ -26987,6 +26987,30 @@ const premiumBridge=RWPremium.install({
   completeSet, saveActive, cardioDistance, countdownChime:playCountdownChime, state:() => ({S, PROGS, SESS, FOOD, SERVER, editBuf, fuelDate, ACTIVE})
 });
 
+// The installed widget only navigates. WKWebView visibility can lag native
+// foregrounding, so a tap can wait briefly without navigating in background.
+let workoutShortcutPending=null;
+function openWorkoutShortcut(){
+  if(!appLoaded||window.RW_NATIVE?.platform!=="ios"||document.hidden)return;
+  const path=ACTIVE?"#train":"#today";
+  if(window.location.hash!==path)window.location.hash=path;
+}
+window.addEventListener("rw-open-workout-shortcut",()=>{
+  if(!appLoaded||window.RW_NATIVE?.platform!=="ios")return;
+  workoutShortcutPending=null;
+  if(!document.hidden){openWorkoutShortcut();return;}
+  workoutShortcutPending={at:performance.now(),hash:window.location.hash};
+});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden)return;
+  const pending=workoutShortcutPending;
+  workoutShortcutPending=null;
+  if(pending&&performance.now()-pending.at<=1500&&pending.hash===window.location.hash)openWorkoutShortcut();
+});
+function clearWorkoutShortcut(){workoutShortcutPending=null;}
+window.addEventListener("hashchange",clearWorkoutShortcut);
+window.addEventListener("rw-clear-workout-shortcut",clearWorkoutShortcut);
+
 /* ================= boot ================= */
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; window.__brLaunch?.mark("storage-failed"); dispatchEvent(new Event("br-app-ready")); return; }

@@ -1,0 +1,32 @@
+name: BeyondRep widget unsigned verification
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - '.github/workflows/workout-widget-unsigned.yml'
+      - 'mobile/widget-source/**'
+      - 'mobile/App.tsx'
+      - 'mobile/launch-link.ts'
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: >-
+      ${{ github.repository == 'robertrichards45/repwright' && !github.event.repository.private &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'dot/workout-widget-unsigned-1217' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    concurrency:
+      group: beyondrep-workout-widget-unsigned-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Compile app and widget without signing or upload
+        run: bash mobile/widget-source/verify-unsigned.sh
