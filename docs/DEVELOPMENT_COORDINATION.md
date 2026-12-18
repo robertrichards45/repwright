@@ -337,3 +337,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · backup meal diary overlap review · 2026-12-18
 
 - Scope: the Settings backup review in `public/app.js`, read-only overlap planning in `public/backup-integrity.js`, and the existing atomic restore in `public/db.js`. The optional merge appends identifiable new meal rows only after approval and an exact local day check; existing IDs and legacy days stay untouched. No automatic merging, backup file format, Coach, or native changes.
+
+## Dot · versioned fitness test progress · 2026-12-18
+
+- Scope: read-only recent-attempt differences in `public/fitness-tests.js` and the existing custom fitness unit/browser fixtures. Comparisons use the last two unambiguous dates on the same saved rules version and normalize compatible units. Missing results stay unknown. No new rules or official readiness claims, writes, Coach, or native changes.
