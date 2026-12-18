@@ -12,6 +12,12 @@ on:
       budget_usd:
         description: "Cumulative real-AI test budget in USD"
         default: "5"
+      suite:
+        description: "conversation (short rounds) or dialogues (multi-turn conversations)"
+        default: "conversation"
+      dialogues:
+        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 (empty = all)"
+        default: ""
   push:
     tags: ['real-ai-*']
 permissions:
@@ -25,7 +31,7 @@ jobs:
   real-ai:
     if: github.repository == 'robertrichards45/repwright'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 170
     env:
       REPWRIGHT_LIVE_URL: https://repwright-production.up.railway.app
       REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || '40' }}
@@ -51,7 +57,16 @@ jobs:
           if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > /tmp/ledger.zip && unzip -o -q /tmp/ledger.zip -d ledger || true; fi
           [ -f ledger/real-ai-ledger.json ] && python -c "import json;d=json.load(open('ledger/real-ai-ledger.json'));print(f'Spent so far: \${d.get(\"spent_usd\",0):.3f}')" || echo "No earlier ledger"
       - name: Real-AI Coach conversation
+        if: ${{ (github.event.inputs.suite || 'conversation') == 'conversation' }}
         run: python test/real_ai_coach_conversation.py
+      - name: Real-AI Coach multi-turn dialogues
+        if: ${{ github.event.inputs.suite == 'dialogues' }}
+        env:
+          DIALOGUES: ${{ github.event.inputs.dialogues }}
+        run: |
+          python test/real_ai_coach_dialogues.py || status=$?
+          python test/coach_dialogue_quality.py report/real-ai-report.json report/dialogue-transcripts.md || true
+          exit ${status:-0}
       - name: Show the report (no secrets in it)
         if: always()
         run: |

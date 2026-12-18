@@ -39,6 +39,12 @@ Coach understanding now has three layers, tried in order for typed, Guided and L
    run the result through the same paths, and the chat shows what the athlete actually said.
 3. **AI** (cloud Coach) for everything else.
 
+Owner clarification (2026-12-18): the AI trainer is the foundation of Coach's intelligence; layers 1–2 are a fast,
+free path for simple, unambiguous requests only. Anything conversational, ambiguous, contextual or a coaching question
+goes to the AI with the conversation, the workout and the plan as context, and the AI acts through the same structured
+change protocol the app verifies before Coach confirms anything. Accuracy is measured on whole conversations, not on
+phrase lists.
+
 Routine, undoable workout changes (rest pause/resume/skip/start/extend, a set stated with reps and weight, weight steps
 of up to 10 lb / 5 kg) apply at once with Undo when **Settings → Coach → Do routine workout changes without asking** is on
 (owner decision: default on). Plan edits, deleting, finishing a lift or workout, and anything unclear still ask.
@@ -200,6 +206,17 @@ no false completion claims).
   running workout — week read (moved / not-logged days), tomorrow / weekday / next-workout reads, "skip my workout on
   Saturday" / "skip leg day this week" (reviewed, one week), "I missed yesterday's workout" (the Today card's do-it-today
   / skip choice), "change my split to push pull legs" (offers the Builder), "make all my workouts 45 minutes".
+
+- 2026-12-18 batch B17 (owner clarification 09:31: a conversational trainer, not a phrase assistant). Routing: a typed
+  message that the on-device layers do not recognize with confidence now goes to the AI trainer instead of a "what
+  should I change?" prompt; only a bare "change my workout" asks. The AI's today changes (swap, remove, add, order,
+  sets/reps/weight/rest) are applied by the app through the same verified path as on-device changes (routine and auto
+  apply on: applied with Undo after the reply is saved; big changes, voice and auto apply off: review); the reply's own
+  "I've changed…" sentences are removed so only the app's verified result claims a change. The AI sees which lift the
+  conversation is about (references: "it", "the other one", "do that tomorrow too", "go back to what we had").
+  Evidence: `coach_ai_today_accept` (mocked AI). New paid suite: 100 multi-turn conversations (`test/coach_dialogues.py`,
+  554 turns, 5–12 exchanges each, committed before any run) judged on saved state per turn, plus a separate
+  conversational-quality pass (`test/coach_dialogue_quality.py`: transcripts, rubric, automatic flags).
 
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future

@@ -243,4 +243,4 @@ async def run_all(book, calls, cost):
     print(f"Report: {out}")
     if failures: print("FAIL", failures); raise SystemExit(1)
     print("PASS real-AI Coach conversation")
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

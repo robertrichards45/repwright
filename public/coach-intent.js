@@ -192,9 +192,11 @@
       const w = Number(absolute[1]), u = absolute[2] ? UNITS[absolute[2]] : unit;
       if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
     }
-    if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question)
+    // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.
+    const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current;
+    if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was too heavy", {heavier:false});
-    if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question)
+    if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was easy", {heavier:true});
     if (/^(?:make it|go|let us go|i want to go|i need to go|put more|more)? ?(?:heavier|lighter)(?: please| now| next set| on the next set)?$|^(?:go|let us go) (?:up|down) (?:in|on) weight$/.test(t))
       return out("weight_feel", /heavier|up/.test(t) ? "make it heavier" : "make it lighter", {heavier:/heavier|up/.test(t)});
