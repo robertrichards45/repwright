@@ -1052,7 +1052,28 @@ function reviewSupersetRound(workout,index){
     if(show)toast(result.message);
   });
 }
+// Home/Lock Screen widget (iPhone builds with RW_NATIVE.widget): send a small summary of the next
+// workout and this week's progress, only when it changes. No health values or notes are included.
+let lastWidgetSummary = "";
+function pushWidgetSummary() {
+  if (!window.RW_NATIVE?.widget || !appLoaded) return;
+  try {
+    const p = prog(), nx = p ? nextPlanned(p) : null, day = nx?.day;
+    const wkStart = mondayOf(new Date()).getTime();
+    const done = SESS.filter(x => x.start >= wkStart && !x.completionOnly).length;
+    const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
+    const summary = ACTIVE ? {name:ACTIVE.name, when:"Now", active:true, exercises:ACTIVE.exercises.length, done, planned}
+      : day ? {name:day.name, when:nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()],
+          minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
+      : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
+    const text = JSON.stringify(summary);
+    if (text === lastWidgetSummary) return;
+    lastWidgetSummary = text;
+    native({type:"widgetSummary", summary});
+  } catch {}
+}
 function render() {
+  queueMicrotask(pushWidgetSummary);
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;

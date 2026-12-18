@@ -21,6 +21,8 @@ const VERSION = Constants.expoConfig?.version ?? '';
 // The app passcode, built in fetched at TestFlight build time (never in the repository), so testers
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
+const WIDGET: boolean = (Constants.expoConfig?.extra as any)?.widget === true;
+const APP_GROUP = 'group.com.robert.repwright';
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
 Notifications.setNotificationHandler({
@@ -46,7 +48,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -135,6 +137,21 @@ export default function App() {
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
+      // Home/Lock Screen widget summary: written to the shared App Group, then the widget reloads.
+      if (m.type === 'widgetSummary') {
+        if (!WIDGET || e.nativeEvent.url?.split('#')[0] !== APP_URL || !m.summary || typeof m.summary !== 'object') return;
+        const s = m.summary;
+        const text = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : undefined;
+        const num = (v: unknown) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < 10000 ? Math.round(v as number) : undefined;
+        const clean = { name: text(s.name, 60), when: text(s.when, 20), minutes: num(s.minutes), exercises: num(s.exercises),
+          done: num(s.done), planned: num(s.planned), active: s.active === true, updated: Date.now() };
+        try {
+          const { ExtensionStorage } = require('@bacons/apple-targets');
+          new ExtensionStorage(APP_GROUP).set('today', JSON.stringify(clean));
+          ExtensionStorage.reloadWidget();
+        } catch { /* widget storage unavailable in this build */ }
         return;
       }
       // Save a finished BeyondRep workout to Apple Health when the person turned that on.
