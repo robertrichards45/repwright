@@ -81,14 +81,35 @@
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=v=>Number(v.toFixed(2)).toString();
   function displayUnit(key,settings) { return key==='weight'?(settings.bodyWeightUnit==='kg'?'kg':'lb'):key==='bodyFatPct'?'%':(settings.bodyLengthUnit==='cm'?'cm':'in'); }
+  const primaryTrends=Object.freeze(['weight','bodyFatPct','waist']);
+  function trendKeys(records) {
+    const additional=new Set();
+    for(const row of records) {
+      if(!validDate(row?.date)) continue;
+      for(const [key,[,,,min,max]] of Object.entries(fields))
+        if(number(row[key])&&row[key]>=min&&row[key]<=max) additional.add(key);
+    }
+    return [...primaryTrends,...Object.keys(fields).filter(key=>!primaryTrends.includes(key)&&additional.has(key))];
+  }
   function render(records,today,settings={}) {
     const field=key=>`<label class="f">${escape(fields[key][0])}${key==='bodyFatPct'?' (%)':''}<input type="text" inputmode="decimal" id="b_${key}" autocomplete="off"></label>`;
     const selector=(id,options,current)=>`<select id="${id}">${options.map(([value,label])=>`<option value="${value}"${value===current?' selected':''}>${label}</option>`).join('')}</select>`;
     const weightMethods=[['unspecified','Not specified'],['scale','Scale'],['clinical','Clinical measurement'],['estimate','Personal estimate']];
     const fatMethods=[['unspecified','Not specified'],['bia','Body composition scale (BIA)'],['caliper','Calipers'],['clinical','Clinical measurement'],['estimate','Personal estimate']];
-    const trendCard=key=>{const unit=displayUnit(key,settings),t=trend(records,key,unit);const measure=r=>r?`${fmt(r.value)} ${unit} · ${escape(r.date)} (${escape(r.method)})`:'—';const delta=t.change===null?'No comparable previous reading':`${t.change>0?'+':''}${fmt(t.change)} ${key==='bodyFatPct'?'percentage points':unit} since previous matching-method reading`;return `<div class="card"><h3>${escape(fields[key][0])}</h3><p class="small">Latest: ${measure(t.latest)}<br>Previous: ${measure(t.previous)}<br>Baseline: ${measure(t.baseline)}</p><p class="small mute">${escape(delta)}</p><div class="fig" id="bodyChart_${key}"></div></div>`;};
+    const trendCard=key=>{
+      const unit=displayUnit(key,settings),t=trend(records,key,unit);
+      const measure=r=>r?`${fmt(r.value)} ${unit} · ${escape(r.date)} (${escape(r.method)})`:'—';
+      const signed=v=>`${v>0?'+':''}${fmt(v)} ${key==='bodyFatPct'?'percentage points':unit}`;
+      const delta=t.change===null?'No comparable previous reading':`${signed(t.change)} since previous matching-method reading`;
+      const baseline=t.baseline&&t.previous&&t.baseline.date!==t.previous.date?`<br>${escape(signed(t.baselineChange))} since baseline`:'';
+      const reported=primaryTrends.includes(key)&&t.latest?.method==='unspecified'&&t.points.filter(p=>p.method==='unspecified').length>1;
+      const chart=(t.previous||reported)?`<div class="fig" id="bodyChart_${key}"></div>`:'';
+      return `<section class="card" aria-label="${escape(fields[key][0])}"><h3>${escape(fields[key][0])}</h3><p class="small">Latest: ${measure(t.latest)}<br>Previous: ${measure(t.previous)}<br>Baseline: ${measure(t.baseline)}</p><p class="small mute">${escape(delta)}${baseline}</p>${chart}</section>`;
+    };
+    const extraTrends=trendKeys(records).slice(primaryTrends.length);
+    const extraHtml=extraTrends.length?`<details class="card"><summary>More measurement trends</summary><div class="stack">${extraTrends.map(trendCard).join('')}</div></details>`:'';
     const history=records.map((r,i)=>`<div class="li"><span class="grow"><b>${escape(r.date)}</b><span class="small mute">${Object.keys(fields).filter(k=>number(r[k])).map(k=>{const m=r.measurementMeta?.[k];return `${escape(fields[k][0])}: ${m&&number(m.original)?fmt(m.original):fmt(r[k])} ${escape(m?.unit||fields[k][1])}`;}).join(' · ')}</span></span><button class="btn sm ghost" data-act="delBody" data-i="${i}" aria-label="Delete measurements for ${escape(r.date)}">Delete day</button></div>`).join('');
-    return `<div class="stack"><h1>Body measurements</h1><p class="small mute">Optional private tracking. Enter only what you want to record. No weight or body-fat estimate is inferred.</p><div class="card stack"><label class="f">Measurement date<input type="date" id="bodyDate" value="${escape(today)}" max="${escape(today)}"></label><div class="grid2"><label class="f">Weight unit${selector('bodyWeightUnit',[['lb','Pounds (lb)'],['kg','Kilograms (kg)']],displayUnit('weight',settings))}</label><label class="f">Circumference unit${selector('bodyLengthUnit',[['in','Inches'],['cm','Centimeters']],displayUnit('waist',settings))}</label>${field('weight')}${field('bodyFatPct')}<label class="f">Weight method${selector('bodyWeightMethod',weightMethods,'unspecified')}</label><label class="f">Body fat method${selector('bodyFatMethod',fatMethods,'unspecified')}</label>${field('waist')}${field('chest')}${field('neck')}${field('arm')}</div><details id="bodyOptional"><summary>Optional measurements</summary><div class="grid2">${['hips','leftArm','rightArm','leftThigh','rightThigh','leftCalf','rightCalf'].map(field).join('')}</div></details><label class="f">Circumference method${selector('bodyLengthMethod',[['unspecified','Not specified'],['tape','Tape measure'],['clinical','Clinical measurement'],['estimate','Personal estimate']],'unspecified')}</label><p class="small mute">Saving updates only the entered fields for the selected date. Leave other fields blank to keep them unchanged. Use consistent methods and conditions.</p><button class="btn pri" data-act="logBody">Save measurements</button></div>${['weight','bodyFatPct','waist'].map(trendCard).join('')}<p class="small mute">Readings vary with measurement conditions; a change does not establish fat loss or muscle gain.</p><div class="card list"><h3>History</h3>${history||'<div class="empty">No measurements yet.</div>'}</div><a class="btn" href="#photos">Compare private progress photos</a></div>`;
+    return `<div class="stack"><h1>Body measurements</h1><p class="small mute">Optional private tracking. Enter only what you want to record. No weight or body-fat estimate is inferred.</p><div class="card stack"><label class="f">Measurement date<input type="date" id="bodyDate" value="${escape(today)}" max="${escape(today)}"></label><div class="grid2"><label class="f">Weight unit${selector('bodyWeightUnit',[['lb','Pounds (lb)'],['kg','Kilograms (kg)']],displayUnit('weight',settings))}</label><label class="f">Circumference unit${selector('bodyLengthUnit',[['in','Inches'],['cm','Centimeters']],displayUnit('waist',settings))}</label>${field('weight')}${field('bodyFatPct')}<label class="f">Weight method${selector('bodyWeightMethod',weightMethods,'unspecified')}</label><label class="f">Body fat method${selector('bodyFatMethod',fatMethods,'unspecified')}</label>${field('waist')}${field('chest')}${field('neck')}${field('arm')}</div><details id="bodyOptional"><summary>Optional measurements</summary><div class="grid2">${['hips','leftArm','rightArm','leftThigh','rightThigh','leftCalf','rightCalf'].map(field).join('')}</div></details><label class="f">Circumference method${selector('bodyLengthMethod',[['unspecified','Not specified'],['tape','Tape measure'],['clinical','Clinical measurement'],['estimate','Personal estimate']],'unspecified')}</label><p class="small mute">Saving updates only the entered fields for the selected date. Leave other fields blank to keep them unchanged. Use consistent methods and conditions.</p><button class="btn pri" data-act="logBody">Save measurements</button></div>${primaryTrends.map(trendCard).join('')}${extraHtml}<p class="small mute">Readings vary with measurement conditions; a change does not establish fat loss or muscle gain.</p><div class="card list"><h3>History</h3>${history||'<div class="empty">No measurements yet.</div>'}</div><a class="btn" href="#photos">Compare private progress photos</a></div>`;
   }
   const cadenceDays=[7,14,30];
   function reminderState(value,today,records){
@@ -174,6 +195,6 @@
       if(draft.quickFocus.every(Number.isInteger))quick.setSelectionRange?.(...draft.quickFocus);
     }
   }
-  const api={fields,normalize,mergeDay,trend,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
+  const api={fields,normalize,mergeDay,trend,trendKeys,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
   if(typeof module==='object'&&module.exports) module.exports=api; else root.RWBody=api;
 })(typeof window==='undefined'?globalThis:window);

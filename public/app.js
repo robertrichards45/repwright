@@ -911,7 +911,7 @@ function allowed(x, prof = trainingProfile(), strict = true) {
 const riskTag = x => { if (x.reference) return '<span class="tag">Reference</span>'; if (x.r == null) return ""; const r = riskFor(x); return r === "ok" ? `<span class="tag ok">Fits your rules</span>` : r === "warn" ? `<span class="tag warn">Caution</span>` : `<span class="tag bad">Excluded</span>`; };
 const fmtW = (w, u) => { if (w === "" || w == null) return ""; const cur = S.settings.units; const v = u && u !== cur ? (cur === "kg" ? w * KG : w / KG) : +w; return String(rnd(v, cur === "kg" ? 0.5 : 0.5)).replace(/\.0$/, ""); };
 const toLb = (w, u) => u === "kg" ? w / KG : +w;
-function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
+function lineChart(el, pts, {color = "var(--acc)", yLabel = "", connect = true} = {}) {
   if (!el) return;
   const draw = () => {
     const W = el.clientWidth, Hh = el.clientHeight; if (!W) return;
@@ -925,7 +925,7 @@ function lineChart(el, pts, {color = "var(--acc)", yLabel = ""} = {}) {
     const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
     const ticks = [y0 + padY, (y0 + y1) / 2, y1 - padY].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="4" y="${Y(v) + 4}" font-size="11" fill="var(--mute)">${Math.round(v)}</text>`).join("");
     const lab = `<text x="${L}" y="${Hh - 6}" font-size="11" fill="var(--mute)">${esc(fmtDate(x0))}</text><text x="${W - R}" y="${Hh - 6}" font-size="11" fill="var(--mute)" text-anchor="end">${esc(fmtDate(x1))}</text>`;
-    el.innerHTML = `<svg role="img" aria-label="${esc(yLabel)} trend">${ticks}<path d="${d}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${color}"/>`).join("")}${lab}</svg>`;
+    el.innerHTML = `<svg role="img" aria-label="${esc(yLabel)} trend">${ticks}${connect?`<path d="${d}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`:''}${pts.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${color}"/>`).join("")}${lab}</svg>`;
   };
   const ro = new ResizeObserver(draw); ro.observe(el); draw();
 }
@@ -12206,12 +12206,13 @@ VIEWS.body = () => S.settings.bodyOn ? '<div id="guidedMeasurements"></div>'+RWB
 VIEWS.body.after = () => {
   if (!S.settings.bodyOn) { bodyGuidedController=null; try{window.sessionStorage.removeItem('beyondrep.measurement.checkpoint.v1');}catch{} return; }
   mountBodyGuided();
-  for (const key of ["weight","bodyFatPct","waist"]) {
-    const unit = RWBody.displayUnit(key,S.settings), t = RWBody.trend(S.body,key,unit);
-    // Only draw a connected trend when all included readings use the same reported method.
-    const method = t.latest?.method;
-    const points = method && method !== "unspecified" ? t.points.filter(p=>p.method===method) : t.points.filter(p=>p.method==="unspecified");
-    lineChart($("#bodyChart_"+key),points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(method==="unspecified"?" reported; method unknown":"")});
+  for (const key of RWBody.trendKeys(S.body)) {
+    const graph=$("#bodyChart_"+key);
+    if(!graph) continue;
+    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.trend(S.body,key,unit);
+    const points=t.points.filter(p=>p.method===t.latest.method);
+    const compare=t.latest.method!=="unspecified";
+    lineChart(graph,points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(compare?"":" reported; method unknown"),connect:compare});
   }
 };
 
