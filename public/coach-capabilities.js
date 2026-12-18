@@ -87,7 +87,7 @@ Action tools (the app executes them, verifies the saved result and tells the ath
 {"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
 {"tool":"nutrition_target","cal":2400,"protein":180,"carbs":250,"fat":70} saves the daily targets the athlete agreed to (any subset; reviewed first).
 {"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
-Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
+When the athlete mentions something lasting — an injury, a dislike, a schedule constraint, a goal, a dietary rule — and it isn't in Coach memory yet, offer to remember it; once they agree, send {"tool":"command","text":"remember that ..."} in their words. Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
   const api = {LIST, READ_TOOLS, prompt, gaps, get:id => LIST.find(c => c.id === id) || null};
