@@ -315,6 +315,23 @@ async def main():
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo restored the squat sets")
 
+        # "Every Friday" on a single-set change means that weekday in every week, not only next Friday
+        card = await say("add a set to squats every Friday")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await expect(card).to_contain_text("Friday in this program")
+        check(await page.evaluate(BLOCKS) == original, "the every-Friday review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(all(x[2] == 4 for x in squats if 4 in x[0]), f"every later Friday back squat is 4 sets {squats}")
+        check(all(x[2] == 3 for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat keeps 3 sets")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the Friday squat sets")
+        r = await say("add a set to bench every Friday")
+        await expect(r).to_contain_text("None of your Friday workouts include")
+        check(await page.evaluate(BLOCKS) == original, "a weekday without the lift saves nothing")
+
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()

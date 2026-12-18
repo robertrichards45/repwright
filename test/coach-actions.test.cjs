@@ -1844,6 +1844,13 @@ test("a typed body measurement parses only one named reading with its own unit",
   });
 
   test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
+    // A weekday said with "every", as a plural, or with "every week" is that day in every week of the program.
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench every Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday every week"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of squats on Fridays"), {action:"remove", set:-1, warmup:false, exercise:"squats", scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("make the second set of bench 10 reps every Monday"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"program", dow:1});
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"date"});
+    assert.equal(C.parseSetTargetChange("remove the last set of squats on Friday").scope, "history");
     assert.deepEqual(C.parseSetTargetChange("Make the second set of bench 10 reps tomorrow"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"tomorrow"});
     assert.deepEqual(C.parseSetTargetChange("change set 3 of squats to 225 for 5 from now on"), {action:"edit", set:3, warmup:false, exercise:"squats", changes:{weight:225, reps:5}, scope:"program"});
     assert.deepEqual(C.parseSetTargetChange("Coach, can you make my first set of bench 135 lb for 10 next week"), {action:"edit", set:1, warmup:false, exercise:"bench", changes:{weight:135, unit:"lb", reps:10}, scope:"week"});
