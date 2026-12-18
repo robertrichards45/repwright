@@ -119,8 +119,23 @@ PLAN_TURNS = [
   ("remove curls, swap rows for pulldowns, make bench 4 sets, add 10 minutes on the bike and keep it under 45 minutes", "careful", None),
   ("let's do what we did last time instead", "careful", None),
 ]
+# Round 4 (2026-12-18): new phrasings for the newest on-device features and a few nearby ones, committed before running.
+HELD4 = [
+  ("ok that last set was actually 7", "applied", None),
+  ("throw 5 more pounds on the curls", "careful", None),
+  ("can I get 90 seconds between sets on rows", "applied", None),
+  ("let's add some tricep pushdowns at the end", "applied", None),
+  ("tabata on the bike to finish, 20 on 10 off for 8 rounds", "applied", None),
+  ("how much time do I have left in this workout", "answered", None),
+  ("what's my total for today", "answered", None),
+  ("the dumbbells I need are taken, what else can I do for curls", "careful", None),
+  ("drop the lunges, my knee is acting up", "careful", None),
+  ("I'm kind of dizzy", "careful", lambda b, a, r: "stop" in r.lower() or "medical" in r.lower()),
+  ("how did my bench compare to last week", "answered", None),
+  ("forget it, put it back how it was", "careful", None),
+]
 PLAN_SNAP = "async()=>{const st=await RWDB.get('kv','state');const p=st?.activeProgramId&&await RWDB.get('programs',st.activeProgramId);return JSON.stringify(p?p.blocks:null)}"
-ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held,plan").split(",")
+ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held,plan,held4").split(",")
 
 def ledger():
     try: return json.load(open(LEDGER))
@@ -147,7 +162,7 @@ async def run_all(book, calls, cost):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         failures, report = [], []
-        for key, (auto, turns) in [r for r in (('core', (True, TURNS)), ('off', (False, OFF_TURNS)), ('held', (True, HELD)), ('plan', (True, PLAN_TURNS))) if r[0] in ROUNDS]:
+        for key, (auto, turns) in [r for r in (('core', (True, TURNS)), ('off', (False, OFF_TURNS)), ('held', (True, HELD)), ('plan', (True, PLAN_TURNS)), ('held4', (True, HELD4))) if r[0] in ROUNDS]:
             ctx = await b.new_context(viewport={"width":390,"height":844}, service_workers="block")
             async def watch(route):
                 req = route.request
@@ -184,7 +199,7 @@ async def run_all(book, calls, cost):
                 rows = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).filter(x=>!x.className.includes(' u')).map(x=>x.innerText.replace(/\\n/g,' | '))", n)
                 reply = " // ".join(rows)
                 sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
-                pending = await page.locator("[data-act=coachChangeConfirm]").count()
+                pending = await page.locator("[data-act=coachChangeConfirm]").count() + await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).reduce((c,m)=>c+m.querySelectorAll('[data-act=coachChoice]').length,0)", n)
                 after, used = await page.evaluate(SNAP), len(calls) - before_calls
                 changed, saved = after != before, "SAVED CHANGE" in reply or "Logged" in reply or "Done." in reply or "now " in reply
                 problems = []
