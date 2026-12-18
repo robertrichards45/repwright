@@ -9491,59 +9491,74 @@ VIEWS.progress.after = () => {
   if (basisPicker) basisPicker.onchange = () => { progTrendBasis = basisPicker.value; render(); };
   lineChart($("#exFig"),selected.points.map(p=>[p.date,Math.round(p.estimate * factor)]),{yLabel:"Estimated 1RM in " + unit + suffix});
 };
-let historyQuery = "";
-VIEWS.history = () => {
+const HISTORY_FIRST_PAGE=300, HISTORY_MORE_PAGE=100;
+let historyQuery = "", historyLimit = HISTORY_FIRST_PAGE;
+function historyDaySections(sessions) {
   const days = new Map();
-  for (const session of SESS.slice(0,300)) {
+  for (const session of sessions) {
     const date = workoutRecordDay(session);
     if (!days.has(date)) days.set(date,[]);
     days.get(date).push(session);
   }
-  return `<div class="stack history-view">
-    <div class="history-heading"><h1>History</h1>
-      <div class="row"><button class="btn sm" data-act="shareDay" ${days.size ? "" : "disabled"}>Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div>
-    </div>
-    ${days.size ? `<label class="f history-search">Find a workout<input id="historySearch" type="search" placeholder="Search workouts or exercises" value="${esc(historyQuery)}" autocomplete="off"></label>
-      <p class="small mute" id="historyMatches" role="status" hidden></p>
-      ${[...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,sessions]) => {
+  return [...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,sessions]) => {
         const label = date === trainingDay() ? "Today" : fmtDate(parseYmd(date));
         return `<section class="card history-day" data-history-day aria-labelledby="history-day-${date}">
           <div class="row between history-day-header"><div><h2 id="history-day-${date}">${esc(label)}</h2>${sessions.length > 1 ? `<span class="small mute">${sessions.length} workouts</span>` : ""}</div>
             <button class="btn sm ghost" data-act="shareDay" data-date="${date}" aria-label="Share day, ${esc(label)}">Share day</button>
           </div>
           <div class="list fp-hist">${sessions.map(session => {
-            const search = [session.name, ...(session.exercises || []).map(exercise => exercise.name)].join(" ").toLowerCase();
             const detail = session.completionOnly ? "Completion only" : workoutRecapLoggedWork(session) || "No detailed entries";
-            return `<a class="li history-entry" href="#session/${esc(session.id)}" data-history-search="${esc(search)}">${fpThumb(sessionCategory(session))}
+            return `<a class="li history-entry" href="#session/${esc(session.id)}">${fpThumb(sessionCategory(session))}
               <span class="grow"><b>${esc(session.name)}</b><span class="small mute">${esc(detail)}${session.end > session.start ? " · " + workoutDuration(session.end-session.start) : ""}</span>${historyTopSet(session) ? `<span class="small history-top" data-history-top>${esc(historyTopSet(session))}</span>` : ""}</span>
               ${session.prs?.length ? `<span class="tag gold">${session.prs.length} PR</span>` : ""}${ic("chev",16)}</a>`;
           }).join("")}</div>
         </section>`;
-      }).join("")}` : `<div class="card empty"><h2>No workouts yet</h2><p>Your completed workouts will appear here.</p><a class="btn" href="#train">Go to Train</a></div>`}
+      }).join("");
+}
+VIEWS.history = () => `<div class="stack history-view">
+    <div class="history-heading"><h1>History</h1>
+      <div class="row"><button class="btn sm" data-act="shareDay" ${SESS.length ? "" : "disabled"}>Share a day</button><button class="btn sm pri" data-act="pastWorkout">Add past workout</button></div>
+    </div>
+    ${SESS.length ? `<label class="f history-search">Find a workout<input id="historySearch" type="search" placeholder="Search workouts or exercises" value="${esc(historyQuery)}" autocomplete="off"></label>
+      <p class="small mute" id="historyMatches" role="status" hidden></p>
+      <div id="historyResults" class="stack"></div>
+      <button type="button" class="btn" id="historyMore" aria-controls="historyResults" hidden>Show older workouts</button>` : `<div class="card empty"><h2>No workouts yet</h2><p>Your completed workouts will appear here.</p><a class="btn" href="#train">Go to Train</a></div>`}
   </div>`;
-};
 VIEWS.history.after = () => {
   const field = $("#historySearch");
   if (!field) return;
-  const status = $("#historyMatches");
-  const groups = $$("[data-history-day]").map(node => ({node, entries:$$("[data-history-search]",node)}));
-  const filter = () => {
-    historyQuery = field.value;
+  const status = $("#historyMatches"), results = $("#historyResults"), more = $("#historyMore");
+  let index;
+  const renderResults = () => {
     const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    let matches = 0;
-    for (const {node,entries} of groups) {
-      let visible = false;
-      for (const entry of entries) {
-        entry.hidden = !terms.every(term => entry.dataset.historySearch.includes(term));
-        if (!entry.hidden) { visible = true; matches++; }
-      }
-      node.hidden = !visible;
+    let matches = SESS;
+    if (terms.length) {
+      index ??= SESS.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
+      matches = index.filter(row=>terms.every(term=>row.text.includes(term))).map(row=>row.session);
     }
     status.hidden = !terms.length;
-    status.textContent = matches ? `${matches} workout${matches === 1 ? "" : "s"} found` : "No workouts match your search.";
+    status.textContent = matches.length ? `${matches.length} workout${matches.length === 1 ? "" : "s"} found` : "No workouts match your search.";
+    results.innerHTML = historyDaySections(matches.slice(0,historyLimit));
+    more.hidden = matches.length <= historyLimit;
+    more.textContent = terms.length ? "Show more matching workouts" : "Show older workouts";
+    return matches;
   };
-  field.addEventListener("input",filter);
-  filter();
+  field.addEventListener("input",()=>{
+    if (field.value === historyQuery) return;
+    historyQuery = field.value;
+    historyLimit = HISTORY_FIRST_PAGE;
+    renderResults();
+  });
+  more.onclick = ()=>{
+    if (more.hidden) return;
+    const firstNew = historyLimit;
+    historyLimit += HISTORY_MORE_PAGE;
+    const revealed = renderResults()[firstNew];
+    if (!revealed) return;
+    const href = "#session/" + revealed.id;
+    [...results.querySelectorAll(".history-entry")].find(link=>link.getAttribute("href")===href)?.focus();
+  };
+  renderResults();
 };
 VIEWS.session = () => {
   const s = SESS.find(x => x.id === routeArg()); if (!s) return `<div class="stack"><h1>Workout</h1><div class="card empty"><p>This workout isn’t here. It may have been deleted or moved in another window.</p><a class="btn" href="#history">Back to history</a></div></div>`;
