@@ -1073,7 +1073,7 @@ function pushWidgetSummary() {
   } catch {}
 }
 function render() {
-  queueMicrotask(pushWidgetSummary);
+  if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;
