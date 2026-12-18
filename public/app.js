@@ -20701,6 +20701,8 @@ async function coachChangeTurnInner(q, stage = "all") {
     await coachDayMove(q,{...rest,from:hit.dow});return true;
   }
   if(dayMove){await coachDayMove(q,dayMove);return true;}
+  const dayRename=C.parseDayRename(q);
+  if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
@@ -20914,7 +20916,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (asked && asked.kind !== "scopedDuration") {
     // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
     // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
-    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseCardioSplit","parseExerciseListChange"]
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseDayRename","parseCardioSplit","parseExerciseListChange"]
       .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
@@ -21977,6 +21979,26 @@ async function coachDayRemove(q,request){
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
+// "Rename my Monday workout to Push Day", "rename Upper A to Push Day": a planned day's name, every week it appears.
+// A name that isn't a planned workout ("rename my oatmeal to porridge") is left for the food diary.
+const planNameKey=v=>String(v||"").toLowerCase().replace(/\s+/g," ").trim();
+function planRenameTarget(r){
+  const p=prog();
+  if(!p||!r)return false;
+  if(Number.isInteger(r.dow))return true;
+  return (p.blocks||[]).some(b=>(b.days||[]).some(d=>planNameKey(d.name)===planNameKey(r.fromName)));
+}
+async function coachDayRename(q,request){
+  const p=prog();
+  if(!Number.isInteger(request.dow)&&!planRenameTarget(request))return false;
+  if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+  const plan=RWCoachActions.planDayRename(p,request);
+  const which=Number.isInteger(request.dow)?`your ${DOWL[request.dow]} workout`:(plan.rows?.[0]?.before||request.fromName);
+  await offerProgramPlan(q,plan,{title:`Rename ${which} to ${request.name}`,label:"Every week in this program",major:false,showAllRows:true,
+    reason:"Only the name changes. The exercises, sets and days stay the same, and completed workouts keep the name they were logged with.",
+    confirm:`Rename ${which} to “${request.name}” in every week of your plan. Should I save it? Earlier versions stay in Edit history.`});
+  return true;
 }
 // "Add another training day on Saturday": the new day repeats one of the plan's workouts, so ask which one,
 // then copy it there through the usual day-copy review.
@@ -23974,7 +23996,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&RWCoachActions.parseFoodLogEdit(q);
+    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&!planRenameTarget(RWCoachActions.parseDayRename(q))&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       try {done=await coachFoodLogEdit(q,foodEdit);}

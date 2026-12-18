@@ -83,7 +83,9 @@
     // "Monday's squats were actually front squats": "was actually" says a logged lift, though "Monday's" alone may be the plan.
     if (!/\bnext\b/.test(t) && /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day's [a-z][a-z' -]*? (?:was|were) (?:actually|really) [a-z]/.test(t)) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
-    if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
+    // A plan word ("in my plan", "every week") makes it the planned day instead.
+    if (!/\b(?:(?:in|on|for) (?:my |the |our )?(?:plan|program|schedule|routine|split)|every week|each week|from now on|going forward|for good|permanently)\b/.test(t)
+      && /^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
     if (/\b(?:next|on) (?:sun|mon|tues|wednes|thurs|fri|satur)day\b|\bon the \d{1,2}(?:st|nd|rd|th)\b/.test(t)) return "date";
     if (/\b(?:this|next|one|that|for (?:the|a)) week\b|\bweek \d+\b|\bweek only\b/.test(t)) return "week";
@@ -2969,6 +2971,59 @@
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
     return {dow:d.dow, remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(d.next ? {nextDay:true} : {})} : {})};
   }
+  // "Rename my Monday workout to Push Day", "call my Friday workout Leg Day", "rename Upper A to Push Day in my plan".
+  // A planned day's name, every week it appears. "Monday's workout" alone is a logged workout (see scopeOf), so the
+  // plan reads only "my Monday workout" or a plan word. fromName is checked against the plan by the caller.
+  function parseDayRename(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    const plan = " (?:in|on|for) (?:my |the |our )?(?:plan|program|schedule|routine|split)| every week| each week| from now on| going forward| for good| permanently";
+    const s = new RegExp(`(${plan})$`).exec(t), lead = new RegExp(`^(.+?)(${plan}) (to|as) (.+)$`).exec(t);
+    let body = s ? t.slice(0, s.index) : t, planWord = !!s;
+    if (!s && lead) { body = `${lead[1]} ${lead[3]} ${lead[4]}`; planWord = true; }
+    const WD = "(sun|mon|tues|wednes|thurs|fri|satur)day(s|'s)?";
+    const thing = "(?: (?:workouts?|sessions?|training day|training|day|lifting day|gym day))";
+    let m, dow = null, fromName = null, name;
+    if ((m = new RegExp(`^(?:rename|retitle|relabel|change the (?:name|title) of) (?:my |the |our )?(?:every |each )?${WD}${thing} (?:to|as) (.+)$`).exec(body)) ||
+        (m = new RegExp(`^(?:call|name) (?:my |the |our )?(?:every |each )?${WD}${thing} (?:as )?(.+)$`).exec(body)) ||
+        (m = new RegExp(`^(?:change|set|make) (?:my |the |our )?${WD}${thing}(?:'s)? (?:name|title) (?:to|as) (.+)$`).exec(body))) {
+      if (m[2] === "'s" && !planWord) return null;
+      dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1]);
+      name = m[3];
+    } else if ((m = /^(?:rename|retitle|relabel|change the (?:name|title) of) (?:my |the |our )?(.+?)(?: (?:workouts?|sessions?|day))? (?:to|as) (.+)$/.exec(body))) {
+      if (/\b(?:yesterday|today|tomorrow|last|this|next|previous|latest|recent|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/.test(m[1])) return null;
+      fromName = m[1].replace(/^(?:workout|day|session) /, "").trim();
+      name = m[2];
+    } else return null;
+    name = name.replace(/^(?:the name |the title )?(?:to |as )?/, "").replace(/^["'“”‘’]+|["'“”‘’.!]+$/g, "").trim();
+    if (!name || name.length > 40 || /\b(?:workout|session|day) (?:to|as)\b/.test(name) || (fromName && (!fromName || fromName.length > 40))) return null;
+    const raw = String(text).trim(), at = raw.toLowerCase().lastIndexOf(name);
+    let shown = at >= 0 ? raw.slice(at, at + name.length) : name;
+    if (!/[A-Z]/.test(shown)) shown = shown.replace(/\b[a-z]/g, c => c.toUpperCase());
+    return {...(dow !== null ? {dow} : {fromName}), name:shown};
+  }
+  // Renames planned days: every day on that weekday, or every day with that name, across the whole program.
+  // Completed workouts keep the name they were logged with.
+  function planDayRename(program, {dow = null, fromName = null, name}) {
+    const want = String(fromName || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const hit = d => dow !== null ? d.dow === dow : String(d.name || "").toLowerCase().replace(/\s+/g, " ").trim() === want;
+    const blocks = clone(program?.blocks || []), rows = [];
+    let count = 0, same = 0;
+    for (const block of blocks) for (const d of block.days || []) {
+      if (!hit(d)) continue;
+      if (String(d.name || "") === name) { same++; continue; }
+      const before = d.name || "Workout";
+      d.name = name;
+      count++;
+      if (rows.length < 6) {
+        const weeks = `week${(block.weeks || []).length > 1 ? "s" : ""} ${(block.weeks || [])[0]}${(block.weeks || []).length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+        rows.push({label:`${DAYS[d.dow].replace(/^./, c => c.toUpperCase())} · ${weeks}`, before, after:name});
+      }
+    }
+    if (!count) return {invalid:same ? `That workout is already called “${name}”. Nothing changed.` : dow !== null
+      ? `${DAYS[dow].replace(/^./, c => c.toUpperCase())} has no workout in your plan to rename. Nothing changed.` : `I couldn't find a workout called “${fromName}” in your plan. Nothing changed.`, reason:same ? "same" : "missing"};
+    return {next:{...clone(program), blocks}, rows, count};
+  }
   // Removes the planned workout on one weekday in each week of the scope. Completed weeks are never touched; the
   // caller leaves out a week already started. A program keeps at least one workout a week.
   function planDayRemove(program, {dow, scope = "program", currentWeek, week = currentWeek}) {
@@ -5173,7 +5228,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
