@@ -357,3 +357,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep a reviewed meal outline and its times together · 2026-12-18
 
 - Scope: Nutrition's existing meal outline save in `public/premium.js`, field-scoped local write in `public/db.js`, and Nutrition browser fixtures. Reject stale outline or food preferences without editing the diary or preferences; keep local clock times aligned with the reviewed slot order. No changes to meal generation, Coach actions, providers, or native code.
+
+## Dot · keep Nutrition CSV amounts intact · 2026-12-18
+
+- Scope: BeyondRep diary CSV re-import in `public/app.js`, local append in `public/db.js`, and the Nutrition browser fixture. Restore exact recorded amounts and missing values, preserving repeated portions without duplicating a re-import. Keep third-party CSV normalization and the export format unchanged. CSV remains a diary export, not a full backup of contextual metadata.

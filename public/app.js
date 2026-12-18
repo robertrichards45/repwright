@@ -12934,6 +12934,9 @@ async function importFoodCsv(t) {
   const cD=col("date"),cN=col("name","food","description"),cC=col("calories","energy","kcal"),
     cP=col("protein"),cCa=col("carb"),cF=col("fat"),cS=col("source");
   if(cD<0||cC<0)throw Error("Need Date and Calories columns.");
+  const exactExport=JSON.stringify(header)===JSON.stringify(["date","food","calories","protein (g)","carbs (g)","fat (g)","source","meal","saved portions"]);
+  const recorded=RWDB.foodExportAmount;
+  if(exactExport&&(typeof recorded!=="function"||typeof RWDB.importExactFoodExport!=="function"))throw Error("Reload BeyondRep before importing its food CSV.");
   const byDay=new Map();
   for(const r of rows) {
     const day=foodCsvDay(r[cD]);
@@ -12944,10 +12947,17 @@ async function importFoodCsv(t) {
     // A Source column is kept, so re-importing the app’s own export stays the same
     // entries instead of a second copy under a generic source.
     const source=String(cS<0?"":r[cS]||"").trim().slice(0,120);
-    byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:foodNum(r[cC]),protein:foodNum(r[cP]),
+    if(exactExport){
+      const entry={id:uid(),name:r[cN]||"Imported",src:source};
+      for(const [key,col] of [["cal",cC],["protein",cP],["carbs",cCa],["fat",cF]]){
+        const value=recorded(r[col]);
+        if(value!==null)entry[key]=value;
+      }
+      byDay.get(day).push(entry);
+    }else byDay.get(day).push({id:uid(),name:r[cN]||"Imported",cal:foodNum(r[cC]),protein:foodNum(r[cP]),
       carbs:foodNum(r[cCa]),fat:foodNum(r[cF]),src:source||"import"});
   }
-  const result=await RWDB.importFoodDays(byDay);
+  const result=exactExport?await RWDB.importExactFoodExport(byDay):await RWDB.importFoodDays(byDay);
   for(const [day,meals] of result.days)FOOD[day]=meals;
   return result.added;
 }
