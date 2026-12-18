@@ -58,6 +58,13 @@ SCENARIOS = [
   ("workout", "I'm done after curls", A(lambda b, a: ex(a, L)[1] and not ex(a, C)[1] and not ex(a, R)[1])),
   ("workout", "I only have 20 minutes", A(lambda b, a: a != b)),
   ("workout", "I'm running behind. Get me out of here in 20 minutes.", A(lambda b, a: a != b)),
+  ("workout", "flip the order of rows and curls", A(lambda b, a: [e[0] for e in a["ex"]][1:3] == [C, R])),
+  ("workout", "do lunges before curls", A(lambda b, a: [e[0] for e in a["ex"]].index(L) < [e[0] for e in a["ex"]].index(C))),
+  ("workout", "skip ahead to curls", A(lambda b, a: [e[0] for e in a["ex"]][0] == C and not ex(a, C)[1])),
+  ("workout", "jump to lunges", A(lambda b, a: [e[0] for e in a["ex"]][0] == L and not ex(a, L)[1])),
+  ("edit", "let's knock out 3 more sets of curls", A(lambda b, a: len(sets(a, C)) == 6)),
+  ("edit", "I can only use dumbbells now, someone took the bench", REVIEW),
+  ("context", "forget that last change", NONE),
   # Set logging
   ("logging", "got 8 at 180", A(lambda b, a: done_w(a, B) == ["x180/8", "x180/8"])),
   ("logging", "I did 8 reps at 185", A(lambda b, a: done_w(a, B)[-1] == "x185/8")),

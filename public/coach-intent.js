@@ -208,6 +208,15 @@
       const minutes = Number(m[1]);
       if (minutes >= 1 && minutes <= 60) return out("add_cardio", null, {action:"add_cardio", minutes, machine:m[2]});
     }
+    // "Skip ahead to curls" / "jump to curls": go to that lift now, not remove it.
+    m = /^(?:let us |can we |just )?(?:skip|jump|go|move|fast forward)(?: ahead| over| straight)? to (?:the |my )?(.+?)(?: now| next)?$/.exec(t);
+    if (m && ctx.active) { const named = exerciseIn(m[1], ctx); if (named) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
+    // "Flip the order of rows and curls" / "do curls before rows": today's order only.
+    m = /^(?:flip|swap|switch|reverse|trade)(?: around)? (?:the order of |the )?(.+?) and (.+?)(?: around| order)?$/.exec(t) || /^(?:let us |i want to |can we )?do (?:the |my )?(.+?) before (?:the |my )?(.+?)$/.exec(t);
+    if (m && ctx.active) {
+      const a = exerciseIn(m[1], ctx), bb = exerciseIn(m[2], ctx);
+      if (a && bb && a !== bb) return out("reorder", null, {action:"reorder", first:a, second:bb, before:/\bbefore\b/.test(t)});
+    }
     m = /^(?:let us |i want to |i am going to |i will |just )?(?:skip|pass on|do not want to do|i do not want to do|i am skipping|drop|ditch|no) (?:the |my |this )?(.+?)(?: today| this time)?$/.exec(t);
     if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1]) && !/\b(?:after|before|everything|whatever|the rest|anything|all)\b/.test(m[1])) {
       const named = exerciseIn(m[1], ctx);

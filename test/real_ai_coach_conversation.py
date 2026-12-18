@@ -96,14 +96,14 @@ HELD = [
   ("throw in some core work at the end", "careful", None),
   ("are rows or pulldowns better for my back?", "answered", None),
   ("how many sets have I done so far", "answered", None),
-  ("I can only use dumbbells now, someone took the bench", "careful", None),
+  ("I can only use dumbbells now, someone took the bench", "applied", None),
   ("what's my best bench ever", "answered", lambda b, a, r: "180" in r or "175" in r),
-  ("flip the order of rows and curls", "careful", None),
-  ("let's knock out 3 more sets of curls", "careful", None),
+  ("flip the order of rows and curls", "applied", None),
+  ("let's knock out 3 more sets of curls", "applied", None),
   ("I feel great today, push me a bit harder", "applied", None),
   ("never put burpees in my plan", "careful", None),
-  ("skip ahead to curls", "applied", None),
-  ("forget that last change", "careful", None),
+  ("skip ahead to curls", "applied", lambda b, a, r: all(e[2] == "" for e in exlist(a) if e[1] == "dumbbell-curl")),
+  ("forget that last change", "reverted", None),
 ]
 ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held").split(",")
 
