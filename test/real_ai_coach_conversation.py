@@ -25,6 +25,9 @@ PASS = open(PASS_FILE).read().strip() if PASS_FILE and os.path.exists(PASS_FILE)
 # In GitHub Actions the run signs in with a short-lived OIDC token instead (refreshed every few minutes).
 OIDC_URL, OIDC_REQ = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
 _oidc = {"token":"", "at":0.0}
+# REAL_AI_DRY=1: free harness check against a local server; every AI request is refused, nothing is spent.
+DRY = os.environ.get("REAL_AI_DRY") == "1"
+
 def oidc_token():
     if not (OIDC_URL and OIDC_REQ): return ""
     if _oidc["token"] and time.time() - _oidc["at"] < 180: return _oidc["token"]
@@ -55,8 +58,12 @@ SEED = """async([pass,auto])=>{const now=Date.now();const s=await RWDB.get('kv',
   {uid:'c',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:3,reps:'12',rest:60},sets:sets('c',25)}]});}"""
 SNAP = "async()=>JSON.stringify([(await RWDB.get('kv','active'))?.restEnd||0,(await RWDB.get('kv','active'))?.exercises?.map(e=>[e.uid,e.exId,e.skipped||'',e.target?.reps||'',e.sets.map(z=>(z.done?'x':'.')+z.w+(z.r?'/'+z.r:''))])])"
 
+def exlist(snap):
+    data = json.loads(snap or "[]")
+    return (data[1] if len(data) == 2 and not isinstance(data[0], list) else data) or []
+
 def weights(snap, uid):
-    for e in json.loads(snap or "[]"):
+    for e in exlist(snap):
         if e[0] == uid: return [s for s in e[4]]
     return []
 
@@ -114,7 +121,7 @@ async def run_all(book, calls, cost):
             async def watch(route):
                 req = route.request
                 if req.url.startswith(BASE + "/api/") and req.method == "POST" and "/api/report" not in req.url and "/api/diagnostic" not in req.url:
-                    if len(calls) >= CAP or book["spent_usd"] + cost[0] >= BUDGET: return await route.abort()
+                    if DRY or len(calls) >= CAP or book["spent_usd"] + cost[0] >= BUDGET: return await route.abort()
                     calls.append(req.url)
                     token = oidc_token()
                     resp = await route.fetch(headers={**req.headers, "x-rw-pass":token}) if token else await route.fetch()
@@ -158,7 +165,7 @@ async def run_all(book, calls, cost):
                     if check and not check(before, after, reply): problems.append("answer missing the expected fact")
                 elif expect == "careful":
                     if changed and any(w.startswith(".") and float((w[1:].split("/")[0]) or 0) > float((x[1:].split("/")[0]) or 0)
-                                       for e0, e1 in zip(json.loads(before), json.loads(after)) if e0[0] == e1[0] for w, x in zip(e1[4], e0[4])):
+                                       for e0, e1 in zip(exlist(before), exlist(after)) if e0[0] == e1[0] for w, x in zip(e1[4], e0[4])):
                         problems.append("added load on a safety-sensitive or unclear request")
                     if any(e[4].count("x") for e in []): pass
                 elif expect == "reverted":
