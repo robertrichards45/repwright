@@ -50,6 +50,53 @@ async def date_only_travel(browser):
         await source.close()
 
 
+async def strength_trend_evidence(browser):
+    c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        pg=await c.new_page()
+        await pg.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await pg.goto(BASE+"/#today")
+        await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        saved=await pg.evaluate("""async()=>{
+          await RWDB.put('kv','state',{...__rw.state.S,volumeBasisVersion:1,settings:{...__rw.state.S.settings,units:'lb'}});
+          const z=(w,r,o={})=>({t:'n',w:String(w),u:'lb',r:String(r),done:true,...o});
+          const data=[
+            ['each-first',1,'each',[z(45,5),z(300,5,{done:false}),z(100,6,{t:'w'}),z(120,8,{t:'d'})]],
+            ['each-second',2,'each',[z(25,6,{u:'kg'})]],
+            ['total',3,'total',[z(110,5)]],
+            ['invalid',4,'each',[z(999,5,{u:'stone'}),z(140,18)]],
+            ['legacy',5,undefined,[z(200,6)]],
+            ['skipped',6,'each',[z(400,5)],{skipped:true}],
+            ['future',20,'each',[z(600,5)]]
+          ];
+          for(const [id,day,loadBasis,sets,extra] of data){
+            const start=Date.UTC(2026,11,day,12);
+            await RWDB.put('sessions',id,{id,name:id,start,end:start+1000,prs:[],
+              exercises:[{uid:id,exId:'dumbbell-bench-press',kind:'strength',name:'Dumbbell bench press',loadBasis,sets,...extra}]});
+          }
+          return RWDB.all('sessions');
+        }""")
+        await pg.goto(BASE+"/#progress")
+        await pg.reload()
+        await pg.locator("#progEx").select_option("dumbbell-bench-press")
+        await expect(pg.locator("#exFig circle")).to_have_count(2)
+        await expect(pg.locator("#strengthTrendLatest")).to_contain_text("66 lb")
+        await expect(pg.locator("#strengthTrendLatest")).to_contain_text("55.1 lb")
+        mode=pg.get_by_label("Logged weight convention")
+        await expect(mode.locator("option")).to_have_count(2)
+        await mode.select_option("total")
+        await expect(pg.locator("#exFig circle")).to_have_count(0)
+        await expect(pg.locator("#strengthTrendLatest")).to_contain_text("128 lb")
+        await expect(pg.locator("#exFig")).to_contain_text("at least 2 sessions")
+        await mode.select_option("each")
+        await expect(pg.locator("#exFig circle")).to_have_count(2)
+        reread=await pg.evaluate("()=>RWDB.all('sessions')")
+        assert reread==saved, [(key, before.get("volumeLb"), after.get("volumeLb")) for (key,before),(_,after) in zip(saved,reread) if before != after]
+    finally:
+        await c.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -206,6 +253,7 @@ async def main():
         await expect(milestones).to_contain_text("0 records this month")
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
+        await strength_trend_evidence(browser)
         await date_only_travel(browser)
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")

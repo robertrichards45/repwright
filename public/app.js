@@ -9276,7 +9276,7 @@ function pickExercise(title, {pattern = null, exclude = [], profile = trainingPr
 }
 
 /* ================= PROGRESS / HISTORY / CHECK-IN / VERDICT ================= */
-let progEx = null, calMonth = null;
+let progEx = null, calMonth = null, progTrendBasis = null;
 // RW-P52.01/.03/.04/.05: recovery-friendly milestones with opt-in sharing of a single record.
 function milestonesCard() {
   if (!window.RWRecords || !SESS.some(s => !s.completionOnly)) return "";
@@ -9418,7 +9418,7 @@ VIEWS.progress = () => {
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const byDay = {}; SESS.forEach(s => { const k = workoutRecordDay(s); (byDay[k] = byDay[k] || []).push(s); });
   const lifted = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
-  if (!progEx || !lifted.includes(progEx)) progEx = lifted[0] || null;
+  if (!progEx || !lifted.includes(progEx)) { progEx = lifted[0] || null; progTrendBasis = null; }
   const monthKey = ymd(now).slice(0,7);
   const monthN = SESS.filter(x => workoutRecordDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
@@ -9432,7 +9432,7 @@ VIEWS.progress = () => {
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
-  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session (Epley estimate from your best working set — not a tested max)</p><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:calc(18px * var(--ts,1))">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
@@ -9453,8 +9453,29 @@ VIEWS.progress.after = () => {
     const show=()=>{progressMachineKey=machine.value;drawMachineDistanceRecords(groups.find(s=>s.key===progressMachineKey));};
     machine.onchange=show;show();
   }
-  const sel = $("#progEx"); if (sel) sel.onchange = () => { progEx = sel.value; render(); };
-  if (progEx) { const pts = []; SESS.slice().reverse().forEach(s => { let b = 0; s.exercises.filter(e => e.exId === progEx).forEach(e => e.sets.forEach(z => { if (z.t !== "w") b = Math.max(b, e1rm(toLb(+z.w, z.u), +z.r)); })); if (b) pts.push([s.start, Math.round(S.settings.units === "kg" ? b * KG : b)]); }); lineChart($("#exFig"), pts, {yLabel:"Estimated 1RM"}); }
+  const sel = $("#progEx");
+  if (sel) sel.onchange = () => { progEx = sel.value; progTrendBasis = null; render(); };
+  const detail = $("#strengthTrendDetail");
+  if (!progEx || !detail) return;
+  const groups = RWRecords.strengthEstimateSeries(SESS,progEx,{
+    basis:recordedLoadBasis,day:session=>+parseYmd(workoutRecordDay(session))
+  });
+  const selected = groups.find(group=>group.basis===progTrendBasis) || groups[0];
+  if (!selected) {
+    detail.innerHTML = '<p class="small mute">No comparable completed sets with a known weight convention yet.</p>';
+    $("#exFig").hidden = true;
+    return;
+  }
+  const basisLabel = {each:"Per dumbbell",total:"Total weight","":"Logged weight"};
+  const suffix = {each:" per dumbbell",total:" total","":""}[selected.basis];
+  const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
+  const latest = selected.points.at(-1);
+  const amount = lb => Math.round(lb * factor * 10) / 10;
+  detail.innerHTML = `${groups.length > 1 ? `<label class="f">Logged weight convention<select id="strengthTrendBasis">${groups.map(group=>`<option value="${group.basis}" ${group===selected?"selected":""}>${basisLabel[group.basis]}</option>`).join("")}</select></label>` : ""}
+    <p class="small" id="strengthTrendLatest">Latest estimate: ${Math.round(latest.estimate * factor)} ${unit}${suffix} · from ${amount(latest.loadLb)} ${unit} × ${latest.reps} on ${esc(fmtDate(latest.date))}</p>`;
+  const basisPicker = $("#strengthTrendBasis");
+  if (basisPicker) basisPicker.onchange = () => { progTrendBasis = basisPicker.value; render(); };
+  lineChart($("#exFig"),selected.points.map(p=>[p.date,Math.round(p.estimate * factor)]),{yLabel:"Estimated 1RM in " + unit + suffix});
 };
 let historyQuery = "";
 VIEWS.history = () => {
