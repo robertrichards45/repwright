@@ -195,3 +195,18 @@ test("strength estimates use only finished, bounded, comparable evidence per ses
   assert.deepStrictEqual(R.strengthEstimateSeries(rows,"other",{now:T}),[]);
   assert.strictEqual(JSON.stringify(rows),before);
 });
+
+test("date-only strength evidence uses the verified entered day instead of a placeholder time", () => {
+  const exercise=ex([set(100,5)]), day=T-DAY;
+  const rows=[
+    sess(-1,exercise,{id:"provided-day",dateOnly:true,day:T}),
+    sess(1,exercise,{id:"future-day",dateOnly:true,day:T+DAY}),
+    sess(1,exercise,{id:"damaged-day",dateOnly:true}),
+    sess(-1,exercise,{id:"timed-future",day}),
+    sess(1,exercise,{id:"timed-past",day})
+  ];
+  const input=JSON.stringify(rows);
+  const result=R.strengthEstimateSeries(rows,"bench",{now:T,day:s=>s.day,dateOnlyDay:s=>s.day});
+  assert.deepStrictEqual(result[0].points.map(x=>[x.sessionId,x.date]),[["timed-past",day],["provided-day",T]]);
+  assert.strictEqual(JSON.stringify(rows),input);
+});

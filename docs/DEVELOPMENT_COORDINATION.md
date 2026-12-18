@@ -369,3 +369,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep barcode photo returns attached to the right scan · 2026-12-18
 
 - Scope: Nutrition's barcode dialog in `public/premium.js` and its browser regression. Older camera/library results cannot replace digits entered more recently or supersede a newer chooser. Cancel preserves the current review. Photos still decode on-device and lookups remain explicit. No changes to Coach, provider calls, or native code.
+
+## Dot · keep dated workout records visible immediately in Progress · 2026-12-18
+
+- Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.

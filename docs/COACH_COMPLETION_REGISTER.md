@@ -234,6 +234,19 @@ no false completion claims).
   One expectation was wrong rather than the app: d003.1 "I only have like 30 min left" — the workout already fit
   (~26 min) and Coach said so; kept as written, counted as a harness miss in this note.
 
+- 2026-12-18 real-AI dialogue run 2 (after B18; 520 requests counted, ~$1.22, cumulative ~$2.04 of $5): only d001–d029 are
+  valid — from d030 the server refused the test credential (`TEST_AI_DAILY_REQUESTS`, default 150 a day). In the valid
+  part 135/163 turns behaved correctly (83%). Harness now stops at the daily limit, waits out the per-minute limit and
+  retries, and counts rest changes as changes (several "failures" were real rest changes it couldn't see). Owner asked
+  whether to raise the test credential's daily cap; until then runs go in daily chunks.
+- B19 (fixes from run 2): the AI often described a change ("I'm changing rest to 120", "I propose…", "Confirm to apply")
+  without the block — the protocol now requires the block in the same reply during a workout, explains follow-ups
+  ("make it 5 not 10", "the other one", restoring), forbids re-sending a change already made, and the claim guard
+  catches these phrasings (one retry for the block). "replace" with numbers and no new exercise is a prescription.
+  Any change about one lift (weight steps, load values, AI changes) sets the conversation's lift, so "still too light"
+  after curls is about curls. "Sorry, I meant 7" / "no it was 6" correct the set just logged; "make it 5 not 10" is
+  left to the AI. Full local regression green.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key

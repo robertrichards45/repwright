@@ -104,6 +104,41 @@ async def strength_trend_evidence(browser):
         await c.close()
 
 
+async def progress_uses_entered_calendar_day(browser):
+    c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        pg=await c.new_page()
+        await pg.clock.set_fixed_time(datetime(2026,12,12,9,tzinfo=timezone.utc))
+        await pg.goto(BASE+"/#progress")
+        await pg.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await pg.evaluate("""async()=>{
+          const rows=[
+            ['known-day',12,135,{dateOnly:true,recordedDate:'2026-12-12'}],
+            ['actual-future-time',12,450,{}],
+            ['future-entered-day',11,500,{dateOnly:true,recordedDate:'2026-12-13'}],
+            ['old-day',10,100,{}]
+          ];
+          for(const [id,day,weight,extra] of rows){
+            const start=Date.UTC(2026,11,day,12);
+            const exercise={uid:id,exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',loadBasis:'total',
+              sets:[{t:'n',u:'lb',w:weight,r:5,done:true}]};
+            await RWDB.put('sessions',id,{id,name:id,start,end:start+1000,prs:[],exercises:[exercise],...extra});
+          }
+          return RWDB.all('sessions');
+        }""")
+        await pg.reload()
+        await expect(pg.locator("#strengthTrendLatest")).to_contain_text("135 lb")
+        await expect(pg.locator("#exFig circle")).to_have_count(2)
+        best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
+        await expect(best).to_have_attribute("href","#session/known-day")
+        await best.click()
+        await expect(pg.get_by_role("heading",name="known-day",exact=True)).to_be_visible()
+        assert await pg.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await c.close()
+
+
 async def older_history_is_searchable(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
     try:
@@ -326,6 +361,7 @@ async def main():
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
         await older_history_is_searchable(browser)
+        await progress_uses_entered_calendar_day(browser)
         await strength_trend_evidence(browser)
         await date_only_travel(browser)
         await progress_distinguishes_logged_workouts(browser)
