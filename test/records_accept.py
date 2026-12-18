@@ -104,6 +104,41 @@ async def strength_trend_evidence(browser):
         await c.close()
 
 
+async def older_history_is_searchable(browser):
+    c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        pg=await c.new_page()
+        await pg.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await pg.goto(BASE+"/#history")
+        await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
+        await pg.evaluate("""async()=>{
+          await RWDB.put('kv','state',{...__rw.state.S,volumeBasisVersion:1});
+          for(let i=0;i<=301;i++){
+            const id="long-history-"+i, start=Date.UTC(2026,11,12-i,12);
+            await RWDB.put('sessions',id,{id,name:i===301?'Original foundation workout':'Training session '+i,start,end:start+60000,prs:[],exercises:[]});
+          }
+        }""")
+        await pg.reload()
+        search=pg.get_by_role("searchbox",name="Find a workout")
+        await expect(search).to_be_visible()
+        await search.fill("foundation original")
+        await expect(pg.locator("#historyMatches")).to_have_text("1 workout found")
+        await expect(search).to_be_focused()
+        await pg.get_by_role("link",name="Original foundation workout").click()
+        await expect(pg.get_by_role("heading",name="Original foundation workout",exact=True)).to_be_visible()
+        await pg.get_by_role("link",name="Back to history").click()
+        await expect(search).to_have_value("foundation original")
+        await search.fill("")
+        await expect(pg.get_by_role("link",name="Original foundation workout")).to_have_count(0)
+        await pg.get_by_role("button",name="Show older workouts").click()
+        await expect(pg.get_by_role("link",name="Original foundation workout")).to_be_visible()
+        await expect(pg.get_by_role("link",name="Training session 300")).to_be_focused()
+        assert await pg.evaluate("async()=> (await RWDB.all('sessions')).length")==302
+    finally:
+        await c.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -260,6 +295,7 @@ async def main():
         await expect(milestones).to_contain_text("0 records this month")
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
+        await older_history_is_searchable(browser)
         await strength_trend_evidence(browser)
         await date_only_travel(browser)
         await browser.close()
