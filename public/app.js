@@ -9413,6 +9413,22 @@ function progressMilestones(now=Date.now()){
     sessionDay:session=>+parseYmd(workoutRecordDay(session))
   });
 }
+function progressStrengthGroups(id) {
+  return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,day:session=>+parseYmd(workoutRecordDay(session))});
+}
+function progressEstimatedBests(ids) {
+  const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
+  const rows = ids.flatMap(id => progressStrengthGroups(id).flatMap(({basis,points}) => {
+    let best = null;
+    for (const point of points) if (typeof point.sessionId === "string" && point.sessionId &&
+      (!best || point.estimate >= best.estimate)) best = point;
+    return best ? [{id,basis,best}] : [];
+  })).sort((a,b)=>b.best.date-a.best.date||b.best.start-a.best.start).slice(0,12);
+  return `<div class="card"><h3>Best estimated lifts</h3><p class="small mute">From completed working sets, shown separately by weight convention. These aren’t tested maxes.</p><div class="list">${rows.map(({id,basis,best})=>{
+    const suffix={each:" per dumbbell",total:" total","":""}[basis], amount=Math.round(best.loadLb*factor*10)/10;
+    return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(id).n)}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
+  }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -9434,7 +9450,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
-  <div class="card"><h3>Personal records</h3><div class="list">${lifted.map(id => ({id, b:bestOf(id)})).filter(x => x.b.e1).sort((a, b) => b.b.date - a.b.date).slice(0, 12).map(x => `<a class="li" href="#session/${x.b.sid}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(x.id).n)}</b><span class="small mute">${esc(fmtW(x.b.w, x.b.u))} ${S.settings.units} × ${x.b.r} · ${esc(fmtDate(x.b.date))}</span></span><span class="num" style="font-size:calc(18px * var(--ts,1))">~${Math.round(S.settings.units === "kg" ? x.b.e1 * KG : x.b.e1)}</span></a>`).join("") || `<div class="empty">No records yet.</div>`}</div></div>
+  ${progressEstimatedBests(lifted)}
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
 };
 VIEWS.progress.after = () => {
@@ -9457,9 +9473,7 @@ VIEWS.progress.after = () => {
   if (sel) sel.onchange = () => { progEx = sel.value; progTrendBasis = null; render(); };
   const detail = $("#strengthTrendDetail");
   if (!progEx || !detail) return;
-  const groups = RWRecords.strengthEstimateSeries(SESS,progEx,{
-    basis:recordedLoadBasis,day:session=>+parseYmd(workoutRecordDay(session))
-  });
+  const groups = progressStrengthGroups(progEx);
   const selected = groups.find(group=>group.basis===progTrendBasis) || groups[0];
   if (!selected) {
     detail.innerHTML = '<p class="small mute">No comparable completed sets with a known weight convention yet.</p>';

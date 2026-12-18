@@ -91,6 +91,13 @@ async def strength_trend_evidence(browser):
         await expect(pg.locator("#exFig")).to_contain_text("at least 2 sessions")
         await mode.select_option("each")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
+        bests=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True))
+        await expect(bests.locator("a")).to_have_count(2)
+        await expect(bests.get_by_role("link").filter(has_text="per dumbbell")).to_have_attribute("href","#session/each-second")
+        await expect(bests.get_by_role("link").filter(has_text="total")).to_have_attribute("href","#session/total")
+        await expect(bests.get_by_role("link").filter(has_text="total")).to_contain_text("128 lb")
+        await bests.get_by_role("link").filter(has_text="per dumbbell").click()
+        await expect(pg.get_by_role("heading",name="each-second",exact=True)).to_be_visible()
         reread=await pg.evaluate("()=>RWDB.all('sessions')")
         assert reread==saved, [(key, before.get("volumeLb"), after.get("volumeLb")) for (key,before),(_,after) in zip(saved,reread) if before != after]
     finally:
