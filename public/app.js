@@ -21719,10 +21719,17 @@ async function coachSetTarget(q,request){
     {kind:"setTarget",request:next},[["current","Today only"],["tomorrow","Tomorrow"],["week","This week"],["program","All future workouts"]]);
   if(request.scope==="history")return coachPost(q,"To fix a workout you already logged, tell me the day and the numbers, for example: “Yesterday my second bench set was 225 for 8.” Nothing changed.");
   if(ACTIVE&&request.scope==="current")return coachPost(q,"Today’s workout is already running. Change that set in Train, or name a future workout to change. Nothing changed.");
-  const target=coachPlanTarget(request.scope,q);
+  let target=coachPlanTarget(request.scope,q);
+  // "Add a set to bench every Friday": that weekday in every week from now on.
+  const everyDay=request.scope==="program"&&Number.isInteger(request.dow)?request.dow:null;
+  if(everyDay!=null){
+    if(!p.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>d.dow===everyDay&&d.items.some(i=>i.exId===ex.id))))
+      return coachPost(q,`None of your ${DOWL[everyDay]} workouts include ${ex.n}. Nothing changed.`);
+    target={...target,dow:everyDay,label:`Every ${DOWL[everyDay]} in this program`};
+  }
   const plan=RWCoachActions.planSetTarget(p,{exId:ex.id,action:request.action,set:request.set,warmup:request.warmup===true,changes,
     scope:target.scope,currentWeek:curWeek(),week:target.week,dow:target.dow,units:S.settings.units},lib);
-  if(plan.invalid&&target.dow!=null){
+  if(plan.invalid&&target.dow!=null&&everyDay==null){
     const day=blockFor(p,target.week)?.days.find(d=>d.dow===target.dow);
     if(!day||!day.items.some(i=>i.exId===ex.id))return coachPost(q,day?`${target.label.replace(/ only.*$/,"")}’s workout is ${day.name}, which doesn’t include ${ex.n}. Nothing changed.`:`There’s no workout planned for ${target.label.replace(/ only.*$/,"").toLowerCase()}. Nothing changed.`);
   }
