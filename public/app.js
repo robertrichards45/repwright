@@ -17198,11 +17198,48 @@ let coachSaid=null;
 const coachShown=q=>coachSaid&&q===coachSaid.canonical?coachSaid.original:q;
 // Intent layer glue (public/coach-intent.js). The layer only classifies; these run the result.
 let coachIntentDepth=0, coachBreak=null;
+// Conversation focus (CO-§12): the lift the last change was about, so "make it four sets" and "make that permanent"
+// refer to it. Kept in memory for ten minutes and only for the workout it came from.
+let coachFocus=null;
+function setCoachFocus(name,change){
+  if(!ACTIVE||!name)return;
+  const key=String(name).toLowerCase(), hit=ACTIVE.exercises.find(e=>!e.skipped&&e.name.toLowerCase()===key);
+  const same=currentCoachFocus()?.name===(hit?.name||name);
+  // Changes to the same lift in a row ("swap curls for hammer curls", "make it four sets") build one chain, so
+  // "make that permanent" can carry all of them into the plan.
+  const chain=[...(same?coachFocus.chain||[coachFocus.change]:[]),change].filter(Boolean).slice(-3);
+  coachFocus={workout:ACTIVE.id,name:hit?.name||name,change,chain,at:Date.now()};
+}
+function currentCoachFocus(){
+  const f=coachFocus;
+  return f&&ACTIVE&&f.workout===ACTIVE.id&&Date.now()-f.at<600000&&ACTIVE.exercises.some(e=>!e.skipped&&e.name===f.name)?f:null;
+}
 function coachIntentContext(){
   const A=ACTIVE;
   return {active:!!A&&!A.interval&&!A.outdoorRun, resting:!!A&&restEnd>Date.now(), restPaused:!!A&&pausedLiftingRestMs(A)>0,
     onBreak:!!coachBreak&&coachBreak.workout===A?.id, units:S.settings.units, current:nextOpenSet()?.e?.name||null,
+    focus:currentCoachFocus()?.name||null,
     exercises:(A?.exercises||[]).filter(e=>!e.skipped).map(e=>e.name)};
+}
+// "Make that permanent": the change just made to today becomes a reviewed change to future workouts.
+async function coachMakePermanent(q){
+  const f=currentCoachFocus(), chain=f?.chain?.length?f.chain:f?.change?[f.change]:[];
+  // One plan change is reviewed at a time; the rest of the chain waits for "make that permanent too".
+  const c=chain[0];
+  if(f&&chain.length>1){
+    f.chain=chain.slice(1); f.change=f.chain[f.chain.length-1];
+    const rest=f.chain.map(x=>x.op==="swap"?"the swap":x.op==="sets"?`${x.sets} sets`:x.op==="reps"?`${x.reps} reps`:"the change").join(" and ");
+    await coachPost(q,`One plan change at a time. First the swap; then say “make that permanent too” to keep ${rest} in your plan as well.`.replace("First the swap",c.op==="swap"?"First the swap":"First this one"),{movementNoWriteAt:Date.now()});
+    q=null;
+  } else if(f) { f.chain=[]; }
+  if(!c){await coachPost(q,"Which change should be permanent? Name it, for example “swap curls for hammer curls in my program”. Nothing changed.",{movementNoWriteAt:Date.now()});return true;}
+  if(c.op==="swap"){await coachReplace(q,{from:c.from,to:f.name},"program");return true;}
+  if(c.op==="sets"||c.op==="reps"){
+    await coachScopedPrescription(q,{exercise:f.name,exId:ACTIVE.exercises.find(e=>e.name===f.name)?.exId,changes:c.op==="sets"?{sets:c.sets}:{reps:String(c.reps)},dow:null,scope:"program"});
+    return true;
+  }
+  await coachPost(q,`I can keep a swap or a sets/reps change for future workouts. For “${c.title||f.name}”, tell me the change you want in your program. Nothing changed.`,{movementNoWriteAt:Date.now()});
+  return true;
 }
 function coachIntentClassify(text){
   if(!ACTIVE||typeof text!=="string")return null;
@@ -17279,6 +17316,8 @@ async function coachIntentTyped(q){
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
+  if(hit.action==="make_permanent"&&ACTIVE)return coachMakePermanent(q);
+  if(hit.action==="keep_today"&&ACTIVE){await coachPost(q,"Today’s weights stay as they are. Only future workouts change, and only after you confirm.",{movementNoWriteAt:Date.now()});return true;}
   if(hit.action==="add_cardio"&&ACTIVE)return coachAddCardio(q,hit);
   if(hit.canonical&&RWCoachActions.normalize(hit.canonical)!==RWCoachActions.normalize(q)){
     coachSaid={original:q,canonical:hit.canonical};
@@ -17390,6 +17429,9 @@ async function confirmCoachChangeOnce(id, trusted=false) {
     message.change.status = "saved";
     if (coachCapture) coachCapture.saved = true;
     if (result.undo) message.change.undo = result.undo;
+    // The saved workout right after this change: a later "undo that" may skip past questions and reads only while
+    // the workout is still exactly like this.
+    if (result.undo && ACTIVE) { try { message.change.activeAfter = guidedWorkoutKey(ACTIVE); } catch {} }
     coachChangeHandlers.delete(id);
     await coachPost(null, result.message);
     record(["program","active","activeGym"].includes(result.undo?.type)?"saved and verified":"heard",result.message);
@@ -18651,8 +18693,10 @@ function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
   const result=prepareActiveSwap(workout,exercise,to);
   if(result.error)return deny(result.error);
   const {P,open,expected}=result;
+  setCoachFocus(to.n,{op:"swap",from:exercise.name,title:P.title});
   return offerCoachChange(q, {title:P.title, rows:[{label:"Remaining sets", before:`${exercise.name} × ${open}`, after:`${to.n} × ${open} · pick a starting weight`}],
     reason:why || `${to.n} trains the same movement with the equipment you have.`, scopeLabel:"This workout only", major:false, activeReplacement:checkedNamed,workoutTrace:true,
+    routine:!started(exercise),
     confirm:`I’d use ${to.n} for your ${open} remaining ${open === 1 ? "set" : "sets"}. ${started(exercise) ? "Your completed sets stay logged as " + exercise.name + ". " : ""}Want me to swap it?`},
     async () => {
       if(checkedNamed){
@@ -18663,7 +18707,7 @@ function offerActiveSwap(q, exercise, to, why, checkedNamed=false) {
       }
       const r=await coachActiveWrite(P);
       if(checkedNamed&&r.stale)return {...r,stale:false,reason:"review-invalid"};
-      return r.ok?{...r,message:`Swapped. Your next ${open === 1 ? "set is" : "sets are"} ${to.n}.`,after:()=>coachResumeGuided()}:r;
+      return r.ok?{...r,message:`Swapped. Your next ${open === 1 ? "set is" : "sets are"} ${to.n}. This workout only; say “make that permanent” to keep it in your plan.`,after:()=>coachResumeGuided()}:r;
     });
 }
 function offerActiveP(q, P, say, label = "This workout only") {
@@ -19845,13 +19889,34 @@ const coachUndoWords=q=>{
     /^(?:take|roll) (?:that|it|this|that change) back$/.test(t)||
     /^(?:put|change|set) (?:it|that|everything) back(?: the way it was| how it was)?$/.test(t);
 };
+// "Undo the last set" in typed Coach: the same guarded action Guided uses (the set goes back to unfinished, its
+// effort note is cleared, and a rest started by it stops). The reply says exactly which set.
+async function coachUndoLastSet(q){
+  const workout=ACTIVE, found=workout?guidedLastSetForEdit(workout):null, last=found?.ok?found.latest:null;
+  if(!last)return coachPost(q,"There’s no logged set in this workout to undo. Nothing changed.",{movementNoWriteAt:Date.now()});
+  const label=`${last.exercise.name}, set ${setLabelSeq(last.exercise)[last.si]}`;
+  const result=await dispatchGuidedAction({type:"undo_last_set",exercise:last.exercise.uid,set:last.set.id,target:guidedWorkoutKey(workout)});
+  return coachPost(q,result?.ok?`Undone: ${label} is unfinished again.`:"That set changed before I could undo it. Check Train. Nothing changed.",
+    result?.ok?null:{movementNoWriteAt:Date.now()});
+}
+const coachUndoLastSetWords=q=>/^(?:please )?(?:undo|delete|remove|take back|scratch) (?:the |my |that )?last (?:logged )?set$|^(?:that|the last) set was a mistake$/.test(RWCoachActions.normalize(q).replace(/[.!]$/,""));
 async function coachUndoTurn(q){
+  // Right after Coach logged a set ("…say “undo the last set”"), "undo that" means that set.
+  const lastReply=CHAT.findLast(m=>m.role==="assistant");
+  if(ACTIVE&&!lastReply?.change&&/^Logged .*undo the last set/.test(lastReply?.content||""))return coachUndoLastSet(q);
   // The latest exchange: walk back past Coach's own messages and plain yes/no answers, and stop at any other request.
   let message=null;
-  for(let i=CHAT.length-1;i>=0&&i>=CHAT.length-8;i--){
+  // A question or read in between ("keep today's weight the same", "what's next") doesn't hide the change: its reply is
+  // marked as writing nothing. Any request that may have written something (a logged set) ends the search.
+  let passed=false;
+  for(let i=CHAT.length-1;i>=0&&i>=CHAT.length-12;i--){
     const m=CHAT[i];
-    if(m.change&&["saved","pending"].includes(m.change.status)){message=m;break;}
-    if(m.role==="user"&&!coachApprovalDirection(RWCoachActions.normalize(m.content||""),RWGuided.parse(m.content||"")))break;
+    if(m.change&&["saved","pending"].includes(m.change.status)){
+      if(!passed||m.change.status==="saved"&&m.change.activeAfter&&ACTIVE&&guidedWorkoutKey(ACTIVE)===m.change.activeAfter)message=m;
+      break;
+    }
+    if(m.role==="user"&&!coachApprovalDirection(RWCoachActions.normalize(m.content||""),RWGuided.parse(m.content||""))&&
+       !(CHAT[i+1]?.role==="assistant"&&CHAT[i+1].movementNoWriteAt&&!CHAT[i+1].change))passed=true;
   }
   if(message?.change.status==="pending")
     return coachPost(q,`“${message.change.title}” isn’t saved yet, so there’s nothing to undo. Say no or tap Cancel to drop it.`);
@@ -19933,6 +19998,7 @@ async function coachChangeTurn(q, stage = "all") {
 }
 async function coachChangeTurnInner(q, stage = "all") {
   // Before any pending review reads it as an answer, so "undo that" never cancels a review it can't undo.
+  if(ACTIVE&&coachUndoLastSetWords(q)){await coachUndoLastSet(q);return true;}
   if(coachUndoWords(q)){await coachUndoTurn(q);return true;}
   if(await handleSingleSetRefusal(q,stage))return true;
   // "Pause/skip the timer" names no timer; when the lifting rest is the only timer, typed Coach means that one.
@@ -20972,6 +21038,9 @@ async function coachReplace(q, request, scope) {
   if (!to && !activeOnly && await coachCloudInstead(q)) return;
   if (!to) return refuse(`I couldn’t find “${request.to}” in the exercise library. Try another name, like “leg press” or “dumbbell bench press”.`);
   const inActive=activeMatches[0];
+  // Mid-workout, a swap of a lift in today's workout with no other time named means today (CO-§10: don't ask what the
+  // context already says); the reply offers "make that permanent".
+  if (!scope && inActive && !/\b(?:future|from now on|every|always|program|plan|permanent|tomorrow|next|week|going forward)\b/.test(RWCoachActions.normalize(q))) scope = "current";
   if (!scope) return coachAsk(q, RWCoachActions.scopeQuestion("replace").question, {kind:"replace", request}, RWCoachActions.scopeQuestion("replace").choices);
   if (scope === "current" && inActive) return offerActiveSwap(q, inActive, to, `You asked for ${to.n} instead of ${from.n}.`,typedCurrent);
   if (!p) return coachPost(q, "You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
@@ -24143,6 +24212,7 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
 // Today's workout change from the athlete's own clear words: with "without asking" on it is applied at once through
 // the same verified write (with Undo); otherwise it opens the Adjust-today review as before.
 async function coachTodayChange(q, ops, explain, title) {
+  if (ops.length === 1 && ops[0].exercise && ["sets","reps"].includes(ops[0].op)) setCoachFocus(ops[0].exercise, {op:ops[0].op, sets:ops[0].sets, reps:ops[0].reps, title});
   const failed = rejected => `I couldn’t change that in today’s workout${rejected?.length ? `: ${rejected.slice(0, 2).join("; ")}` : ""}. Nothing changed.`;
   if (S.settings.coachAutoApply === false || coachCapture) {
     const shown = showTodayChanges(ACTIVE, ops, explain, null, title);
