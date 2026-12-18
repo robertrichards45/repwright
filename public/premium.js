@@ -1780,6 +1780,7 @@ window.RWPremium = (() => {
     }
     function mealPlanner() {
       const profile = state().S.profile, prefs = profile.foodPreferences || {};
+      let expected=window.RWDB?.reviewedMealOutlineSnapshot?.(state().S);
       const stored=state().S.mealOutline, lastCount=Array.isArray(stored?.[0])&&mealCounts.includes(stored[0].length)?stored[0].length:3;
       const priorTimes=savedMealTimes(state().S);
       const dialog = sheet(`<h3>Meal planner</h3><p class="small mute">Build a meal outline around your goal, eating style and foods to exclude. Choose portions based on your needs.</p>
@@ -1887,27 +1888,46 @@ window.RWPremium = (() => {
           preview.textContent="Your choices changed. Build a fresh outline before saving.";
           return;
         }
+        if(route()!=="fuel"||(!dialog.isConnected&&$("#sheet")))return;
         const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
         const html = goalNote + mealOutline(schedule,times) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
-        $("#mpSaveOutline",container).onclick = async event => {
+        const sheetOwner=dialog.isConnected?dialog:container;
+        const button=$("#mpSaveOutline",container);
+        const saveCurrent=()=>sheetOwner.isConnected&&$("#sheet")===sheetOwner&&button.isConnected&&
+          route()==="fuel"&&state().S.settings.nutritionOn&&version===choicesVersion;
+        button.onclick = async () => {
+          if(button.disabled||!saveCurrent())return;
+          if(!expected||typeof RWDB.saveReviewedMealOutline!=="function"){
+            button.replaceWith("Reload BeyondRep before saving this meal outline.");return;
+          }
           if(dialog.isConnected){
             const stillAllowed=new Set(currentCandidates().map(row=>row[0]));
-            if(version!==choicesVersion||!schedule.every(day=>day.every(id=>stillAllowed.has(id)))){
+            if(!schedule.every(day=>day.every(id=>stillAllowed.has(id)))){
               preview.textContent="Your choices changed. Build a fresh outline before saving.";
               return;
             }
           }
-          const S=state().S, previous=S.mealOutline, previousTimes=S.mealOutlineTimes;
-          S.mealOutline=schedule;
-          S.mealOutlineTimes={outlineKey:JSON.stringify(schedule),slots:times};
-          try{await saveState(true);}catch(error){
-            if(S.mealOutline===schedule){S.mealOutline=previous;S.mealOutlineTimes=previousTimes;}
-            toast(error.message||"Could not save this meal outline.");return;
+          button.disabled=true;
+          try{
+            const result=await RWDB.saveReviewedMealOutline({expected,schedule,times,stillCurrent:saveCurrent});
+            if(!result.saved){
+              if(saveCurrent()){
+                const message=result.reason==="preferences"?"Your saved food choices changed. Reload before building another outline.":result.reason==="outline"?
+                  "A saved meal outline changed. Reload before replacing it.":"Couldn’t save this meal outline. Close and reopen the planner.";
+                button.replaceWith(message);
+              }
+              return;
+            }
+            Object.assign(state().S,{mealOutline:result.mealOutline,mealOutlineTimes:result.mealOutlineTimes});
+            if(saveCurrent()){
+              expected={...expected,outline:JSON.stringify([result.mealOutline,result.mealOutlineTimes])};
+              button.textContent="Saved on this device";
+            }
+          }catch{
+            if(saveCurrent()){button.disabled=false;toast("Couldn’t save this meal outline. Try again.");}
           }
-          event.target.textContent = "Saved on this device";
-          event.target.disabled = true;
         };
       };
       for (const [id,useAI] of [["#mpOffline",false],["#mpAI",true]]) {
