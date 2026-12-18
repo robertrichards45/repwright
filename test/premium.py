@@ -162,6 +162,40 @@ async def main():
         await p.locator("[data-premium=logSavedMeal]").click()
         await expect(p.get_by_role("status").filter(has_text="The journal day changed. Reopen Saved meals.")).to_be_visible()
         assert await p.evaluate("()=>RWDB.all('meals')")==before_days
+        await p.clock.set_fixed_time(original_time)
+        await p.reload()
+        await p.locator("[data-premium=savedMeals]").click()
+        await p.get_by_role("button",name="Review portion",exact=True).click(timeout=3500)
+        portion=p.get_by_role("dialog",name="Review saved meal portion")
+        await portion.get_by_label("Amount to log").select_option("0.5")
+        await expect(portion.get_by_role("status")).to_contain_text("27 kcal")
+        await expect(portion).to_contain_text(await p.evaluate("""()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}"""))
+        assert await p.evaluate("()=>RWDB.all('meals')")==before_days
+        await portion.get_by_role("button",name="Cancel",exact=True).click()
+        assert await p.evaluate("()=>RWDB.all('meals')")==before_days
+        await p.locator("[data-premium=savedMeals]").click()
+        await p.get_by_role("button",name="Review portion",exact=True).click()
+        await portion.get_by_label("Amount to log").select_option("0.5")
+        # Edit the preset after review; the stale copy cannot be logged.
+        await p.evaluate("""async()=>{
+          const state=await RWDB.get('kv','state');
+          state.savedMeals[0].items[0].cal=80;
+          await RWDB.put('kv','state',state);
+        }""")
+        await portion.get_by_role("button",name="Log this amount",exact=True).click()
+        await expect(p.locator(".toast")).to_contain_text("The saved meal changed")
+        assert await p.evaluate("()=>RWDB.all('meals')")==before_days
+        await p.reload()
+        await p.locator("[data-premium=savedMeals]").click()
+        await p.get_by_role("button",name="Review portion",exact=True).click()
+        await portion.get_by_label("Amount to log").select_option("0.5")
+        await expect(portion.get_by_role("status")).to_contain_text("40 kcal")
+        await portion.get_by_role("button",name="Log this amount",exact=True).click()
+        await expect(p.locator(".toast")).to_contain_text("Lunch logged.")
+        after_days=await p.evaluate("()=>RWDB.all('meals')")
+        changed=[d for d,rows in after_days if dict(before_days).get(d)!=rows]
+        assert len(after_days)==len(before_days) and len(changed)==1 and dict(after_days)[changed[0]][:-1]==dict(before_days)[changed[0]]
+        assert dict(after_days)[changed[0]][-1]["cal"]==40
         print("PASS barcode nutrition scaling and reusable meals without duplicate taps or stale dates")
         assert not errors, errors
         await browser.close()

@@ -777,6 +777,29 @@ window.RWDB = (() => {
         return {saved:true,duplicate:false,meals:next};
       },owned?"kv":undefined);
     },
+    async appendReviewedMealPreset({day,id,expected,entries,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(!foodCorrectionDay(day)||typeof id!=="string"||!id||typeof expected!=="string"||
+         typeof stillCurrent!=="function"||!Array.isArray(entries)||!entries.length||
+         entries.some(x=>!x||typeof x.id!=="string"||!x.id.trim())||
+         new Set(entries.map(x=>x.id)).size!==entries.length)return fail("invalid");
+      const result=await tx("meals","readwrite",async (store,kv)=>{
+        const state=await req(kv.get("state"));
+        const prior=await req(store.get(day));
+        if(!stillCurrent()||state?.settings?.nutritionOn===false)return fail("scope");
+        const matches=(Array.isArray(state?.savedMeals)?state.savedMeals:[]).filter(row=>row?.id===id);
+        if(matches.length!==1||JSON.stringify(matches[0])!==expected)return fail("preset");
+        if(prior!==undefined&&!Array.isArray(prior))return fail("diary");
+        const meals=prior||[],ids=new Set(meals.map(row=>row?.id));
+        if(entries.some(entry=>ids.has(entry.id)))return fail("duplicate");
+        if(!stillCurrent())return fail("scope");
+        const next=[...meals,...entries];
+        await req(store.put(next,day));
+        return {saved:true,meals:next};
+      },"kv",false);
+      if(result.saved)announce("meals");
+      return result;
+    },
     async saveReviewedMealPreset({day,expectedDiary,expectedPresets,id,name,indexes,stillCurrent}={}){
       const fail=reason=>({saved:false,reason});
       if(!foodCorrectionDay(day)||typeof expectedDiary!=="string"||typeof expectedPresets!=="string"||
