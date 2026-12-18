@@ -324,3 +324,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Scope: the Daily log date picker and read-only day selection in `public/app.js`, plus the existing Nutrition browser fixture. No changes to nutrition writes, photo/barcode processing, Coach, or native code.
 - Acceptance: navigate directly to an older diary date, return to local Today after midnight, preserve an unsaved meal description, and leave both saved days untouched.
+
+## Dot · move-aware calendar export · 2026-12-18
+
+- Scope: Connections calendar preview and local calendar file generation in `public/app.js`; the existing one-time schedule move browser fixture. Approved moves retain their original occurrence IDs and rest dates are not exported. Time-zone conversion uses the chosen local time and emits UTC event times. No calendar API or workout schedule write.
+- Acceptance: reviewed dates match the downloaded file after a real in-app move, changing an input requires a new preview, and export does not edit the saved schedule.

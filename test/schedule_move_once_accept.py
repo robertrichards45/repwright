@@ -1,13 +1,14 @@
 """A one-time move stays with its own program and refuses already planned dates."""
 import asyncio, os
 from datetime import datetime, timezone
+from pathlib import Path
 from playwright.async_api import async_playwright, expect
 
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
-        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
+        ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="America/New_York",locale="en-US")
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
         page=await ctx.new_page();errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
@@ -75,6 +76,30 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("moved to")
         assert (await state())["dayOverrides"]["2026-12-11"]["from"]=="2026-12-07"
         assert (await page.evaluate("()=>RWDB.get('programs','schedule-a')"))["blocks"][0]["days"][0]["dow"]==1
+        # Export reflects the approved one-time move, not the original plan grid.
+        # Changed export inputs invalidate the reviewed file, not the workout plan.
+        await page.goto(BASE+"/#connect")
+        await page.locator("#calStart").fill("2026-12-06")
+        await page.locator("#calWeeks").select_option("1")
+        await page.get_by_role("button",name="Review events").click()
+        cal=page.locator("#calPrev")
+        await expect(cal).to_contain_text("Wed, Dec 9",timeout=3000)
+        await expect(cal).to_contain_text("Fri, Dec 11",timeout=3000)
+        await expect(cal).not_to_contain_text("Mon, Dec 7")
+        await page.locator("#calTime").fill("07:30")
+        await expect(cal.get_by_role("button",name="Download calendar file")).to_have_count(0)
+        await page.get_by_role("button",name="Review events").click()
+        async with page.expect_download() as dload:
+            await cal.get_by_role("button",name="Download calendar file").click()
+        file=await dload.value
+        raw=Path(await file.path()).read_bytes()
+        assert file.suggested_filename=="beyondrep-workouts.ics"
+        assert b"UID:rw-schedule-a-2026-12-07-1@repwright" in raw
+        assert b"DTSTART:20261211T123000Z" in raw
+        assert b"DTSTART:20261207" not in raw
+        assert all(len(line)<=75 for line in raw.split(b"\r\n"))
+        assert raw.count(b"BEGIN:VEVENT")==2 and raw.endswith(b"END:VCALENDAR\r\n")
+        assert (await state())["dayOverrides"]["2026-12-11"]["from"]=="2026-12-07"
         assert not errors,errors
         await browser.close()
     print("PASS Chromium: one-time move uses an open date, stays with its program, and can be undone")
