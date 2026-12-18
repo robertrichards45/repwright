@@ -139,6 +139,36 @@ async def older_history_is_searchable(browser):
         await c.close()
 
 
+async def progress_distinguishes_logged_workouts(browser):
+    context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        page=await context.new_page()
+        await page.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#progress")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await page.evaluate("""async()=>{
+          const start=Date.UTC(2026,11,9,12),set={t:'n',w:'100',u:'lb',r:'5',done:true};
+          const logged={id:'logged-row',name:'Logged workout',start,end:start+3600000,prs:[],exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[set]}]};
+          const marker={id:'marker-row',name:'Marked workout',start:start+86400000,end:start+86400000,completionOnly:true,
+            prs:[{kind:'weight',exId:'barbell-row'}],exercises:[{exId:'barbell-row',name:'Barbell row',kind:'strength',sets:[set]}]};
+          await RWDB.put('sessions',logged.id,logged);
+          await RWDB.put('sessions',marker.id,marker);
+          return RWDB.all('sessions');
+        }""")
+        await page.reload()
+        await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 1 workouts$"))
+        await expect(page.get_by_role("region",name="Training totals").locator(".fp-tile").filter(has_text="Records set")).to_have_text(re.compile(r"0\s*Records set"))
+        await expect(page.locator("#progEx option")).to_have_count(1)
+        await expect(page.locator("#progEx")).to_have_value("barbell-bench-press")
+        marker=page.get_by_role("link",name=re.compile("2026-12-10: Marked workout"))
+        await marker.click()
+        await expect(page.get_by_text("Completion only",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await context.close()
+
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -298,6 +328,7 @@ async def main():
         await older_history_is_searchable(browser)
         await strength_trend_evidence(browser)
         await date_only_travel(browser)
+        await progress_distinguishes_logged_workouts(browser)
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
 asyncio.run(main())

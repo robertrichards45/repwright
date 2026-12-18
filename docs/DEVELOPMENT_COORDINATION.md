@@ -361,3 +361,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep Nutrition CSV amounts intact · 2026-12-18
 
 - Scope: BeyondRep diary CSV re-import in `public/app.js`, local append in `public/db.js`, and the Nutrition browser fixture. Restore exact recorded amounts and missing values, preserving repeated portions without duplicating a re-import. Keep third-party CSV normalization and the export format unchanged. CSV remains a diary export, not a full backup of contextual metadata.
+
+## Dot · distinguish marked days from logged workouts in Progress · 2026-12-18
+
+- Scope: Progress totals, weekly consistency and strength selector in `public/app.js`, plus the records browser fixture. Completion-only entries remain visible in Calendar and History but cannot add a workout, strength option or record to Progress. No change to completion, workout data or Coach.
