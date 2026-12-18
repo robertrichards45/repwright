@@ -70,10 +70,11 @@
   // Which records the person means. null = unclear (ask, only if the request needs it).
   function scopeOf(text) {
     const t = normalize(text);
-    // "Swap bench for dumbbell press on Monday" plans ahead: an exercise swap, add or removal said as an instruction
-    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log.
-    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take out|put|move)\b/.test(t)
-      && !/\b(?:yesterday|last|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
+    // "Swap bench for dumbbell press on Monday" or "take a set off bench on Monday" plans ahead: an exercise swap, add or removal said as an instruction
+    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log;
+    // "the last set" is a set, not a past day.
+    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take|put|move)\b/.test(t)
+      && !/\b(?:yesterday|last(?! (?:sets?|reps?|warm ?ups?|warmups?|exercises?|lifts?)\b)|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
     if (!planSwapOnDay && /\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.

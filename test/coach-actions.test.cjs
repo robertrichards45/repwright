@@ -1864,7 +1864,13 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseSetTargetChange("remove the last set of squats on Fridays"), {action:"remove", set:-1, warmup:false, exercise:"squats", scope:"program", dow:5});
     assert.deepEqual(C.parseSetTargetChange("make the second set of bench 10 reps every Monday"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"program", dow:1});
     assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"date"});
-    assert.equal(C.parseSetTargetChange("remove the last set of squats on Friday").scope, "history");
+    // "The last set" is a set, not "last Friday", so an instruction with only a weekday plans ahead.
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of squats on Friday"), {action:"remove", set:-1, warmup:false, exercise:"squats", scope:"date"});
+    assert.deepEqual(C.parseSetTargetChange("take a set off bench on Monday"), {action:"remove", set:-1, warmup:false, exercise:"bench", scope:"date"});
+    assert.equal(C.scopeOf("remove the last set of squats on Friday"), "date");
+    assert.equal(C.scopeOf("remove the last set of squats last Friday"), "history");
+    assert.equal(C.scopeOf("I did 3 sets of squats on Friday"), "history");
+    assert.equal(C.scopeOf("remove the last set of squats yesterday"), "history");
     assert.deepEqual(C.parseSetTargetChange("Make the second set of bench 10 reps tomorrow"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"tomorrow"});
     assert.deepEqual(C.parseSetTargetChange("change set 3 of squats to 225 for 5 from now on"), {action:"edit", set:3, warmup:false, exercise:"squats", changes:{weight:225, reps:5}, scope:"program"});
     assert.deepEqual(C.parseSetTargetChange("Coach, can you make my first set of bench 135 lb for 10 next week"), {action:"edit", set:1, warmup:false, exercise:"bench", changes:{weight:135, unit:"lb", reps:10}, scope:"week"});
