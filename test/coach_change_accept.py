@@ -2137,12 +2137,13 @@ async def main():
             "operations":[{"op":"prescribe", "exercise":"Barbell bent-over row", "sets":5}]}) + "\n```"
         cloud["reply"] = ["Done! I've updated your rows to 5 sets on all your upper days.", "Here's that change.\n" + block]
         n_ai = len(ai)
-        r = await say("make my rows 5 sets")
+        # Program wording: during a running workout, plain "make my rows 5 sets" is today's change, done on-device.
+        r = await say("make my rows 5 sets on all my upper days")
         check(len(ai) == n_ai + 2 and await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "I've updated" not in r and "Nothing is saved until you confirm" in r,
               f"a claimed change is turned into a reviewable card, never left as 'done': {r[:200]}")
         await tap("coachChangeCancel") if await page.locator("[data-act=coachChangeCancel]").count() else None
         cloud["reply"] = ["I've changed your squat to 5 sets.", "Sure, sounds good."]
-        r = await say("make my squats 5 sets")
+        r = await say("make my squats 5 sets on all my leg days")
         check("Nothing was changed" in r and await page.locator("[data-act=coachChangeConfirm]").count() == 0, f"if no change can be produced, Coach says plainly nothing changed: {r[:200]}")
         cloud["reply"] = "Fixture advice."
         await page.evaluate(ACTIVE); await page.reload(); await page.wait_for_timeout(800)

@@ -20142,7 +20142,7 @@ async function coachChangeTurnWithFallback(q, stage){
 // Several changes in one typed message ("swap squats for leg press and remove the lunges") are reviewed one at a
 // time, in order: each gets its own card, and the next is shown once the athlete answers the previous one.
 let coachCompound=null;
-const COACH_EDIT_VERB="(?:remove|drop|take out|add|swap|replace|switch|change|make|move|put|skip|cut|delete|increase|decrease|lower|raise|bump|give me|do)";
+const COACH_EDIT_VERB="(?:remove|drop|take out|add|swap|replace|switch|change|make|move|put|skip|cut|delete|increase|decrease|lower|raise|bump|give me|do|keep|shorten|finish with|throw in|knock out)";
 function splitCoachCompound(q){
   const t=String(q||"").trim().replace(/[.!]+$/,"");
   if(t.length>300||!new RegExp(`^(?:(?:please|can you|could you)\\s+)?${COACH_EDIT_VERB}\\b`,"i").test(t))return null;
@@ -20165,7 +20165,9 @@ function splitCoachCompound(q){
 async function coachRunCompoundClause(clause){
   coachReplay=true;
   let handled;
-  try{handled=await coachChangeTurnWithFallback(clause,"requests");}
+  // Each part gets the same understanding as a message on its own: the intent layer first ("make bench 4 sets",
+  // "add 10 minutes on the bike", "keep it under 45 minutes"), then the change handlers.
+  try{handled=ACTIVE&&coachIntentClassify(clause)&&await coachIntentTyped(clause)||await coachChangeTurnWithFallback(clause,"requests");}
   finally{coachReplay=false;}
   if(!handled)await coachPost(null,`I couldn’t do “${clause}” here. Nothing changed for that part. Ask for it on its own, or change it in Train.`);
   if(!pendingCoachChange()&&!coachChangeQuestion)await coachRunCompoundNext();
