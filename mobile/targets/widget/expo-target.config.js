@@ -5,7 +5,7 @@ module.exports = {
   type: 'widget',
   name: 'BeyondRepWidget',
   displayName: 'BeyondRep',
-  bundleIdentifier: '.widget',
+  bundleIdentifier: '.workout-widget',
   deploymentTarget: '17.0',
   colors: {
     $accent: { color: '#D20F2A', darkColor: '#D20F2A' },
