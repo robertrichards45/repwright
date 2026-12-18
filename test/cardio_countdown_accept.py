@@ -1236,6 +1236,9 @@ async def successive_spoken_interval_readings(browser, *, refuse=False, prior_re
             await page.locator("#intervalTimer [data-act=stopIntervals]").click()
             await page.wait_for_function("async()=>!(await RWDB.get('kv','active')).interval")
             stopped=await reads()
+            # This scenario exercises the optional review-first preference.
+            await page.evaluate("""async()=>{const s=window.__rw.state.S;s.settings.coachAutoApply=false;
+              await RWDB.put('kv','state',s);}""")
             await page.goto(BASE+"/#coach")
             coach=lambda words:page.evaluate("words=>window.__rw.coachVoiceChange(words)",words)
             assert (await coach("Drop the last set")).get("pending")
