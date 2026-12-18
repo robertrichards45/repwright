@@ -20985,6 +20985,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (profileChange) { await coachProfileFields(q, profileChange); return true; }
   const food = C.parseNutrition(q, RW.FOOD_EXCLUSIONS || []);
   if (food) { await coachNutrition(q, food); return true; }
+  // "Add another training day on Saturday" plans a new day; it isn't "add another" of a logged food.
+  const addDay = C.parseAddTrainingDay(q);
+  if (addDay) { await coachAddTrainingDay(q, addDay); return true; }
   const foodEdit = C.parseFoodLogEdit(q);
   if (foodEdit && await coachFoodLogEdit(q, foodEdit)) return true;
   const bodyReading = C.parseBodyMeasurementReport(q);
@@ -21227,6 +21230,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
+  if (asked.kind === "addTrainingDay") return coachDayMove(q, {from:Number(String(scope).slice(3)), to:asked.request.dow, copy:true, scope:asked.request.scope || null, ...(asked.request.nextWeek ? {nextWeek:true} : {})});
   if (asked.kind === "dayMove") return scope === "cancel" ? coachPost(q, "OK, nothing changed.") : coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "skipDayPick") return coachDayTurnCanonical(q, `skip ${scope}'s workout this week`);
   if (asked.kind === "missedPick") {
@@ -21973,6 +21977,19 @@ async function coachDayRemove(q,request){
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
+// "Add another training day on Saturday": the new day repeats one of the plan's workouts, so ask which one,
+// then copy it there through the usual day-copy review.
+async function coachAddTrainingDay(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  const days=(blockFor(p,curWeek())?.days||[]).filter(d=>d.items.some(i=>i.kind!=="warmup"));
+  const taken=days.find(d=>d.dow===request.dow);
+  if(taken)return coachPost(q,`${DOWL[request.dow]} already has ${taken.name}. To put a different workout there, say “copy my ${DOWL[days.find(d=>d!==taken)?.dow??(request.dow+1)%7]} workout to ${DOWL[request.dow]}.” Nothing changed.`);
+  if(!days.length)return coachPost(q,"Your plan has no workouts this week to repeat. Open Plan to add one. Nothing changed.");
+  if(days.length===1)return coachDayMove(q,{from:days[0].dow,to:request.dow,copy:true,scope:request.scope||null,...(request.nextWeek?{nextWeek:true}:{})});
+  return coachAsk(q,`Which workout should I repeat on ${DOWL[request.dow]}?`,{kind:"addTrainingDay",request},
+    days.map(d=>[`dow${d.dow}`,`${d.name} (${DOWL[d.dow]})`]));
 }
 async function coachDayMove(q,request){
   const p=prog();
@@ -23957,7 +23974,7 @@ async function askUnwatched(q,{typedHere=false}={}) {
     // A diary edit ("I only ate half of the protein bar") changes an entry already logged, before it reads as a new intake.
     // A supported saved-portion intake ("two saved portions of Oatmeal for lunch") always wins over an edit.
     const intakeFirst=readCoachIntake(q);
-    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&RWCoachActions.parseFoodLogEdit(q);
+    const foodEdit=!pendingCoachChange()&&(!intakeFirst||intakeFirst.unsupported)&&!RWCoachActions.parseNutrition(q,RW.FOOD_EXCLUSIONS||[])&&!RWCoachActions.parseAddTrainingDay(q)&&RWCoachActions.parseFoodLogEdit(q);
     if(foodEdit){
       coachBusy=true;let done=false;
       try {done=await coachFoodLogEdit(q,foodEdit);}
