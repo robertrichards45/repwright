@@ -287,7 +287,8 @@ async function refreshActiveCoachPause(signal){
 }
 function serverHealthState(j){
     const provider = ["openai", "anthropic"].includes(j.provider) ? j.provider : null;
-  return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
+  return {commit:/^[0-9a-f]{7}$/.test(j.commit || "") ? j.commit : null, ai:!!(j.ai && provider), provider, passcode:!!j.passcode, deviceAccessEnabled:j.deviceAccess?.enabled===true,
+      deviceAuthorized:j.deviceAccess?.authorized===true, paused:emergencyLivePolicy(j), guidedCueLookup:j.guidedCueLookup===true, checked:true, online:true, limits:j.limits && typeof j.limits === "object" ? j.limits : null,
       disabled:Array.isArray(j.disabled) ? j.disabled.filter(x => typeof x === "string") : [], diagnostics:j.diagnostics === true, owner:j.owner === true};
 }
 let liveForegroundHealth=null;
@@ -302,9 +303,36 @@ function refreshLiveForegroundHealth(stillOpen){
     window.dispatchEvent(new Event("rw-coach-readiness"));
   },()=>{});
 }
+const nativeAppPass=()=>typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
+const hasNativeAppAccess=()=>!!nativeAppPass()&&S.settings.aiPass===nativeAppPass();
+let deviceAccessMigrationAttempted=false;
+async function deviceAccessPost(action,pass=""){
+  const response=await fetch("/api/ai-access/"+action,{method:"POST",headers:{"content-type":"application/json",
+    ...(pass?{"x-rw-pass":pass}:{})},body:"{}",cache:"no-store"});
+  const result=await response.json();
+  if(!response.ok&&result.status!=="expired")throw Object.assign(new Error(result.error||"Device access could not be updated. Try again."),{status:response.status});
+  return result;
+}
 async function checkServer() {
   try {
-    const j = await readServerHealth();
+    let j = await readServerHealth();
+    if(j.deviceAccess?.enabled&&!j.deviceAccess.authorized&&S.settings.aiPass&&!hasNativeAppAccess()&&!deviceAccessMigrationAttempted){
+      deviceAccessMigrationAttempted=true;
+      try{
+        const result=await deviceAccessPost("migrate",S.settings.aiPass);
+        if(result.status==="connected"){
+          j=await readServerHealth();
+          if(j.deviceAccess?.authorized){S.settings.aiPass="";await saveState();}
+        }
+      }catch(error){
+        if(error.status===401){S.settings.aiPass="";await saveState();}
+      }
+    }
+    if(j.deviceAccess?.pending&&!j.deviceAccess.authorized&&j.deviceAccess.enabled){
+      try{
+        if((await deviceAccessPost("redeem")).status==="connected")j=await readServerHealth();
+      }catch{/* The pending request can be resumed from Settings. */}
+    }
     SERVER=serverHealthState(j);
     const {provider}=SERVER;
     if (SERVER.diagnostics) setTimeout(() => void diagFlush({force:true}), 3000);
@@ -322,6 +350,48 @@ async function checkServer() {
 }
 window.addEventListener("online", () => { SERVER.online = true; connectionDropped = false; checkServer(); });
 window.addEventListener("offline", () => { SERVER.online = false; connectionDropped = true; redrawAfterConnectionChange(); });
+async function connectAIOnDevice() {
+  const view=sheet(`<h3>Connect this device</h3><p>Request trusted access to AI Coach. Once approved, this device stays connected without entering a passcode.</p>
+    <p id="aiAccessStatus" role="status">Requesting access…</p><button class="btn" data-act="close">Close</button>`);
+  const status=view.querySelector("#aiAccessStatus");
+  const finish=async()=>{
+    await checkServer();
+    if(SERVER.deviceAuthorized){
+      if(view.isConnected)closeSheet();
+      toast("This device is connected to AI Coach.");
+    }else if(view.isConnected)status.textContent="Access could not be verified. Try Connect this device again.";
+  };
+  const poll=async()=>{
+    if(!view.isConnected)return;
+    try{
+      const result=await deviceAccessPost("redeem");
+      if(result.status==="connected"){await finish();return;}
+      if(result.status==="expired"){
+        await checkServer();
+        if(SERVER.deviceAuthorized){if(view.isConnected)closeSheet();toast("This device is connected to AI Coach.");}
+        else if(view.isConnected)status.textContent="The access request expired. Close and request access again.";
+        return;
+      }
+      if(view.isConnected)setTimeout(poll,2500);
+    }catch(error){if(view.isConnected)status.textContent=error.message;}
+  };
+  try{
+    const result=await deviceAccessPost("request");
+    if(result.status==="connected"){await finish();return;}
+    if(!view.isConnected)return;
+    status.textContent=`Waiting for approval · ${result.request.label} · Request ${result.request.id.slice(-6).toUpperCase()}. Leave this screen open while your access is approved.`;
+    void poll();
+  }catch(error){if(view.isConnected)status.textContent=error.message;}
+}
+async function disconnectAIOnDevice(){
+  try{
+    await deviceAccessPost("disconnect");
+    const nativePass=nativeAppPass();
+    if(S.settings.aiPass!==nativePass){S.settings.aiPass=nativePass;await saveState();}
+    await checkServer();
+    toast(nativePass?"Trusted device disconnected. Built-in iPhone access is available.":"AI access disconnected on this device.");
+  }catch(error){toast(error.message);}
+}
 // A load that starts while offline can have the connection back before this code runs, and the browser then fires
 // no "online" event: trust the current state and ask the server, instead of keeping the offline notice and failing
 // the first requests. The offline event is never ignored; only a load that is already online skips it. The check is
@@ -409,6 +479,7 @@ async function requestAi(body,provider,signal) {
     noteIncident("ai.provider", {op:task, duration:Date.now() - startedAt, outcome:`http-${r.status}`, cause:"provider", confidence:r.status === 429 ? "high" : "medium",
       alternatives:r.status >= 500 ? ["code", "connectivity"] : [], detail:String(j.reason || "").replace(/[^\w-]/g, "").slice(0, 40)});
   if (!r.ok) {
+    if(r.status===401&&SERVER.deviceAccessEnabled)void checkServer();
     const fallback = r.status === 429 ? (j.reason === "server_daily_limit" ? "This server has reached today’s AI request limit. Manual workouts and logging still work." : AI_TROUBLE.busy) : r.status >= 500 ? AI_TROUBLE.down : "AI request failed (" + r.status + ")";
     throw Object.assign(new Error(typeof j.error === "string" && j.error ? j.error : fallback), {status:r.status, retryable:r.status === 429 || r.status >= 500});
   }
@@ -11205,13 +11276,13 @@ VIEWS.help = () => {
     ${row(online, "Internet connection", online ? "This device reports a connection." : "Offline. Logging, timers, plans and history keep working; AI replies and premium speech need a connection.")}
     ${row(h ? true : SERVER.healthAt ? false : null, "BeyondRep server", h ? "Reachable." : SERVER.healthAt ? "Couldn’t reach the server. Your workouts are saved on this device." : "Not checked yet.")}
     ${row(h ? !!h.ai : null, "AI coaching", h?.aiPaused ? "AI is paused by the server. Workout logging is unaffected." : h?.ai ? `${providerLabel()} is configured.` : "Not configured on this server. Workout logging is unaffected.")}
-    ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? "Available after you enter the app passcode in Settings → AI features." : "Needs an OpenAI connection on the server. Device speech is used instead.")}
+    ${row(h ? h.provider === "openai" : null, "Premium voice", h?.provider === "openai" ? (h.deviceAccess?.enabled ? (h.deviceAccess.authorized ? "This device is connected." : "Connect this device in Settings → AI features.") : "Available after you enter the app passcode in Settings → AI features.") : "Needs an OpenAI connection on the server. Device speech is used instead.")}
     ${row(!backupStatus().due, "Backup", backupStatus().text + " Settings → Your data.")}
     ${row(h ? !!h.reports : null, "Problem reports", h?.reports ? "Reports go privately to the app owner." : "This server isn’t collecting reports. Save or share them instead.")}
   </div></div>
   ${deviceVoiceCard()}
   <div class="card stack"><h3>If something isn’t working</h3><ul style="margin:0;padding-left:20px">
-    <li><b>AI or voice says unavailable:</b> check the connection above, then enter your passcode in Settings → AI features. You can keep logging sets by hand.</li>
+    <li><b>AI or voice says unavailable:</b> check the connection above, then ${SERVER.deviceAccessEnabled?"connect this device":"enter your passcode"} in Settings → AI features. You can keep logging sets by hand.</li>
     <li><b>Coach can’t hear you:</b> unmute the Coach microphone in Settings → Coach settings, allow microphone access for BeyondRep in iPhone Settings, and use headphones with a mic in a loud gym.</li>
     <li><b>App looks out of date:</b> Settings → Reload app update.</li>
     <li><b>Data looks wrong or missing:</b> don’t delete anything. Save a backup from Settings → Your data, then report it below.</li>
@@ -11582,10 +11653,16 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3 id="settingsDiagnostics" tabindex="-1">Testing diagnostics</h3>
     <label class="switch"><input type="checkbox" data-set="shareDiagnostics" ${st.shareDiagnostics !== false ? "checked" : ""}> Share anonymous diagnostics</label>
     <p class="small mute" style="margin:0">When something doesn’t work (Coach doesn’t answer, a save fails, a timer goes quiet), BeyondRep sends the technical facts to the app owner: what failed, at which step, the app version and device type. Never your workouts, meals, health data, what you say to Coach, audio or account. Kept up to 90 days.</p></div>
-  <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
+  <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}.  ${SERVER.deviceAccessEnabled ? (SERVER.deviceAuthorized ? "This device is connected." : hasNativeAppAccess() ? "AI access is built into this iPhone app." : "Connect this device for AI access.") : SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
-  ${SERVER.passcode ? (window.RW_NATIVE?.appPass ? `<p class="mut">App passcode: built into the iPhone app.</p>` : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
+  ${SERVER.deviceAccessEnabled ? (SERVER.deviceAuthorized
+    ? `<button class="btn" data-act="disconnectAIDevice">${nativeAppPass()?"Disconnect trusted device":"Disconnect AI access"}</button>`
+    : nativeAppPass()
+      ? '<p class="small mute">App AI access is built into the iPhone app.</p><button class="btn ghost" data-act="connectAIDevice">Use trusted-device access</button>'
+      : '<button class="btn pri" data-act="connectAIDevice">Connect this device</button>')
+    : SERVER.passcode ? (nativeAppPass() ? '<p class="mut">App passcode: built into the iPhone app.</p>'
+      : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
@@ -11676,6 +11753,7 @@ VIEWS.settings.after = () => {
     heading?.scrollIntoView({block:"start"});
   };
   $$("[data-settings-jump]").forEach(button => button.onclick = () => focusSection(button.dataset.settingsJump));
+  if(routeArg()==="ai")focusSection("settingsAI");
   const reminderTone=$("#workoutReminderTone"), reminderTonePreview=$("#workoutReminderTonePreview");
   if(reminderTone&&reminderTonePreview) reminderTone.onchange=() => {
     reminderTonePreview.textContent=RWWorkoutReminders.message(reminderTone.value,S.voiceStyle);
@@ -12325,7 +12403,7 @@ async function readWorkoutScreenshot(file, progress = () => {}, knownHash, activ
   const fullySaved = saved.some(s => s.screenshotTotal === saved.length) && saved.every(s => s.screenshotTotal === saved.length);
   if (fullySaved) return {workouts:[], alreadySaved:saved.length};
   if (!aiReady()) throw new Error("Screenshot reading needs an online AI connection. You can still paste or import a workout file.");
-  if (SERVER.passcode && !S.settings.aiPass) throw new Error("Enter your app passcode in Settings under AI features, then try the screenshot again.");
+  if (SERVER.passcode && !S.settings.aiPass) throw new Error(SERVER.deviceAccessEnabled?"Connect this device in Settings under AI features, then try the screenshot again.":"Enter your app passcode in Settings under AI features, then try the screenshot again.");
   if (!await needConsent("reading workout screenshots", SERVER.provider)) return null;
   progress("Preparing screenshot sections…");
   const tiles = await reader.crops(file);
@@ -13869,6 +13947,7 @@ function liveCoachStartBlock(passcode=S.settings.aiPass) {
   if(!SERVER.checked)return liveCoachChecking;
   if(SERVER.paused)return "Live voice is paused right now. Typed workout commands still work.";
   if(!SERVER.ai||SERVER.provider!=="openai")return "Live Coach requires an OpenAI connection.";
+  if(SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess())return "Connect this device for AI Coach in Settings → AI features.";
   if(SERVER.passcode&&!S.settings.aiPass)return "Enter your app passcode in More → Settings → AI features, then come back.";
   if(SERVER.passcode&&passcode!==S.settings.aiPass)return "Reopen Coach to use the updated app passcode.";
   if(!hasAiConsent("openai"))return "Live voice is off. Enable OpenAI in Settings → AI features, or keep using text.";
@@ -13941,6 +14020,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       rememberedLive:settings.liveVoiceConsent===true};
   };
   window.RWLiveCoach.open({
+    deviceAccessEnabled:SERVER.deviceAccessEnabled, deviceAccessRequired:SERVER.deviceAccessEnabled&&!SERVER.deviceAuthorized&&!hasNativeAppAccess(),
     coachName: cnameOf(),
     sheet, closeSheet, context:previewOnly ? undefined : coachSystem, onDispose:releaseGuidance, onAudioReleased:releaseIdleWorkoutAudio,
     onVoiceStarting:()=>premiumBridge.holdMusicForCoach?.(), style:S.voiceStyle, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, voice:RWGuided.preferredVoice(S),
@@ -23397,7 +23477,7 @@ VIEWS.camera.after = async () => {
     const cameraRoute=location.hash;
     const ownsCamera=()=>root.isConnected&&location.hash===cameraRoute&&!document.hidden;
     const cloudCueAllowed=()=>ownsCamera()&&!featureOff("cloud-voice")&&aiReady()&&!SERVER.paused&&
-      SERVER.provider==="openai"&&hasAiConsent("openai")&&!!S.settings.aiPass;
+      SERVER.provider==="openai"&&hasAiConsent("openai")&&(!SERVER.passcode||!!S.settings.aiPass);
     let controller, audio, audioUrl;
     const interruptCue=()=>{if(!ownsCamera())stopCue();};
     function stopCue() {
@@ -25428,6 +25508,8 @@ document.addEventListener("click", async e => {
       break;
     }
     case "liveCoach": liveCoach(); break;
+    case "connectAIDevice": if(SERVER.deviceAccessEnabled)await connectAIOnDevice(); break;
+    case "disconnectAIDevice": if(SERVER.deviceAccessEnabled)await disconnectAIOnDevice(); break;
     case "previewCoachVoice": if(route()==="settings"&&routeArg()==="coach")liveCoach(true); break;
     case "guideStart": guide.open(); break;
     case "guideResume": {
@@ -25745,7 +25827,7 @@ window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
 // The iPhone app builds the app passcode in, so testers never type it. It's kept like a typed passcode.
 function adoptNativePass(resume=true){
-  const pass=typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
+  const pass=nativeAppPass();
   if(!pass||!S?.settings||S.settings.aiPass===pass)return false;
   S.settings.aiPass=pass;
   void saveState().catch(()=>{});

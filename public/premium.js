@@ -2409,7 +2409,7 @@ window.RWPremium = (() => {
             headers:{"content-type":"application/json", "x-rw-pass":S.settings.aiPass || "", "x-rw-provider":"openai"},
             body:JSON.stringify({style, voice:selectedVoice, intensity:S.settings.coachIntensity, adult:S.settings.coachAdultLanguage === true, text:message})});
           if (!response.ok) {
-            if (response.status === 401) { status.textContent = "Enter your BeyondRep passcode in More → Settings → AI features."; return; }
+            if (response.status === 401) { status.textContent = SERVER.deviceAccessEnabled?"Connect this device in More → Settings → AI features.":"Enter your BeyondRep passcode in More → Settings → AI features."; return; }
             throw new Error("Voice unavailable");
           }
           const blob = await response.blob();

@@ -27,7 +27,7 @@ async def main():
             start:1765195200000,exercises:[],volumeLb:0,setCount:0,prs:[]});
           const state=window.__rw.state.S;
           await RWDB.put('kv','state',{...state,activeProgramId:'lock-plan',startDate:'2026-12-07',
-            settings:{...state.settings,readinessCheckIn:false},
+            settings:{...state.settings,readinessCheckIn:false,coachAutoApply:false},
             profile:{...state.profile,equipment:['bb','rk','bn','db'],limits:[],avoid:''}});
         }""")
         await page.reload()

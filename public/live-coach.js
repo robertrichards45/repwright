@@ -7,7 +7,7 @@ window.RWLiveCoach = (() => {
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
 
-  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
+  function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
     const catalog = window.RWGuided;
     const styles = catalog?.styleLabels || window.RWPersonalities?.labels || {motivational:"Motivational"};
@@ -29,6 +29,7 @@ window.RWLiveCoach = (() => {
       <p class="small mute">${commandTurn ? "Workout commands run on this device. General questions and AI-spoken replies use the cloud when enabled. " : ""}Live voice shares microphone audio and workout context with OpenAI. ${setCapture ? "A set is only logged after you tap Confirm set." : "It doesn’t save workout entries."} Don’t use live Coach while driving. It closes after ${LIVE_IDLE_SECONDS} seconds of inactivity or ${LIVE_LIMIT_MINUTES} minutes per call. <a href="#settings/coach">Coach settings</a></p>`}
       <audio id="liveCoachAudio" autoplay playsinline></audio>
       <p id="liveCoachStatus" role="status"></p>
+      ${deviceAccessRequired ? '<a class="btn pri" href="#settings/ai">Connect this device</a>' : ""}
       ${previewOnly ? "" : `<p class="small mute" id="liveCoachLimitNotice" role="status" hidden></p>`}
       ${feedback ? `<p id="liveCoachFeedbackHold" class="small mute" hidden>Type your check-in below to save it to the workout without ending live voice.</p>
       <div class="stack" id="liveCoachFeedback" hidden>
@@ -141,7 +142,7 @@ window.RWLiveCoach = (() => {
       appliedVoice=voiceSelect.value;
       onSelection(appliedStyle,appliedVoice);
       status.textContent="Settings selected for your next Coach session."+
-        (previewAvailable?"":" Voice samples still need an OpenAI connection and app passcode.");
+        (previewAvailable?"":(deviceAccessEnabled?" Voice samples need an OpenAI connection and an approved device.":" Voice samples still need an OpenAI connection and app passcode."));
       controls();
     };
     const unsupported=!window.RTCPeerConnection||!navigator.mediaDevices?.getUserMedia
@@ -294,7 +295,7 @@ window.RWLiveCoach = (() => {
             signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(15000)]),
             body:JSON.stringify({...settings,text:message,...(cacheOnly?{cacheOnly:true}:{})}),
           });
-          if (!response.ok) throw new Error(response.status === 401 ? "Enter your BeyondRep passcode in Settings → AI features." : "The AI voice could not play.");
+          if (!response.ok) throw new Error(response.status === 401 ? (deviceAccessEnabled?"Connect this device in Settings → AI features.":"Enter your BeyondRep passcode in Settings → AI features.") : "The AI voice could not play.");
           const blob = await response.blob();
           if (playback !== current || !dialog.isConnected || document.hidden) return;
           if(selectedReceipt&&(!["audio/wav","audio/mpeg"].includes(blob.type)||
@@ -1348,7 +1349,7 @@ window.RWLiveCoach = (() => {
     }
 
     let lastReadinessText=!previewOnly?liveStartBlocked():"";
-    status.textContent=lastReadinessText||(!previewAvailable&&previewOnly?"An OpenAI connection and app passcode are needed for voice samples.":"");
+    status.textContent=lastReadinessText||(!previewAvailable&&previewOnly?(deviceAccessEnabled?"Voice samples need an OpenAI connection and an approved device.":"An OpenAI connection and app passcode are needed for voice samples."):"");
     const ownsLivePolicy=current=>!!current&&call===current&&current.connected&&
       !current.abort.signal.aborted&&!document.hidden&&dialog.isConnected&&window.location?.hash===openerRoute;
     function endIfEmergencyPaused(current){
