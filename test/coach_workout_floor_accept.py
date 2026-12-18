@@ -78,6 +78,14 @@ async def main():
         assert ex.startswith('[["busy","x185 .200 .200"]'), ex
         print("  ok 'I'm done with squats' skips only the current lift's unfinished sets; logged sets stay")
 
+        r = await ask("My shoulder is bothering me. Change the rest of today's workout.")
+        print("   pain:", (await r.inner_text())[:160].replace("\n"," | "))
+        await expect(r).to_contain_text("Skip any movement that hurts")
+        r = await ask("I barely slept last night. Adjust today's workout.")
+        print("   sleep:", (await r.inner_text())[:200].replace("\n"," | "))
+        await expect(r).to_contain_text("slept poorly")
+        print("  ok pain gets the safe answer first; poor sleep offers the eased-today change")
+
         await expect(await ask("finish my workout")).to_contain_text("Finish the workout now? 1 of")
         await page.locator("[data-act=coachChangeConfirm]").last.click()
         await expect(page.get_by_role("heading", name="Workout complete", exact=True)).to_be_visible()

@@ -107,3 +107,23 @@ test('unreadable active and finished exercise or set rows fail before restore',a
   assert.equal(await verify(legacy,digest),"legacy");
   assert.equal(await verify(await add(legacy,digest),digest),"checked");
 });
+
+test('unambiguous active restore preserves legacy rows and scopes set IDs to one exercise',async()=>{
+  for(const exercises of [
+    [{uid:"same",name:"First"},{uid:"same",name:"Second"}],
+    [{uid:"one",sets:[{id:"same",r:"5"},{id:"same",r:"8"}]}],
+  ]){
+    const source={...record(),active:{id:"running",exercises}};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/ambiguous active workout entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const source={...record(),active:{id:"running",exercises:[
+    {uid:"first",exId:"bench",sets:[{id:"one"},{r:"5"},{r:"8"}]},
+    {uid:"second",exId:"bench",sets:[{id:"one"}]},
+    {name:"Old exercise"},{name:"Older exercise"}]}};
+  assert.equal(await verify(source,digest),"legacy");
+  assert.equal(await verify(await add(source,digest),digest),"checked");
+});

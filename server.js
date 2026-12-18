@@ -2,7 +2,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { timingSafeEqual, createHash } = require("node:crypto");
+const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
@@ -34,6 +34,21 @@ const testUse = {day:"", count:0};
 // Off unless TEST_OIDC_REPOSITORY is set; it shares the test credential's daily cap.
 const { createGithubOidcVerifier } = require("./test-oidc.js");
 const testOidc = createGithubOidcVerifier({repository:process.env.TEST_OIDC_REPOSITORY || "", workflowPath:".github/workflows/real-ai-coach.yml"});
+// Owner-approved (2026-12-17): the iPhone app carries its own AI key so nobody who installs it types a passcode.
+// The key never leaves the server except to that build. The TestFlight upload workflow fetches it at build time with a GitHub OIDC
+// token from that workflow on main (no stored GitHub secret), and the app sends it like the passcode. Rotate it by
+// changing APP_BUILD_KEY_VERSION on Railway and rebuilding; the web app keeps using APP_PASSCODE.
+// The key is derived on the server from the app passcode (bump APP_BUILD_KEY_VERSION to rotate), so no new secret
+// is ever typed or copied anywhere; it is off unless APP_BUILD_KEY_REPOSITORY is set.
+const BUILD_KEY = !process.env.APP_BUILD_KEY_REPOSITORY ? "" : (process.env.APP_BUILD_KEY || "").length >= 32 ? process.env.APP_BUILD_KEY
+  : PASS ? createHmac("sha256", PASS).update(`beyondrep-app-build-key:${process.env.APP_BUILD_KEY_VERSION || "1"}`).digest("base64url") : "";
+const buildKeyOidc = createGithubOidcVerifier({repository:process.env.APP_BUILD_KEY_REPOSITORY || "", workflowPath:".github/workflows/ios-testflight.yml",
+  audience:"beyondrep-app-build-key", refPattern:/^refs\/heads\/main$/});
+function buildKeyMatches(header) {
+  if (!BUILD_KEY || typeof header !== "string") return false;
+  const a = Buffer.from(header), b = Buffer.from(BUILD_KEY);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 function testCredential(header) {
   if (!TEST_PASS_HASH || typeof header !== "string" || header.length < 32 || header.length > 256) return false;
   return timingSafeEqual(createHash("sha256").update(header).digest(), TEST_PASS_HASH);
@@ -293,6 +308,12 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, product);
       } catch { return send(res, 502, {error:"The food database is unavailable. Enter the label values manually."}); }
     }
+    if (p === "/api/app-build-key" && req.method === "POST") {
+      const auth = String(req.headers.authorization || "");
+      const claims = BUILD_KEY && buildKeyOidc && auth.startsWith("Bearer eyJ") ? await buildKeyOidc(auth.slice(7)) : null;
+      if (!claims) return send(res, 403, {error:"Not allowed."}, undefined, {"Cache-Control":"no-store"});
+      return send(res, 200, {key:BUILD_KEY}, "application/json", {"Cache-Control":"no-store"});
+    }
     if (["/api/ai", "/api/voice", "/api/live-coach", "/api/guided-voice", "/api/model-check"].includes(p) && req.method === "POST") {
       if (requestGate.paused) return send(res, 503, {error:"AI is paused. Manual workouts and logging still work."});
       if (!PROVIDER || !PASS) return send(res, 503, {error:"AI needs an API key and app passcode in Railway."});
@@ -300,7 +321,7 @@ const server = http.createServer(async (req, res) => {
       if (!allowAI(ip)) return send(res, 429, {error:"Too many AI requests — wait a minute."});
       const supplied = Buffer.from(String(req.headers["x-rw-pass"] || ""));
       const expected = Buffer.from(PASS);
-      const appPass = supplied.length === expected.length && timingSafeEqual(supplied, expected);
+      const appPass = (supplied.length === expected.length && timingSafeEqual(supplied, expected)) || buildKeyMatches(String(req.headers["x-rw-pass"] || ""));
       const passHeader = String(req.headers["x-rw-pass"] || "");
       const testPass = !appPass && (testCredential(passHeader) || (!!testOidc && passHeader.startsWith("eyJ") && !!(await testOidc(passHeader))));
       if (!appPass && !testPass) {

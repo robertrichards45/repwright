@@ -11,7 +11,7 @@ const AUDIENCE = "beyondrep-real-ai";
 
 const b64 = s => Buffer.from(String(s).replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
-function createGithubOidcVerifier({repository, workflowPath, fetchJwks, now = () => Date.now()} = {}) {
+function createGithubOidcVerifier({repository, workflowPath, fetchJwks, now = () => Date.now(), audience = AUDIENCE, refPattern = /^refs\/(?:tags\/real-ai-[\w.-]+|heads\/main)$/} = {}) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || "") || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(workflowPath || "")) return null;
   let keys = null, fetchedAt = 0;
   const load = async (force = false) => {
@@ -37,13 +37,13 @@ function createGithubOidcVerifier({repository, workflowPath, fetchJwks, now = ()
     if (!ok) return null;
     const t = Math.floor(now() / 1000);
     const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (claims.iss !== ISSUER || !aud.includes(AUDIENCE)) return null;
+    if (claims.iss !== ISSUER || !aud.includes(audience)) return null;
     if (!Number.isFinite(claims.exp) || claims.exp <= t || (Number.isFinite(claims.nbf) && claims.nbf > t + 60) || (Number.isFinite(claims.iat) && claims.iat > t + 60)) return null;
     if (claims.exp - (claims.iat || claims.nbf || t) > 3600) return null;
     if (claims.repository !== repository) return null;
     const ref = String(claims.workflow_ref || claims.job_workflow_ref || "");
     if (!ref.startsWith(`${repository}/${workflowPath}@`)) return null;
-    if (!/^refs\/(?:tags\/real-ai-[\w.-]+|heads\/main)$/.test(String(claims.ref || ""))) return null;
+    if (!refPattern.test(String(claims.ref || ""))) return null;
     return {repository, ref:claims.ref, runId:String(claims.run_id || "")};
   };
 }

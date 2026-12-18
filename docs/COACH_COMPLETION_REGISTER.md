@@ -53,7 +53,7 @@ no false completion claims).
 | Record | Status (2026-12-17) | Evidence |
 |---|---|---|
 | Mocked browser tests (Chromium) | Passing: every `coach_*`, `guided_*` and `session_adjust` suite, plus `coach_conversation_accept`, `coach_auto_apply_accept` (both modes) | Local run before each push; GitHub "full browser acceptance" |
-| Real-AI conversation tests | **Not run yet.** Test credential is live on Railway (hash only); the workspace cannot reach the production host (agent network allow-list), and auto mode blocked storing the credential as a GitHub secret. | `test/real_ai_coach_conversation.py`, ledger `~/.beyondrep-real-ai-ledger.json` |
+| Real-AI conversation tests | **Running on GitHub** (`real-ai-coach.yml`, GitHub OIDC sign-in, no stored secret; cumulative ledger ~$0.04 of the owner's $5). Sample: 20 turns per run (17 auto-apply, 2 review-mode, 1 read), live production server, real OpenAI. Run 1: 9/15 (fixes shipped). Run 2 (be467b6): 19/20 — one test-check gap (rest clock not in snapshot). Run 3: harness crash on the new snapshot shape, 0 AI calls (fixed; `REAL_AI_DRY=1` local dry run added so harness bugs never cost a paid run). Run 4 (0042641, 7 AI requests, ~$0.022): **19/20**; pain → AI removed shoulder-loading lifts and asked first; poor sleep → eased-today review; "make that permanent" → AI proposed the plan change and asked; the one miss ("got eight at 180 but could have done two more" answered with advice, no log) is now on-device (81ad0fd) and awaits run 5. Measured intent accuracy so far: 19/20 = 95% on n=20 — below the 98% target and too small a sample to claim it. | `test/real_ai_coach_conversation.py`; report artifact `real-ai-report-<run>`; ledger artifact `real-ai-ledger` |
 | Backend execution and persistence | Server change covered by `test/test-credential.test.cjs`; Coach writes verified by readback in browser suites | — |
 | Physical iPhone | **Not done** | `docs/COACH_DEVICE_TEST_PROCEDURE.md` |
 | Native TestFlight functionality | **Not done.** No native change in this session; procedure covers native speech, wake, music, notifications | same |
@@ -107,7 +107,33 @@ no false completion claims).
   much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
   with last time per lift. Guided's shared engine gets "change the weight to 200".
 
+- 2026-12-17 real-AI run 2 (GitHub OIDC, 5 AI requests, ~$0.015; cumulative ~$0.015 of $5): 19/20. The one failure
+  ("give me another minute of rest") was a check gap — the snapshot didn't include the rest clock; it does now.
+  Follow-ups shipped (a032300): poor-sleep phrasing ("barely slept") offers the eased-today change; pain reports and
+  "make that permanent" go to AI with context, and without AI pain gets the safe answer first.
+- 2026-12-17 passcode (c2d1778, `native_passcode_accept`): owner chose "built into the iPhone app". The TestFlight
+  upload build reads GitHub secret BEYONDREP_APP_PASSCODE into the app config; the shell gives it only to the BeyondRep
+  page, which saves it as the passcode. Revised: no GitHub secret — the server derives a separate app key from the
+  passcode (APP_BUILD_KEY_VERSION rotates it), and only the TestFlight upload workflow on main can fetch it, with a
+  GitHub OIDC token. Every install gets AI without typing; the website still uses the passcode. Needs a new TestFlight
+  upload build. Web/PWA still shows the passcode field. Not yet verified on an iPhone.
+
+- 2026-12-18 batch B5 (81ad0fd, `coach_floor_intents_accept`, intent unit tests): one sentence carrying a set and its
+  effort ("got 8 at 180, could have done 2 more", "2 in the tank", "rpe 8") logs the set with reps in reserve;
+  "add/finish with N minutes on the bike/rower/treadmill/cardio" adds one steady block to today (library, equipment
+  and avoidance rules apply, Undo); "cut whatever's left after rows" / "I'm done after rows" skips only unstarted
+  lifts after rows. Bug fixed: "drop everything after rows" used to skip rows itself.
+- 2026-12-18 confirmation policy (CO-§8): plan-wide changes (future workouts, deload weeks) always ask; spoken requests
+  keep their yes/no step; typed routine changes to today's workout apply at once with Undo when the setting is on.
+  This was the root cause of the five hosted failures (Recovery Check, Cardio Countdown, Plan Set Targets, Program
+  Locks, Diagnostics): app behavior, not test drift — a "make next week lighter" deload and a spoken "drop the last
+  set" were applying without review. Diagnostics tests the review path, so its seed now sets review mode explicitly.
+
 ## Coordination
+- 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
+  workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
+  route shipped 96553ad; whoever merges second must keep both: the iPhone build key for TestFlight installs, trusted
+  devices for the web), #901 (Dot, non-Coach maintenance).
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
   3x5 at 225 on Friday"). This session keeps to the running workout, logging, timers and voice to avoid overlap.

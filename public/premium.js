@@ -2000,7 +2000,10 @@ window.RWPremium = (() => {
             ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
             <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
             <button type="button" class="btn" id="rwBarcodeTorch" aria-pressed="false" hidden>Flashlight</button>`:""}
-            <label class="btn">Choose photo<input id="rwBarcodeFile" type="file" accept="image/*" hidden></label>
+            <button type="button" class="btn" id="rwBarcodeCaptureButton">Take barcode photo</button>
+            <input id="rwBarcodeCapture" type="file" accept="image/*" capture="environment" hidden>
+            <button type="button" class="btn" id="rwBarcodeFileButton">Choose photo</button>
+            <input id="rwBarcodeFile" type="file" accept="image/*" hidden>
           </div>
           <div class="barcode-entry"><label class="f">Barcode number<input id="rwBarcodeCode" type="text" inputmode="numeric" enterkeyhint="search" autocomplete="off" placeholder="Enter digits" maxlength="24"></label>
             <button type="button" class="btn ${canScanLive ? "" : "pri"}" id="rwBarcodeLookup">Look up product</button></div>
@@ -2165,12 +2168,17 @@ window.RWPremium = (() => {
           }catch(error){
             if(camera!==running)return;
             finishCamera(error?.name==="NotAllowedError"
-              ?"Camera access was not granted. Use a photo or type the number."
-              :"Live camera is unavailable. Use a photo or type the number.");
+              ?"Camera access was not granted. Take or choose a photo, or type the number."
+              :"Live camera is unavailable. Take or choose a photo, or type the number.");
           }
         };
       }
-      for (const key of ["#rwBarcodeFile"]) $(key, dialog).onchange = async e => {
+      for (const key of ["rwBarcodeCapture","rwBarcodeFile"]) {
+        const picker=$(`#${key}`,dialog),button=$(`#${key}Button`,dialog);
+        button.onclick=()=>{if(refresh())picker.click();};
+        picker.onchange=readSelectedBarcodePhoto;
+      }
+      async function readSelectedBarcodePhoto(e) {
         const file = e.target.files?.[0];e.target.value="";
         if(!file||!refresh())return;
         const stamp=startReplacement();
@@ -2192,7 +2200,7 @@ window.RWPremium = (() => {
         } finally {
           if(stamp===version){reading=false;lookup.disabled=false;}
         }
-      };
+      }
       lookup.onclick = async () => {
         if(reading||lookup.disabled||!refresh())return;
         const code = barcodeNumber();

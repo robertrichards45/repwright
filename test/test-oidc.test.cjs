@@ -46,3 +46,14 @@ test("refuses everything else", async () => {
   ]) assert.equal(await v(tok), null, label);
   assert.equal(createGithubOidcVerifier({repository:"bad repo", workflowPath:"x"}), null);
 });
+
+test("the TestFlight build-key verifier takes only its own workflow, audience and main", async () => {
+  const v = createGithubOidcVerifier({repository:"robertrichards45/repwright", workflowPath:".github/workflows/ios-testflight.yml",
+    audience:"beyondrep-app-build-key", refPattern:/^refs\/heads\/main$/, fetchJwks:async () => ({keys:[jwk]}), now:() => NOW});
+  const build = {...good, aud:"beyondrep-app-build-key", ref:"refs/heads/main",
+    workflow_ref:"robertrichards45/repwright/.github/workflows/ios-testflight.yml@refs/heads/main"};
+  assert.ok(await v(token(build)));
+  assert.equal(await v(token({...build, aud:AUDIENCE})), null, "the real-AI audience");
+  assert.equal(await v(token({...build, ref:"refs/tags/real-ai-1"})), null, "a real-ai tag");
+  assert.equal(await v(token(good)), null, "the real-AI workflow");
+});

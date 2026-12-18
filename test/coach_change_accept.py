@@ -779,7 +779,7 @@ async def exact_single_next_set_refusal(browser, timer_words=None):
         return
     fresh=await say("Change my remaining barbell bench press sets to 135 lb for 9")
     await fresh.locator('[data-act="coachChangeConfirm"]').click()
-    await expect(page.locator("#chat .msg.a").last).to_contain_text("Done.")
+    await expect(page.locator("#chat .msg.a").last).to_contain_text("Done: Barbell bench press: remaining 2 sets at 135 lb × 9.")
     committed=await data()
     old=before[0]["exercises"][0]["sets"]
     rows=committed[0]["exercises"][0]["sets"]
@@ -2168,7 +2168,7 @@ async def main():
         v = await page.evaluate("()=>window.__rw.coachVoiceChange('Hey Coach, this workout is taking too long. I\\'ve only got another 20 minutes.')")
         check(v and "remaining" in v["text"] and "Would you like me to adjust today’s session?" in v["text"] and v["pending"], "9 voice: proposes fitting today into 20 minutes")
         v = await page.evaluate("()=>window.__rw.coachVoiceChange('Yeah, do it.', {confirm:true})")
-        check(v and v["saved"] and "updated today’s workout" in v["text"], "18 voice confirmation applies it")
+        check(v and v["saved"] and v["text"].startswith("Done:"), "18 voice confirmation applies it and says what changed")
         act = await db("return await RWDB.get('kv','active')")
         check(any(e.get("skipped") == "time" or len(e["sets"]) < 4 for e in act["exercises"][1:]), "9 accessory work reduced")
         check(act["exercises"][0]["sets"][0]["done"], "9 completed work preserved")

@@ -41,6 +41,17 @@
       !recordRow(exercise)||(exercise.sets!=null&&
         (!Array.isArray(exercise.sets)||exercise.sets.some(set=>!recordRow(set)))));
   }
+  function hasRepeatedIdentity(rows,key){
+    if(!Array.isArray(rows))return false;
+    const seen=new Set();
+    return rows.some(row=>{
+      const value=row?.[key];
+      if(typeof value!=="string"||!value)return false;
+      if(seen.has(value))return true;
+      seen.add(value);
+      return false;
+    });
+  }
   function verifyRestoreRecords(payload){
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
@@ -50,6 +61,11 @@
     if(hasUnreadableWorkoutRows(payload.active)||
        Array.isArray(payload.sessions)&&payload.sessions.some(hasUnreadableWorkoutRows))
       throw Error("Backup contains invalid workout entries. No records changed.");
+    // Active timer and set controls must have an unambiguous saved owner.
+    const active=payload.active?.exercises;
+    if(hasRepeatedIdentity(active,"uid")||
+       Array.isArray(active)&&active.some(row=>hasRepeatedIdentity(row.sets,"id")))
+      throw Error("Backup contains ambiguous active workout entries. No records changed.");
     // Restore only imports dated meal arrays. Keep older entry fields intact,
     // but never stage a row that the Nutrition diary cannot read as a record.
     for(const [day,rows] of Object.entries(payload.meals||{})){

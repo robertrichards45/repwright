@@ -101,6 +101,64 @@ async def reject_invalid_workout_rows(browser, errors):
             await expect(page.get_by_text("Backup contains invalid workout entries. No records changed.",exact=True)).to_be_visible(timeout=2000)
             await expect(page.locator("#restoreConfirm")).to_have_count(0)
             assert await page.evaluate(read) == before, kind
+        for exercises in [
+            [{"uid":"repeated","name":"First"},{"uid":"repeated","name":"Second"}],
+            [{"uid":"single","sets":[{"id":"repeated","r":"5"},{"id":"repeated","r":"8"}]}],
+        ]:
+            data = {"app":"Repwright","version":1,"programs":[],"sessions":[valid_session],
+                    "active":{**workout,"exercises":exercises}}
+            await page.locator("#restore").set_input_files({"name":"ambiguous-active.json",
+                "mimeType":"application/json","buffer":json.dumps(data).encode()})
+            await expect(page.get_by_text("Backup contains ambiguous active workout entries. No records changed.",exact=True)).to_be_visible()
+            await expect(page.locator("#restoreConfirm")).to_have_count(0)
+            assert await page.evaluate(read) == before
+    finally:
+        await page.context.close()
+
+
+async def protect_new_device_reminder(browser, errors):
+    page = await phone(browser, errors)
+    try:
+        other = await page.context.new_page()
+        await other.goto(BASE + "/#today")
+        await other.get_by_role("button",name="Start blank workout",exact=True).wait_for()
+        await page.evaluate("()=>RWDB.put('kv','state',{...window.__rw.state.S,activeProgramId:null,startDate:null})")
+        await page.goto(BASE + "/#settings")
+        await page.wait_for_function("() => !!document.querySelector('#restore')?.onchange")
+        data={"app":"Repwright","version":1,"programs":[],
+              "sessions":[{"id":"incoming-session","start":1765195200000,"exercises":[]}],
+              "meals":{"2026-12-07":[{"id":"incoming-meal","name":"Synthetic apple","cal":90}]},
+              "workoutReminders":{"settings":{"enabled":True,"start":"17:00"}}}
+        fixture={"name":"device-settings.json","mimeType":"application/json","buffer":json.dumps(data).encode()}
+        await page.locator("#restore").set_input_files(fixture)
+        await expect(page.get_by_role("dialog").get_by_text("Workout reminders: Will be restored",exact=False)).to_be_visible()
+        await page.evaluate("""() => {
+          const restore=RWDB.putBackup;
+          RWDB.putBackup=async (...args)=>{
+            RWDB.putBackup=restore;
+            window.expectedRestoreState=args[3].expected;
+            document.body.dataset.restoreTransaction='waiting';
+            await new Promise(resolve=>{window.resumeRestore=resolve;});
+            return restore(...args);
+          };
+        }""")
+        await page.locator("#restoreConfirm").click()
+        await expect(page.locator("body")).to_have_attribute("data-restore-transaction","waiting")
+        fresh={"settings":{"enabled":True,"start":"21:00"}}
+        await other.evaluate("value=>RWDB.put('kv','workoutReminders',value)",fresh)
+        assert await page.evaluate("async () => JSON.stringify(await RWDB.get('kv','state')) === window.expectedRestoreState")
+        await page.evaluate("()=>window.resumeRestore()")
+        await expect(page.get_by_text("Local records changed. Nothing from the backup was saved. Refresh and try again.",exact=True)).to_be_visible()
+        assert await other.evaluate("()=>RWDB.get('kv','workoutReminders')") == fresh
+        assert await other.evaluate("()=>RWDB.keys('sessions')") == []
+        assert await other.evaluate("()=>RWDB.keys('meals')") == []
+        await page.get_by_role("dialog").get_by_role("button",name="Cancel",exact=True).click()
+        await page.locator("#restore").set_input_files(fixture)
+        await page.locator("#restoreConfirm").click()
+        await expect(page.get_by_text("Backup restored.",exact=True)).to_be_visible()
+        assert await other.evaluate("()=>RWDB.get('kv','workoutReminders')") == fresh
+        assert await other.evaluate("()=>RWDB.keys('sessions')") == ["incoming-session"]
+        assert await other.evaluate("()=>RWDB.keys('meals')") == ["2026-12-07"]
     finally:
         await page.context.close()
 
@@ -110,6 +168,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         await reject_invalid_workout_rows(browser, errors)
+        await protect_new_device_reminder(browser, errors)
         await most_recent_backup_selection(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")
