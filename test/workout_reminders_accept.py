@@ -283,6 +283,41 @@ async def main():
         await expect(page.locator(".toast")).to_contain_text("settings saved")
         assert await lookup()==saved_state and await saved_presets()==original_presets
         await saved_pick.select_option("Day rotation")
+        # Updating a preset is explicit and never changes the active schedule.
+        await config.get_by_role("button",name="Load into draft").click()
+        await config.locator("#workoutReminderStart").fill("09:00")
+        update=config.get_by_role("button",name="Update saved schedule",exact=True)
+        await expect(update).to_be_visible(timeout=3000)
+        await update.click()
+        review=page.get_by_role("dialog",name="Update saved schedule?")
+        await expect(review).to_contain_text("08:00")
+        await expect(review).to_contain_text("09:00")
+        await review.get_by_role("button",name="Cancel",exact=True).click()
+        assert await lookup()==saved_state and await saved_presets()==original_presets
+        await update.click()
+        # Change just the sibling in IndexedDB after review. A stale overwrite cannot erase it.
+        await page.evaluate("""async()=>{
+          const stored=await RWDB.get('kv','workoutReminderPresets');
+          stored.presets[0].schedule.start='21:00';
+          await RWDB.put('kv','workoutReminderPresets',stored);
+        }""")
+        await review.get_by_role("button",name="Update preset",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("another tab")
+        peer_presets=await saved_presets()
+        assert peer_presets["presets"][0]["schedule"]["start"]=="21:00"
+        assert peer_presets["presets"][1]==original_presets["presets"][1] and await lookup()==saved_state
+        await page.reload()
+        await profiles.click()
+        await saved_pick.select_option("Day rotation")
+        await config.get_by_role("button",name="Load into draft").click()
+        await config.locator("#workoutReminderStart").fill("09:00")
+        await update.click()
+        await review.get_by_role("button",name="Update preset",exact=True).click()
+        await expect(page.locator(".toast")).to_contain_text("Schedule preset updated")
+        original_presets=await saved_presets()
+        assert original_presets["presets"][0]==peer_presets["presets"][0]
+        assert original_presets["presets"][1]["schedule"]["start"]=="09:00"
+        assert await lookup()==saved_state
         # Deleting a selected copy requires confirmation and preserves the current schedule.
         await config.get_by_role("button",name="Delete saved schedule").click()
         remove=page.get_by_role("dialog")

@@ -121,6 +121,13 @@
     if(list.length>=MAX_PRESETS)throw Error('Delete an unused preset before saving another.');
     return {presets:[...list,{name,schedule:presetSchedule(draft)}]};
   }
+  function replacePreset(state,name,draft){
+    const list=editablePresets(state), index=list.findIndex(x=>x.name===name);
+    if(index<0)throw Error('The saved schedule was not found.');
+    const schedule=presetSchedule(draft);
+    if(JSON.stringify(list[index].schedule)===JSON.stringify(schedule))throw Error('This draft already matches the saved schedule.');
+    return {presets:list.map((entry,i)=>i===index?{name:entry.name,schedule}:entry)};
+  }
   function removePreset(state,name){
     const list=editablePresets(state);
     if(!list.some(x=>x.name===name))throw Error('The saved schedule was not found.');
@@ -169,6 +176,6 @@
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,replacePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);
