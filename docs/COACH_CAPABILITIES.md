@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-37 application functions: 27 supported, 4 partial, 3 missing, 3 excluded on purpose.
+37 application functions: 28 supported, 3 partial, 3 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -17,7 +17,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
 | Program | Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day | yes | yes | yes | yes | change | confirm | supported |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
-| Program | Add a training day | — | yes | — | — | command | confirm | partial (other agent's branch coach-edit-next81) |
+| Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | command | confirm | supported |
 | Program | Handle a missed workout (do it today or skip) | yes | yes | — | — | command | confirm | partial (the skip choice is saved but not read back) |
 | History | Past workouts by date or exercise | yes | — | — | — | read:history | routine | supported |
 | History | Progress and bests for an exercise | yes | — | — | — | read:exercise | routine | supported |
@@ -46,7 +46,6 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 
 ## Gaps to close
 
-- **Add a training day** (partial): other agent's branch coach-edit-next81
 - **Handle a missed workout (do it today or skip)** (partial): the skip choice is saved but not read back
 - **Calorie and macro targets** (missing): no stored targets in the app yet
 - **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
