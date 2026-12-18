@@ -147,3 +147,18 @@ test("'everything after rows' is never 'rows'; cardio blocks are added for today
   }
   assert.equal(I.classify("add 10 minutes on the bike", {...ctx, active:false}), null);
 });
+
+test("navigation and order: 'skip ahead to' goes there, 'flip X and Y' reorders, neither removes a lift", () => {
+  const ctx = {...LIFTING, exercises:["Barbell bench press","Seated cable row","Dumbbell curl"]};
+  for (const q of ["skip ahead to curls", "jump to curls", "go to curls", "skip to the curls"]) {
+    const hit = I.classify(q, ctx); assert.equal(hit?.intent, "switch_to", q); assert.equal(hit.exercise, "Dumbbell curl", q);
+  }
+  assert.deepEqual(I.classify("flip the order of rows and curls", ctx)?.intent, "reorder");
+  assert.equal(I.classify("do curls before rows", ctx)?.before, true);
+  assert.equal(I.classify("swap curls for hammer curls", ctx), null, "a swap names a new exercise; that's not reordering");
+  assert.equal(I.classify("make that permanent", ctx)?.intent, "make_permanent");
+  assert.equal(I.classify("make that permanent too", ctx)?.intent, "make_permanent");
+  assert.equal(I.classify("keep today's weight the same", ctx)?.intent, "keep_today");
+  assert.equal(I.classify("make it four sets", {...ctx, focus:"Dumbbell curl"}).exercise, "Dumbbell curl");
+  assert.equal(I.classify("make this four sets", {...ctx, focus:"Dumbbell curl"}).exercise, "Barbell bench press");
+});

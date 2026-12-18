@@ -8727,6 +8727,27 @@ function workoutEntryTiles(session,history=false){
     `<div class="fp-tile">${ic("sets",20)}<b>${count}</b><span>${label}</span></div>`:
     `<div class="kpi"><span class="v">${count}</span><span class="l">${label}</span></div>`).join("");
 }
+// CO-§21: this lift against the last time it was logged — top set and total volume, from saved sets only (same
+// exercise, same unit, working sets), plus a new best when it beats every earlier logged set.
+function workoutRecapComparison(exercise, session, history) {
+  if (exercise.kind !== "strength" || exercise.timed || exercise.assisted) return "";
+  const rows = e => (e?.sets || []).filter(z => z.done === true && z.t === "n" && !z.excludeFromWorkout && Number(z.w) > 0 && Number(z.r) > 0);
+  const mine = rows(exercise); if (!mine.length) return "";
+  const unit = mine[0].u || S.settings.units; if (mine.some(z => (z.u || unit) !== unit)) return "";
+  const top = list => list.reduce((a, z) => Number(z.w) > Number(a.w) || Number(z.w) === Number(a.w) && Number(z.r) > Number(a.r) ? z : a);
+  const volume = list => list.reduce((t, z) => t + Number(z.w) * Number(z.r), 0);
+  const earlier = (history || []).filter(h => h && h.id !== session.id && Number(h.start) < Number(session.start))
+    .sort((a, b) => b.start - a.start);
+  const prevSession = earlier.find(h => h.exercises?.some(e => e.exId === exercise.exId && rows(e).length && rows(e).every(z => (z.u || unit) === unit)));
+  const t = top(mine), fmt = z => `${Number(z.w)} ${unit} × ${Number(z.r)}`, num = n => Math.round(n).toLocaleString();
+  const allBefore = earlier.flatMap(h => h.exercises?.filter(e => e.exId === exercise.exId).flatMap(rows) || []).filter(z => (z.u || unit) === unit);
+  const best = allBefore.length && Number(t.w) > Math.max(...allBefore.map(z => Number(z.w))) ? " A new heaviest logged set." : "";
+  if (!prevSession) return `top set ${fmt(t)}, ${num(volume(mine))} ${unit} total volume. First time logged here, so nothing to compare yet.`;
+  const prev = rows(prevSession.exercises.find(e => e.exId === exercise.exId)), pt = top(prev);
+  const dir = Number(t.w) > Number(pt.w) || Number(t.w) === Number(pt.w) && Number(t.r) > Number(pt.r) ? "up from" : Number(t.w) === Number(pt.w) && Number(t.r) === Number(pt.r) ? "same as" : "down from";
+  const v1 = volume(mine), v0 = volume(prev), dv = v0 ? Math.round((v1 - v0) / v0 * 100) : 0;
+  return `top set ${fmt(t)}, ${dir} ${fmt(pt)} last time (${fmtDate(prevSession.start)}). Volume ${num(v1)} ${unit}${dv ? ` (${dv > 0 ? "+" : ""}${dv}%)` : ", unchanged"}.${best}`;
+}
 function workoutLogRecapFacts(session,history=SESS) {
   if(session.completionOnly)return {summary:"This workout was marked done. No working sets or cardio details were logged.",unfinished:false,bullets:[]};
   const points = [];
@@ -8788,6 +8809,8 @@ function workoutLogRecapFacts(session,history=SESS) {
     if (result.timedRounds) {
       add(3,`${name}: ${runClock(result.workSeconds)} work + ${runClock(result.recoverySeconds)} recovery across ${result.timedRounds} timed round${result.timedRounds === 1 ? "" : "s"}.`);
     }
+    const compared = workoutRecapComparison(exercise, session, history);
+    if (compared) add(2, `${name}: ${compared}`);
   }
   if (Array.isArray(session.unloggedExercises) && session.unloggedExercises.length) {
     const names = session.unloggedExercises.slice(0,3).map(name=>workoutRecapName(name,"exercise")).join(", ");
@@ -13486,8 +13509,8 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
-const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
+const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|^\s*(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
   // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
@@ -15117,6 +15140,8 @@ async function coachMemoryTurn(q,text,parsed){
       });
     return true;
   }
+  // "Forget that last change" is an undo, not a memory note.
+  if(/^forget (?:that|the|my|this)(?: last| previous| latest)? (?:change|edit|swap|one|thing you did)$/.test(t))return false;
   let m=/^(?:forget (?:that |about |the (?:note|memory) (?:that |about )?)|(?:delete|remove|drop) (?:the (?:coach )?(?:note|memory) (?:that |about )?|my (?:coach )?note (?:that |about )?))(.{3,120})$/.exec(t);
   if(m&&!/(?:set|sets|reps?|exercise|workout|plan|from|in today|today)/.test(m[1])){
     const words=RWCoachActions.normalize(m[1]).replace(/^i /,"").split(" ").filter(w=>w.length>2&&!/^(?:the|that|about|really|just)$/.test(w));
@@ -15330,7 +15355,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     return await offerCoachLoadStep(q,{delta:Math.round((Number(m[1])-preview.base)*100)/100}),true;
   }
   // Sets up or down for one lift today: "add 2 sets to lunges", "take a set off squats".
-  if(!voice&&(m=(r=>r&&[r[0],/^(?:give me|i want|let me do|i will do|throw in)$/.test(r[1])?"add":r[1],r[2],r[3]])(/^(add|remove|drop|take|cut|do|give me|i want|let me do|i will do|throw in) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t)))||
+  if(!voice&&(m=(r=>r&&[r[0],/^(?:give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out)$/.test(r[1])?"add":r[1],r[2],r[3]])(/^(add|remove|drop|take|cut|do|give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t)))||
      (m=(r=>r&&[r[0],"take",r[1],r[2]])(/^take (a|one|two|\d) sets? off (?:the |my )?(.+?)(?: today)?$/.exec(t)))){
     const count=COACH_COUNT[m[2]]??Number(m[2]);
     // "Add a set to back squat" already has its own reviewed card.
@@ -15643,7 +15668,7 @@ function coachWorkoutRecapRequest(words) {
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   if(/^(?:how did (?:my |the )?(?:last|most recent) (?:saved )?workout go|how did i do (?:in|on|during) (?:my |the )?(?:last|most recent) (?:saved )?workout|(?:show|give) (?:me )?(?:my |the )?(?:last workout recap|recap of (?:my |the )?last workout))$/.test(q))return "last";
   if(/^(?:how am i doing so far|how (?:did i do|am i doing) (?:in|on|during) (?:this|my current|the current) workout)$/.test(q))return "current";
-  return /^(?:how did i do|how did my workout go)$/.test(q)?"auto":null;
+  return /^(?:how did i do(?: today| this time| overall)?|how did (?:my |the |today'?s? )?(?:workout|session|training) go(?: today)?|how was (?:my |the |today'?s? )?(?:workout|session|training)(?: today)?|how did (?:that|it|today) go|did i (?:do better|improve|get better|make progress)(?: today| this time)?|(?:give me |show me )?(?:a |my )?(?:workout )?(?:summary|recap|review)(?: of (?:my |the |today'?s? )?(?:workout|session))?|review my workout|rate my workout)$/.test(q)?"auto":null;
 }
 // Dated recaps are an explicit typed History lookup, not a different
 // meaning for "last workout" or a reason to expand the context sent to AI.
@@ -17316,6 +17341,12 @@ async function coachIntentTyped(q){
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
+  if(hit.action==="reorder"&&ACTIVE){
+    // "Flip rows and curls" swaps their places; "do curls before rows" puts curls first. Unstarted lifts only.
+    const names=hit.before?[hit.first,hit.second]:[hit.first,hit.second];
+    await coachTodayChange(q,[{op:"order",exercise:names[0],other:names[1],before:hit.before,why:"you asked"}],"Only today’s order changes.",hit.before?`Do ${hit.first} before ${hit.second}`:`Swap ${hit.first} and ${hit.second}`);
+    return true;
+  }
   if(hit.action==="make_permanent"&&ACTIVE)return coachMakePermanent(q);
   if(hit.action==="keep_today"&&ACTIVE){await coachPost(q,"Today’s weights stay as they are. Only future workouts change, and only after you confirm.",{movementNoWriteAt:Date.now()});return true;}
   if(hit.action==="add_cardio"&&ACTIVE)return coachAddCardio(q,hit);
@@ -19886,6 +19917,7 @@ async function handleSingleSetRefusal(q,stage){
 const coachUndoWords=q=>{
   const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:(?:please|ok|okay|actually|wait|hey coach|coach)[,!]?\s+)+/,"").replace(/(?:,?\s*please|,?\s*thanks)?[.!]*$/,"");
   return /^(?:undo|reverse|revert|take back|roll back)(?: (?:that|it|this|that change|the (?:last )?change|your (?:last )?change|the last thing you (?:did|changed|saved)|what you (?:just )?(?:did|changed|saved)))?$/.test(t)||
+    /^(?:forget|scrap|cancel|ditch|drop|never mind|nevermind) (?:that|the|my|this)(?: last| previous| latest)? (?:change|edit|swap)$/.test(t)||
     /^(?:take|roll) (?:that|it|this|that change) back$/.test(t)||
     /^(?:put|change|set) (?:it|that|everything) back(?: the way it was| how it was)?$/.test(t);
 };
@@ -20056,11 +20088,12 @@ async function coachChangeTurnInner(q, stage = "all") {
   const intensity=C.parseIntensity(q);
   if(intensity){await coachIntensity(q,intensity);return true;}
   // "Move tomorrow's workout to Friday" names one date: that weekday's workout, this week only.
-  let dayMoveWords=q;
+  // "Can we move tomorrow's workout to Friday?" is the same request asked politely.
+  let dayMoveWords=/^(?:can|could) (?:we|you|i) (?:please )?(?:move|switch|shift|push|swap)\b/i.test(q)?q.replace(/^(?:can|could) (?:we|you|i) (?:please )?/i,"").replace(/\?\s*$/,""):q;
   const relativeDay=/\b(today|tomorrow)(?:'s|’s|s)? (workout|session|training)\b/i.exec(q);
   if(relativeDay&&/\b(?:move|switch|shift|push|swap)\b/i.test(q)){
     const d=addDays(trainingDate(),relativeDay[1].toLowerCase()==="tomorrow"?1:0);
-    dayMoveWords=q.replace(relativeDay[0],`${DOWL[d.getDay()]} workout`)+(/\b(?:this week|next week|every week|each week|program|always|from now on|going forward)\b/i.test(q)?"":" this week");
+    dayMoveWords=dayMoveWords.replace(relativeDay[0],`${DOWL[d.getDay()]} workout`)+(/\b(?:this week|next week|every week|each week|program|always|from now on|going forward)\b/i.test(q)?"":" this week");
     const target=/\bto (sun|mon|tues|wednes|thurs|fri|satur)day\b/i.exec(q);
     if(target&&DOWL[d.getDay()].toLowerCase().startsWith(target[1].toLowerCase())){
       await coachPost(q,`${relativeDay[1][0].toUpperCase()+relativeDay[1].slice(1).toLowerCase()} is already ${DOWL[d.getDay()]}. Nothing changed.`);return true;
@@ -20434,10 +20467,14 @@ async function coachBuildToday(q, {focus, groups = [], minutes}) {
 // current plan can be replaced with the best indoor exercise of the same kind through the plan review.
 const OUTDOOR_EX = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
 async function coachNoOutdoor(q) {
-  const outdoor = EX.filter(OUTDOOR_EX), p = prog(), first = curWeek();
+  // "Never schedule outdoor running" keeps only outdoor runs out; "no outdoor workouts" keeps them all out.
+  const said = RWCoachActions.normalize(q);
+  const only = /\b(?:run|runs|running|jog|jogging)\b/.test(said) ? /\b(?:run|jog)/i : /\b(?:cycling|cycle|ride|rides|bike|biking)\b/.test(said) ? /\b(?:cycl|ride|bike)/i : /\b(?:walk|walks|walking)\b/.test(said) ? /\bwalk/i : null;
+  const outdoor = EX.filter(x => OUTDOOR_EX(x) && (!only || only.test(x.n))), p = prog(), first = curWeek();
+  if (!outdoor.length) return coachPost(q, "There are no outdoor exercises of that kind in the library. Nothing changed.");
   const planned = p ? [...new Set(p.blocks.filter(b => b.weeks.some(w => w >= first)).flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))))] : [];
   const inPlan = outdoor.filter(x => planned.includes(x.id));
-  return coachAsk(q, `Got it, indoors only. I’ll keep ${outdoor.map(x => x.n).join(", ")} out of new plans and Workout for today.${inPlan.length ? ` Your current plan has ${inPlan.map(x => x.n).join(", ")}; I can replace ${inPlan.length === 1 ? "it" : "them"} with indoor cardio (you’ll review it before it’s saved).` : ""}`,
+  return coachAsk(q, `Got it, ${only ? "no outdoor " + (only.source.includes("run") ? "running" : only.source.includes("walk") ? "walking" : "cycling") : "indoors only"}. I’ll keep ${outdoor.map(x => x.n).join(", ")} out of new plans and Workout for today.${inPlan.length ? ` Your current plan has ${inPlan.map(x => x.n).join(", ")}; I can replace ${inPlan.length === 1 ? "it" : "them"} with indoor cardio (you’ll review it before it’s saved).` : ""}`,
     {kind:"outdoor", ids:outdoor.map(x => x.id), inPlan:inPlan.map(x => x.id)},
     [...(inPlan.length ? [["replace", "Use indoor cardio instead"]] : []), ["keep", inPlan.length ? "Keep them out of new plans only" : "Keep them out"], ["cancel", "Never mind"]]);
 }
@@ -24254,6 +24291,14 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       if (exs.indexOf(e) < at || !between.length) { rejected.push(`${e.name} is already next`); continue; }
       exs.splice(exs.indexOf(e), 1); exs.splice(at, 0, e);
       diff.push(midLift ? `Do ${e.name} next, after ${cur.name} — ${c.why || "you asked"}` : `Do ${e.name} next, before ${cur.name} — ${c.why || "you asked"}`); }
+    else if (c.op === "order") {
+      const o = exs.find(x => x.name === c.other && !x.skipped);
+      if (!o) { rejected.push(`"${c.other}" isn't in today's session`); continue; }
+      if (started(o)) { rejected.push(`${o.name} already has logged sets`); continue; }
+      const ie = exs.indexOf(e), io = exs.indexOf(o);
+      if (c.before) { if (ie < io) { rejected.push(`${e.name} is already before ${o.name}`); continue; } exs.splice(ie, 1); exs.splice(io, 0, e); diff.push(`Do ${e.name} before ${o.name} — ${c.why || ""}`); }
+      else { exs[ie] = o; exs[io] = e; diff.push(`Swap the order of ${e.name} and ${o.name} — ${c.why || ""}`); }
+    }
     else if (c.op === "move_last") { if (!exs.slice(exs.indexOf(e) + 1).some(x => !x.skipped)) { rejected.push(`${e.name} is already the last exercise`); continue; } exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
     else rejected.push(`unknown change "${c.op}"`);
   }

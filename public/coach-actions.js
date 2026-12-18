@@ -2775,7 +2775,9 @@
   function parseGearToday(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
-    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(t);
+    // "I can only use dumbbells now, someone took the bench": the reason after a comma or "because" is dropped.
+    const lead = t.replace(/\bcan only use\b/, "can use only").replace(/\bcan only do\b/, "can use only").split(/,|;| (?:because|since|cause|cuz|someone|somebody|some guy|the \w+ (?:is|are) (?:taken|busy|broken)) /)[0].trim();
+    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|now|at the moment|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(lead);
     if (!m) return null;
     const words = m[1].split(/,? and |, | & | plus /).map(w => w.replace(/^(?:a |an |some |my |the )/, "").trim()).filter(Boolean);
     const gear = [];
@@ -2788,7 +2790,7 @@
     if (!t || String(text).includes("?")) return null;
     if (/\b(?:today|tonight|right now|this (?:morning|evening|afternoon|week))\b/.test(t)) return null;
     return /^(?:i )?(?:don'?t|do not|never|no longer) (?:want to |like to |wanna )?(?:work ?out|train|exercise|run|ride|bike|cycle|do (?:cardio|anything|workouts?)) (?:outside|outdoors)(?: anymore| again)?$/.test(t)
-      || /^(?:no more|stop giving me|stop programming|never program) outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)$/.test(t)
+      || /^(?:no more|stop giving me|stop programming|stop scheduling|never program|never schedule|never plan|never put|never give me|don'?t (?:schedule|program|give me|put)|do not (?:schedule|program|give me|put)) (?:any )?outdoor (?:workouts?|cardio|runs?|running|cycling|rides?|exercises?)(?: (?:again|anymore|ever|in my plan|in my program))*$/.test(t)
       || /^(?:keep me|i want to train|i only (?:want to )?(?:train|work ?out)) indoors?(?: only)?$/.test(t) ? {} : null;
   }
   // "Build me a chest workout for today", "make me a 30 minute leg workout", "give me a workout for today":

@@ -136,6 +136,31 @@ no false completion claims).
   reaches past reads only while the workout is exactly as the change left it, and right after a logged set takes
   that set back. Bug fixed: typed "undo the last set" was promised in replies but did nothing.
 
+- 2026-12-18 real-AI run 6 (a687da0, 12 AI requests, ~$0.038; cumulative ~$0.09): core 20/20; **held-out round of
+  12 new phrasings committed before running: 12/12 by the harness's lenient checks, but a manual read of the replies
+  found 4 real failures** — "skip ahead to curls" removed curls; "forget that last change" was read as a memory delete;
+  "let's knock out 3 more sets of curls" and "flip the order of rows and curls" got AI replies announcing changes
+  ("Adding 3 more sets…", "I'll swap the order…") with nothing applied or offered (false acknowledgments the claim guard
+  missed); "I can only use dumbbells now, someone took the bench" got a text list, no change. Honest held-out result:
+  8/12 = 67%. All five fixed in B7; the harness checks for these turns are tightened so they can't pass on wording.
+- 2026-12-18 batch B7: "skip ahead/jump to X" switches to X; "flip the order of X and Y" / "do X before Y" reorder
+  today (Undo); "knock out/squeeze in N more sets of X"; "forget that last change" undoes; today-only equipment from
+  "I can only use dumbbells now, someone took the bench"; the claimed-change guard now also catches "I'll swap…" and
+  "Adding 3 more sets…" without a change block (asks the AI once for the change, else says nothing changed).
+  Matrix 60/60; `coach_change_accept` and 12 related suites pass.
+
+- 2026-12-18 real-AI run 7 (f2cf642, 15 AI requests, ~$0.049; cumulative ~$0.14 of $5): core 20/20, review-mode 2/2,
+  round-2 phrasings 12/12 after B7 (no longer held-out), **plan-level held-out round 9/10**. Miss: "never schedule outdoor
+  running again" → AI replied "I will ensure outdoor running is not scheduled" with nothing saved. Fixed (B8): that
+  wording now reaches the on-device preference (and only outdoor running is kept out, not every outdoor activity);
+  "I'll ensure / make sure" announcements trigger the claimed-change guard; "can we move tomorrow's workout to
+  Friday?" reaches the day-move path. Running tally of held-out real-AI turns judged before fixes: 17/22 = 77%.
+
+- 2026-12-18 batch B9 (`coach_review_accept`): post-workout review (CO-§21) — "how did I do?", "how was my workout",
+  "did I improve?", "give me a recap", "how did today go" all answer on-device; each lift's top set and volume against
+  the last time it was logged, a new heaviest set when it is one, "first time logged" when there's nothing to compare.
+  Facts only from saved sets; recommendations stay separate.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
