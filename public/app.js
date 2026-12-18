@@ -12051,7 +12051,7 @@ async function backupRestorePreview(backup){
   return rows;
 }
 async function backupMealOverlap(backup){
-  if(!RWBackupIntegrity.mergeMealDay)return [];
+  if(!RWBackupIntegrity.mergeMealDay||RWDB.supportsBackupMealMerges!==true)return [];
   const keys=new Set(await RWDB.keys("meals"));
   const days=Object.entries(backup.meals||{}).filter(([day,entries])=>keys.has(day)&&localFoodIntakeDay(day)&&Array.isArray(entries));
   const planned=await Promise.all(days.map(async ([day,incoming])=>{
@@ -12061,6 +12061,7 @@ async function backupMealOverlap(backup){
   return planned.filter(Boolean);
 }
 async function restoreBackup(d, preferences, mealMerges=[]) {
+  if(mealMerges.length&&RWDB.supportsBackupMealMerges!==true)throw Error("Reload BeyondRep before merging meal diary entries.");
   const persisted=await RWDB.get("kv","state");
   const local={...S,...persisted,settings:{...S.settings,...persisted?.settings},profile:{...S.profile,...persisted?.profile}};
   const localLists=await backupLocalLists(d);

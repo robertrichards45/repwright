@@ -1209,6 +1209,7 @@ window.RWDB = (() => {
       await req(store.put({...state,lastBackup:summary},"state"));
       return summary;
     }),
+    supportsBackupMealMerges: true,
     putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[],mealMerges=[]) => {
       const keys=new Set(["workoutTargets","workoutReminderPresets"]);
       if(!Array.isArray(extraMerges)||extraMerges.length>2||

@@ -174,8 +174,16 @@ async def main():
         }""",{"d":day,"old":legacy_day,"local":local_entry,"legacy":legacy_entry})
         await overlap.reload()
         await overlap.goto(BASE+"/#settings")
-        await overlap.locator("#restore").set_input_files(path)
         merge=overlap.get_by_role("checkbox",name="Add 1 new entry to existing meal log days")
+        # A newer UI paired with an already-cached older database script must not
+        # offer a merge the older writer would silently ignore.
+        await overlap.evaluate("()=>{RWDB.supportsBackupMealMerges=false}")
+        await overlap.locator("#restore").set_input_files(path)
+        await expect(overlap.locator("#restoreConfirm")).to_be_visible()
+        await expect(merge).to_have_count(0)
+        await overlap.get_by_role("button",name="Cancel",exact=True).click()
+        await overlap.evaluate("()=>{RWDB.supportsBackupMealMerges=true}")
+        await overlap.locator("#restore").set_input_files(path)
         await expect(merge).to_be_visible(timeout=3500)
         await expect(merge).not_to_be_checked()
         await merge.check()
