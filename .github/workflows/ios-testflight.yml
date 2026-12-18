@@ -107,6 +107,8 @@ jobs:
       - name: Prepare native dependencies without credentials
         env:
           BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}
+          # The Home Screen widget is built only once its signing profile secret exists.
+          BEYONDREP_WIDGET: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE_BASE64 != '' && '1' || '' }}
         run: bash scripts/testflight-github-build.sh prepare
       - name: Fetch the app's built-in AI key (GitHub OIDC; no stored secret)
         run: |
@@ -125,6 +127,8 @@ jobs:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_WIDGET_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE_BASE64 }}
+          BEYONDREP_WIDGET: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE_BASE64 != '' && '1' || '' }}
         run: bash scripts/testflight-github-build.sh upload
       - name: Retain build manifest
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
