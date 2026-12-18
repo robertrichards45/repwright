@@ -333,3 +333,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · saved reminder schedule updates · 2026-12-18
 
 - Scope: the existing Settings reminder preset UI and pure preset logic in `public/app.js` and `public/workout-reminders.js`, with their current tests. The update compares the exact saved list in IndexedDB, changes only the reviewed preset, and never activates the draft. No changes to reminder delivery, Coach routes, or native code.
+
+## Dot · backup meal diary overlap review · 2026-12-18
+
+- Scope: the Settings backup review in `public/app.js`, read-only overlap planning in `public/backup-integrity.js`, and the existing atomic restore in `public/db.js`. The optional merge appends identifiable new meal rows only after approval and an exact local day check; existing IDs and legacy days stay untouched. No automatic merging, backup file format, Coach, or native changes.

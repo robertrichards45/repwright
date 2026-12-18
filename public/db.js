@@ -1209,11 +1209,16 @@ window.RWDB = (() => {
       await req(store.put({...state,lastBackup:summary},"state"));
       return summary;
     }),
-    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[]) => {
+    supportsBackupMealMerges: true,
+    putBackup: async (changes,mergeBody,fitnessMerge=null,stateGuard=null,gymMerge=null,extraMerges=[],mealMerges=[]) => {
       const keys=new Set(["workoutTargets","workoutReminderPresets"]);
       if(!Array.isArray(extraMerges)||extraMerges.length>2||
           extraMerges.some(x=>!keys.has(x?.key))||new Set(extraMerges.map(x=>x.key)).size!==extraMerges.length)
         throw Error("Invalid local backup records.");
+      if(!Array.isArray(mealMerges)||mealMerges.some(x=>!foodCorrectionDay(x?.day)||typeof x.expected!=="string"||!Array.isArray(x.next))||
+          new Set(mealMerges.map(x=>x.day)).size!==mealMerges.length||
+          (mealMerges.length&&![...(changes.meals||[])].every(([day])=>!mealMerges.some(x=>x.day===day))))
+        throw Error("Invalid meal restore review.");
 
       const db = await open();
       return new Promise((resolve, reject) => {
@@ -1222,6 +1227,7 @@ window.RWDB = (() => {
         const emptyDeviceSlots = ["chat","workoutReminders","bodyReminder"]
           .filter(key=>(changes.kv||[]).some(([incoming])=>incoming===key));
         const stores = new Set(Object.keys(changes));
+        if(mealMerges.length)stores.add("meals");
         if(selectedPlan)stores.add("programs");
         if(importedActive)stores.add("sessions");
         const tx = db.transaction([...stores], "readwrite");
@@ -1232,6 +1238,7 @@ window.RWDB = (() => {
           if(fitnessMerge)tx.objectStore("kv").put(fitnessMerge.next,"fitnessTests");
           if(gymMerge)tx.objectStore("kv").put(gymMerge.next,"gymProfiles");
           for(const extra of extraMerges)tx.objectStore("kv").put(extra.next,extra.key);
+          for(const merge of mealMerges)tx.objectStore("meals").put(merge.next,merge.day);
           for (const [store, entries] of Object.entries(changes)) {
             for (const [key, value] of entries) {
               const target=tx.objectStore(store);
@@ -1305,8 +1312,18 @@ window.RWDB = (() => {
             checkEmptyDeviceSlots(index+1);
           };
         };
+        const checkMealDays=index=>{
+          if(index>=mealMerges.length)return checkEmptyDeviceSlots(0);
+          const merge=mealMerges[index],read=tx.objectStore("meals").get(merge.day);
+          read.onsuccess=()=>{
+            if(JSON.stringify(read.result)!==merge.expected){
+              conflict=Error("Backup records changed during restore");tx.abort();return;
+            }
+            checkMealDays(index+1);
+          };
+        };
         const checkExtras=index=>{
-          if(index>=extraMerges.length)return checkEmptyDeviceSlots(0);
+          if(index>=extraMerges.length)return checkMealDays(0);
           const extra=extraMerges[index];
           return check(extra.key,extra,"Backup records changed during restore",()=>checkExtras(index+1));
         };

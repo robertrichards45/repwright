@@ -11944,6 +11944,8 @@ VIEWS.settings.after = () => {
       const integrity=await RWBackupIntegrity.verify(backup);
       if (!isCurrentSelection()) return;
       const preview=await backupRestorePreview(backup);
+      const mealMerges=await backupMealOverlap(backup);
+      const mealAdditions=mealMerges.reduce((total,row)=>total+row.added,0);
       if (!isCurrentSelection()) return;
       // A new install (after reinstalling, a TestFlight switch or a new phone) restores everything by default.
       const freshDevice=!SESS.length&&!Object.keys(PROGS).length&&!Object.keys(FOOD).length;
@@ -11951,6 +11953,8 @@ VIEWS.settings.after = () => {
         <ul class="small" aria-label="Backup restore counts">${preview.map(([label,stats])=>`<li><b>${esc(label)}:</b> ${esc(stats.summary ?? `${stats.added} to add · ${stats.kept} already here${stats.full?` · ${stats.full} won’t fit`:""}`)}</li>`).join("")}</ul>
         <p class="small mute">Body measurements merge by date and field; conflicting local measurements and fitness test records stay. Changes in another tab can stop the restore, so no partial import is saved.</p>
         <p class="small mute">${integrity==="checked"?"Backup checksum matches. This checks for file damage, not who created it.":"Older backup without a checksum. Restore only from a file you trust."}</p>
+        ${mealAdditions?`<label class="switch"><input type="checkbox" id="restoreMealOverlap"> Add ${mealAdditions} new ${mealAdditions===1?"entry":"entries"} to existing meal log days</label>
+        <p class="small mute">Existing entries stay unchanged. Only distinct entries with unique IDs qualify; older or ambiguous days stay untouched.</p>`:""}
         <label class="switch"><input type="checkbox" id="restorePreferences" ${freshDevice?"checked":""}> Restore your profile, Coach memory, preferences and the backup’s active plan</label>
         ${freshDevice?`<p class="small mute">This device has no workouts or plans yet, so everything from the backup is selected.</p>`:""}
         <div class="row"><button class="btn pri" id="restoreConfirm">Restore</button><button class="btn" data-act="close">Cancel</button></div>`);
@@ -11963,7 +11967,7 @@ VIEWS.settings.after = () => {
         }
         confirm.disabled = true;
         try {
-          const bodyResult = await restoreBackup(backup, dialog.querySelector("#restorePreferences").checked);
+          const bodyResult = await restoreBackup(backup,dialog.querySelector("#restorePreferences").checked,dialog.querySelector("#restoreMealOverlap")?.checked?mealMerges:[]);
           closeSheet(); render(); toast("Backup restored." + (bodyResult.conflicts ? " Kept "+bodyResult.conflicts+" conflicting measurement fields from this device." : "") + (bodyResult.fitnessConflicts ? " Kept "+bodyResult.fitnessConflicts+" conflicting fitness test records from this device." : "") + (bodyResult.gymFull ? " The local gym preset list is full; some presets didn’t fit." : ""));
         } catch (error) { if(error?.message==="Fitness tests changed during backup restore")toast("Fitness tests changed in another tab. Nothing from the backup was saved. Refresh and try again.");else if(error?.message==="Backup records changed during restore")toast("Local records changed. Nothing from the backup was saved. Refresh and try again.");else warnSave(error); if (confirm.isConnected) confirm.disabled = false; }
       };
@@ -12046,7 +12050,18 @@ async function backupRestorePreview(backup){
   if(notes)rows.push(["Private workout notes",{summary:`${notes} saved with their workouts`}]);
   return rows;
 }
-async function restoreBackup(d, preferences) {
+async function backupMealOverlap(backup){
+  if(!RWBackupIntegrity.mergeMealDay||RWDB.supportsBackupMealMerges!==true)return [];
+  const keys=new Set(await RWDB.keys("meals"));
+  const days=Object.entries(backup.meals||{}).filter(([day,entries])=>keys.has(day)&&localFoodIntakeDay(day)&&Array.isArray(entries));
+  const planned=await Promise.all(days.map(async ([day,incoming])=>{
+    const merge=RWBackupIntegrity.mergeMealDay(await RWDB.get("meals",day),incoming);
+    return merge?{day,...merge}:null;
+  }));
+  return planned.filter(Boolean);
+}
+async function restoreBackup(d, preferences, mealMerges=[]) {
+  if(mealMerges.length&&RWDB.supportsBackupMealMerges!==true)throw Error("Reload BeyondRep before merging meal diary entries.");
   const persisted=await RWDB.get("kv","state");
   const local={...S,...persisted,settings:{...S.settings,...persisted?.settings},profile:{...S.profile,...persisted?.profile}};
   const localLists=await backupLocalLists(d);
@@ -12064,7 +12079,8 @@ async function restoreBackup(d, preferences) {
     delete session.coachReview;
     return [session.id,session];
   }));
-  const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && Array.isArray(value));
+  const mergedDays=new Set(mealMerges.map(row=>row.day));
+  const meals = Object.entries(d.meals || {}).filter(([key,value]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && !Object.hasOwn(FOOD,key) && !mergedDays.has(key) && Array.isArray(value));
   const localSettings = local.settings;
   const settings = preferences ? {...localSettings, ...d.state?.settings,
     aiPass:localSettings.aiPass, aiConsent:localSettings.aiConsent, aiConsentProvider:localSettings.aiConsentProvider, liveVoiceConsent:localSettings.liveVoiceConsent,
@@ -12084,7 +12100,7 @@ async function restoreBackup(d, preferences) {
   const openHere = await RWDB.get("kv","active");
   const active = d.active && !openHere && !existingSessions.has(d.active.id) && !sessions.has(d.active.id) ? d.active : null;
   const deviceLists=(await backupDeviceLists(d)).filter(item=>item.add);
-  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : []), ...deviceLists.map(item=>[item.key,item.value])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge,localLists);
+  const bodyResult = await RWDB.putBackup({programs, sessions, meals, kv:[["state",next], ...(active ? [["active",active]] : []), ...deviceLists.map(item=>[item.key,item.value])]}, body=>RWBody.mergeBackup(body??local.body,d.state?.body),fitnessMerge,{expected:JSON.stringify(persisted)},gymMerge,localLists,mealMerges);
   for(const item of localLists){
     if(item.key==="workoutTargets")workoutTargets=item.next;
     if(item.key==="workoutReminderPresets")workoutReminderPresets=item.next;
@@ -12097,6 +12113,7 @@ async function restoreBackup(d, preferences) {
   SESS.push(...sessions.values());
   SESS.sort((a,b) => b.start - a.start);
   for (const [date,items] of meals) FOOD[date] = items;
+  for(const {day,next:entries} of mealMerges)FOOD[day]=entries;
   if(active){
     ACTIVE=active;
     if(pausedLiftingRestMs(active))restoreSavedRestClock(active);
