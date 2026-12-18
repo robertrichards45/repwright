@@ -1843,6 +1843,16 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(r.rejected.length, 1);
   });
 
+  test("adding a training day on a weekday is a plan request, not a food diary repeat", () => {
+    assert.deepEqual(C.parseAddTrainingDay("add another training day on Saturday"), {dow:6, scope:null});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturdays"), {dow:6, scope:"program"});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturday every week"), {dow:6, scope:"program"});
+    assert.deepEqual(C.parseAddTrainingDay("Add an extra training day on Saturday this week"), {dow:6, scope:"week"});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturday next week"), {dow:6, scope:"week", nextWeek:true});
+    assert.deepEqual(C.parseAddTrainingDay("can you add one more session on Sunday"), {dow:0, scope:null});
+    for (const q of ["add another serving of oatmeal on Saturday", "should I add a training day on Saturday", "add a training day on Saturday?", "add bench on Saturday"])
+      assert.equal(C.parseAddTrainingDay(q), null, q);
+  });
   test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
     assert.deepEqual(C.parseRelativeLoad("add 2 sets to bench every Friday"), {exercise:"bench", setDelta:2, scope:"program", dow:5});
     assert.deepEqual(C.parseRelativeLoad("add 2 reps to squats on Fridays"), {exercise:"squats", repDelta:2, scope:"program", dow:5});
