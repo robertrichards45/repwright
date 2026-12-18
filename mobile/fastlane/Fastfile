@@ -40,6 +40,19 @@ platform :ios do
       profile_uuid: ENV.fetch("IOS_PROFILE_UUID"),
       profile_name: ENV.fetch("IOS_PROFILE_NAME")
     )
+    # The optional Home Screen widget target (BEYONDREP_WIDGET=1) is signed with its own profile.
+    if ENV["IOS_WIDGET_PROFILE_UUID"].to_s != ""
+      update_code_signing_settings(
+        path: File.join(mobile, ENV.fetch("IOS_PROJECT")),
+        use_automatic_signing: false,
+        targets: ["BeyondRepWidget"],
+        build_configurations: ["Release"],
+        team_id: ENV.fetch("APPLE_TEAM_ID"),
+        code_sign_identity: "Apple Distribution",
+        profile_uuid: ENV.fetch("IOS_WIDGET_PROFILE_UUID"),
+        profile_name: ENV.fetch("IOS_WIDGET_PROFILE_NAME")
+      )
+    end
     archive = File.join(output, "BeyondRep.xcarchive")
     build_app(
       workspace: File.join(mobile, ENV.fetch("IOS_WORKSPACE")),

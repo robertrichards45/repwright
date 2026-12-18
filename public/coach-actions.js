@@ -4108,6 +4108,9 @@
 
   function parseTime(text) {
     const t = normalize(text);
+    // "Make (all) my workouts 45 minutes" / "keep my workouts under 45 minutes": every workout in the plan.
+    const plural = /^(?:make|keep|set|cap|limit|change|get) (?:all (?:of )?)?(?:my |the |every )?(?:workouts|sessions|training days|lifting days)(?: (?:to|at|under|around|about|below|within))? (\d{2,3}) ?(?:min|mins|minutes)(?: (?:long|each|max|or less|tops))*$/.exec(t);
+    if (plural) return {minutes:Number(plural[1]), remaining:false, scope:"program"};
     if (!/\b(?:only (?:have|got)|i(?:'ve| have) (?:only )?got|have (?:only )?got|only)\b.*\b(?:min|minutes?|hour)|\b(?:shorter|too long|take too long|takes too long)\b/.test(t)) return null;
     const m = /\b(\d{2,3}|[a-z]+(?: [a-z]+)?) ?(?:min|minutes?)\b/.exec(t);
     let minutes = m ? (num(m[1]) || num(m[1].split(" ")[0]) + (num(m[1].split(" ")[1]) || 0)) : /\ban hour\b/.test(t) ? 60 : /\bhalf (?:an )?hour\b/.test(t) ? 30 : NaN;
