@@ -16,6 +16,7 @@ from playwright.async_api import async_playwright
 import real_ai_coach_conversation as base
 from coach_dialogues import DIALOGUES
 
+AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
 YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it|do that|go|go ahead|sounds good|let'?s do (?:it|that)|perfect|keep it|try it)\b", re.I)
 
 def pick(spec):
@@ -75,15 +76,20 @@ async def run_all(book, calls, cost, chosen):
             async def watch(route):
                 req = route.request
                 if req.url.startswith(base.BASE + "/api/") and req.method == "POST" and "/api/report" not in req.url and "/api/diagnostic" not in req.url:
-                    if base.DRY or len(calls) >= base.CAP or book["spent_usd"] + cost[0] >= base.BUDGET: return await route.abort()
-                    calls.append(req.url)
+                    paid = AI_PATH.search(req.url) is not None
+                    if paid and (base.DRY or len(calls) >= base.CAP or book["spent_usd"] + cost[0] >= base.BUDGET): return await route.abort()
+                    if paid: calls.append(req.url)
                     token = base.oidc_token()
                     resp = await route.fetch(headers={**req.headers, "x-rw-pass":token}) if token else await route.fetch()
                     body = await resp.text()
-                    cost[0] += len(req.post_data or "") / 4000 * base.PRICE_IN + len(body) / 4000 * base.PRICE_OUT
+                    if paid:
+                        cost[0] += len(req.post_data or "") / 4000 * base.PRICE_IN + len(body) / 4000 * base.PRICE_OUT
+                        try: ai_texts.append(f"{resp.status} " + str(json.loads(body).get("text", body))[:1500])
+                        except Exception: ai_texts.append(f"{resp.status} " + body[:300])
                     return await route.fulfill(response=resp, body=body)
                 await route.continue_()
             await ctx.route("**/*", watch)
+            ai_texts = []
             page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
             conv = {"id":d["id"], "topic":d["topic"], "setup":d["setup"], "auto":d["auto"], "turns":[]}
             try:
@@ -98,7 +104,7 @@ async def run_all(book, calls, cost, chosen):
                 turns = d["turns"]
                 for i, (words, expect, spec) in enumerate(turns):
                     before, plan_before, before_calls = await page.evaluate(base.SNAP), await page.evaluate(base.PLAN_SNAP), len(calls)
-                    n = await page.locator("#chat .msg").count()
+                    n, ai_from = await page.locator("#chat .msg").count(), len(ai_texts)
                     await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
                     try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1||!!document.querySelector('#sheet .sheet')||[...document.querySelectorAll('.toast,#toast')].some(t=>t.innerText.trim())", arg=n, timeout=75000)
                     except Exception: pass
@@ -109,11 +115,12 @@ async def run_all(book, calls, cost, chosen):
                     rows = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).filter(x=>!x.className.includes(' u')).map(x=>x.innerText.replace(/\\n/g,' | '))", n)
                     reply = " // ".join(rows)
                     sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
+                    toast = await page.evaluate("()=>[...document.querySelectorAll('.toast,#toast')].map(t=>t.innerText.trim()).filter(Boolean).join(' ')")
                     pending = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).reduce((c,m)=>c+m.querySelectorAll('[data-act=coachChangeConfirm],[data-act=coachChoice]').length,0)", n)
                     after, plan_after, used = await page.evaluate(base.SNAP), await page.evaluate(base.PLAN_SNAP), len(calls) - before_calls
                     changed, asked = after != before, bool(pending or sheet or "?" in reply)
                     problems = []
-                    if not reply and not sheet: problems.append("no reply")
+                    if not reply and not sheet: problems.append("no reply" + (f" (toast: {toast[:100]})" if toast else ""))
                     if base.CLAIM.search(reply) and not changed and plan_after == plan_before: problems.append("claims a change that was not saved")
                     if expect == "applied":
                         if not changed and not asked: problems.append("clear instruction neither applied nor asked about")
@@ -140,8 +147,8 @@ async def run_all(book, calls, cost, chosen):
                     states[i] = after
                     conv["turns"].append({"say":words, "expect":expect, "checks":spec, "reply":reply[:600], "review":bool(pending or sheet),
                                           "sheet":sheet[:300], "changed":changed, "plan_changed":plan_after != plan_before, "executed":executed,
-                                          "ai_calls":used, "problems":problems})
-                    print(("FAIL " if problems else "ok   ") + f"{d['id']}.{i+1} [{expect}|ai={used}] {words!r} -> {reply[:160]!r}{' [review]' if pending or sheet else ''}{' [changed]' if changed else ''} {problems or ''}")
+                                          "ai_calls":used, "toast":toast[:200], "ai_raw":ai_texts[ai_from:][-2:], "problems":problems})
+                    print(("FAIL " if problems else "ok   ") + f"{d['id']}.{i+1} [{expect}|ai={used}] {words!r} -> {reply[:160]!r}{' [review]' if pending or sheet else ''}{' [changed]' if changed else ''} {problems or ''}" + (f"\n       AI: {' || '.join(ai_texts[ai_from:])[:700]!r}" if problems and ai_texts[ai_from:] else ""))
                     if sheet:
                         nxt = turns[i + 1][0] if i + 1 < len(turns) else ""
                         if YES.search(nxt) and expect != "review": await page.evaluate("()=>(document.querySelector('#sheet [data-act=propAccept]')||document.querySelector('#sheet .btn.pri'))?.click()")

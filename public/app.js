@@ -13821,8 +13821,8 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
-const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|^\s*(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b/i;
+const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|^\s*(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
   // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
@@ -15681,7 +15681,10 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     if(/\b(?:plan|program|every|always|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow)\b/.test(m[3]))return false;
     const hits=coachWorkoutExercise(m[3]).matches;
     if(hits.length!==1)return false;
-    const e=hits[0], sets=e.sets.filter(z=>z.t!=="w").length, after=/^(?:add|do)$/.test(m[1])?sets+count:sets-count;
+    // "Let's do 4 sets of bench" / "I want 4 sets of rows" names the total; "add 2", "2 more" or "another" adds.
+    const total=!/\b(?:more|extra|another|additional)\b/.test(t)&&/^(?:do|give me|i want|let me do|i will do|let's do|let us do) /.test(t)&&!/^(?:a|an|another)$/.test(m[2]);
+    const e=hits[0], sets=e.sets.filter(z=>z.t!=="w").length, after=total?count:/^(?:add|do)$/.test(m[1])?sets+count:sets-count;
+    if(total&&after===sets)return post(`${e.name} is already ${sets} sets today. Nothing changed.`),true;
     await coachTodayChange(q,[{op:"sets",exercise:e.name,sets:after,why:"today only"}],"Only today’s workout changes. Finished sets stay as logged.",`${e.name}: ${after} sets today`);
     return true;
   }
@@ -17347,9 +17350,10 @@ async function askCloudCoach(q) {
           messages:[...outgoing, {role:"assistant", content:r.text}, {role:"user", content:"You described a change, but the app can't save a description. Reply with one short sentence and the beyondrep-change block for exactly that change, using names from the lists."}]}, "the AI coach");
         if (CHAT !== pending) return;
         const retry = coachCloudChange(again.text);
-        if (retry.change || window.__rwProposal) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\nHere it is to review. Nothing is saved until you confirm.", change:retry.change};
+        if (!retry.change && !window.__rwProposal && coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
+        else if (retry.change || window.__rwProposal) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\nHere it is to review. Nothing is saved until you confirm.", change:retry.change};
       } catch {} finally { coachForceChangeProtocol = false; }
-      if (!offered.change && !window.__rwProposal) offered = {content:offered.content + "\n\n(Nothing was changed. Ask me to make the change and I’ll show it for you to confirm.)"};
+      if (!offered.change && !window.__rwProposal && !coachAiTodayPending) offered = {content:offered.content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + "\n\n(Nothing was changed: I couldn’t turn that into a saved change. Say it once more, naming the exercise, and I’ll do it.)"};
     }
     const aiToday = coachAiTodayPending; coachAiTodayPending = null;
     const next = [...pending,{role:"assistant",content:offered.content || (aiToday ? "On it." : ""),...(offered.change?{change:offered.change}:{})}];
@@ -19895,6 +19899,13 @@ function coachResumeGuided() {
 let coachAiTodayPending = null;
 function coachTodayOpsFromAi(ops){
   const out=[];
+  // Models vary the wording of the protocol; accept the obvious synonyms instead of dropping a correct change.
+  const OPS={swap:"replace",substitute:"replace",switch:"replace",delete:"remove",skip:"remove",drop:"remove",insert:"add",
+    reorder:"order",update:"prescribe",modify:"prescribe",change:"prescribe",set:"prescribe",adjust:"prescribe",edit:"prescribe"};
+  ops=ops.map(o=>{if(!o||typeof o!=="object")return o;const k=String(o.op||o.type||o.action||"").toLowerCase();
+    const n={...o,op:OPS[k]||k};n.exercise=n.exercise??n.name??n.exerciseName;
+    n.load=n.load??(n.weight!=null?String(n.weight)+(n.unit?" "+n.unit:""):undefined);
+    n.rest=n.rest??n.rest_seconds??n.restSeconds;if(n.op==="replace")n.from=n.from??n.exercise;if(n.op==="order")n.before=n.before??n.other;return n;});
   for(const op of ops){
     const why=String(op?.why||op?.reason||"").slice(0,120);
     if(op?.op==="replace")out.push({op:"swap",exercise:op.from,to:op.to,why});
@@ -20317,8 +20328,12 @@ function recentMovementNoWriteReply(words,parsed=RWGuided.parse(words)){
 }
 const restUnrelatedReply="No rest timer change is waiting for confirmation. Use the button on the other review to apply it.";
 function coachApprovalDirection(text,parsed){
-  if(parsed.type==="confirm"||/^(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|apply it|save it|sounds good)\b/.test(text))return "confirm";
-  if(parsed.type==="cancel"||/^(?:no|nope|cancel|never ?mind|don't|leave it|stop)\b/.test(text))return "cancel";
+  // The whole message must be an approval ("ok, do it", "yes please"); "ok which is better?" or "no, just skip it" are
+  // new requests and must never confirm or cancel a waiting change.
+  const yes="yes|yeah|yep|yup|sure|ok|okay|alright|all right|do it|go ahead|apply it|save it|sounds good|perfect|great|please|thanks|thank you|that works|let'?s do it|go for it|confirm|yes please|make (?:that|the|this|it) change|apply (?:that|this)|save (?:that|this)|change it|do that|go with (?:it|that)|that works";
+  const no="no|nope|nah|cancel|never ?mind|nvm|don't|do not|leave it|stop|no thanks|forget it|not now";
+  if(parsed.type==="confirm"||new RegExp(`^(?:${yes})(?:[ ,.!]+(?:${yes}))*[.!]*$`).test(text))return "confirm";
+  if(parsed.type==="cancel"||new RegExp(`^(?:${no})(?:[ ,.!]+(?:${no}|thanks|thank you))*[.!]*$`).test(text))return "cancel";
   return null;
 }
 function recentRestNoWriteReply(words,parsed=RWGuided.parse(words)){
@@ -24870,8 +24885,8 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     if (started(e) && c.op !== "sets" && c.op !== "reps" && c.op !== "rest" && c.op !== "weight") { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
-    else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
-    else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
+    else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length === n) continue; if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
+    else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; if (String(before) === reps) continue; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
     else if (c.op === "move_next") {
       // Mid-lift ("do curls next" with bench half done) means after the lift you're on; otherwise it goes first.
       const cur = exs.find(x => !x.skipped && x !== e && x.sets.some(z => !z.done)); if (!cur) { rejected.push(`${e.name} is already next`); continue; }

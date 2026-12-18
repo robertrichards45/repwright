@@ -193,7 +193,10 @@
       if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
     }
     // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.
-    const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current;
+    // So is a feeling with its own number ("too light, 105") or one that continues talk about another lift ("still too
+    // light" right after changing curls): the AI trainer resolves those from the conversation.
+    const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current
+      || /\b\d{2,4}\b/.test(t) || (!namedHere && !!ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t));
     if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was too heavy", {heavier:false});
     if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question && !elsewhere)
@@ -332,6 +335,9 @@
     // "Skip ahead to curls" / "jump to curls": go to that lift now, not remove it.
     m = /^(?:let us |can we |just )?(?:skip|jump|go|move|fast forward)(?: ahead| over| straight)? to (?:the |my )?(.+?)(?: now| next)?$/.exec(t);
     if (m && ctx.active) { const named = exerciseIn(m[1], ctx); if (named) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
+    // "Switch to curls", "I'm gonna do overhead press now instead", "let me do rows now".
+    m = /^(?:ok |okay |actually )?(?:(?:let us |can we |i want to |i will |i am going to |i am gonna |im gonna |gonna |let me )?switch (?:over )?to|(?:i am going to|i am gonna|im gonna|gonna|i will|let me|let us|i want to|can i|can we) do) (?:the |my |some )?(.+?)(?: now)?(?: instead)?(?: now)?$/.exec(t);
+    if (m && ctx.active && /\b(?:now|instead)$|switch/.test(t) && !/\b(?:sets?|reps?|minutes?|more|extra|first|last|after|before)\b|\d/.test(m[1])) { const named = exerciseIn(m[1], ctx); if (named && named !== ctx.current) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
     // "Flip the order of rows and curls" / "do curls before rows": today's order only.
     m = /^(?:flip|swap|switch|reverse|trade)(?: around)? (?:the order of |the )?(.+?) and (.+?)(?: around| order)?$/.exec(t) || /^(?:let us |i want to |can we )?do (?:the |my )?(.+?) before (?:the |my )?(.+?)$/.exec(t);
     if (m && ctx.active) {
@@ -339,6 +345,8 @@
       if (a && bb && a !== bb) return out("reorder", null, {action:"reorder", first:a, second:bb, before:/\bbefore\b/.test(t)});
     }
     m = /^(?:let us |i want to |i am going to |i will |just )?(?:skip|pass on|do not want to do|i do not want to do|i am skipping|drop|ditch|no) (?:the |my |this )?(.+?)(?: today| this time)?$/.exec(t);
+    // "no it was 6" / "no, just skip it" are corrections or answers, not "no <exercise>".
+    if (m && /^no /.test(t) && /^(?:it|that|this|just|i|we|you|not|actually|wait|thanks|thank)\b/.test(m[1])) m = null;
     if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1]) && !/\b(?:after|before|everything|whatever|the rest|anything|all)\b/.test(m[1])) {
       const named = exerciseIn(m[1], ctx);
       if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
@@ -360,9 +368,11 @@
     if (/^(?:remove|delete|drop|cut|ditch|get rid of|take out|lose) (?:this|that|the current)(?: exercise| lift| one| movement)?$/.test(t) && ctx.active && ctx.current)
       return out("skip_exercise", `skip ${ctx.current}`, {exercise:ctx.current});
     // Undo and corrections.
-    if (/^(?:actually |no |wait |hmm |nah )?(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|revert(?: that| it)?|go back|put it back|change it back|switch it back|set it back|back to (?:how|the way) it was|go back to (?:what|how) (?:i|it|we) (?:was|were|had)(?: doing| it)?(?: before)?|go back to (?:the way|how) it was(?: before)?|leave it (?:like|as) it was|i liked it better before)$/.test(t))
+    if (/^(?:actually |no |wait |hmm |nah )?(?:undo(?: (?:that|it|the last (?:one|set|change)|the one before(?: that)?|that one too|one more|again))?(?: again| too| as well)?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|revert(?: that| it)?|go back|put it back|change it back|switch it back|set it back|back to (?:how|the way) it was|go back to (?:what|how) (?:i|it|we) (?:was|were|had)(?: doing| it)?(?: before)?|go back to (?:the way|how) it was(?: before)?|leave it (?:like|as) it was|i liked it better before)$/.test(t))
       return out("undo", "undo that");
+    // "Make it 4" alone could mean sets, reps or pounds; only "make it 4 reps" is a rep correction here.
     m = /^(?:no |actually |wait |sorry )?(?:it was|that was|make (?:it|that)|i meant|i actually did|i did|correction) (\d{1,2})(?: reps?)?(?: not \d{1,2})?$/.exec(t);
+    if (m && /^(?:no |actually |wait |sorry )?make (?:it|that) \d{1,2}$/.test(t)) m = null;
     if (m && /^(?:no|actually|wait|sorry|i meant|correction|make)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
     return null;
   }

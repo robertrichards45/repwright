@@ -82,6 +82,7 @@ SCENARIOS = [
   ("edit", "use 185 pounds instead", A(lambda b, a: open_w(a, B) == [".185", ".185"])),
   ("edit", "change this to 12 reps", A(lambda b, a: ex(a, B)[2] == "12")),
   ("edit", "give me 2 more sets of curls", A(lambda b, a: len(sets(a, C)) == 5)),
+  ("edit", "let's do 4 sets of bench", A(lambda b, a: len(sets(a, B)) == 4)),
   ("edit", "add a set to rows", A(lambda b, a: len(sets(a, R)) == 4)),
   ("edit", "add 10 minutes on the bike at the end", A(lambda b, a: a["ex"][-1][0] == "spin-bike-steady" and a["ex"][-1][2] == "10 min")),
   ("edit", "finish with 5 minutes on the treadmill", A(lambda b, a: a["ex"][-1][0] == "incline-treadmill-walk" and a["ex"][-1][2] == "5 min")),

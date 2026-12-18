@@ -218,6 +218,22 @@ no false completion claims).
   554 turns, 5–12 exchanges each, committed before any run) judged on saved state per turn, plus a separate
   conversational-quality pass (`test/coach_dialogue_quality.py`: transcripts, rubric, automatic flags).
 
+- 2026-12-18 real-AI dialogue run 1 (d001–d046 reached; 250 AI requests, ~$0.60, cumulative ~$0.82 of $5): 13/46
+  conversations fully correct, 172/261 turns, **30/99 instructions executed** — far below target. Turns d033–d046 had no
+  reply because the harness counted every POST (sync too) against the request cap and then blocked the AI; fixed (only
+  AI endpoints count; AI raw text and toasts are now recorded per turn). Real defects found and fixed in B18:
+  * the AI's own change block was often dropped: protocol synonyms (`update`, `weight`, `swap`…) not accepted; a retried
+    block for today was reported as "Nothing was changed" even when it applied; "Updating… doing it now" style claims
+    weren't caught; no-op parts (same sets/reps) are now ignored instead of cluttering the result;
+  * any message starting with "ok"/"no" counted as yes/no for a waiting change ("ok which is better for me" applied a
+    swap) — approval must now be the whole message;
+  * "let's do 4 sets of bench" added 4 sets (now: total 4); "that's too light, 105" and "still too light" (about curls)
+    stepped bench up (now: a number, or talk about another lift, goes to the AI with the conversation); "make it 4"
+    was read as 4 reps (now ambiguous → AI); "no it was 6" skipped bench; "I'm gonna do overhead press now instead"
+    didn't switch; "undo again" didn't undo.
+  One expectation was wrong rather than the app: d003.1 "I only have like 30 min left" — the workout already fit
+  (~26 min) and Coach said so; kept as written, counted as a harness miss in this note.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
