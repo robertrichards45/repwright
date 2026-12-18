@@ -164,3 +164,22 @@ client needs:
 - Plans for older adults, people returning from injury, and anyone with a medical limitation. The app filters by stated limits, but those filters are not a clinical assessment.
 - Programming for minors is refused.
 - Equipment load limits are enforced at workout time (`planEquipmentCap`), not when the plan is built.
+
+## Event preparation and endurance math (2026-12-18, Claude)
+
+Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
+
+- `public/event-prep.js` (`RWEventPrep`, deterministic, no AI calls):
+  - Event templates: Marine Corps PFT and CFT, Army Fitness Test, law-enforcement fitness test, 5K, 10K, half marathon, marathon, century ride, cycling event, obstacle race, strength milestone, personal goal. Military and agency tests list their components only. Scoring tables are not restated; the plan tells the athlete to check the current official standard.
+  - `planEvent()` builds a goal-date plan. Phases are base, build, peak and taper; the taper lasts 1–3 weeks depending on distance. Every fourth base or build week is a recovery week at 60% volume. Week 1 is a baseline test, and checkpoint tests are scheduled through base and build. It warns when there is too little lead time for the event.
+  - `adjustForMissed()`: after two or more missed weeks, the return week is lighter. The event date and taper stay fixed, and the plan never crams volume to catch up.
+  - Pace helpers: `pacePerKm`, a Riegel `predictTime` with a confidence label, `estimateDuration`, `formatTime`, and `bestRecentEffort`, which uses only logged sets that record both distance and time.
+  - `hrZones()`: the Karvonen method when resting HR is known, otherwise percent of max. Max HR comes from a measured value, or is estimated as 208 − 0.7 × age.
+  - `intervals()`: sprint, pyramid, variable, Tabata, threshold, aerobic base and recovery formats, scaled by level, as explicit warm-up, work, recovery and cool-down steps.
+- UI: More → Training → **Train for an event** (`#event`). It shows a day countdown, the current week and phase with its focus, the predicted finish from the athlete's own result (offered from the log), a full week timeline with the current week marked, the standards note, warnings and heart-rate zones. The event is saved as `S.eventGoal`, and the plan is recomputed from the date on every view.
+- Coach and other agents can call `RWEventPrep.planEvent(...)`, `hrZones(...)` and `intervals(...)` directly. These are read-only calculations and change no stored state. Coach conversation routing was not changed (that belongs to the other Coach session).
+- Tests: `test/event-prep.test.cjs` (8 tests, in `npm test`) and `test/event_prep_accept.py` (Chromium at 390 px: plan, countdown, prediction, 12-week timeline, persistence across reload, military note, removal).
+
+### Continuation checkpoint
+- Branch `main`. Done: Apple Health save, the widget shipped in TestFlight 1.5.1, two-profile signing, and event prep batch 1.
+- Next: use logged cardio history to set weekly run and ride targets inside the event plan's weeks (priority 2), and add plateau and deload detection that reads `RWProgression` and `RWTrainingLoad` (priority 3). The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.

@@ -11427,6 +11427,51 @@ VIEWS.help = () => {
 };
 // BR3-20: owner view of the incident journal. Nothing leaves the phone unless the owner copies, shares or downloads it.
 let diagFilter = {area:"", status:"", q:""};
+// Event preparation (Builder directive priorities 1, 2, 7): a dated, phased plan toward an event with
+// countdown, checkpoints, predicted time from the athlete's own result and heart-rate zones.
+// Saved as S.eventGoal; the plan is recomputed on view, so it adapts to the date automatically.
+VIEWS.event = () => {
+  const E = window.RWEventPrep, g = S.eventGoal || {};
+  const opts = Object.entries(E.EVENTS).map(([k, v]) => `<option value="${k}" ${g.event === k ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  const missed = (() => { const last = SESS.find(s => !s.completionOnly); return last ? Math.floor((Date.now() - last.start) / (7 * 864e5)) : 0; })();
+  let plan = g.event && g.date ? E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience,
+    baseline:{recentKm:Number(g.recentKm) || 0, recentSeconds:(Number(g.recentMin) || 0) * 60, longestRecentKm:Number(g.recentKm) || 0}}) : null;
+  if (plan?.ok && missed >= 2) plan = E.adjustForMissed(plan, missed);
+  const zones = E.hrZones({age:S.profile?.age, restingHr:S.profile?.restingHr, maxHr:S.profile?.maxHr});
+  const now = Date.now(), weekIdx = plan?.ok ? Math.max(0, Math.min(plan.plan.length - 1, Math.floor((now - plan.plan[0].start) / (7 * 864e5)))) : 0;
+  const days = plan?.ok ? Math.ceil((plan.eventDate - now) / 864e5) : null;
+  const effort = E.bestRecentEffort(SESS, "run");
+  return `<div class="stack"><h1>Train for an event</h1>
+  <form id="eventForm" class="card stack"><label class="f">Event<select id="evType"><option value="">Choose an event</option>${opts}</select></label>
+    <label class="f">Event date<input type="date" id="evDate" value="${esc(g.date || "")}" min="${ymd()}"></label>
+    <div class="grid2"><label class="f">Recent run distance (km, optional)<input type="number" step="0.1" min="0" id="evKm" value="${esc(g.recentKm || "")}"></label>
+    <label class="f">Its time (minutes)<input type="number" step="0.1" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
+    ${effort && !g.recentKm ? `<p class="small mute" style="margin:0">Your best logged run in 90 days: ${effort.km} km in ${E.formatTime(effort.seconds)}. <button type="button" class="btn sm" id="evUseLog">Use it</button></p>` : ""}
+    <div class="row"><button class="btn pri">Save event</button>${g.event ? `<button type="button" class="btn ghost" id="evClear">Remove event</button>` : ""}</div></form>
+  ${plan && !plan.ok ? `<p class="card">${plan.reason === "date-passed" ? "That date has passed. Choose a future date." : "Choose an event."}</p>` : ""}
+  ${plan?.ok ? `<section class="card stack" aria-label="Event countdown"><div class="row between"><h2 style="margin:0">${esc(plan.label)}</h2><span class="tag">${days} day${days === 1 ? "" : "s"}</span></div>
+    <p style="margin:0"><b>Week ${weekIdx + 1} of ${plan.weeks}</b> · ${esc(plan.plan[weekIdx].phase[0].toUpperCase() + plan.plan[weekIdx].phase.slice(1))}${plan.plan[weekIdx].recovery ? " (recovery)" : ""}</p>
+    <p style="margin:0">${esc(plan.plan[weekIdx].focus)}</p>
+    ${plan.predicted ? `<p class="small" style="margin:0">Predicted finish from your result: <b>${E.formatTime(plan.predicted.seconds)}</b> (${plan.predicted.confidence} confidence estimate).</p>` : ""}
+    ${plan.components ? `<p class="small mute" style="margin:0">Events: ${plan.components.map(esc).join(" · ")}</p>` : ""}
+    ${plan.standardNote ? `<p class="small mute" style="margin:0">${esc(plan.standardNote)}</p>` : ""}
+    ${[...plan.warnings, ...(plan.adjustments || [])].map(w => `<p class="small" style="margin:0;color:var(--warn)">${esc(w)}</p>`).join("")}</section>
+  <section class="card stack" aria-label="Program timeline"><h3 style="margin:0">Timeline</h3><div class="list">${plan.plan.map((w, i) => `<div class="li" ${i === weekIdx ? 'aria-current="true" style="border-left:3px solid var(--acc)"' : ""}><span class="grow"><b>Week ${w.week} · ${esc(w.phase)}${w.recovery ? " · recovery" : ""}</b><span class="small mute">${new Date(w.start).toLocaleDateString()} · volume ${Math.round(w.volume * 100)}%${w.checkpoint ? ` · ${w.checkpoint === "baseline" ? "baseline test" : "checkpoint test"}` : ""}</span></span></div>`).join("")}</div></section>` : ""}
+  ${zones ? `<section class="card stack" aria-label="Heart-rate zones"><h3 style="margin:0">Your heart-rate zones</h3><p class="small mute" style="margin:0">Max ${zones.max} bpm (${esc(zones.maxSource)}), ${esc(zones.method)}.</p>
+    ${zones.zones.map(z => `<p style="margin:0"><b>${z.zone}</b> ${esc(z.name)}: ${z.low}–${z.high} bpm</p>`).join("")}</section>` : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
+  <p class="small mute">This is a training outline from BeyondRep rules, not a medical or professional assessment.</p></div>`;
+};
+VIEWS.event.after = () => {
+  $("#eventForm").onsubmit = async e => {
+    e.preventDefault();
+    const event = $("#evType").value, date = $("#evDate").value;
+    if (!event || !date) return toast("Choose an event and a date.");
+    S.eventGoal = {event, date, recentKm:$("#evKm").value, recentMin:$("#evMin").value, saved:Date.now()};
+    await saveState(); render(); toast("Event saved");
+  };
+  $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
+  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(SESS, "run"); if (b) { $("#evKm").value = b.km; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
+};
 VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
   <p class="small mute">BeyondRep records errors, failed saves, AI stalls and Coach voice cut-offs it can detect, with a likely cause. It stays on this phone,
     keeps at most 80 problems for 90 days, and leaves out workouts, meals, health data, what you said, audio, photos, location and passcodes. It can’t catch every wrong AI answer or crash.</p>
@@ -11591,7 +11636,7 @@ async function coachMemoryAction(act, b) {
 }
 // RW-26.02/.03: More is grouped by what people come to do, and every screen has an entry point.
 const moreGroups = () => [
-  ["Training", [["plan","Program & routines"],["build","Build a program"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
+  ["Training", [["plan","Program & routines"],["build","Build a program"],["event","Train for an event"],["review","Program review"],...(PROGS["robert-12wk"] ? [["import","Original 12-week plan"]] : []),["pause","Pause for travel or time off"],["fitnesstests","Fitness test preparation"]]],
   ["Coach", [["coach","Coach chat"],["coachmemory","What Coach knows about me"]]],
   ["Body & nutrition", [["fuel","Nutrition"],["body","Body measurements"],["photos","Private progress photos"]]],
   ["Gym tools", [["tools","Plates, warm-ups & 1RM"],["camera","Camera coach (squat, side view)"]]],
