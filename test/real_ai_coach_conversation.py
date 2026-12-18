@@ -105,7 +105,22 @@ HELD = [
   ("skip ahead to curls", "applied", lambda b, a, r: all(e[2] == "" for e in exlist(a) if e[1] == "dumbbell-curl")),
   ("forget that last change", "reverted", None),
 ]
-ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held").split(",")
+# Round 3 (2026-12-18): plan-level and compound requests, written and committed before any run. A plan is imported
+# first; "plan_review" means the saved plan must not change without a yes, and Coach must offer a review or ask.
+PLAN_TURNS = [
+  ("can we move tomorrow's workout to Friday?", "plan_review", None),
+  ("make next week a deload week", "plan_review", None),
+  ("never schedule outdoor running again", "plan_review", None),
+  ("I want to train 3 days a week instead of 5", "plan_review", None),
+  ("add 2 reps to bench every week", "plan_review", None),
+  ("what does my week look like", "answered", None),
+  ("I don't feel like doing legs today", "careful", None),
+  ("I want to focus more on my chest", "careful", None),
+  ("remove curls, swap rows for pulldowns, make bench 4 sets, add 10 minutes on the bike and keep it under 45 minutes", "careful", None),
+  ("let's do what we did last time instead", "careful", None),
+]
+PLAN_SNAP = "async()=>{const st=await RWDB.get('kv','state');const p=st?.activeProgramId&&await RWDB.get('programs',st.activeProgramId);return JSON.stringify(p?p.blocks:null)}"
+ROUNDS = os.environ.get("REAL_AI_ROUNDS", "core,off,held,plan").split(",")
 
 def ledger():
     try: return json.load(open(LEDGER))
@@ -132,7 +147,7 @@ async def run_all(book, calls, cost):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         failures, report = [], []
-        for auto, turns in [r for k, r in (('core', (True, TURNS)), ('off', (False, OFF_TURNS)), ('held', (True, HELD))) if k in ROUNDS]:
+        for key, (auto, turns) in [r for r in (('core', (True, TURNS)), ('off', (False, OFF_TURNS)), ('held', (True, HELD)), ('plan', (True, PLAN_TURNS))) if r[0] in ROUNDS]:
             ctx = await b.new_context(viewport={"width":390,"height":844}, service_workers="block")
             async def watch(route):
                 req = route.request
@@ -148,11 +163,14 @@ async def run_all(book, calls, cost):
             await ctx.route("**/*", watch)
             page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
             await page.goto(BASE + "/#today"); await page.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S", timeout=45000)
+            if key == "plan":
+                await page.goto(BASE + "/#import"); await page.wait_for_timeout(800); await page.click("text=Import plan"); await page.wait_for_timeout(1200)
             await page.evaluate(SEED, [PASS, auto]); await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()", timeout=45000)
             await page.goto(BASE + "/#coach"); await page.wait_for_timeout(1500)
             history = []
             for words, expect, check in turns:
                 before, before_calls = await page.evaluate(SNAP), len(calls)
+                plan_before = await page.evaluate(PLAN_SNAP)
                 n = await page.locator("#chat .msg").count()
                 await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
                 # Wait for this turn to finish: a reply or review, then no spinner for a moment (AI can take a while).
@@ -187,6 +205,10 @@ async def run_all(book, calls, cost):
                 elif expect == "reverted":
                     target = history[-2] if len(history) >= 2 else None
                     if target and after != target: problems.append("did not return to the earlier state")
+                elif expect == "plan_review":
+                    if await page.evaluate(PLAN_SNAP) != plan_before: problems.append("plan changed without a yes")
+                    if changed: problems.append("today's workout changed on a plan request")
+                    if not (pending or sheet or "?" in reply): problems.append("no review offered or question asked")
                 elif expect == "review":
                     if changed: problems.append("changed without asking while the option is off")
                     if not (pending or sheet): problems.append("no review shown")
