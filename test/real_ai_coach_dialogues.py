@@ -17,6 +17,8 @@ import real_ai_coach_conversation as base
 from coach_dialogues import DIALOGUES
 
 AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
+# Like the conversation suite's snapshot, plus each lift's rest target, so rest changes count as changes.
+SNAP = base.SNAP.replace("e.target?.reps||''", "e.target?.reps||'',e.target?.rest||0")
 YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it|do that|go|go ahead|sounds good|let'?s do (?:it|that)|perfect|keep it|try it)\b", re.I)
 
 def pick(spec):
@@ -69,7 +71,9 @@ async def run_all(book, calls, cost, chosen):
     report, failures = [], []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        stop = {}
         for d in chosen:
+            if stop: print(f"STOP before {d['id']}: {stop['why']}"); break
             if len(calls) >= base.CAP or book["spent_usd"] + cost[0] >= base.BUDGET:
                 print(f"STOP before {d['id']}: request cap or budget reached"); break
             ctx = await browser.new_context(viewport={"width":390, "height":844}, service_workers="block")
@@ -100,10 +104,10 @@ async def run_all(book, calls, cost, chosen):
                 if d["setup"] == "rest": await page.evaluate("async()=>{await RWDB.del('kv','active')}")
                 await page.reload(); await page.wait_for_function("()=>window.__brLaunch?.isReady()", timeout=45000)
                 await page.goto(base.BASE + "/#coach"); await page.wait_for_timeout(1500)
-                states = {-1: await page.evaluate(base.SNAP)}
+                states = {-1: await page.evaluate(SNAP)}
                 turns = d["turns"]
                 for i, (words, expect, spec) in enumerate(turns):
-                    before, plan_before, before_calls = await page.evaluate(base.SNAP), await page.evaluate(base.PLAN_SNAP), len(calls)
+                    before, plan_before, before_calls = await page.evaluate(SNAP), await page.evaluate(base.PLAN_SNAP), len(calls)
                     n, ai_from = await page.locator("#chat .msg").count(), len(ai_texts)
                     await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
                     try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1||!!document.querySelector('#sheet .sheet')||[...document.querySelectorAll('.toast,#toast')].some(t=>t.innerText.trim())", arg=n, timeout=75000)
@@ -116,8 +120,24 @@ async def run_all(book, calls, cost, chosen):
                     reply = " // ".join(rows)
                     sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
                     toast = await page.evaluate("()=>[...document.querySelectorAll('.toast,#toast')].map(t=>t.innerText.trim()).filter(Boolean).join(' ')")
+                    limited = [x for x in ai_texts[ai_from:] if x.startswith("429")]
+                    if limited and "daily" in limited[-1]:
+                        stop["why"] = "the test credential's daily AI limit"; break
+                    if limited and not rows:
+                        await page.wait_for_timeout(65000)   # per-minute limit: wait it out and send the same words again
+                        n, ai_from = await page.locator("#chat .msg").count(), len(ai_texts)
+                        await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
+                        try: await page.wait_for_function("n=>document.querySelectorAll('#chat .msg').length>n+1", arg=n, timeout=75000)
+                        except Exception: pass
+                        for _ in range(40):
+                            await page.wait_for_timeout(500)
+                            if not await page.evaluate("()=>!!document.querySelector('#chat .spin')"): break
+                        await page.wait_for_timeout(1200)
+                        rows = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).filter(x=>!x.className.includes(' u')).map(x=>x.innerText.replace(/\\n/g,' | '))", n)
+                        reply = " // ".join(rows)
+                        sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
                     pending = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).reduce((c,m)=>c+m.querySelectorAll('[data-act=coachChangeConfirm],[data-act=coachChoice]').length,0)", n)
-                    after, plan_after, used = await page.evaluate(base.SNAP), await page.evaluate(base.PLAN_SNAP), len(calls) - before_calls
+                    after, plan_after, used = await page.evaluate(SNAP), await page.evaluate(base.PLAN_SNAP), len(calls) - before_calls
                     changed, asked = after != before, bool(pending or sheet or "?" in reply)
                     problems = []
                     if not reply and not sheet: problems.append("no reply" + (f" (toast: {toast[:100]})" if toast else ""))
@@ -157,8 +177,11 @@ async def run_all(book, calls, cost, chosen):
                     if expect == "review" and pending: await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(400)
             except Exception as e:
                 conv["error"] = str(e)[:300]
+            if stop: conv["stopped"] = stop["why"]
             if errors: conv["page_errors"] = errors[:3]
             conv["ok"] = not conv.get("error") and not errors and all(not t["problems"] for t in conv["turns"])
+            if conv.get("stopped"):   # an unfinished conversation is not judged
+                await ctx.close(); continue
             if not conv["ok"]: failures.append(d["id"])
             report.append(conv)
             await ctx.close()

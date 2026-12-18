@@ -372,8 +372,10 @@
       return out("undo", "undo that");
     // "Make it 4" alone could mean sets, reps or pounds; only "make it 4 reps" is a rep correction here.
     m = /^(?:no |actually |wait |sorry )?(?:it was|that was|make (?:it|that)|i meant|i actually did|i did|correction) (\d{1,2})(?: reps?)?(?: not \d{1,2})?$/.exec(t);
-    if (m && /^(?:no |actually |wait |sorry )?make (?:it|that) \d{1,2}$/.test(t)) m = null;
-    if (m && /^(?:no|actually|wait|sorry|i meant|correction|make)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
+    if (m && /^(?:no |actually |wait |sorry )?make (?:it|that) \d{1,2}(?: not \d{1,2})?$/.test(t)) m = null;
+    // A correction right after logging a set fixes that set's reps (same path as "that last set was actually 7").
+    if (m && /^(?:no|actually|wait|sorry|i meant|correction)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {action:"correct_last", reps:Number(m[1])});
+    if (m && /^make/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
     return null;
   }
 
