@@ -9489,7 +9489,10 @@ function progressMilestones(now=Date.now()){
   });
 }
 function progressStrengthGroups(id) {
-  return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,day:session=>+parseYmd(workoutRecordDay(session))});
+  return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,
+    day:session=>+parseYmd(workoutRecordDay(session)),
+    dateOnlyDay:({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
+      ?historicalDate(recordedDate)?.getTime():NaN});
 }
 function progressEstimatedBests(ids) {
   const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
@@ -9504,16 +9507,19 @@ function progressEstimatedBests(ids) {
     return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(id).n)}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
+// Calendar and History retain completion markers, but they are not logged workouts.
+const progressLoggedSessions=()=>SESS.filter(session=>!session.completionOnly);
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const byDay = {}; SESS.forEach(s => { const k = workoutRecordDay(s); (byDay[k] = byDay[k] || []).push(s); });
-  const lifted = [...new Set(SESS.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
+  const loggedSessions = progressLoggedSessions();
+  const lifted = [...new Set(loggedSessions.flatMap(s => s.exercises.filter(e => e.kind === "strength" && !e.skipped).map(e => e.exId)))];
   if (!progEx || !lifted.includes(progEx)) { progEx = lifted[0] || null; progTrendBasis = null; }
   const monthKey = ymd(now).slice(0,7);
-  const monthN = SESS.filter(x => workoutRecordDay(x).slice(0,7)===monthKey && !x.completionOnly).length, prN = SESS.reduce((a, x) => a + (x.prs || []).length, 0);
+  const monthN = loggedSessions.filter(x => workoutRecordDay(x).slice(0,7)===monthKey).length, prN = loggedSessions.reduce((a, x) => a + (x.prs || []).length, 0);
   return `<div class="stack"><section class="card progress-overview" aria-label="Training totals"><header class="row between"><h1>Progress</h1><a class="btn sm" href="#history">History</a></header>
-  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${SESS.filter(x => !x.completionOnly).length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Records set</span></div></div></section>
+  <div class="fp-tiles"><div class="fp-tile">${ic("train",20)}<b>${loggedSessions.length}</b><span>All workouts</span></div><div class="fp-tile">${ic("cal",20)}<b>${monthN}</b><span>This month</span></div><div class="fp-tile">${ic("star",20)}<b>${prN}</b><span>Records set</span></div></div></section>
   ${milestonesCard()}
   ${trainingLoadCard()}
   ${workoutTargetsCard(new Date())}
@@ -9521,7 +9527,7 @@ VIEWS.progress = () => {
   <div class="grid2"><a class="card qa2" href="#verdict">${ic("spark",26)}<b>Am I making progress?</b><span class="small mute">A direct verdict with the evidence</span></a><a class="card qa2" href="#checkin">${ic("progress",26)}<b>Weekly check-in</b><span class="small mute">Planned vs done, next steps</span></a></div>
   <div class="card"><div class="row between"><button class="btn sm" data-act="calNav" data-d="-1" aria-label="Previous month">‹</button><h3>${m.toLocaleDateString(undefined, {month:"long", year:"numeric"})}</h3><button class="btn sm" data-act="calNav" data-d="1" aria-label="Next month">›</button></div>
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
-  <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Workouts per week, last 12 weeks</p><div id="consFig" class="barfig"></div></div>
+  <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Logged workouts per week, last 12 weeks. Days only marked done don’t count.</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${renderMachineDistanceHistory(machineDistanceSeries())}
@@ -9535,8 +9541,8 @@ VIEWS.progress.after = () => {
     const fields=new FormData(targetForm);
     void writeWorkoutTarget({id:uid(),name:fields.get("name"),start:fields.get("start"),end:fields.get("end"),count:Number(fields.get("count"))});
   };
-  const wk0 = mondayOf(trainingDate()).getTime(); const weeks = [];
-  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = SESS.filter(x => workoutRecordDay(x)>=ymd(new Date(s)) && workoutRecordDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionStrengthVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
+  const wk0 = mondayOf(trainingDate()).getTime(); const weeks = [], loggedSessions = progressLoggedSessions();
+  for (let i = 11; i >= 0; i--) { const s = +addDays(new Date(wk0), -7 * i), e = +addDays(new Date(wk0), -7 * i + 7); const ss = loggedSessions.filter(x => workoutRecordDay(x)>=ymd(new Date(s)) && workoutRecordDay(x)<ymd(new Date(e))); weeks.push([new Date(s).toLocaleDateString(undefined, {month:"numeric", day:"numeric"}), ss.length, Math.round(ss.reduce((a, x) => a + sessionStrengthVolumeLb(x), 0) * (S.settings.units === "kg" ? KG : 1))]); }
   barChart($("#consFig"), weeks.map(w => [w[0], w[1]]), {unit:" workouts"}); barChart($("#volFig"), weeks.map(w => [w[0], w[2]]), {color:"var(--chart2)", unit:" " + S.settings.units});
   const machine=$("#progMachineDistance");
   if(machine){

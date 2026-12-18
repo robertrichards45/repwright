@@ -2038,7 +2038,7 @@ window.RWPremium = (() => {
       const panel = $("#rwBarcodeResult", dialog), status = $("#rwBarcodeStatus",dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
-      let version=0, request=null, reading=false,camera=null;
+      let version=0, request=null, reading=false,camera=null,photoPicker=null;
       const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
       const stage=$("#rwBarcodeStage",dialog),torch=$("#rwBarcodeTorch",dialog);
       const barcodeNumber=()=>input.value.replace(/[\s-]+/g,"");
@@ -2194,13 +2194,25 @@ window.RWPremium = (() => {
         };
       }
       for (const key of ["rwBarcodeCapture","rwBarcodeFile"]) {
-        const picker=$(`#${key}`,dialog),button=$(`#${key}Button`,dialog);
-        button.onclick=()=>{if(refresh())picker.click();};
-        picker.onchange=readSelectedBarcodePhoto;
+        const button=$(`#${key}Button`,dialog);
+        button.onclick=()=>{
+          if(!refresh())return;
+          // Give each native chooser its own input: a late return from an
+          // earlier camera/library sheet must not belong to the current one.
+          const previous=$(`#${key}`,dialog),picker=previous.cloneNode();
+          previous.replaceWith(picker);
+          const lease={picker,version};
+          photoPicker=lease;
+          picker.oncancel=()=>{if(photoPicker===lease)photoPicker=null;};
+          picker.onchange=event=>void readSelectedBarcodePhoto(event,lease);
+          picker.click();
+        };
       }
-      async function readSelectedBarcodePhoto(e) {
-        const file = e.target.files?.[0];e.target.value="";
-        if(!file||!refresh())return;
+      async function readSelectedBarcodePhoto(e,lease) {
+        const file=e.target.files?.[0];e.target.value="";
+        if(photoPicker!==lease)return;
+        photoPicker=null;
+        if(!file||!lease.picker.isConnected||lease.version!==version||!refresh())return;
         const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
           status.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
