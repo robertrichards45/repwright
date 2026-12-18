@@ -17568,9 +17568,11 @@ async function coachMakePermanent(q){
   await coachPost(q,`I can keep a swap or a sets/reps change for future workouts. For “${c.title||f.name}”, tell me the change you want in your program. Nothing changed.`,{movementNoWriteAt:Date.now()});
   return true;
 }
+// Without a running workout only the plan/schedule intents apply; everything else needs a workout.
+const COACH_PLAN_INTENTS=new Set(["schedule_read","skip_day","missed","new_split"]);
 function coachIntentClassify(text){
-  if(!ACTIVE||typeof text!=="string")return null;
-  try{return window.RWCoachIntent?.classify(text,coachIntentContext())||null;}catch{return null;}
+  if(typeof text!=="string")return null;
+  try{const hit=window.RWCoachIntent?.classify(text,coachIntentContext())||null;return ACTIVE||COACH_PLAN_INTENTS.has(hit?.intent)?hit:null;}catch{return null;}
 }
 // Break, back-from-break and "ready" have no older command; these are their answers. A break during rest also pauses
 // the rest (through the normal rest command), and coming back resumes it.
@@ -17734,12 +17736,81 @@ async function coachHarderToday(q){
   await coachTodayChange(q,ops,"Harder without adding weight: one more set and a little less rest on lifts you haven’t started. Only today changes.","Harder today, same weights");
   return true;
 }
+// The planned workout on a date, honoring one-time moves and rest days, and whether it's already logged.
+function coachPlannedOn(p,date){
+  const wk=programWeekAt(date,S.startDate);
+  if(wk<1||ymd(date)<S.startDate||wk>(p.weeksTotal||99))return null;
+  const override=S.dayOverrides?.[ymd(date)];
+  if(override?.type==="rest")return {rest:true,wk};
+  const day=override?.type==="moved"?dayFor(p,override.wk,override.dow):dayFor(p,wk,date.getDay());
+  const w=override?.type==="moved"?override.wk:wk;
+  if(!day)return {rest:true,wk};
+  return {day,wk:w,done:SESS.some(x=>matchesPlanDay(x,p,w,day.dow)),moved:override?.type==="moved"};
+}
+const coachDayLine=(d,o)=>o?.day?`${o.day.name}${o.done?" (done)":""}${o.moved?" (moved here)":""}`:"Rest";
+// "What does my week look like" / "what's my workout tomorrow" / "what's my next workout": read-only.
+async function coachScheduleRead(q,hit){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved plan yet. Build one in Plan, or ask me for a workout today.",{movementNoWriteAt:Date.now()}),true;
+  const today=trainingDate(new Date(),S);
+  const at=n=>{const d=new Date(today);d.setDate(d.getDate()+n);return d;};
+  const list=day=>day.items.filter(i=>i.kind!=="warmup").slice(0,5).map(i=>exOf(i.exId)?.n||i.exId).join(", ")+(day.items.filter(i=>i.kind!=="warmup").length>5?", …":"");
+  if(hit.span==="next"){
+    const n=nextPlanned(p);
+    if(!n)return coachPost(q,"Nothing else is scheduled in this plan.",{movementNoWriteAt:Date.now()}),true;
+    return coachPost(q,`Next: ${n.day.name}, ${n.inDays===0?"today":n.inDays===1?"tomorrow":fmtDate(n.date)}. ${list(n.day)}.`,{movementNoWriteAt:Date.now()}),true;
+  }
+  if(hit.span==="day"){
+    const word=String(hit.day||"today");
+    const offset=word==="today"?0:word==="tomorrow"?1:(DOWL.findIndex(x=>x.toLowerCase()===word)-today.getDay()+7)%7;
+    const d=at(offset), o=coachPlannedOn(p,d), when=offset===0?"Today":offset===1?"Tomorrow":fmtDate(d);
+    return coachPost(q,o?.day?`${when}: ${coachDayLine(d,o)}. ${list(o.day)}.`:`${when}: rest day${o?"":" (outside this plan’s dates)"}.`,{movementNoWriteAt:Date.now()}),true;
+  }
+  const monday=mondayOf(today);
+  const rows=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);const o=coachPlannedOn(p,d);
+    const missed=o?.day&&!o.done&&ymd(d)<ymd(today)?" (not logged)":"";
+    return `${DOW[d.getDay()]}${ymd(d)===ymd(today)?" (today)":""}: ${coachDayLine(d,o)}${missed}`;});
+  return coachPost(q,`This week (week ${curWeek(p)} of ${p.weeksTotal||"?"}):\n${rows.join("\n")}`,{movementNoWriteAt:Date.now()}),true;
+}
+// "Skip leg day this week" / "skip my workout on Friday": this week's matching day becomes a rest day (reviewed).
+async function coachSkipDay(q,hit){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved plan to change yet.",{movementNoWriteAt:Date.now()}),true;
+  const today=trainingDate(new Date(),S);
+  const ahead=Array.from({length:7-((today.getDay()+6)%7)},(_,i)=>{const d=new Date(today);d.setDate(d.getDate()+i);return {d,o:coachPlannedOn(p,d)};}).filter(x=>x.o?.day&&!x.o.done);
+  const kind=String(hit.kind||"");
+  const re=/^(?:leg|legs|lower|lower body)$/.test(kind)?/\b(?:leg|legs|lower|squat|deadlift|glute)/i:/^(?:upper|upper body)$/.test(kind)?/\b(?:upper|push|pull|chest|back|shoulder|arm)/i:kind?new RegExp(`\\b${kind.replace(/s$/,"")}`,"i"):null;
+  const hits=hit.day?ahead.filter(x=>DOWL[x.d.getDay()].toLowerCase()===hit.day):ahead.filter(x=>re.test(x.o.day.name));
+  if(!hits.length)return coachPost(q,hit.day?`There’s no unfinished workout on ${hit.day[0].toUpperCase()+hit.day.slice(1)} left this week. Nothing changed.`:`I don’t see a ${kind} day left this week. Say “what does my week look like” to check. Nothing changed.`,{movementNoWriteAt:Date.now()}),true;
+  if(hits.length>1)return coachAsk(q,`You have ${hits.length} ${kind} days left this week. Which one should I skip?`,{kind:"skipDayPick",days:hits.map(x=>x.d.getDay())},hits.map(x=>[DOWL[x.d.getDay()].toLowerCase(),`${DOWL[x.d.getDay()]} · ${x.o.day.name}`])),true;
+  return coachDayTurnCanonical(q,`skip ${DOWL[hits[0].d.getDay()].toLowerCase()}'s workout this week`);
+}
+async function coachDayTurnCanonical(q,canonical){
+  coachSaid={original:q,canonical};coachIntentDepth++;
+  try{await askUnwatched(canonical);}finally{coachIntentDepth--;coachSaid=null;}
+  return true;
+}
+// "I missed yesterday's workout, reschedule it": the most recent unfinished planned workout in the last 6 days
+// goes to the next open day (the same one-time move the Today screen offers), reviewed.
+async function coachMissedWorkout(q){
+  // The same choice as the Today card: do the missed workout today, or skip it and keep the plan.
+  if(ACTIVE)return coachPost(q,"Finish this workout first; then ask me about the one you missed.",{movementNoWriteAt:Date.now()}),true;
+  const missed=missedThisWeek();
+  if(!missed?.length)return coachPost(q,"I don’t see a missed workout earlier this week. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const r=missed[missed.length-1];
+  return coachAsk(q,`Your ${DOWL[r.d.dow]} workout (${r.d.name}) wasn’t logged. Do it today, or skip it and keep the plan as is?`,
+    {kind:"missedPick",wk:r.wk,dow:r.d.dow,key:r.key,all:missed.map(m=>m.d.dow)},[["today",`Do ${r.d.name} today`],["skip","Skip it, keep the plan"]]),true;
+}
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
   if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
+  if(hit.action==="schedule_read")return coachScheduleRead(q,hit);
+  if(hit.action==="skip_day")return coachSkipDay(q,hit);
+  if(hit.action==="missed")return coachMissedWorkout(q);
+  if(hit.action==="new_split")return coachAsk(q,`A ${hit.split} split is a new plan, so the Workout Builder makes it from your goals and equipment. Your current plan stays until you save the new one. Open the Builder?`,{kind:"rebuild"},[["build","Open the Builder"],["cancel","Not now"]]),true;
   if((hit.action==="redesign"||hit.action==="add_focus")&&ACTIVE)return coachRedesignToday(q,hit);
   if(hit.action==="harder"&&ACTIVE)return coachHarderToday(q);
   if(hit.action==="phase"&&ACTIVE)return coachPhaseTurn(q,hit);
@@ -21078,6 +21149,12 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
   if (asked.kind === "dayMove") return scope === "cancel" ? coachPost(q, "OK, nothing changed.") : coachDayMove(q, {...asked.request, scope});
+  if (asked.kind === "skipDayPick") return coachDayTurnCanonical(q, `skip ${scope}'s workout this week`);
+  if (asked.kind === "missedPick") {
+    if (scope === "today") { if (ACTIVE) return coachPost(q, "Finish or discard your current workout first."); await coachPost(q, "Starting it now."); await startDay(asked.wk, asked.dow); return true; }
+    S.missedDismissed = S.missedDismissed || {}; S.missedDismissed[asked.key] = asked.all; await saveState(); render();
+    return coachPost(q, "Skipped. Your plan stays as it is.");
+  }
   if (asked.kind === "dayRemove") return coachDayRemove(q, {...asked.request, scope});
   if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
@@ -23611,9 +23688,9 @@ async function ask(q,options={}) {
 const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
-  if(route()==="coach"&&ACTIVE&&!coachIntentDepth&&!pendingCoachChange()){
+  if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
     const early=coachIntentClassify(q);
-    if(early&&(COACH_EARLY_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;
+    if(early&&(COACH_EARLY_INTENTS.has(early.intent)||COACH_PLAN_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;
   }
   if(route()==="coach"){
     if(await handleSingleSetRefusal(q,"answers"))return;

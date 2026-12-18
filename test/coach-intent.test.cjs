@@ -179,3 +179,18 @@ test("redesigning today: focus, recovery, keep-first-N, more of a muscle, harder
   for (const q of ["my chest feels tight", "chest pain", "my chest hurts"]) assert.equal(c(q), null, q);
   assert.equal(c("what's an upper body workout?"), null);
 });
+
+test("plan and schedule words work without a workout; questions about other things stay unread", () => {
+  const ctx = {active:false, resting:false, units:"lb", current:null, exercises:[]};
+  const c = q => I.classify(q, ctx);
+  assert.equal(c("what does my week look like")?.span, "week");
+  assert.equal(c("what's my workout tomorrow")?.day, "tomorrow");
+  assert.equal(c("what am I doing on friday")?.day, "friday");
+  assert.equal(c("when is my next workout")?.span, "next");
+  assert.equal(c("skip leg day this week")?.kind, "leg");
+  assert.equal(c("skip my workout on friday")?.day, "friday");
+  assert.equal(c("I missed yesterday's workout, reschedule it")?.intent, "missed");
+  assert.equal(c("change my split to push pull legs")?.split, "push pull legs");
+  assert.equal(c("what does a deload week look like"), null);
+  assert.equal(c("make today an upper-body workout"), null, "redesign needs a running workout");
+});

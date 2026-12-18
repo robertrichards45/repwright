@@ -196,6 +196,11 @@ no false completion claims).
   and trims rest on lifts not started. Bug fixed: any sentence containing "chest" was treated as a possible symptom
   and skipped all on-device handling; only chest pain/tightness/pressure wording is now.
 
+- 2026-12-18 batch B16 (`coach_schedule_words_accept`, full local regression): plan and schedule words without a
+  running workout — week read (moved / not-logged days), tomorrow / weekday / next-workout reads, "skip my workout on
+  Saturday" / "skip leg day this week" (reviewed, one week), "I missed yesterday's workout" (the Today card's do-it-today
+  / skip choice), "change my split to push pull legs" (offers the Builder), "make all my workouts 45 minutes".
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key

@@ -99,7 +99,7 @@
     // A real question ("why does a longer warm-up…", "should I take a break this week") is never turned into an
     // action; only the two read intents answer questions.
     const asks = /^(?:what|why|how|when|where|which|who|is|are|does|do i|do you|should|would|am i|will)\b/.test(t) && !/^(?:what is next|what now|what next|how (?:much|long))\b/.test(t);
-    const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
+    const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info","schedule_read","volume_today","time_left"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
 
     // Safety words are never reinterpreted here.
     if (/\b(?:hurt|hurts|pain|injur|dizzy|chest (?:pains?|tight|tightness|pressure|hurts?|feels|is)|tight chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
@@ -145,6 +145,24 @@
         : word != null ? Number(word) : rirTail[2] != null ? Number(rirTail[2]) : rirTail[3] != null ? Number(rirTail[3]) : Math.round(10 - Number(rirTail[4]));
       if (Number.isInteger(rir) && rir >= 0 && rir <= 10) { effortRir = rir; setText = t.slice(0, rirTail.index).trim(); }
     }
+    // Schedule reads (no workout needed): "what does my week look like", "what's my workout tomorrow", "what am I
+    // doing on Friday", "what's my next workout".
+    if (/^(?:what does|how does) (?:my|this|the) week look(?: like)?$|^what(?: is|'s)? (?:my|the) (?:schedule|plan|training|week)(?: for| this)? ?(?:this week|the week|week)?$|^what(?: is)? on (?:my|the) (?:plan|schedule|calendar)(?: this week)?$|^what am i doing this week$|^(?:show me )?my week$/.test(t))
+      return out("schedule_read", null, {action:"schedule_read", span:"week"});
+    // (Today has its own, fuller on-device brief; this handles other days.)
+    let sm = /^what(?: is)?(?: my)? (?:workout|training|session|plan)(?: for| on)? (tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$|^what am i (?:doing|training|lifting)(?: on)? (tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$|^what(?: is)? (?:on )?(?:for )?(tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.exec(t);
+    if (sm) return out("schedule_read", null, {action:"schedule_read", span:"day", day:sm[1] || sm[2] || sm[3]});
+    if (/^what(?: is)? (?:my )?next (?:workout|session|training day)$|^when(?: is)? (?:my )?next (?:workout|session)$/.test(t))
+      return out("schedule_read", null, {action:"schedule_read", span:"next"});
+    // "Skip leg day this week" / "skip my workout on Friday": one week only, reviewed.
+    sm = /^(?:skip|cancel|drop|miss) (?:my |the |this week'?s? )?(?:(leg|legs|lower|lower body|upper|upper body|push|pull|chest|back|arm|arms|cardio|shoulder|shoulders) day|(?:workout|session) on (monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: this week)?$/.exec(t);
+    if (sm) return out("skip_day", null, {action:"skip_day", kind:sm[1] || null, day:sm[2] || null});
+    // "I missed yesterday's workout, reschedule it" / "make up my missed workout".
+    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)/.test(t))
+      return out("missed", null, {action:"missed"});
+    // "Change my split to push pull legs": a new plan, built in the Builder.
+    sm = /^(?:change|switch|move|make) (?:my |the )?(?:split|program|plan|training)(?: split)? (?:to|into) (?:an? )?(push pull legs|ppl|upper lower|upper\/lower|full body|bro split|body part split)(?: split)?$/.exec(t);
+    if (sm) return out("new_split", null, {action:"new_split", split:sm[1]});
     // A finished set: reps with or without weight.
     const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(setText)
       || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(setText));
