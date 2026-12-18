@@ -7817,6 +7817,21 @@ function heartRateRequest(message) {
     native({...message, id});
   });
 }
+// Optional: save the finished workout to Apple Health (type and times only). The native side
+// uses the session id as a sync identifier, so a repeat save never duplicates it.
+function saveWorkoutToHealth(sess) {
+  if (S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave || !sess?.id || !(sess.end > sess.start)) return;
+  const kinds = new Set((sess.exercises || []).filter(e => !e.skipped).map(e => e.kind));
+  const kind = kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength";
+  const onResult = event => {
+    if (event.detail?.id !== sess.id) return;
+    window.removeEventListener("rw-health-save", onResult);
+    if (event.detail.error) toast(event.detail.error);
+  };
+  window.addEventListener("rw-health-save", onResult);
+  setTimeout(() => window.removeEventListener("rw-health-save", onResult), 60000);
+  native({type:"saveWorkout", id:String(sess.id), start:sess.start, end:sess.end, kind});
+}
 const heartRateImports = new Set();
 async function importHeartRate(session, set, automatic = false) {
   if (!set?.at || set.hr || !(Number(set.min) > 0) || heartRateImports.has(set)) return {};
@@ -9220,6 +9235,7 @@ async function finishWorkout(expected,{spokenRecap=false,mayPresent=captureWorko
   } catch {}
   SESS.unshift(sess);
   void syncHeartRate();
+  void saveWorkoutToHealth(sess);
   ACTIVE = null; restEnd = 0; invalidateRestCompletion(); guide.stop(); native({type:"restCancel"}); native({type:"keepAwake", on:false}); haptic("success");
   S.recent = [...new Set(kept.map(e => e.exId).concat(S.recent))].slice(0, 20); saveState();
   const completePresentation=()=>{
@@ -11738,6 +11754,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
+    <label class="switch"><input type="checkbox" data-set="saveWorkoutsToHealth" ${st.saveWorkoutsToHealth === true ? "checked" : ""} ${window.RW_NATIVE?.healthWorkoutSave ? "" : "disabled"}> Save finished workouts to Apple Health</label>
+    <p class="small mute" style="margin:0">${window.RW_NATIVE?.healthWorkoutSave ? "Each workout you finish appears in Apple Health and Fitness and counts toward your Activity rings. Only the workout type and its start and end times are saved." : "Needs the latest installed BeyondRep iPhone app."}</p>
   </div>
   <div class="card stack"><h3 id="settingsDiagnostics" tabindex="-1">Testing diagnostics</h3>
     <label class="switch"><input type="checkbox" data-set="shareDiagnostics" ${st.shareDiagnostics !== false ? "checked" : ""}> Share anonymous diagnostics</label>

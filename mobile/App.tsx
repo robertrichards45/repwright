@@ -13,7 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
-import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -46,7 +46,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -135,6 +135,30 @@ export default function App() {
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
+      // Save a finished BeyondRep workout to Apple Health when the person turned that on.
+      // The sync identifier makes a repeat save replace the same workout instead of duplicating it.
+      if (m.type === 'saveWorkout') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:_-]{1,100}$/i.test(m.id)) return;
+        const send = (value: object) => emitGuided('rw-health-save', { id: m.id, ...value });
+        const start = Number(m.start), end = Number(m.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start || end > Date.now() + 60000 || end - start > 12 * 3600000) {
+          send({ error: 'That workout has no valid time range.' });
+          return;
+        }
+        try {
+          if (!(await isHealthDataAvailable())) { send({ error: 'Apple Health is unavailable on this device.' }); return; }
+          await requestAuthorization({ toShare: ['HKWorkoutTypeIdentifier'] });
+          const type = m.kind === 'cardio' ? WorkoutActivityType.mixedCardio : WorkoutActivityType.traditionalStrengthTraining;
+          await saveWorkoutSample(type, [], new Date(start), new Date(end), undefined, {
+            HKMetadataKeySyncIdentifier: 'beyondrep:' + m.id, HKMetadataKeySyncVersion: 1,
+            HKMetadataKeyWorkoutBrandName: 'BeyondRep',
+          });
+          send({ saved: true });
+        } catch {
+          send({ error: 'BeyondRep could not save this workout to Apple Health. Check its Health permissions.' });
+        }
         return;
       }
       if (m.type === 'importHeartRate' || m.type === 'authorizeHeartRate') {
