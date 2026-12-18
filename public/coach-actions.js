@@ -2408,8 +2408,9 @@
     if (typeof text !== "string" || text.length > 240 || /[\r\n]/.test(text)) return null;
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "");
     if (ADVICE.test(t) || /\b(?:and then|also| or )\b/.test(t)) return null;
-    const scope = scopeOf(t);
-    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|from now on|going forward|permanently|for good|every (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
+    // "Every week" or "each week" with no day is every workout, as "from now on" is.
+    const scope = scopeOf(t) || (/ (?:every|each) week$/.test(t) ? "program" : null);
+    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
     const ord = String.raw`(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|last|final)`;
     const ordNum = w => ORD[w] ?? ({seventh:7, eighth:8, ninth:9, tenth:10, "7th":7, "8th":8, "9th":9, "10th":10})[w];
     const words = Object.keys(NUM).join("|");
@@ -3742,7 +3743,7 @@
   function parseRelativeLoad(text) {
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
     // "Do 2 more reps on curls" is a change, though questions also start with "do".
-    if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )reps? (?:on|for|of) /.test(t)) return null;
+    if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )(?:reps?|sets?) (?:on|for|of) /.test(t)) return null;
     let scope = null, body = t;
     const later = / (?:from now on|going forward|moving forward|for good|permanently|(?:in |for )?every (?:workout|session|time|week)|each week|(?:in |for )?all (?:my )?(?:future )?workouts)$/.exec(body);
     const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
@@ -3759,32 +3760,36 @@
       [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
       [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
     ];
-    // Reps: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps".
+    // Reps or sets: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps",
+    // "add 2 sets to bench", "remove 2 sets from curls".
     const r = String.raw`(\d{1,2}|a|an|${Object.keys(NUM).join("|")})`;
-    const repForms = [
-      [new RegExp(String.raw`^(add|do) ${r} (?:more |extra )?reps? (?:to|on|for|onto) ${lift}$`), 3, 2],
-      [new RegExp(String.raw`^do ${r} (fewer|less) reps? (?:on|for|of) ${lift}$`), 3, 1, 2],
-      [new RegExp(String.raw`^(take|drop|cut|remove|knock) ${r} reps? (?:off(?: of)?|from) ${lift}$`), 3, 2],
-      [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
-      [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
-    ];
-    for (const [re, liftAt, amountAt, dirAt] of repForms) {
-      const m = re.exec(body);
-      if (!m) continue;
-      const exercise = m[liftAt].trim();
-      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
-          new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
-      const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
-      const down = /^(?:decrease|lower|reduce|drop|cut|take|remove|knock|fewer|less)$/.test(word);
-      const amount = /^an?$/.test(m[amountAt]) ? 1 : num(m[amountAt]);
-      if (!Number.isInteger(amount) || amount <= 0 || amount > 10) return {exercise, scope, reps:true, invalid:true};
-      return {exercise, repDelta:down ? -amount : amount, scope};
+    for (const noun of ["rep", "set"]) {
+      const w = String.raw`${noun}s?`;
+      const countForms = [
+        [new RegExp(String.raw`^(add|do) ${r} (?:more |extra )?${w} (?:to|on|for|onto|of) ${lift}$`), 3, 2],
+        [new RegExp(String.raw`^do ${r} (fewer|less) ${w} (?:on|for|of) ${lift}$`), 3, 1, 2],
+        [new RegExp(String.raw`^(take|drop|cut|remove|knock) ${r} ${w} (?:off(?: of)?|from) ${lift}$`), 3, 2],
+        [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: ${noun}s)? by ${r} ${w}$`), 2, 3],
+        [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut) ${lift}(?: ${noun}s)? by ${r} ${w}$`), 2, 3],
+      ];
+      for (const [re, liftAt, amountAt, dirAt] of countForms) {
+        const m = re.exec(body);
+        if (!m) continue;
+        const exercise = m[liftAt].trim();
+        if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
+            new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
+        const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
+        const down = /^(?:decrease|lower|reduce|drop|cut|take|remove|knock|fewer|less)$/.test(word);
+        const amount = /^an?$/.test(m[amountAt]) ? 1 : num(m[amountAt]);
+        if (!Number.isInteger(amount) || amount <= 0 || amount > (noun === "rep" ? 10 : 5)) return {exercise, scope, [noun === "rep" ? "reps" : "sets"]:true, invalid:true};
+        return {exercise, [noun === "rep" ? "repDelta" : "setDelta"]:down ? -amount : amount, scope};
+      }
     }
     for (const [re, liftAt, amountAt, unitAt, dirAt] of forms) {
       const m = re.exec(body);
       if (!m) continue;
       const exercise = m[liftAt].trim();
-      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then)\b/.test(exercise) ||
+      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
           new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
       const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
       const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down|lighter)$/.test(word);
