@@ -8726,6 +8726,27 @@ function workoutEntryTiles(session,history=false){
     `<div class="fp-tile">${ic("sets",20)}<b>${count}</b><span>${label}</span></div>`:
     `<div class="kpi"><span class="v">${count}</span><span class="l">${label}</span></div>`).join("");
 }
+// CO-§21: this lift against the last time it was logged — top set and total volume, from saved sets only (same
+// exercise, same unit, working sets), plus a new best when it beats every earlier logged set.
+function workoutRecapComparison(exercise, session, history) {
+  if (exercise.kind !== "strength" || exercise.timed || exercise.assisted) return "";
+  const rows = e => (e?.sets || []).filter(z => z.done === true && z.t === "n" && !z.excludeFromWorkout && Number(z.w) > 0 && Number(z.r) > 0);
+  const mine = rows(exercise); if (!mine.length) return "";
+  const unit = mine[0].u || S.settings.units; if (mine.some(z => (z.u || unit) !== unit)) return "";
+  const top = list => list.reduce((a, z) => Number(z.w) > Number(a.w) || Number(z.w) === Number(a.w) && Number(z.r) > Number(a.r) ? z : a);
+  const volume = list => list.reduce((t, z) => t + Number(z.w) * Number(z.r), 0);
+  const earlier = (history || []).filter(h => h && h.id !== session.id && Number(h.start) < Number(session.start))
+    .sort((a, b) => b.start - a.start);
+  const prevSession = earlier.find(h => h.exercises?.some(e => e.exId === exercise.exId && rows(e).length && rows(e).every(z => (z.u || unit) === unit)));
+  const t = top(mine), fmt = z => `${Number(z.w)} ${unit} × ${Number(z.r)}`, num = n => Math.round(n).toLocaleString();
+  const allBefore = earlier.flatMap(h => h.exercises?.filter(e => e.exId === exercise.exId).flatMap(rows) || []).filter(z => (z.u || unit) === unit);
+  const best = allBefore.length && Number(t.w) > Math.max(...allBefore.map(z => Number(z.w))) ? " A new heaviest logged set." : "";
+  if (!prevSession) return `top set ${fmt(t)}, ${num(volume(mine))} ${unit} total volume. First time logged here, so nothing to compare yet.`;
+  const prev = rows(prevSession.exercises.find(e => e.exId === exercise.exId)), pt = top(prev);
+  const dir = Number(t.w) > Number(pt.w) || Number(t.w) === Number(pt.w) && Number(t.r) > Number(pt.r) ? "up from" : Number(t.w) === Number(pt.w) && Number(t.r) === Number(pt.r) ? "same as" : "down from";
+  const v1 = volume(mine), v0 = volume(prev), dv = v0 ? Math.round((v1 - v0) / v0 * 100) : 0;
+  return `top set ${fmt(t)}, ${dir} ${fmt(pt)} last time (${fmtDate(prevSession.start)}). Volume ${num(v1)} ${unit}${dv ? ` (${dv > 0 ? "+" : ""}${dv}%)` : ", unchanged"}.${best}`;
+}
 function workoutLogRecapFacts(session,history=SESS) {
   if(session.completionOnly)return {summary:"This workout was marked done. No working sets or cardio details were logged.",unfinished:false,bullets:[]};
   const points = [];
@@ -8787,6 +8808,8 @@ function workoutLogRecapFacts(session,history=SESS) {
     if (result.timedRounds) {
       add(3,`${name}: ${runClock(result.workSeconds)} work + ${runClock(result.recoverySeconds)} recovery across ${result.timedRounds} timed round${result.timedRounds === 1 ? "" : "s"}.`);
     }
+    const compared = workoutRecapComparison(exercise, session, history);
+    if (compared) add(2, `${name}: ${compared}`);
   }
   if (Array.isArray(session.unloggedExercises) && session.unloggedExercises.length) {
     const names = session.unloggedExercises.slice(0,3).map(name=>workoutRecapName(name,"exercise")).join(", ");
@@ -15624,7 +15647,7 @@ function coachWorkoutRecapRequest(words) {
   const q=RWCoachActions.normalize(words).replace(/^(?:(?:hey |ok |okay )?coach[:,]? )?(?:please )?/,"").replace(/[?!.]+$/,"");
   if(/^(?:how did (?:my |the )?(?:last|most recent) (?:saved )?workout go|how did i do (?:in|on|during) (?:my |the )?(?:last|most recent) (?:saved )?workout|(?:show|give) (?:me )?(?:my |the )?(?:last workout recap|recap of (?:my |the )?last workout))$/.test(q))return "last";
   if(/^(?:how am i doing so far|how (?:did i do|am i doing) (?:in|on|during) (?:this|my current|the current) workout)$/.test(q))return "current";
-  return /^(?:how did i do|how did my workout go)$/.test(q)?"auto":null;
+  return /^(?:how did i do(?: today| this time| overall)?|how did (?:my |the |today'?s? )?(?:workout|session|training) go(?: today)?|how was (?:my |the |today'?s? )?(?:workout|session|training)(?: today)?|how did (?:that|it|today) go|did i (?:do better|improve|get better|make progress)(?: today| this time)?|(?:give me |show me )?(?:a |my )?(?:workout )?(?:summary|recap|review)(?: of (?:my |the |today'?s? )?(?:workout|session))?|review my workout|rate my workout)$/.test(q)?"auto":null;
 }
 // Dated recaps are an explicit typed History lookup, not a different
 // meaning for "last workout" or a reason to expand the context sent to AI.

@@ -156,6 +156,11 @@ no false completion claims).
   "I'll ensure / make sure" announcements trigger the claimed-change guard; "can we move tomorrow's workout to
   Friday?" reaches the day-move path. Running tally of held-out real-AI turns judged before fixes: 17/22 = 77%.
 
+- 2026-12-18 batch B9 (`coach_review_accept`): post-workout review (CO-§21) — "how did I do?", "how was my workout",
+  "did I improve?", "give me a recap", "how did today go" all answer on-device; each lift's top set and volume against
+  the last time it was logged, a new heaviest set when it is one, "first time logged" when there's nothing to compare.
+  Facts only from saved sets; recommendations stay separate.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
