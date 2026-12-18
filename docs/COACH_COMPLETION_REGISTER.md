@@ -107,6 +107,15 @@ no false completion claims).
   much rest do I have", "what's left" / "how many exercises left" are reads; "how am I doing" compares today's top set
   with last time per lift. Guided's shared engine gets "change the weight to 200".
 
+- 2026-12-17 real-AI run 2 (GitHub OIDC, 5 AI requests, ~$0.015; cumulative ~$0.015 of $5): 19/20. The one failure
+  ("give me another minute of rest") was a check gap — the snapshot didn't include the rest clock; it does now.
+  Follow-ups shipped (a032300): poor-sleep phrasing ("barely slept") offers the eased-today change; pain reports and
+  "make that permanent" go to AI with context, and without AI pain gets the safe answer first.
+- 2026-12-17 passcode (c2d1778, `native_passcode_accept`): owner chose "built into the iPhone app". The TestFlight
+  upload build reads GitHub secret BEYONDREP_APP_PASSCODE into the app config; the shell gives it only to the BeyondRep
+  page, which saves it as the passcode. Server auth unchanged. Needs: owner adds the secret, then a new TestFlight
+  upload build. Web/PWA still shows the passcode field. Not yet verified on an iPhone.
+
 ## Coordination
 
 - Another agent's PRs (#895 merged, #896 open, branch `coach-edit-next75`) work on whole-plan prescriptions ("make squats
