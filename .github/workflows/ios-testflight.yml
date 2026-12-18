@@ -91,6 +91,9 @@ jobs:
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'xcode-27' }}
     timeout-minutes: 50
     environment: beyondrep-testflight
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: beyondrep-testflight-upload
       cancel-in-progress: false
@@ -105,6 +108,14 @@ jobs:
         env:
           BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}
         run: bash scripts/testflight-github-build.sh prepare
+      - name: Fetch the app's built-in AI key (GitHub OIDC; no stored secret)
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=beyondrep-app-build-key" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).value||""))')
+          echo "::add-mask::$token"
+          key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
+          if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
+          else echo "::warning::No built-in AI key; the app will ask for the passcode."; fi
       - name: Sign, verify and upload for internal TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -114,7 +125,6 @@ jobs:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          BEYONDREP_APP_PASSCODE: ${{ secrets.BEYONDREP_APP_PASSCODE }}
         run: bash scripts/testflight-github-build.sh upload
       - name: Retain build manifest
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

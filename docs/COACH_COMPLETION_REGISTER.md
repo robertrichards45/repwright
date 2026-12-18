@@ -113,7 +113,9 @@ no false completion claims).
   "make that permanent" go to AI with context, and without AI pain gets the safe answer first.
 - 2026-12-17 passcode (c2d1778, `native_passcode_accept`): owner chose "built into the iPhone app". The TestFlight
   upload build reads GitHub secret BEYONDREP_APP_PASSCODE into the app config; the shell gives it only to the BeyondRep
-  page, which saves it as the passcode. Server auth unchanged. Needs: owner adds the secret, then a new TestFlight
+  page, which saves it as the passcode. Revised: no GitHub secret — the server derives a separate app key from the
+  passcode (APP_BUILD_KEY_VERSION rotates it), and only the TestFlight upload workflow on main can fetch it, with a
+  GitHub OIDC token. Every install gets AI without typing; the website still uses the passcode. Needs a new TestFlight
   upload build. Web/PWA still shows the passcode field. Not yet verified on an iPhone.
 
 ## Coordination

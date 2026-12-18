@@ -18,7 +18,7 @@ import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listen
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
-// The app passcode, built in from a GitHub secret at TestFlight build time (never in the repository), so testers
+// The app passcode, built in fetched at TestFlight build time (never in the repository), so testers
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
