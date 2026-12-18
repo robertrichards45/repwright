@@ -247,6 +247,18 @@
     // How long is left: "how long is the rest of my workout", "how much longer".
     if (ctx.active && /^(?:how (?:much )?long(?:er)? (?:is|will) (?:the rest of )?(?:my |this |the )?(?:workout|session)(?: take)?(?: left)?|how much longer(?: is (?:my |this |the )?(?:workout|session))?|how much time is left(?: in (?:my |this |the )?(?:workout|session))?|how long do i have left|when will i be done|how long until i am done)$/.test(t))
       return out("time_left", null, {action:"time_left"});
+    // Warm-up and cool-down (CO-§17): skip, start a timer, or log the minutes done. Never a set.
+    const phaseWord = /\b(warm ?ups?|cool ?downs?)\b/.exec(t);
+    if (ctx.active && phaseWord) {
+      const phase = /^warm/.test(phaseWord[1]) ? "warmup" : "cooldown";
+      const mins = (/(\d{1,2}) ?(?:minutes?|mins?|minute)/.exec(t) || [])[1];
+      if (/^(?:skip|no|forget|ditch|pass on|i am skipping|let us skip|i will skip)(?: the| my| a)? (?:warm ?up|cool ?down)(?: today| this time)?$|^(?:i do not|i don't|dont) (?:need|want) (?:a |the |to do (?:a |the )?)?(?:warm ?up|cool ?down)(?: today)?$/.test(t))
+        return out("phase", null, {action:"phase", phase, op:"skip"});
+      if (/^(?:start|begin|let us (?:start|do)|time|run|give me|add)(?: my| the| a)?(?: \d{1,2} ?(?:minutes?|mins?|minute))?(?: of)? (?:warm ?up|cool ?down)(?: timer)?(?: for \d{1,2} ?(?:minutes?|mins?))?(?: on the \w+)?(?: now| please)?$/.test(t))
+        return out("phase", null, {action:"phase", phase, op:"start", minutes:mins ? Number(mins) : null});
+      if (/^(?:i |just )?(?:did|finished|completed|done with|have done)(?: my| the| a)?(?: \d{1,2} ?(?:minutes?|mins?|minute))?(?: of)? (?:warm ?up|cool ?down)(?: for \d{1,2} ?(?:minutes?|mins?))?$|^(?:warm ?up|cool ?down) (?:is )?(?:done|finished|complete)(?: \d{1,2} ?(?:minutes?|mins?))?$/.test(t))
+        return out("phase", null, {action:"phase", phase, op:"done", minutes:mins ? Number(mins) : null});
+    }
     // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
     const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));
     if (tl && ctx.active && !asks) { const n = Number(tl[1]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }

@@ -169,7 +169,11 @@ no false completion claims).
   "end the workout early" (asks); "go back to bench"; reads of the next set's reps/weight, today's total volume and
   time left; interval blocks ("30 seconds hard and 60 easy for 10 rounds on the bike") using the interval data model.
   Bugs fixed: that interval sentence started a 30-second rest timer; "what's my target weight" opened the body-weight
-  goal mid-workout. Not yet: warm-up/cool-down edits from Coach ("add a 5 minute warm-up", "skip the warm-up").
+  goal mid-workout. Warm-up/cool-down from Coach followed in B12.
+
+- 2026-12-18 batch B12 (`coach_phase_accept`): warm-up/cool-down from typed Coach (CO-§17) — "skip the warm-up"
+  (Undo), "start my warm-up" / "add a 5 minute warm-up on the bike" (phase timer), "I did a 5 minute warm-up" (record),
+  "warm up done" asks for minutes; same phase records and rules as the Train card, never sets.
 
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future

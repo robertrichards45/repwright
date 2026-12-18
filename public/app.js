@@ -17439,12 +17439,24 @@ async function coachAddExercise(q,hit){
   await coachTodayChange(q,[{op:"add",exId:x.id,reps:cardio?"10 min":"12",sets:cardio?1:3,why:"you asked"}],"Only today’s workout changes. Your plan stays the same.",`Add ${x.n} at the end`);
   return true;
 }
+// Warm-up / cool-down from Coach: the same phase records and timer as the Train card (never sets).
+async function coachPhaseTurn(q,hit){
+  const label=hit.phase==="warmup"?"warm-up":"cool-down";
+  if(hit.op==="done"&&!hit.minutes)return coachPost(q,`How many minutes was your ${label}? Say, for example, “I did a 5 minute ${label}.”`,{movementNoWriteAt:Date.now()}),true;
+  const minutes=hit.op==="skip"?undefined:String(hit.minutes||5);
+  const result=hit.op==="skip"?await saveWorkoutPhase(hit.phase,"skipped"):hit.op==="start"?await saveWorkoutPhase(hit.phase,"timer","start",minutes):await saveWorkoutPhase(hit.phase,"performed",undefined,minutes);
+  await coachPost(q,result.ok?result.message+(hit.op==="skip"?" Say “undo that” or use Train to put it back.":""):result.message,
+    result.ok&&hit.op!=="start"?{change:{id:coachChangeId(),status:"saved",title:result.message,rows:[],undo:{type:"phase",phase:hit.phase,workout:ACTIVE.id}}}:{movementNoWriteAt:Date.now()});
+  if(result.ok&&hit.phase==="warmup"&&hit.op!=="start"&&guide.enabled())void guide.nextCue();
+  return true;
+}
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
   if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
+  if(hit.action==="phase"&&ACTIVE)return coachPhaseTurn(q,hit);
   if(hit.action==="time_left"&&ACTIVE){
     const left=Math.max(0,Math.ceil(sessionMinutes(ACTIVE.exercises)));
     await coachPost(q,left?`About ${left} min left at your planned sets, rests and cardio. It’s an estimate; your pace sets the real time.`:"You’re at the end: nothing unfinished is left in this workout.",{movementNoWriteAt:Date.now()});
@@ -17878,6 +17890,11 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  async phase(u) {
+    if(!ACTIVE||ACTIVE.id!==u.workout)return {ok:false,message:"That workout isn’t open anymore."};
+    const r=await saveWorkoutPhase(u.phase,"undo");
+    return r.ok?{ok:true,message:`The ${u.phase==="warmup"?"warm-up":"cool-down"} record is removed.`}:{ok:false,message:r.message};
+  },
   // A corrected logged set ("that set was 6 reps not 8") goes back to what it was, if nothing changed it since.
   async setValues(u) {
     const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null, z=e?.sets.find(r=>r.id===u.set);
@@ -23299,7 +23316,7 @@ async function ask(q,options={}) {
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
-const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today"]);
+const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"&&ACTIVE&&!coachIntentDepth&&!pendingCoachChange()){
