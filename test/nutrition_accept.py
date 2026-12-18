@@ -458,6 +458,95 @@ async def save_reusable_meal_from_exact_diary(browser):
     assert await page.evaluate("d=>RWDB.get('meals',d)",day)==before
     await ctx.close()
 
+async def protect_reviewed_meal_outline(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="America/New_York",service_workers="block")
+    mock_ai=False
+    mock_calls=[]
+    async def local(r):
+        url=r.request.url.split("?")[0]
+        if url==BASE+"/api/ai" and r.request.method=="POST" and mock_ai:
+            mock_calls.append(r.request.post_data_json["task"])
+            return await r.fulfill(json={"json":{"schedule":[["lentils","chickpeas","beans"]]}})
+        if not url.startswith(BASE+"/") or r.request.method!="GET":
+            return await r.abort()
+        if url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":mock_ai,"provider":"openai" if mock_ai else None,"passcode":False})
+        await r.continue_()
+    await ctx.route("**/*",local)
+    peer=await ctx.new_page()
+    await peer.route("**/outline-peer",lambda r:r.fulfill(content_type="text/html",body='<script src="/db.js"></script>'))
+    await peer.goto(BASE+"/outline-peer")
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    await page.goto(BASE+"/#fuel")
+    async def build():
+        await page.get_by_role("button",name="Meal planning",exact=True).click()
+        await page.get_by_role("button",name="Open meal planner",exact=True).click()
+        sheet=page.get_by_role("dialog",name="Meal planner")
+        await sheet.get_by_text("Set meal times (optional)",exact=True).click()
+        await sheet.get_by_label("Meal 1 time").fill("22:00")
+        await sheet.get_by_label("Meal 2 time").fill("02:00")
+        await sheet.get_by_role("button",name="Build offline",exact=True).click()
+        await expect(sheet.locator("time").first).to_have_text("22:00")
+        return sheet.get_by_role("button",name="Save this meal outline",exact=True)
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state')||{};
+      const mealOutline=[['peer-a','peer-b']];
+      await RWDB.put('kv','state',{...s,mealOutline,mealOutlineTimes:{outlineKey:JSON.stringify(mealOutline),slots:['20:00','23:00']}});
+    }""")
+    await save.click()
+    await expect(page.locator("#mpPreview")).to_contain_text("A saved meal outline changed")
+    pair=await peer.evaluate("""async()=>{const s=await RWDB.get('kv','state');return [s.mealOutline,s.mealOutlineTimes.slots]}""")
+    assert pair==[[["peer-a","peer-b"]],["20:00","23:00"]]
+    await page.reload()
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...s,profile:{...s.profile,foodPreferences:{diet:'vegan',avoid:'egg'}},settings:{...s.settings,peerSetting:true}});
+    }""")
+    await save.click()
+    await expect(page.locator("#mpPreview")).to_contain_text("Your saved food choices changed")
+    assert await peer.evaluate("async()=> (await RWDB.get('kv','state')).profile.foodPreferences.diet")=="vegan"
+    await page.reload()
+    save=await build()
+    await peer.evaluate("""async()=>{
+      const s=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...s,settings:{...s.settings,anotherSetting:'keep'},savedMeals:[{id:'peer-preset',name:'Peer meal',items:[]}]});
+    }""")
+    await save.evaluate("b=>{b.click();b.click();}")
+    await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    saved=await peer.evaluate("()=>RWDB.get('kv','state')")
+    assert saved["profile"]["foodPreferences"]=={"diet":"vegan","avoid":"egg"}
+    assert saved["settings"]["anotherSetting"]=="keep" and saved["savedMeals"][0]["id"]=="peer-preset"
+    assert saved["mealOutline"]!=pair[0] and saved["mealOutlineTimes"]["slots"][:2]==["22:00","02:00"]
+    # A fresh intentional review in the same sheet may replace its own previous save.
+    await page.get_by_label("Meal 1 time").fill("21:45")
+    await page.get_by_role("button",name="Build offline",exact=True).click()
+    await page.get_by_role("button",name="Save this meal outline",exact=True).click()
+    await expect(page.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    await page.reload()
+    await page.get_by_role("button",name="Meal planning",exact=True).click()
+    await page.get_by_role("button",name="Open meal planner",exact=True).click()
+    await page.get_by_role("button",name="View saved outline",exact=True).click()
+    await expect(page.locator("#mpPreview time").first).to_have_text("21:45")
+    # The existing optional assisted preview still survives its consent sheet; HTTP is mocked.
+    mock_ai=True
+    await page.reload()
+    await page.get_by_role("button",name="Meal planning",exact=True).click()
+    await page.get_by_role("button",name="Open meal planner",exact=True).click()
+    await page.get_by_label("Meals per day").select_option("3")
+    await page.get_by_role("button",name="Build with AI",exact=True).click()
+    await page.get_by_role("button",name="Allow AI features",exact=True).click()
+    plan=page.get_by_role("dialog",name="Meal plan")
+    await expect(plan.locator("time").first).to_have_text("21:45")
+    await plan.get_by_role("button",name="Save this meal outline",exact=True).click()
+    await expect(plan.get_by_role("button",name="Saved on this device",exact=True)).to_be_disabled()
+    assert mock_calls==["json"]
+    assert await page.evaluate("()=>RWDB.all('meals')")==[]
+    await ctx.close()
+    print("PASS exact meal outline and overnight times survive, preserving recent peer settings and rejecting stale reviews")
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -999,6 +1088,7 @@ async def main():
         await jump_to_saved_diary_date(browser)
         await direct_train_typed_portion(browser)
         await correct_exact_manual_diary_entry(browser)
+        await protect_reviewed_meal_outline(browser)
         await browser.close()
     print("PASS Chromium 390px: food amounts parse (1,200 kcal, negatives), calories from macros, carb/fat totals, delete undo, past-midnight logging goes to the new day, food CSV named BeyondRep, local dates, duplicate import, atomic rollback, and reviewed offline Coach portion intake")
 
