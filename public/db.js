@@ -25,6 +25,12 @@ window.RWDB = (() => {
     outline:JSON.stringify([state?.mealOutline??null,state?.mealOutlineTimes??null]),
     preferences:JSON.stringify(state?.profile?.foodPreferences??{})
   });
+  const foodExportAmount=value=>{
+    if(typeof value==="number")return Number.isFinite(value)&&value>=0?value:null;
+    if(typeof value!=="string"||!/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))return null;
+    const n=Number(value);
+    return Number.isFinite(n)?n:null;
+  };
   function announce(store) { try { channel?.postMessage({store, at:Date.now()}); } catch {} }
   // Local diagnostic bookkeeping holds no workout or settings state. Broadcasting it
   // as a workout write can revoke a microphone, readback, or timer in another tab.
@@ -663,24 +669,42 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve({saved:true});
       };
     })),
-    importFoodDays: byDay => tx("meals","readwrite",async store=>{
+    importFoodDays: (byDay,{exactExport=false}={}) => tx("meals","readwrite",async store=>{
       const days=[];
       let added=0;
       // Identity includes the source, so re-importing the app’s own export is a
       // no-op instead of a second copy of every row. Any row already on that day
       // with the same name, calories and source is the same entry.
       const amount=value=>{const n=Number(value);return Number.isFinite(n)?Math.round(n*10)/10:0;};
-      const key=entry=>JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
+      const key=entry=>exactExport?
+        JSON.stringify([entry.name,...["cal","protein","carbs","fat"].map(n=>foodExportAmount(entry[n])),typeof entry.src==="string"?entry.src.trim():""]):
+        JSON.stringify([entry.name,amount(entry.cal),typeof entry.src==="string"?entry.src.trim().toLowerCase():"import"]);
       try {
         for(const [day,entries] of byDay) {
           const current=await req(store.get(day));
           const list=Array.isArray(current)?current:[];
-          const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
-          const additions=entries.filter(entry=>{
-            const signature=key(entry);
-            if(seen.has(signature))return false;
-            seen.add(signature);return true;
-          });
+          let additions;
+          if(exactExport){
+            const available=new Map();
+            for(const entry of list){
+              if(!entry||typeof entry!=="object"||Array.isArray(entry))continue;
+              const signature=key(entry);
+              available.set(signature,(available.get(signature)||0)+1);
+            }
+            additions=entries.filter(entry=>{
+              const signature=key(entry),matches=available.get(signature)||0;
+              if(!matches)return true;
+              available.set(signature,matches-1);
+              return false;
+            });
+          }else{
+            const seen=new Set(list.filter(entry=>entry&&typeof entry==="object").map(key));
+            additions=entries.filter(entry=>{
+              const signature=key(entry);
+              if(seen.has(signature))return false;
+              seen.add(signature);return true;
+            });
+          }
           if(!additions.length){days.push([day,list]);continue;}
           const next=[...list,...additions];
           await req(store.put(next,day));
@@ -693,6 +717,8 @@ window.RWDB = (() => {
         throw error;
       }
     }),
+    foodExportAmount,
+    importExactFoodExport: byDay => window.RWDB.importFoodDays(byDay,{exactExport:true}),
     appendFoodEntries: (day, entries) => tx("meals","readwrite",async store=>{
       const current=await req(store.get(day));
       const list=Array.isArray(current)?current:[];

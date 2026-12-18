@@ -659,6 +659,23 @@ async def main():
         await page.wait_for_function("()=>/Imported 1 food entr/.test(document.querySelector('.toast')?.innerText||'')")
         await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
 
+        # BeyondRep CSV keeps unknown distinct from zero and retains repeated portions.
+        precise=b"Date,Food,Calories,Protein (g),Carbs (g),Fat (g),Source,Meal,Saved portions\n2026-12-04,Portion,50.125,,0,1.125,manual,,\n2026-12-04,Portion,50.125,,0,1.125,manual,,\n2026-12-04,Portion,50.125,0,0,1.125,manual,,\n"
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 3 food entries")).to_be_visible()
+        precise_rows=await page.evaluate("()=>RWDB.get('meals','2026-12-04')")
+        assert [r.get("protein") for r in precise_rows]==[None,None,0],precise_rows
+        assert [r["cal"] for r in precise_rows]==[50.125]*3 and [r["fat"] for r in precise_rows]==[1.125]*3
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 0 food entries")).to_be_visible()
+        assert await page.evaluate("()=>RWDB.get('meals','2026-12-04')")==precise_rows
+        await page.evaluate("async()=>{await RWDB.put('meals','2026-12-04',[(await RWDB.get('meals','2026-12-04'))[0]]);}")
+        await import_csv(precise)
+        await expect(page.get_by_role("status").filter(has_text="Imported 2 food entries")).to_be_visible()
+        partial=await page.evaluate("()=>RWDB.get('meals','2026-12-04')")
+        assert partial[0]==precise_rows[0] and [r.get("protein") for r in partial]==[None,None,0]
+        await page.evaluate("async()=>{await RWDB.del('meals','2026-12-04');}")
+
         # Failure after the first write rolls the entire file back.
         await page.evaluate("""()=>{
           const put=IDBObjectStore.prototype.put;
