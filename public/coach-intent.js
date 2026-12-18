@@ -190,7 +190,7 @@
     if (ctx.active && /^(?:how much (?:weight )?have i (?:lifted|moved|done)(?: today| so far| in total)*|what(?: is)? my (?:total )?(?:volume|tonnage)(?: today| so far)*|total (?:volume|weight)(?: today| so far)?)$/.test(t))
       return out("volume_today", null, {action:"volume_today"});
     // A logged set said again with different numbers: "that set was 6 reps not 8", "I did 185 for 5 on that last one".
-    let cm = /^(?:no |actually |wait |sorry |oops )?(?:that|the last|my last|the previous|my previous) set was (\d{1,2})(?: reps?)?(?: not \d{1,2}(?: reps?)?)?(?: at (\d{2,4}(?:\.\d{1,2})?))?$/.exec(t)
+    let cm = /^(?:no |actually |wait |sorry |oops |ok |okay |hey |hmm )*(?:that|the last|my last|the previous|my previous|that last|the one before) set was (?:actually |really |only |just )?(\d{1,2})(?: reps?)?(?: not \d{1,2}(?: reps?)?)?(?: at (\d{2,4}(?:\.\d{1,2})?))?$/.exec(t)
       || /^(?:change|fix|correct|make|update|edit|log) (?:my |the |that )?(?:last|previous) set (?:to|as) (\d{1,2}) reps?(?: at (\d{2,4}(?:\.\d{1,2})?))?$/.exec(t);
     if (cm && ctx.active) return out("correct_last", null, {action:"correct_last", reps:Number(cm[1]), ...(cm[2] ? {weight:Number(cm[2]), unit} : {})});
     cm = /^(?:i |actually i |no i )?(?:did|got|lifted|hit) (\d{2,4}(?:\.\d{1,2})?) (?:for|x) (\d{1,2})(?: reps?)? (?:on|for) (?:that|the|my) (?:last|previous)(?: one| set)?$/.exec(t);
@@ -234,12 +234,15 @@
     // "Go back to bench" / "back to rows": that lift now, when it still has unfinished sets.
     cm = /^(?:let us |can we |i want to )?(?:go back|get back|return|head back|switch back) to (?:the |my )?(.+?)(?: now)?$|^(?:back to|restart|resume) (?:the |my )?(.+?)$/.exec(t);
     if (cm && ctx.active && !/\b(?:how|way|what|before|it|that|this|normal|original|previous)\b/.test(cm[1] || cm[2])) { const named = exerciseIn(cm[1] || cm[2], ctx); if (named) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
+    // "Tabata on the bike" with no numbers: the standard 20 s on / 10 s off for 8 rounds.
+    if (ctx.active && /\btabata\b/.test(t) && !/\d/.test(t) && !asks)
+      return out("add_intervals", null, {action:"add_intervals", work:20, recovery:10, rounds:8, machine:(/\b(rower|rowing|row|treadmill|elliptical|air bike|assault bike|bike|cycling|spin)\b/.exec(t) || [, "bike"])[1]});
     // Intervals: "30 seconds hard and 60 seconds easy for 10 rounds on the bike" — one interval block at the end today.
-    if (ctx.active && /\b(?:hard|fast|sprint|work|on)\b/.test(t) && /\b(?:easy|slow|recovery|recover|off|rest)\b/.test(t) && /\b(?:rounds?|times|x \d|intervals?)\b/.test(t)) {
-      const work = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?) (?:of )?(?:hard|fast|sprint|sprinting|work|on|all out)/.exec(t);
-      const rec = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?) (?:of )?(?:easy|slow|recovery|recover|off|rest)/.exec(t);
+    if (ctx.active && /\b(?:hard|fast|sprint|work|on)\b/.test(t) && /\b(?:easy|slow|recovery|recover|off|rest)\b/.test(t) && /\b(?:rounds?|times|x \d|intervals?|tabata)\b/.test(t)) {
+      const work = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?)? (?:of )?(?:hard|fast|sprint|sprinting|work|on|all out)\b/.exec(t);
+      const rec = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?)? (?:of )?(?:easy|slow|recovery|recover|off|rest)\b/.exec(t);
       const rounds = /(\d{1,2}) (?:rounds?|times|intervals?)\b|\bx ?(\d{1,2})\b|(?:rounds?|times) of (\d{1,2})/.exec(t);
-      const toSec = m => m ? Number(m[1]) * (/^m/.test(m[2]) ? 60 : 1) : 0;
+      const toSec = m => m ? Number(m[1]) * (/^m/.test(m[2] || "") ? 60 : 1) : 0;
       const machine = (/\b(rower|rowing|row|treadmill|elliptical|air bike|assault bike|bike|cycling|spin)\b/.exec(t) || [, "bike"])[1];
       const w = toSec(work), r = toSec(rec), n = rounds ? Number(rounds[1] || rounds[2] || rounds[3]) : 0;
       if (w >= 5 && w <= 600 && r >= 5 && r <= 600 && n >= 1 && n <= 30) return out("add_intervals", null, {action:"add_intervals", work:w, recovery:r, rounds:n, machine});

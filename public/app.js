@@ -17433,7 +17433,19 @@ async function coachRestTarget(q,hit){
 }
 // "Add lateral raises": one library exercise at the end of today (3 sets), checked against equipment and rules.
 async function coachAddExercise(q,hit){
-  const x=RWCoachActions.matchExercise(String(hit.name||""),coachKnownExercises(),[]);
+  // The closest library name that this workout's equipment and the athlete's rules allow ("tricep pushdowns" picks a
+  // cable pushdown at a gym with cables, not a banned or band-only variant).
+  const eq=ACTIVE?.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home"), rules={...trainingProfile(),equipment:eq};
+  const fits=c=>{const e=c&&EXI.get(c.id);return !!e&&hasEquip(e.e,eq)&&allowed(e,rules)&&!ACTIVE.exercises.some(z=>z.exId===c.id&&!z.skipped);};
+  let x=RWCoachActions.matchExercise(String(hit.name||""),coachKnownExercises(),[]);
+  if(x&&!fits(x)){
+    // Gym names vary ("pushdown" / "pressdown", "tricep" / "triceps"); each word may match either spelling.
+    const syn={pushdown:"p(?:u|re)s+h?down",pressdown:"p(?:u|re)s+h?down",tricep:"triceps?",bicep:"biceps?",lat:"lat",raise:"raise",fly:"fl(?:y|ies)",flye:"fl(?:y|ies)"};
+    const words=RWCoachActions.normalize(String(hit.name)).split(" ").map(w=>w.replace(/(?<=[a-z]{3})(?:es|s)$/,"")).filter(w=>w.length>=3&&!/^(?:some|the|and|with)$/.test(w));
+    const res=words.map(w=>new RegExp(`\\b${syn[w]||w}`));
+    const alt=coachKnownExercises().filter(c=>{const n=RWCoachActions.normalize(c.n);return res.every(r=>r.test(n));}).find(fits);
+    if(alt)x=alt;
+  }
   if(!x)return coachPost(q,`I couldn’t find “${hit.name}” in the exercise library. Try the name shown in Library. Nothing changed.`,{movementNoWriteAt:Date.now()}),true;
   const cardio=kindOf(EXI.get(x.id)||x)==="cardio";
   await coachTodayChange(q,[{op:"add",exId:x.id,reps:cardio?"10 min":"12",sets:cardio?1:3,why:"you asked"}],"Only today’s workout changes. Your plan stays the same.",`Add ${x.n} at the end`);
@@ -20789,7 +20801,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
-  if (asked.kind === "dayMove") return coachDayMove(q, {...asked.request, scope});
+  if (asked.kind === "dayMove") return scope === "cancel" ? coachPost(q, "OK, nothing changed.") : coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "dayRemove") return coachDayRemove(q, {...asked.request, scope});
   if (asked.kind === "intensity") return coachIntensity(q, {...asked.request, scope:scope === "phase" ? "phase" : "program"});
   if (asked.kind === "exerciseOrder") return coachExerciseOrder(q, {...asked.request, scope});
@@ -21557,6 +21569,10 @@ async function coachDayMove(q,request){
     if(currentWeek>total)return coachPost(q,`This is the last week of your program, and ${why[skipped]}. Nothing changed.`);
   }
   const plan=RWCoachActions.planDayMove(p,{from,to,swap,copy,replace,scope,currentWeek,week});
+  // Moving onto a day that already has a workout: offer the swap instead of telling them what to type.
+  if(plan.reason==="occupied"&&!swap&&!copy&&!replace)
+    return coachAsk(q,`You already have a workout on ${DOWL[to]}. Swap your ${DOWL[from]} and ${DOWL[to]} workouts instead?`,
+      {kind:"dayMove",request:{...request,swap:true}},[[scope,`Swap them`],["cancel","Never mind"]]);
   const label=scope==="week"?`Week ${week} only`:scope==="phase"?(skipped?"Rest of this phase after this week":"Rest of this phase"):(skipped?"Every week after this one":"All future weeks in this program");
   const title=what[0].toUpperCase()+what.slice(1);
   const stamp=RWDB.scheduleStamp(S),done=SESS.length,running=!!ACTIVE;

@@ -199,7 +199,7 @@ async def run_all(book, calls, cost):
                 rows = await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).filter(x=>!x.className.includes(' u')).map(x=>x.innerText.replace(/\\n/g,' | '))", n)
                 reply = " // ".join(rows)
                 sheet = await page.evaluate("()=>document.querySelector('#sheet .sheet')?.innerText||''")
-                pending = await page.locator("[data-act=coachChangeConfirm]").count()
+                pending = await page.locator("[data-act=coachChangeConfirm]").count() + await page.evaluate("n=>[...document.querySelectorAll('#chat .msg')].slice(n).reduce((c,m)=>c+m.querySelectorAll('[data-act=coachChoice]').length,0)", n)
                 after, used = await page.evaluate(SNAP), len(calls) - before_calls
                 changed, saved = after != before, "SAVED CHANGE" in reply or "Logged" in reply or "Done." in reply or "now " in reply
                 problems = []

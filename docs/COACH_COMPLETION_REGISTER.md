@@ -175,6 +175,13 @@ no false completion claims).
   (Undo), "start my warm-up" / "add a 5 minute warm-up on the bike" (phase timer), "I did a 5 minute warm-up" (record),
   "warm up done" asks for minutes; same phase records and rules as the Train card, never sets.
 
+- 2026-12-18 real-AI run 8 (64c2995, 30 AI requests, ~$0.079; cumulative ~$0.22 of $5): **held-out round 4: 9/12**.
+  Misses: "ok that last set was actually 7" (AI replied as if corrected; nothing saved), "let's add some tricep
+  pushdowns" (matched a library entry the gym can't do), "tabata on the bike… 20 on 10 off" (AI asked instead of
+  doing it). All three fixed (B13) with matrix cases. Two plan-round "failures" were harness gaps — a reply with
+  choice buttons counts as asking now — and today being Friday changed one answer, which now offers the swap as a
+  choice. Held-out tally judged before fixes: 26/34 = 76%. Matrix 96/96.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
