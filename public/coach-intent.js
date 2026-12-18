@@ -120,7 +120,7 @@
       return out("break_end", null, {action:"ready"});
     }
     // Rest.
-    if (/\b(?:skip|end|stop|cut|kill|cancel|done with|over with|no more|forget)\b(?: (?:the|my|this))? ?(?:rest|resting|timer|break)\b|\bdo not need (?:the |any |more )?rest\b|\brest is over\b|\bdone resting\b|\bno rest\b/.test(t))
+    if (/\b(?:skip|end|stop|cut|kill|cancel|done with|over with|no more|forget)\b(?: (?:the|my|this))? ?(?:rest|resting|timer|break)\b|\bdo not need (?:the |any |more )?rest\b|\brest is over\b|\bdone resting\b|\bno rest\b/.test(t) && !/\bthe rest (?:of|after)\b|\brest of (?:it|the|my|this|today)\b/.test(t))
       return resting || paused ? out("rest_skip", "skip rest") : null;
     if (/\b(?:more|another|extra|longer|extend|add)\b/.test(t) && /\b(?:rest|time|seconds?|minute|break)\b/.test(t) && !/\b(?:set|sets|reps?|weight|pounds?|lb|kg|exercise)\b/.test(t)) {
       const s = seconds(t) || 30;
@@ -135,12 +135,26 @@
       return /\b(?:rest|timer)\b/.test(t) && !/\d/.test(t) ? out("rest_start", "start my rest") : null;
     }
 
+    // "I got 8 at 180, but I could have done 2 more" / "8 at 180, 2 in the tank" / "8 at 180 rpe 8": the set plus
+    // how hard it was. Reps in reserve come from the athlete's own words; RPE 10-N is read as N reps in reserve.
+    let effortRir = null, setText = t;
+    const rirTail = /(?: and| but)?(?: i)?(?: probably| maybe| think i| think| definitely| easily| still)* (?:could(?: have| of)?|had|have|got)(?: done| gotten| got| hit| had| managed)? (\d{1,2}|a couple|another|1 more|one more)(?: more)?(?: reps?)?(?: left)?(?: in the tank| in reserve| more| left)$|(?: with)? (\d{1,2}) (?:more )?(?:reps? )?(?:in the tank|in reserve|left in (?:the )?tank|rir)$|(?: with)? rir (\d{1,2})$|(?: at)? (?:rpe|at an rpe of|at rpe) (\d{1,2}(?:\.5)?)$/.exec(t);
+    if (rirTail && /\d/.test(t.slice(0, rirTail.index))) {
+      const word = rirTail[1];
+      const rir = word === "a couple" ? 2 : word === "another" || word === "1 more" || word === "one more" ? 1
+        : word != null ? Number(word) : rirTail[2] != null ? Number(rirTail[2]) : rirTail[3] != null ? Number(rirTail[3]) : Math.round(10 - Number(rirTail[4]));
+      if (Number.isInteger(rir) && rir >= 0 && rir <= 10) { effortRir = rir; setText = t.slice(0, rirTail.index).trim(); }
+    }
     // A finished set: reps with or without weight.
-    const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(t)
-      || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(t));
+    const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(setText)
+      || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(setText));
     if (repsWeight) {
       const reps = Number(repsWeight[1]), weight = Number(repsWeight[2]), u = repsWeight[3] ? UNITS[repsWeight[3]] : unit;
-      if (reps >= 1 && reps <= 60 && weight > 0 && weight <= 2000) return out("log_set", `log ${reps} reps at ${weight} ${u}`, {reps, weight, unit:u});
+      if (reps >= 1 && reps <= 60 && weight > 0 && weight <= 2000) {
+        if (effortRir == null) return out("log_set", `log ${reps} reps at ${weight} ${u}`, {reps, weight, unit:u});
+        const band = effortRir <= 1 ? "hard" : effortRir <= 3 ? "about right" : "easy";
+        return out("log_set", `log ${reps} reps at ${weight} ${u}, it felt ${band}, ${effortRir} ${effortRir === 1 ? "rep" : "reps"} in reserve`, {reps, weight, unit:u, rir:effortRir});
+      }
     }
     const repsOnly = /^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|only got|only did|that was|it was|i think i (?:did|got))? ?(\d{1,2})(?: reps?| times| that time| on that one)?(?: that time| on that set| this time)?$/.exec(t);
     if (repsOnly && ctx.active && !resting) {
@@ -180,8 +194,22 @@
       const named = m[1] || m[2] ? exerciseIn(m[1] || m[2], ctx) : ctx.current;
       if (named) return out("finish_exercise", `I'm done with ${named}`, {exercise:named});
     }
+    // "Cut whatever's left after rows, I'm cooked" / "skip everything after squats": every lift after the named one.
+    const tired = t.replace(/ (?:i am|we are) (?:cooked|done|spent|fried|toast|wiped(?: out)?|beat|exhausted|dead|gassed|tired|out of gas)$/, "");
+    m = /^(?:let us |i want to |just |please )?(?:drop|cut|skip|ditch|lose|forget|scrap|nix|kill|remove|take out)(?: out| off)? (?:everything|whatevers?(?: is)?(?: left)?|whatever is left|all(?: of)? the rest|the rest(?: of it)?|anything(?: left)?|all that is left|what is left|all the exercises|the exercises)(?: that is| that are)?(?: left)? after (?:the |my |doing )?(.+?)$/.exec(tired)
+      || /^(?:i am |we are )?(?:done|finished|stopping|calling it) after (?:the |my )?(.+?)$/.exec(tired);
+    if (m && ctx.active) {
+      const named = exerciseIn(m[1], ctx);
+      return named ? out("skip_after", null, {action:"skip_after", exercise:named}) : null;
+    }
+    // "Add 10 minutes on the bike at the end" / "finish with ten minutes of rowing": one steady cardio block, today.
+    m = /^(?:let us |i want to |i will |just |can you |please |also )?(?:add|throw in|tack on|finish with|end with|finish up with|end on|do|put in|include|give me)(?: me)?(?: an?)?(?: extra| quick)? (\d{1,2}) ?(?:minutes?|mins?|minute)(?: of| on(?: the| a)?| with(?: the| a)?)? (?:the |some |a )?(bike|spin bike|stationary bike|exercise bike|cycling|biking|spin|treadmill|treadmill walk|incline walk|walking|walk|run|running|jog|jogging|row|rowing|rower|erg|elliptical|stairs|stair climber|stairmaster|cardio|conditioning)(?: at the end| to finish| to close| after| afterwards| at the finish| to the end| too| as well)?(?: of (?:the |my |this |today's )?(?:workout|session))?$/.exec(t);
+    if (m && ctx.active) {
+      const minutes = Number(m[1]);
+      if (minutes >= 1 && minutes <= 60) return out("add_cardio", null, {action:"add_cardio", minutes, machine:m[2]});
+    }
     m = /^(?:let us |i want to |i am going to |i will |just )?(?:skip|pass on|do not want to do|i do not want to do|i am skipping|drop|ditch|no) (?:the |my |this )?(.+?)(?: today| this time)?$/.exec(t);
-    if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1])) {
+    if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1]) && !/\b(?:after|before|everything|whatever|the rest|anything|all)\b/.test(m[1])) {
       const named = exerciseIn(m[1], ctx);
       if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
     }

@@ -14809,7 +14809,11 @@ function reviewCoachRest(command,question) {
   };
 }
 async function reviewCoachCompleteSet(question){
-  const workout=ACTIVE, draft=liveCoachSetDraft(workout,question);
+  // Said in the athlete's own everyday words ("got 8 at 180, could have done 2 more") with "without asking" on, the
+  // set and its effort are logged at once; "undo the last set" takes it back.
+  const auto=!!coachSaid&&S.settings.coachAutoApply!==false&&!coachCapture;
+  question=coachShown(question);
+  const workout=ACTIVE, draft=liveCoachSetDraft(workout,coachSaid?.canonical||question);
   if(!draft?.commit||!draft.summary)return coachPost(question,draft?.text||completeSetRirHelp,{movementNoWriteAt:Date.now()});
   const dialog=sheet(`<h3>Review set to log</h3><p>${esc(draft.summary)}</p>
     <p class="small mute">Only this unfinished set will change. Rest follows your existing workout settings.</p>
@@ -14825,10 +14829,11 @@ async function reviewCoachCompleteSet(question){
         note.textContent=result.text; confirm.textContent="Retry saving set"; confirm.disabled=false; return;
       }
       if(dialog.isConnected)closeSheet();
-      if(result?.text)await coachPost(question,result.text,{movementNoWriteAt:Date.now()});
+      if(result?.text)await coachPost(question,result.text+(auto&&result.ok!==false&&/^(?:Logged|Saved)/.test(result.text)?" Say “undo the last set” to take it back.":""),{movementNoWriteAt:Date.now()});
     }catch{if(dialog.isConnected)note.textContent="Couldn’t verify the save. Check Train before trying again.";}
     finally{coachBusy=false;}
   };
+  if(auto)setTimeout(()=>confirm.onclick(),0);
 }
 // The number and side are deliberate, not inferred from a different
 // exercise, the last completed set, or a free-form model tool.
@@ -17222,10 +17227,37 @@ async function coachCompoundRead(q){
   if(route()==="coach")render();
   return true;
 }
+// "Cut whatever's left after rows": every unstarted lift after the named one comes out of today only (Undo).
+async function coachSkipAfter(q,hit){
+  const workout=ACTIVE, list=workout?.exercises||[];
+  const i=list.findIndex(e=>e.name===hit.exercise&&!e.skipped);
+  if(i<0){await coachPost(q,`${hit.exercise} isn’t in today’s workout. Nothing changed.`,{movementNoWriteAt:Date.now()});return true;}
+  const later=list.slice(i+1).filter(e=>!e.skipped&&!started(e)), kept=list.slice(i+1).filter(e=>!e.skipped&&started(e));
+  if(!later.length){await coachPost(q,kept.length?`Everything after ${hit.exercise} already has logged sets, so I left it. Nothing changed.`:`Nothing is left after ${hit.exercise}. Finish that and you’re done.`,{movementNoWriteAt:Date.now()});return true;}
+  await coachTodayChange(q,later.map(e=>({op:"remove",exercise:e.name,why:`you’re stopping after ${hit.exercise}`,explicit:true})),
+    `Only today changes; logged sets and your plan stay the same.${kept.length?` ${kept.map(e=>e.name).join(", ")} already has logged sets and stays.`:""}`,`Stop after ${hit.exercise}`);
+  return true;
+}
+// "Add 10 minutes on the bike at the end": one steady block at the end of today's workout (Undo). "Cardio" alone
+// picks the first steady machine this workout's equipment has.
+async function coachAddCardio(q,hit){
+  const word=String(hit.machine||"").toLowerCase();
+  const eq=ACTIVE?.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home");
+  const general=/^(?:cardio|conditioning)$/.test(word);
+  const named=general?null:RWCoachActions.cardioExercise(word.replace(/^(?:stationary|exercise) bike$|^rower$/,m=>m==="rower"?"row":"bike"),EX);
+  const pick=general?["spin-bike-steady","incline-treadmill-walk","rowing-machine-steady","elliptical-steady","brisk-walk-outdoors"].map(id=>EXI.get(id))
+    .find(x=>x&&hasEquip(x.e,eq)&&allowed(x,{...trainingProfile(),equipment:eq})):named;
+  if(!pick){await coachPost(q,general?"None of the cardio machines are available with today’s equipment. Nothing changed.":`I don’t know a cardio exercise for “${hit.machine}”. Nothing changed.`,{movementNoWriteAt:Date.now()});return true;}
+  await coachTodayChange(q,[{op:"add",exId:pick.id,reps:`${hit.minutes} min`,load:"Moderate — breathing hard but can talk",why:"you asked"}],
+    "Only today’s workout changes. Your plan stays the same.",`Add ${hit.minutes} minutes of ${pick.n} at the end`);
+  return true;
+}
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
+  if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
+  if(hit.action==="add_cardio"&&ACTIVE)return coachAddCardio(q,hit);
   if(hit.canonical&&RWCoachActions.normalize(hit.canonical)!==RWCoachActions.normalize(q)){
     coachSaid={original:q,canonical:hit.canonical};
     coachIntentDepth++;
@@ -24101,6 +24133,18 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
   const r = {changes, explain};
   const exs = cloneEx(P0.exercises); const diff = [], rejected = [];
   for (const c of (r.changes || []).slice(0, 8)) {
+    // A new block for today only (Coach "add 10 minutes on the bike"): library, equipment and avoidance rules apply.
+    if (c.op === "add") {
+      const x = EXI.get(c.exId);
+      const bad = !x ? "that exercise isn't in the library" : !hasEquip(x.e, eq) ? `${x.n} needs equipment you don't have here`
+        : !allowed(x, {...trainingProfile(), equipment:eq}) ? `${x.n} conflicts with your activity choices or avoidance rules`
+        : exs.some(e => e.exId === x.id && !e.skipped) ? `${x.n} is already in today's session` : null;
+      if (bad) { rejected.push(bad); continue; }
+      const cardio = kindOf(x) === "cardio";
+      exs.push(makeExercise({exId:x.id, sets:1, reps:String(c.reps || ""), rest:0, load:c.load || "", ...(cardio ? {kind:"cardio"} : {})}));
+      diff.push(`Add ${c.reps} of ${x.n.replace(/ — (.+)$/, " ($1)")} at the end — ${c.why || ""}`);
+      continue;
+    }
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
     if (started(e) && c.op !== "sets" && c.op !== "reps") { rejected.push(`${e.name} already has logged sets`); continue; }

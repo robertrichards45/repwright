@@ -120,3 +120,30 @@ test("found in the first real-AI run: undo paraphrases, rest words, time limits"
   for (const [s, n] of [["I'm running behind. Get me out of here in 20 minutes.", 20], ["I need to be done in 25 minutes", 25], ["I've only got 30 minutes", 30]])
     assert.equal(canon(s), `I only have ${n} minutes`, s);
 });
+
+test("a set with its effort: reps in reserve from everyday words or RPE", () => {
+  const ctx = {...LIFTING, exercises:["Barbell bench press","Seated cable row","Dumbbell curl"]};
+  for (const [q, rir] of [["I got eight at 180, but I probably could have done two more.", 2], ["8 at 180, 2 in the tank", 2],
+    ["that was 8 at 180 rpe 8", 2], ["8 reps at 180 with 3 in reserve", 3], ["180 for 8, had a couple more", 2], ["did 8 at 180 with 0 left in the tank", 0]]) {
+    const hit = I.classify(q, ctx);
+    assert.equal(hit?.intent, "log_set", q); assert.equal(hit.rir, rir, q);
+    assert.match(hit.canonical, new RegExp(`^log 8 reps at 180 lb, it felt (?:hard|about right|easy), ${rir} reps? in reserve$`), q);
+  }
+  assert.equal(I.classify("got 8 at 180", ctx).rir, undefined);
+  assert.equal(I.classify("could I have done 2 more?", ctx), null);
+});
+
+test("'everything after rows' is never 'rows'; cardio blocks are added for today", () => {
+  const ctx = {...LIFTING, exercises:["Barbell bench press","Seated cable row","Dumbbell curl"]};
+  for (const q of ["cut whatever's left after rows, I'm cooked", "drop everything after rows", "skip the rest after rows", "I'm done after rows"]) {
+    const hit = I.classify(q, ctx);
+    assert.equal(hit?.intent, "skip_after", q); assert.equal(hit.exercise, "Seated cable row", q);
+  }
+  assert.equal(I.classify("drop curls", ctx).intent, "skip_exercise");
+  for (const [q, min, machine] of [["add 10 minutes on the bike at the end", 10, "bike"], ["finish with ten minutes of rowing", 10, "rowing"],
+    ["add 5 minutes of cardio", 5, "cardio"], ["throw in 15 minutes on the treadmill", 15, "treadmill"]]) {
+    const hit = I.classify(q, ctx);
+    assert.equal(hit?.intent, "add_cardio", q); assert.equal(hit.minutes, min, q); assert.equal(hit.machine, machine, q);
+  }
+  assert.equal(I.classify("add 10 minutes on the bike", {...ctx, active:false}), null);
+});
