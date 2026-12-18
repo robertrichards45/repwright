@@ -10,15 +10,32 @@ async def main():
         pg = await ctx.new_page(); pg.set_default_timeout(10000); errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(BASE + "/#event")
+        await pg.wait_for_function("window.RWDB && window.RWEventPrep")
+        await pg.evaluate("""async () => {
+          const day = 864e5, now = Date.now();
+          for (let i = 1; i <= 4; i++) {
+            const t = now - i * 7 * day;
+            await RWDB.put('sessions', 'run' + i, {id:'run' + i, name:'Run', start:t, end:t + 30 * 60e3, setCount:1, volumeLb:0, source:'repwright',
+              exercises:[{exId:'outdoor-run', name:'Outdoor run', kind:'cardio', sets:[{t:'n', min:'27', dist:'5 km', done:true}]}]});
+          }
+        }""")
+        await pg.reload()
         await expect(pg.locator("h1")).to_have_text("Train for an event")
         date = (datetime.date.today() + datetime.timedelta(weeks=12)).isoformat()
         await pg.select_option("#evType", "half-marathon"); await pg.fill("#evDate", date)
-        await pg.fill("#evKm", "5"); await pg.fill("#evMin", "27.5")
+        await expect(pg.locator("#evUseLog")).to_be_visible()
+        await pg.locator("#evUseLog").click()
+        assert await pg.input_value("#evKm") in ("5","3.11") and await pg.input_value("#evMin") == "27", "log values"
         await pg.locator("#eventForm button.btn.pri").click()
         await expect(pg.locator("[aria-label='Event countdown'] h2")).to_have_text("Half marathon")
         await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("Week 1 of 12")
         await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("Predicted finish")
         assert await pg.locator("[aria-label='Program timeline'] .li").count() == 12
+        tw = pg.locator("[aria-label=\"This week's targets\"]")
+        await expect(tw).to_contain_text("Based on your last")
+        await expect(tw).to_contain_text("sessions")
+        await expect(pg.locator("[aria-label='Weekly run history']")).to_contain_text("1 session")
+        await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("Record a test result")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("taper")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("baseline test")
         saved = await pg.evaluate("async () => (await window.RWDB.get('kv','state')).eventGoal")
@@ -30,5 +47,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link")
 asyncio.run(main())

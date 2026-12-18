@@ -50,23 +50,84 @@
   // Estimated duration of a planned distance at a pace, never shorter than the athlete's best known pace allows.
   const estimateDuration = (km, secPerKm) => km > 0 && secPerKm > 0 ? round(km * secPerKm) : null;
 
-  // Best recent effort for a cardio kind from logged sessions: {km, seconds, date}. Uses only entries
-  // that record both distance and time, so manual guesses never become pacing evidence.
-  function bestRecentEffort(sessions, kind = "run", now = Date.now(), days = 90) {
+  // Cardio history arrives as normalized efforts {kind:"run"|"ride"|"row"|"other", km, seconds, date}
+  // built by the app from what was actually logged; entries without both distance and time are not
+  // pacing evidence, but distance alone still counts toward weekly volume.
+  const KM = {km:1, mi:1.609344, m:.001, yd:.0009144};
+  function toKm(text, defaultUnit) {
+    const m = /^\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(mi(?:les?)?|km|kilomet(?:er|re)s?|m|met(?:er|re)s?|yd|yards?)?\s*$/i.exec(String(text ?? ""));
+    if (!m) return null;
+    const name = (m[2] || defaultUnit || "").toLowerCase();
+    if (!name) return null;
+    const unit = /^(?:mi|mile)/.test(name) ? "mi" : /^k/.test(name) ? "km" : /^y/.test(name) ? "yd" : "m";
+    const n = Number(m[1].replace(",", "."));
+    return n > 0 ? n * KM[unit] : null;
+  }
+  function cardioKind(text) {
+    const t = String(text || "").toLowerCase();
+    return /run|jog|sprint|treadmill(?!.*walk)/.test(t) ? "run" : /bike|cycl|spin|ride/.test(t) ? "ride" : /row/.test(t) ? "row" : "other";
+  }
+  function bestRecentEffort(efforts, kind = "run", now = Date.now(), days = 90) {
     let best = null;
-    for (const s of sessions || []) {
-      if (!(s.start > now - days * DAY && s.start <= now)) continue;
-      for (const e of s.exercises || []) {
-        if (e.kind !== "cardio" || (e.cardioType && e.cardioType !== kind)) continue;
-        for (const z of e.sets || []) {
-          const km = Number(z.km ?? z.distanceKm), sec = Number(z.sec ?? (Number(z.min) * 60));
-          if (!(km >= 1 && sec > 0 && z.done !== false)) continue;
-          const p = sec / km;
-          if (!best || p < best.pace) best = {km, seconds:sec, pace:p, date:s.start};
-        }
-      }
+    for (const e of efforts || []) {
+      if (e.kind !== kind || !(e.date > now - days * DAY && e.date <= now) || !(e.km >= 1 && e.seconds > 0)) continue;
+      const pace = e.seconds / e.km;
+      if (pace < 90 && kind === "run") continue; // faster than 1:30 per km is a logging error, not a run
+      if (!best || pace < best.pace) best = {km:round(e.km, 2), seconds:round(e.seconds), pace, date:e.date};
     }
     return best;
+  }
+  // Weekly volume for one cardio kind, newest week first: km, sessions, longest, average pace when known.
+  function weeklyHistory(efforts, kind = "run", now = Date.now(), weeks = 8) {
+    const start = startOfDay(now) - (new Date(now).getDay() + 6) % 7 * DAY; // Monday of this week
+    const out = Array.from({length:weeks}, (_, i) => ({weekStart:start - i * 7 * DAY, km:0, sessions:0, longest:0, timedKm:0, seconds:0}));
+    for (const e of efforts || []) {
+      if (e.kind !== kind || !(e.km > 0) || e.date > now) continue;
+      const i = Math.floor((start + 7 * DAY - 1 - e.date) / (7 * DAY));
+      if (i < 0 || i >= weeks) continue;
+      const w = out[i]; w.km += e.km; w.sessions++; w.longest = Math.max(w.longest, e.km);
+      if (e.seconds > 0) { w.timedKm += e.km; w.seconds += e.seconds; }
+    }
+    return out.map(w => ({weekStart:w.weekStart, km:round(w.km, 1), sessions:w.sessions, longest:round(w.longest, 1), pace:w.timedKm ? round(w.seconds / w.timedKm) : null}));
+  }
+  // This week's endurance targets inside an event plan. Growth is anchored to the athlete's recent
+  // completed weeks (not the plan's ideal) and capped at 10% over the best recent week, so a plan never
+  // asks for a jump the log does not support. Recovery and taper weeks scale down from that base.
+  const PEAK_KM = {5:30, 10:40, 21.1:50, 42.2:65};
+  function weekTargets(planResult, history, weekIndex, opts = {}) {
+    if (!planResult?.ok) return null;
+    const ev = EVENTS[planResult.event], w = planResult.plan[weekIndex];
+    if (!w) return null;
+    const kind = ev.kind === "ride" ? "ride" : "run";
+    const dist = ev.distanceKm || ev.runKm || 0;
+    if (!dist && ev.kind !== "ride") return null;
+    const done = (history || []).slice(1, 5).filter(h => h.km > 0); // completed weeks before this one
+    const recent = done.length ? done.reduce((a, h) => a + h.km, 0) / done.length : 0;
+    const bestWeek = done.reduce((a, h) => Math.max(a, h.km), 0);
+    const peakKm = ev.kind === "ride" ? Math.max(100, (dist || 60) * 1.6)
+      : Object.entries(PEAK_KM).reduce((a, [d, k]) => dist >= Number(d) - .5 ? k : a, Math.max(15, dist * 4)) * ({beginner:.7, advanced:1.25}[opts.level] || 1);
+    const startKm = recent || (ev.kind === "ride" ? 30 : Math.max(8, dist * 1.5));
+    let km = startKm + (peakKm - startKm) * Math.max(0, Math.min(1, (w.volume - .7) / .3));
+    if (bestWeek) km = Math.min(km, bestWeek * 1.1);
+    if (w.recovery) km = Math.min(km, (recent || startKm) * .7);
+    if (w.phase === "taper") km = Math.min(km, (bestWeek || startKm) * w.volume);
+    km = round(Math.max(kind === "ride" ? 15 : 5, km), 1);
+    // Never split a small week into sessions too short to be useful (about 3 km running, 10 km riding).
+    const minSession = kind === "ride" ? 10 : 3;
+    const cap = Math.max(2, Math.min(planResult.daysPerWeek - (ev.strength ? 1 : 0), kind === "ride" ? 4 : 5));
+    const sessions = Math.max(2, Math.min(cap, Math.floor(km / minSession)));
+    const longShare = kind === "ride" ? .4 : dist >= 21 ? .35 : .3;
+    const longKm = round(Math.min(km, Math.max(km / sessions, Math.min(km * longShare + (w.phase === "peak" ? km * .05 : 0), dist >= 21 ? Math.min(dist * .85, 34) : Math.max(dist * 1.3, 8)))), 1);
+    // Can 10% weekly growth from the logged base reach a workable share of the peak before the taper?
+    const buildWeeks = planResult.weeks - planResult.phases.taper - weekIndex;
+    const reachable = !recent || recent * 1.1 ** Math.max(0, buildWeeks) >= peakKm * .6;
+    const key = w.recovery ? null : w.phase === "base" ? (weekIndex % 2 ? "aerobic" : "sprint") : w.phase === "build" ? (weekIndex % 2 ? "threshold" : "pyramid")
+      : w.phase === "peak" ? "threshold" : "sprint";
+    return {kind, km, longKm, sessions, keySession:key ? intervals(key, {level:opts.level}) : null, basis:recent ? "recent-log" : "starting-estimate",
+      recentKm:recent ? round(recent, 1) : null, loggedWeeks:done.length, peakKm:round(peakKm, 1), reachable,
+      reachWarning:reachable ? null : "At a safe 10% a week from your current logged volume, you won't reach a typical peak for this event before the taper. A later event date, or treating this one as a finish-comfortably goal, is the safer choice.",
+      note:recent ? `Based on your last ${done.length} logged week${done.length === 1 ? "" : "s"} (about ${round(recent, 1)} km a week), capped at 10% over your best recent week.`
+        : "No recent logged distance yet, so this starts from a conservative estimate. Log your sessions with distance and it will adjust."};
   }
 
   // ---- Heart-rate zones ----
@@ -166,7 +227,7 @@
     return {...planResult, plan, adjustments:note};
   }
 
-  const api = Object.freeze({EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, bestRecentEffort, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

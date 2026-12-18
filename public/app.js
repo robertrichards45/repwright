@@ -11430,23 +11430,53 @@ let diagFilter = {area:"", status:"", q:""};
 // Event preparation (Builder directive priorities 1, 2, 7): a dated, phased plan toward an event with
 // countdown, checkpoints, predicted time from the athlete's own result and heart-rate zones.
 // Saved as S.eventGoal; the plan is recomputed on view, so it adapts to the date automatically.
+// Logged cardio as normalized efforts for RWEventPrep: distance from the machine counter total when it
+// is verified, otherwise the sum of per-round distances; time from logged minutes.
+function cardioEfforts(now = Date.now()) {
+  const E = window.RWEventPrep, out = [], cutoff = now - 120 * 864e5;
+  for (const s of SESS) {
+    if (s.completionOnly || !Number.isFinite(s.start) || s.start < cutoff || s.start > now) continue;
+    for (const e of s.exercises || []) {
+      if (e.kind !== "cardio" || e.skipped) continue;
+      const sets = (e.sets || []).filter(z => recordedSet(e, z));
+      if (!sets.length) continue;
+      let km = null;
+      try { const total = cardioDistanceLog(e).total; if (total) km = E.toKm(total); } catch {}
+      if (km === null && cardioDistanceMode(e) !== "cumulative") {
+        const parts = sets.map(z => String(z.dist ?? "").trim() ? E.toKm(z.dist, e.distanceUnit) : 0);
+        if (parts.every(v => v !== null)) km = parts.reduce((a, v) => a + v, 0) || null;
+      }
+      const minutes = sets.reduce((a, z) => a + (Number(z.min) > 0 ? Number(z.min) : 0), 0);
+      if (!km) continue;
+      out.push({kind:E.cardioKind(`${e.exId || ""} ${e.name || ""}`), km, seconds:minutes > 0 ? minutes * 60 : null, date:s.start});
+    }
+  }
+  return out;
+}
 VIEWS.event = () => {
   const E = window.RWEventPrep, g = S.eventGoal || {};
   const opts = Object.entries(E.EVENTS).map(([k, v]) => `<option value="${k}" ${g.event === k ? "selected" : ""}>${esc(v.label)}</option>`).join("");
   const missed = (() => { const last = SESS.find(s => !s.completionOnly); return last ? Math.floor((Date.now() - last.start) / (7 * 864e5)) : 0; })();
+  const goalKm = Number(g.recentKm) > 0 ? Number(g.recentKm) : 0;
   let plan = g.event && g.date ? E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience,
-    baseline:{recentKm:Number(g.recentKm) || 0, recentSeconds:(Number(g.recentMin) || 0) * 60, longestRecentKm:Number(g.recentKm) || 0}}) : null;
+    baseline:{recentKm:goalKm, recentSeconds:(Number(g.recentMin) || 0) * 60, longestRecentKm:goalKm}}) : null;
   if (plan?.ok && missed >= 2) plan = E.adjustForMissed(plan, missed);
   const zones = E.hrZones({age:S.profile?.age, restingHr:S.profile?.restingHr, maxHr:S.profile?.maxHr});
   const now = Date.now(), weekIdx = plan?.ok ? Math.max(0, Math.min(plan.plan.length - 1, Math.floor((now - plan.plan[0].start) / (7 * 864e5)))) : 0;
   const days = plan?.ok ? Math.ceil((plan.eventDate - now) / 864e5) : null;
-  const effort = E.bestRecentEffort(SESS, "run");
+  const efforts = cardioEfforts(), miles = S.settings.units !== "kg", du = miles ? "mi" : "km";
+  const dshow = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${du}`;
+  const pshow = sec => sec ? `${E.formatTime(miles ? sec * 1.609344 : sec)} per ${du}` : "";
+  const effort = E.bestRecentEffort(efforts, "run");
+  const kind = plan?.ok && E.EVENTS[plan.event].kind === "ride" ? "ride" : "run";
+  const hist = E.weeklyHistory(efforts, kind, Date.now(), 8);
+  const tw = plan?.ok ? E.weekTargets(plan, hist, weekIdx, {level:S.profile?.experience}) : null;
   return `<div class="stack"><h1>Train for an event</h1>
   <form id="eventForm" class="card stack"><label class="f">Event<select id="evType"><option value="">Choose an event</option>${opts}</select></label>
     <label class="f">Event date<input type="date" id="evDate" value="${esc(g.date || "")}" min="${ymd()}"></label>
-    <div class="grid2"><label class="f">Recent run distance (km, optional)<input type="number" step="0.1" min="0" id="evKm" value="${esc(g.recentKm || "")}"></label>
-    <label class="f">Its time (minutes)<input type="number" step="0.1" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
-    ${effort && !g.recentKm ? `<p class="small mute" style="margin:0">Your best logged run in 90 days: ${effort.km} km in ${E.formatTime(effort.seconds)}. <button type="button" class="btn sm" id="evUseLog">Use it</button></p>` : ""}
+    <div class="grid2"><label class="f">Recent run distance (${du}, optional)<input type="number" step="any" min="0" id="evKm" data-unit="${du}" value="${goalKm ? Math.round((miles ? goalKm / 1.609344 : goalKm) * 100) / 100 : ""}"></label>
+    <label class="f">Its time (minutes)<input type="number" step="any" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
+    ${effort && !g.recentKm ? `<p class="small mute" style="margin:0">Your best logged run in 90 days: ${dshow(effort.km)} in ${E.formatTime(effort.seconds)}. <button type="button" class="btn sm" id="evUseLog">Use it</button></p>` : ""}
     <div class="row"><button class="btn pri">Save event</button>${g.event ? `<button type="button" class="btn ghost" id="evClear">Remove event</button>` : ""}</div></form>
   ${plan && !plan.ok ? `<p class="card">${plan.reason === "date-passed" ? "That date has passed. Choose a future date." : "Choose an event."}</p>` : ""}
   ${plan?.ok ? `<section class="card stack" aria-label="Event countdown"><div class="row between"><h2 style="margin:0">${esc(plan.label)}</h2><span class="tag">${days} day${days === 1 ? "" : "s"}</span></div>
@@ -11455,7 +11485,14 @@ VIEWS.event = () => {
     ${plan.predicted ? `<p class="small" style="margin:0">Predicted finish from your result: <b>${E.formatTime(plan.predicted.seconds)}</b> (${plan.predicted.confidence} confidence estimate).</p>` : ""}
     ${plan.components ? `<p class="small mute" style="margin:0">Events: ${plan.components.map(esc).join(" · ")}</p>` : ""}
     ${plan.standardNote ? `<p class="small mute" style="margin:0">${esc(plan.standardNote)}</p>` : ""}
-    ${[...plan.warnings, ...(plan.adjustments || [])].map(w => `<p class="small" style="margin:0;color:var(--warn)">${esc(w)}</p>`).join("")}</section>
+    ${[...plan.warnings, ...(plan.adjustments || [])].map(w => `<p class="small" style="margin:0;color:var(--warn)">${esc(w)}</p>`).join("")}
+    ${plan.plan[weekIdx].checkpoint ? `<p class="small" style="margin:0">This is a ${plan.plan[weekIdx].checkpoint === "baseline" ? "baseline" : "checkpoint"} week: do a timed practice of the event and record it. <a href="#fitnesstests">Record a test result</a></p>` : ""}</section>
+  ${tw ? `<section class="card stack" aria-label="This week's targets"><h3 style="margin:0">This week's ${kind === "ride" ? "riding" : "running"}</h3>
+    <p style="margin:0"><b>${dshow(tw.km)}</b> over ${tw.sessions} sessions · longest ${dshow(tw.longKm)}</p>
+    ${tw.keySession ? `<p style="margin:0">Key session: <b>${esc({sprint:"Sprints", pyramid:"Pyramid intervals", threshold:"Threshold intervals", aerobic:"Long easy aerobic", tabata:"Tabata", variable:"Variable intervals"}[tw.keySession.format] || tw.keySession.format)}</b>, about ${Math.round(tw.keySession.totalSeconds / 60)} min (${tw.keySession.rounds} work ${tw.keySession.rounds === 1 ? "block" : "rounds"}). Keep the other sessions easy.</p>` : `<p style="margin:0">Recovery week: all sessions easy, no hard intervals.</p>`}
+    ${tw.reachWarning ? `<p class="small" style="margin:0;color:var(--warn)">${esc(tw.reachWarning)}</p>` : ""}
+    <p class="small mute" style="margin:0">${tw.recentKm ? `Based on your last ${tw.loggedWeeks} logged week${tw.loggedWeeks === 1 ? "" : "s"} (about ${dshow(tw.recentKm)} a week), capped at 10% over your best recent week.` : esc(tw.note)}</p></section>` : ""}
+  ${plan?.ok && hist.some(h => h.km) ? `<section class="card stack" aria-label="Weekly ${kind} history"><h3 style="margin:0">Your logged ${kind === "ride" ? "riding" : "running"}, last 8 weeks</h3>${hist.map((h, i) => `<p style="margin:0" class="small"><b>${i ? new Date(h.weekStart).toLocaleDateString(undefined, {month:"short", day:"numeric"}) : "This week"}</b>: ${h.km ? `${dshow(h.km)}, ${h.sessions} session${h.sessions === 1 ? "" : "s"}${h.pace ? `, avg ${pshow(h.pace)}` : ""}` : "none"}</p>`).join("")}</section>` : ""}
   <section class="card stack" aria-label="Program timeline"><h3 style="margin:0">Timeline</h3><div class="list">${plan.plan.map((w, i) => `<div class="li" ${i === weekIdx ? 'aria-current="true" style="border-left:3px solid var(--acc)"' : ""}><span class="grow"><b>Week ${w.week} · ${esc(w.phase)}${w.recovery ? " · recovery" : ""}</b><span class="small mute">${new Date(w.start).toLocaleDateString()} · volume ${Math.round(w.volume * 100)}%${w.checkpoint ? ` · ${w.checkpoint === "baseline" ? "baseline test" : "checkpoint test"}` : ""}</span></span></div>`).join("")}</div></section>` : ""}
   ${zones ? `<section class="card stack" aria-label="Heart-rate zones"><h3 style="margin:0">Your heart-rate zones</h3><p class="small mute" style="margin:0">Max ${zones.max} bpm (${esc(zones.maxSource)}), ${esc(zones.method)}.</p>
     ${zones.zones.map(z => `<p style="margin:0"><b>${z.zone}</b> ${esc(z.name)}: ${z.low}–${z.high} bpm</p>`).join("")}</section>` : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
@@ -11466,11 +11503,12 @@ VIEWS.event.after = () => {
     e.preventDefault();
     const event = $("#evType").value, date = $("#evDate").value;
     if (!event || !date) return toast("Choose an event and a date.");
-    S.eventGoal = {event, date, recentKm:$("#evKm").value, recentMin:$("#evMin").value, saved:Date.now()};
+    const d = Number($("#evKm").value), km = d > 0 ? Math.round(($("#evKm").dataset.unit === "mi" ? d * 1.609344 : d) * 1000) / 1000 : "";
+    S.eventGoal = {event, date, recentKm:km, recentMin:$("#evMin").value, saved:Date.now()};
     await saveState(); render(); toast("Event saved");
   };
   $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
-  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(SESS, "run"); if (b) { $("#evKm").value = b.km; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
+  $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
 };
 VIEWS.diagnostics = () => `<div class="stack"><h1>Detected problems</h1>
   <p class="small mute">BeyondRep records errors, failed saves, AI stalls and Coach voice cut-offs it can detect, with a likely cause. It stays on this phone,

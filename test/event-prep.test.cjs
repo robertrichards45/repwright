@@ -51,17 +51,58 @@ test('pace, prediction and duration estimates', () => {
   assert.equal(E.predictTime(0, 5, 10), null);
 });
 
-test('best recent effort uses only logged distance and time', () => {
+test('best recent effort uses only efforts with distance and time', () => {
   const now = start + 30 * DAY;
-  const sessions = [
-    {start:now - 5 * DAY, exercises:[{kind:'cardio', cardioType:'run', sets:[{km:5, sec:1560, done:true}, {km:3, done:true}]}]},
-    {start:now - 10 * DAY, exercises:[{kind:'cardio', cardioType:'run', sets:[{km:5, sec:1500, done:true}]}]},
-    {start:now - 200 * DAY, exercises:[{kind:'cardio', cardioType:'run', sets:[{km:5, sec:1200, done:true}]}]},
-    {start:now - 2 * DAY, exercises:[{kind:'cardio', cardioType:'bike', sets:[{km:20, sec:2400, done:true}]}]},
+  const efforts = [
+    {kind:'run', km:5, seconds:1560, date:now - 5 * DAY}, {kind:'run', km:3, date:now - 5 * DAY},
+    {kind:'run', km:5, seconds:1500, date:now - 10 * DAY}, {kind:'run', km:5, seconds:1200, date:now - 200 * DAY},
+    {kind:'ride', km:20, seconds:2400, date:now - 2 * DAY}, {kind:'run', km:5, seconds:100, date:now - 3 * DAY},
   ];
-  const b = E.bestRecentEffort(sessions, 'run', now);
+  const b = E.bestRecentEffort(efforts, 'run', now);
   assert.equal(b.seconds, 1500); assert.equal(b.km, 5);
   assert.equal(E.bestRecentEffort([], 'run', now), null);
+});
+
+test('distance text and cardio kind parsing', () => {
+  assert.ok(Math.abs(E.toKm('3.1 mi') - 4.989) < .01);
+  assert.equal(E.toKm('5 km'), 5); assert.equal(E.toKm('400m'), .4); assert.equal(E.toKm('2,5 km'), 2.5);
+  assert.equal(E.toKm('3'), null); assert.ok(Math.abs(E.toKm('3', 'mi') - 4.828) < .01);
+  assert.equal(E.toKm('far'), null);
+  assert.equal(E.cardioKind('outdoor-run'), 'run'); assert.equal(E.cardioKind('Spin bike — steady'), 'ride');
+  assert.equal(E.cardioKind('rowing-machine-steady'), 'row'); assert.equal(E.cardioKind('incline-treadmill-walk'), 'other');
+});
+
+test('weekly history groups by Monday week, newest first', () => {
+  const mon = new Date(2027, 0, 11, 9).getTime(); // a Monday
+  const now = mon + 2 * DAY;
+  const h = E.weeklyHistory([
+    {kind:'run', km:5, seconds:1500, date:mon + DAY}, {kind:'run', km:8, date:mon - 2 * DAY},
+    {kind:'run', km:4, seconds:1300, date:mon - 6 * DAY}, {kind:'ride', km:30, date:mon},
+  ], 'run', now, 4);
+  assert.equal(h[0].km, 5); assert.equal(h[0].pace, 300);
+  assert.equal(h[1].km, 12); assert.equal(h[1].sessions, 2); assert.equal(h[1].longest, 8); assert.equal(h[1].pace, 325);
+  assert.equal(h[2].km, 0);
+});
+
+test('week targets follow the log, cap growth at 10%, and drop for recovery and taper', () => {
+  const r = E.planEvent({event:'half-marathon', eventDate:start + 16 * 7 * DAY, startDate:start, daysPerWeek:4});
+  const hist = [{km:0}, {km:20}, {km:22}, {km:18}, {km:20}];
+  const peakIdx = r.plan.findIndex(w => w.phase === 'peak');
+  const t = E.weekTargets(r, hist, peakIdx);
+  assert.equal(t.basis, 'recent-log'); assert.ok(t.km <= 22 * 1.1 + .01, t.km);
+  assert.ok(t.longKm < t.km && t.longKm <= 21.1 * .85);
+  assert.ok(t.keySession && t.keySession.steps.length > 2);
+  const rec = r.plan.findIndex(w => w.recovery);
+  assert.ok(E.weekTargets(r, hist, rec).km <= 20 * .7 + .01); assert.equal(E.weekTargets(r, hist, rec).keySession, null);
+  const taper = E.weekTargets(r, hist, r.plan.length - 1); assert.ok(taper.km < 22);
+  const fresh = E.weekTargets(r, [], 0); assert.equal(fresh.basis, 'starting-estimate'); assert.ok(fresh.km >= 5);
+  assert.equal(E.weekTargets(E.planEvent({event:'strength-milestone', eventDate:start + 60 * DAY, startDate:start}), hist, 0), null);
+  const pft = E.weekTargets(E.planEvent({event:'usmc-pft', eventDate:start + 70 * DAY, startDate:start, daysPerWeek:4}), hist, 2);
+  assert.equal(pft.sessions, 3);
+  const small = E.weekTargets(r, [{km:0}, {km:5}, {km:5}, {km:5}, {km:5}], 0);
+  assert.equal(small.sessions, 2); assert.ok(small.longKm >= small.km / 2 - .01);
+  assert.equal(small.reachable, false); assert.match(small.reachWarning, /10% a week/);
+  const early = E.weekTargets(r, hist, 0); assert.equal(early.reachable, true); assert.equal(early.reachWarning, null);
 });
 
 test('heart-rate zones use measured values first and are ordered', () => {
