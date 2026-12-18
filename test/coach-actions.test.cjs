@@ -1844,6 +1844,10 @@ test("a typed body measurement parses only one named reading with its own unit",
   });
 
   test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
+    assert.deepEqual(C.parseRelativeLoad("add 2 sets to bench every Friday"), {exercise:"bench", setDelta:2, scope:"program", dow:5});
+    assert.deepEqual(C.parseRelativeLoad("add 2 reps to squats on Fridays"), {exercise:"squats", repDelta:2, scope:"program", dow:5});
+    assert.deepEqual(C.parseRelativeLoad("increase bench by 5 lb on Monday every week"), {exercise:"bench", delta:5, unit:"lb", scope:"program", dow:1});
+    assert.equal(C.parseRelativeLoad("increase bench by 5 lb every week every Friday"), null);
     // A weekday said with "every", as a plural, or with "every week" is that day in every week of the program.
     assert.deepEqual(C.parseSetTargetChange("add a set to bench every Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});
     assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday every week"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});

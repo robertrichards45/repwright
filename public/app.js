@@ -22640,6 +22640,9 @@ async function coachRelativeLoad(q,request){
   if(!available.size)return false;
   if(available.size>1)return coachPost(q,`More than one exercise in your plan matches “${request.exercise}”: ${[...available.values()].join(", ")}. Tell me which one to change. Nothing changed.`);
   const [[exId,name]]=available, units=S.settings.units;
+  // "Add 2 sets to bench every Friday": only that weekday's workouts, from the next one on.
+  if(Number.isInteger(request.dow)&&!program.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>d.dow===request.dow&&d.items.some(i=>i.exId===exId))))
+    return coachPost(q,`None of your ${DOWL[request.dow]} workouts include ${name}. Nothing changed.`);
   if(request.reps||request.repDelta||request.sets||request.setDelta)return coachRelativeReps(q,request,program,exId,name);
   if(request.invalid)return coachPost(q,`I can change a lift’s weight by up to ${units==="kg"?"45 kg":"100 lb"} at a time. Nothing changed.`);
   if(request.unit&&request.unit!==units)return coachPost(q,`Your weights are in ${units}. Say the change in ${units}, for example “increase ${name.toLowerCase()} by ${units==="kg"?"2.5 kg":"5 lb"}.” Nothing changed.`);
@@ -22647,7 +22650,9 @@ async function coachRelativeLoad(q,request){
   let from=null, source="";
   const today=trainingDate(new Date());
   for(let offset=0;offset<14&&!from;offset++){
-    const date=addDays(today,offset), scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
+    const date=addDays(today,offset);
+    if(Number.isInteger(request.dow)&&date.getDay()!==request.dow)continue;
+    const scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
     const matching=scheduled?.day.items.filter(item=>item.exId===exId)||[];
     if(!matching.length)continue;
     const load=/^\s*(\d{1,4}(?:\.\d{1,2})?)\s*(lb|kg)\s*$/i.exec(String(matching[0].load??""));
@@ -22666,6 +22671,7 @@ async function coachRelativeLoad(q,request){
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -22678,7 +22684,9 @@ async function coachRelativeReps(q,request,program,exId,name){
   let from=null;
   const today=trainingDate(new Date());
   for(let offset=0;offset<14&&!from;offset++){
-    const date=addDays(today,offset), scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
+    const date=addDays(today,offset);
+    if(Number.isInteger(request.dow)&&date.getDay()!==request.dow)continue;
+    const scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
     const matching=scheduled?.day.items.filter(item=>item.exId===exId)||[];
     if(!matching.length)continue;
     const reps=/^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(String(matching[0].reps??""));
@@ -22690,6 +22698,7 @@ async function coachRelativeReps(q,request,program,exId,name){
   if(low<1||(high??low)>100)return coachPost(q,`That would take ${name} to ${high==null?low:`${low}-${high}`} reps, which I can’t plan. Nothing changed.`);
   const before=from.high==null?`${from.low}`:`${from.low}-${from.high}`, reps=high==null?`${low}`:`${low}-${high}`, changes={reps};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
@@ -22701,7 +22710,9 @@ async function coachRelativeSets(q,request,program,exId,name){
   let from=null;
   const today=trainingDate(new Date());
   for(let offset=0;offset<14&&from==null;offset++){
-    const date=addDays(today,offset), scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
+    const date=addDays(today,offset);
+    if(Number.isInteger(request.dow)&&date.getDay()!==request.dow)continue;
+    const scheduled=coachCardioDay(program,date,S,SESS,ACTIVE);
     const matching=scheduled?.day.items.filter(item=>item.exId===exId)||[];
     if(!matching.length)continue;
     const sets=Number(matching[0].sets);
@@ -22713,6 +22724,7 @@ async function coachRelativeSets(q,request,program,exId,name){
   if(sets<1||sets>10)return coachPost(q,`That would take ${name} to ${sets} ${sets===1?"set":"sets"}, which I can’t plan. Nothing changed.`);
   const changes={sets};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name,exId,changes,invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);

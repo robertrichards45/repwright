@@ -3751,6 +3751,15 @@
   // change from what it is now. The lift, the signed change and any unit are read here; the app finds the weight
   // it changes from. A day, a set or a second lift is left to the other readers.
   function parseRelativeLoad(text) {
+    if (typeof text !== "string") return null;
+    // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
+    const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
+    if (!day) return relativeLoad(text);
+    const request = relativeLoad(normalize(text).replace(/ please$/, "").slice(0, day.index));
+    if (!request || request.scope) return null;
+    return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(day[1] || day[2] || day[3])};
+  }
+  function relativeLoad(text) {
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
     // "Do 2 more reps on curls" is a change, though questions also start with "do".
     if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )(?:reps?|sets?) (?:on|for|of) /.test(t)) return null;
