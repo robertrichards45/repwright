@@ -227,7 +227,23 @@
     return {...planResult, plan, adjustments:note};
   }
 
-  const api = Object.freeze({EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  // One read-only summary for Coach and other agents: what the athlete is training for, where they are,
+  // and this week's targets. Pure; the caller passes the saved goal and normalized efforts.
+  function eventSummary(goal, efforts, now = Date.now(), opts = {}) {
+    if (!goal?.event || !goal.date) return null;
+    const plan = planEvent({event:goal.event, eventDate:new Date(goal.date + "T12:00").getTime(), startDate:goal.saved || now, level:opts.level,
+      baseline:{recentKm:Number(goal.recentKm) || 0, recentSeconds:(Number(goal.recentMin) || 0) * 60, longestRecentKm:Number(goal.recentKm) || 0}});
+    if (!plan.ok) return {event:goal.event, status:plan.reason};
+    const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((startOfDay(now) - plan.plan[0].start) / (7 * DAY)))), w = plan.plan[i];
+    const kind = EVENTS[goal.event].kind === "ride" ? "ride" : "run", hist = weeklyHistory(efforts, kind, now, 8);
+    const t = weekTargets(plan, hist, i, opts);
+    return {event:goal.event, label:plan.label, status:"active", daysLeft:Math.ceil((plan.eventDate - now) / DAY), week:i + 1, weeks:plan.weeks,
+      phase:w.phase, recovery:w.recovery, checkpoint:w.checkpoint, focus:w.focus, predictedSeconds:plan.predicted?.seconds ?? null,
+      thisWeek:t ? {kind:t.kind, targetKm:t.km, doneKm:hist[0].km, longKm:t.longKm, sessions:t.sessions, keySession:t.keySession?.format ?? null, reachable:t.reachable} : null,
+      warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
+  }
+
+  const api = Object.freeze({eventSummary, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

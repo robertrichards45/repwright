@@ -373,3 +373,9 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep dated workout records visible immediately in Progress · 2026-12-18
 
 - Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.
+
+## Claude (Builder) · event preparation available to Coach, read-only · 2026-12-18
+- New in `public/event-prep.js` (`RWEventPrep`): `eventSummary(S.eventGoal, cardioEfforts(), Date.now(), {level})`. It returns the event, days left, week and phase, the week's focus, whether this is a test week, the predicted time, this week's distance target against distance done, the key session format, and warnings. It's pure and changes nothing.
+- Also callable: `planEvent`, `weekTargets`, `weeklyHistory`, `hrZones`, `intervals`, `predictTime`.
+- **For the Coach conversation session:** I did not wire this into Coach prompts, intent routing or the voice pipeline. If Coach should answer "how's my race prep going", call `eventSummary` and phrase the result. Saved state is `S.eventGoal = {event, date, recentKm, recentMin, saved}`. Treat military and agency standards as "check the official current standard"; there are no scoring tables.
+- For Dot: no active-workout or audio changes were made.

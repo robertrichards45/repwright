@@ -127,3 +127,15 @@ test('interval formats are explicit work and recovery steps', () => {
   assert.equal(E.intervals('aerobic', {minutes:40}).workSeconds, 2400);
   assert.equal(E.intervals('bogus'), null);
 });
+
+test('event summary gives Coach a compact read-only view', () => {
+  const now = start + 3 * 7 * DAY + DAY;
+  const goal = {event:'10k', date:new Date(start + 10 * 7 * DAY).toISOString().slice(0, 10), saved:start, recentKm:5, recentMin:25};
+  const efforts = [{kind:'run', km:6, seconds:1900, date:now - 8 * DAY}, {kind:'run', km:5, date:now - 15 * DAY}];
+  const sm = E.eventSummary(goal, efforts, now);
+  assert.equal(sm.status, 'active'); assert.equal(sm.week, 4); assert.ok(sm.daysLeft > 40 && sm.daysLeft < 50);
+  assert.ok(sm.thisWeek.targetKm > 0 && sm.thisWeek.kind === 'run'); assert.ok(sm.predictedSeconds > 3000);
+  assert.equal(E.eventSummary({event:'10k', date:'2020-01-01'}, [], now).status, 'date-passed');
+  assert.equal(E.eventSummary(null, [], now), null);
+  const before = JSON.stringify(goal); E.eventSummary(goal, efforts, now); assert.equal(JSON.stringify(goal), before);
+});

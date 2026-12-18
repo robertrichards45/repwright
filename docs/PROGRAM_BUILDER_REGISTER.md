@@ -189,4 +189,5 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 
 ### Continuation checkpoint
 - Branch `main`. Done: Apple Health save, the widget shipped in TestFlight 1.5.1, two-profile signing, and event prep batches 1 and 2.
-- Next: show the active event's phase and this week's targets on Today and inside the Builder (priority 7), and give Coach a read-only event summary through the coordinated Coach operation registry. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+- Batch 3 done: a compact event card on Today (days to go, week and phase, test week, distance done against the target with a bar). Coach and agents get `RWEventPrep.eventSummary` (read-only, documented in DEVELOPMENT_COORDINATION.md for the Coach session).
+- Next: blend event weeks into the strength program, so recovery and taper weeks lighten lifting through `RWTrainingLoad` advice. Cardio trend charts on Progress. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.

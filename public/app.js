@@ -1453,6 +1453,7 @@ VIEWS.today = () => {
   <div class="today-primary">
     ${imp && !ACTIVE && !S.pause ? imp : work}
     ${coach}
+    ${eventTodayCard()}
     <div class="today-feature-grid">
       <a class="today-feature today-photo-surface" href="#camera"${photo(cat === "lower" ? "upper" : "lower")}>${ic("camera",22)}<span><b>Camera coach</b><small>Check your form</small></span>${ic("chev",16)}</a>
       <a class="today-feature today-photo-surface" href="#photos"${photo(cat === "full" ? "cardio" : "full")}>${ic("image",22)}<span><b>Progress photos</b><small>Compare your progress</small></span>${ic("chev",16)}</a>
@@ -11452,6 +11453,22 @@ function cardioEfforts(now = Date.now()) {
     }
   }
   return out;
+}
+// Compact event countdown for Today: shown only when an event is saved and still ahead.
+function eventTodayCard() {
+  const E = window.RWEventPrep, g = S.eventGoal;
+  if (!E || !g?.event || !g.date) return "";
+  const plan = E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience});
+  if (!plan.ok) return "";
+  const days = Math.ceil((plan.eventDate - Date.now()) / 864e5);
+  const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((Date.now() - plan.plan[0].start) / (7 * 864e5)))), w = plan.plan[i];
+  const kind = E.EVENTS[plan.event].kind === "ride" ? "ride" : "run";
+  const hist = E.weeklyHistory(cardioEfforts(), kind, Date.now(), 8), tw = E.weekTargets(plan, hist, i, {level:S.profile?.experience});
+  const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
+  const pctDone = tw ? Math.min(100, Math.round(hist[0].km / tw.km * 100)) : 0;
+  return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
+    <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
+    ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}</section>`;
 }
 VIEWS.event = () => {
   const E = window.RWEventPrep, g = S.eventGoal || {};
