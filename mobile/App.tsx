@@ -18,6 +18,10 @@ import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listen
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
 const VERSION = Constants.expoConfig?.version ?? '';
+// The app passcode, built in from a GitHub secret at TestFlight build time (never in the repository), so testers
+// don't type it. It is handed only to the BeyondRep page itself.
+const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
+const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
@@ -42,7 +46,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);

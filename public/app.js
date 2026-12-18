@@ -11562,7 +11562,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
   <div class="card stack"><h3 id="settingsAI" tabindex="-1">AI features</h3><p class="small mute" style="margin:0">Server: ${SERVER.ai ? providerLabel() + " is configured" : "AI isn’t available"}. ${SERVER.passcode ? "This server requires a passcode." : ""}${SERVER.ai ? ` ${aiLimitsText()}` : ""}</p>${SERVER.ai ? tg("aiConsent", "Allow AI features to send the needed data to " + providerLabel()) : ""}
   <label class="switch"><input type="checkbox" id="automaticWorkoutReviews" ${automaticWorkoutReviewsEnabled()?"checked":""}> Automatically request AI workout reviews</label>
   <p class="small mute">Turn this off to keep the local recap and request an AI review only when you tap Analyze workout. An AI workout review can send logged sets, recorded cardio metrics, comparable past sets, written workout feedback, goals, and limitations when AI access is available. Private whole-workout feedback isn’t sent. This is separate from Coach chat and Live voice.</p>
-  ${SERVER.passcode ? `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>` : ""}
+  ${SERVER.passcode ? (window.RW_NATIVE?.appPass ? `<p class="mut">App passcode: built into the iPhone app.</p>` : `<label class="f">App passcode<input type="password" data-setv="aiPass" value="${esc(st.aiPass)}" autocomplete="off"></label>`) : ""}
   ${SERVER.ai && SERVER.provider === "openai" ? `<div class="row between"><span><b>Model check</b><span class="small mute"> Compare the current voice and Coach models with their replacements</span></span><a class="btn" href="#modelcheck">Open</a></div>` : ""}</div>
   <div class="card row between"><span><b>Help & status</b><span class="small mute"> Connection checks, recovery steps and problem reports</span></span><a class="btn" href="#help">Open</a></div>
   <div class="card stack"><h3 id="settingsData" tabindex="-1">Your data</h3><p class="small mute" style="margin:0">Save your backup to Files, iCloud Drive or another device. Restoring merges new plans, workouts and custom fitness tests. Protect the backup file because it contains personal records. Progress photos have a separate encrypted backup. Private whole-workout feedback stays on this device and isn’t in the backup.</p><p class="small" role="status" style="margin:0${backupStatus().due ? ";color:var(--warn)" : ""}">${esc(backupStatus().text)}</p><div class="row"><button class="btn" data-act="backup">Save backup to Files</button><label class="btn" style="cursor:pointer">Restore from Files<input type="file" accept=".json,application/json" id="restore" hidden></label><button class="btn ghost" data-act="wipe" style="color:var(--acc-text)">Delete all data</button></div></div></div>`; };
@@ -25574,7 +25574,17 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("hashchange",()=>phaseGuideController?.tickTimer());
 window.addEventListener("rw-health-resume",resumeWorkoutTimers);
+// The iPhone app builds the app passcode in, so testers never type it. It's kept like a typed passcode.
+function adoptNativePass(resume=true){
+  const pass=typeof window.RW_NATIVE?.appPass==="string"?window.RW_NATIVE.appPass.trim():"";
+  if(!pass||!S?.settings||S.settings.aiPass===pass)return false;
+  S.settings.aiPass=pass;
+  void saveState().catch(()=>{});
+  if(resume)resumeWorkoutReviews();
+  return true;
+}
 window.addEventListener("rw-native", () => {
+  if (appLoaded) adoptNativePass();
   if (["settings","help","connect"].includes(route())) render();
   if (appLoaded && window.RW_NATIVE?.coachWake) { startCoachWakePolling(); syncCoachWake(); }
 });
@@ -26128,6 +26138,7 @@ const premiumBridge=RWPremium.install({
 (async () => {
   try { await load(); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card">Couldn't open this device's storage (${esc(e.message)}). Private browsing can block it.</div>`; window.__brLaunch?.mark("storage-failed"); dispatchEvent(new Event("br-app-ready")); return; }
   appLoaded = true;
+  adoptNativePass(false);
   setTimeout(checkStoredTotals, 5000);
   void diagStart();
   // One-time disclosure for testers (the iPhone beta), before anything is sent. Web users see the switch in Settings.
