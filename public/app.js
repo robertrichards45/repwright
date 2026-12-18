@@ -17416,11 +17416,78 @@ async function coachAddCardio(q,hit){
     "Only today’s workout changes. Your plan stays the same.",`Add ${hit.minutes} minutes of ${pick.n} at the end`);
   return true;
 }
+// "How much have I lifted today": weight × reps over finished working sets in this workout, read-only.
+async function coachVolumeToday(q){
+  const rows=ACTIVE.exercises.flatMap(e=>e.kind==="strength"&&!e.timed&&!e.assisted?e.sets.filter(z=>z.done&&z.t==="n"&&Number(z.w)>0&&Number(z.r)>0).map(z=>({e,z})):[]);
+  const units=new Set(rows.map(x=>x.z.u||S.settings.units));
+  if(!rows.length){await coachPost(q,"No weighted working sets are logged in this workout yet.",{movementNoWriteAt:Date.now()});return true;}
+  if(units.size>1){await coachPost(q,"This workout mixes pounds and kilograms, so I won’t add them up. Check each lift in Train.",{movementNoWriteAt:Date.now()});return true;}
+  const unit=[...units][0], total=rows.reduce((t,{z})=>t+Number(z.w)*Number(z.r),0), lifts=new Set(rows.map(x=>x.e.name)).size;
+  await coachPost(q,`So far today: ${Math.round(total).toLocaleString()} ${unit} across ${rows.length} working ${rows.length===1?"set":"sets"} of ${lifts} ${lifts===1?"lift":"lifts"} (weight × reps, warm-ups and bodyweight sets not counted).`,{movementNoWriteAt:Date.now()});
+  return true;
+}
+// "That set was 6 reps not 8" / "I did 185 for 5 on that last one": the last logged set of this workout, corrected
+// through the same guarded edits Guided uses. Undo: "undo that".
+async function coachCorrectLastSet(q,hit){
+  const workout=ACTIVE, found=guidedLastSetForEdit(workout), last=found?.ok?found.latest:null;
+  if(!last||last.exercise.kind!=="strength")return coachPost(q,"I couldn’t find a logged lifting set in this workout to correct. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const label=`${last.exercise.name}, set ${setLabelSeq(last.exercise)[last.si]}`, before=`${last.set.r||"?"} reps at ${last.set.w||"?"} ${last.set.u||S.settings.units}`;
+  if(hit.weight!=null&&hit.unit!==S.settings.units)return coachPost(q,`This workout uses ${S.settings.units}. Nothing changed.`,{movementNoWriteAt:Date.now()}),true;
+  const prior={r:last.set.r,w:last.set.w,u:last.set.u};
+  let r=await dispatchGuidedAction({type:"update_set",value:String(hit.reps),exercise:last.exercise.uid,set:last.set.id,target:guidedWorkoutKey(workout)});
+  if(r?.ok&&hit.weight!=null)r=await dispatchGuidedAction({type:"update_set_load",value:String(hit.weight),unit:hit.unit,exercise:last.exercise.uid,set:last.set.id,target:guidedWorkoutKey(workout)});
+  if(!r?.ok)return coachPost(q,"That set changed before I could correct it. Check Train. Nothing else changed.",{movementNoWriteAt:Date.now()}),true;
+  const after=`${last.set.r} reps at ${last.set.w} ${last.set.u||S.settings.units}`;
+  await coachPost(q,`Corrected ${label}: ${before} → ${after}.`,{change:{id:coachChangeId(),status:"saved",title:`Correct ${label}`,rows:[],
+    undo:{type:"setValues",workout:workout.id,exercise:last.exercise.uid,set:last.set.id,prior,after:{r:last.set.r,w:last.set.w,u:last.set.u}}}});
+  return true;
+}
+// Rest between sets for the rest of today: one lift ("make my rest 60 seconds on curls") or all ("shorter rest").
+async function coachRestTarget(q,hit){
+  const list=ACTIVE.exercises.filter(e=>!e.skipped&&e.kind==="strength"&&e.sets.some(z=>!z.done));
+  const targets=hit.all?list:list.filter(e=>e.name===hit.exercise);
+  if(!targets.length)return coachPost(q,"There are no unfinished lifting sets to change the rest for. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const ops=targets.map(e=>{const cur=Number.isInteger(e.target?.rest)?e.target.rest:manualRestDefault(e);
+    return {op:"rest",exercise:e.name,rest:hit.seconds??Math.max(30,Math.min(300,cur+hit.delta)),why:"you asked"};});
+  await coachTodayChange(q,ops,"Only today’s rest times change. A timer that’s already running isn’t changed.",hit.all?(hit.delta<0?"Shorter rest today":"Longer rest today"):`${targets[0].name}: ${hit.seconds}s rest today`);
+  return true;
+}
+// "Add lateral raises": one library exercise at the end of today (3 sets), checked against equipment and rules.
+async function coachAddExercise(q,hit){
+  const x=RWCoachActions.matchExercise(String(hit.name||""),coachKnownExercises(),[]);
+  if(!x)return coachPost(q,`I couldn’t find “${hit.name}” in the exercise library. Try the name shown in Library. Nothing changed.`,{movementNoWriteAt:Date.now()}),true;
+  const cardio=kindOf(EXI.get(x.id)||x)==="cardio";
+  await coachTodayChange(q,[{op:"add",exId:x.id,reps:cardio?"10 min":"12",sets:cardio?1:3,why:"you asked"}],"Only today’s workout changes. Your plan stays the same.",`Add ${x.n} at the end`);
+  return true;
+}
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
+  if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
+  if(hit.action==="time_left"&&ACTIVE){
+    const left=Math.max(0,Math.ceil(sessionMinutes(ACTIVE.exercises)));
+    await coachPost(q,left?`About ${left} min left at your planned sets, rests and cardio. It’s an estimate; your pace sets the real time.`:"You’re at the end: nothing unfinished is left in this workout.",{movementNoWriteAt:Date.now()});
+    return true;
+  }
+  if(hit.action==="add_intervals"&&ACTIVE){
+    const ids={rower:"rowing-machine-intervals",rowing:"rowing-machine-intervals",row:"rowing-machine-intervals",elliptical:"elliptical-intervals","air bike":"air-bike-intervals","assault bike":"air-bike-intervals",treadmill:"treadmill-sprints"};
+    const exId=ids[hit.machine]||"spin-bike-intervals";
+    const fmt=s=>s%60===0?`${s/60} min`:`${s} s`;
+    await coachTodayChange(q,[{op:"add",exId,sets:hit.rounds,reps:`${hit.work} s hard`,rest:hit.recovery,load:"Hard (8/10)",why:"you asked"}],
+      "Only today’s workout changes. Each round is a timed work block followed by easy recovery.",`Add ${hit.rounds} × ${fmt(hit.work)} hard / ${fmt(hit.recovery)} easy at the end`);
+    return true;
+  }
+  if(hit.action==="correct_last"&&ACTIVE)return coachCorrectLastSet(q,hit);
+  if(hit.action==="rest_target"&&ACTIVE)return coachRestTarget(q,hit);
+  if(hit.action==="add_exercise"&&ACTIVE)return coachAddExercise(q,hit);
+  if(hit.action==="skip_last"&&ACTIVE){
+    const last=[...ACTIVE.exercises].reverse().find(e=>!e.skipped);
+    if(!last||started(last)){await coachPost(q,last?`${last.name} already has logged sets, so it stays. Nothing changed.`:"There’s nothing left to remove.",{movementNoWriteAt:Date.now()});return true;}
+    await coachTodayChange(q,[{op:"remove",exercise:last.name,why:"you asked to drop the last exercise",explicit:true}],`${last.name} comes out of this workout only. Your plan stays the same.`,`Remove ${last.name} from today`);
+    return true;
+  }
   if(hit.action==="reorder"&&ACTIVE){
     // "Flip rows and curls" swaps their places; "do curls before rows" puts curls first. Unstarted lifts only.
     const names=hit.before?[hit.first,hit.second]:[hit.first,hit.second];
@@ -17832,6 +17899,15 @@ async function coachActiveWrite(P,{lease}={}) {
     :{type:"active",before:P.expectedWorkout,after:applied}};
 }
 const COACH_UNDO = {
+  // A corrected logged set ("that set was 6 reps not 8") goes back to what it was, if nothing changed it since.
+  async setValues(u) {
+    const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null, z=e?.sets.find(r=>r.id===u.set);
+    if(!z||!z.done||String(z.r)!==String(u.after.r)||String(z.w)!==String(u.after.w))return {ok:false,message:"That set changed after the correction. Check Train."};
+    Object.assign(z,{r:u.prior.r,w:u.prior.w,u:u.prior.u});
+    try{await saveActive();}catch(error){warnSave(error);return {ok:false,message:"The undo couldn’t be saved. Check Train."};}
+    render();
+    return {ok:true,message:`${e.name}: that set is back to ${u.prior.r} reps at ${u.prior.w} ${u.prior.u||S.settings.units}.`};
+  },
   async openLoad(u) {
     const e=ACTIVE&&ACTIVE.id===u.workout?ACTIVE.exercises.find(x=>x.uid===u.exercise):null;
     const rows=(u.sets||[]).map(b=>({b,z:e?.sets.find(z=>z.id===b.id)}));
@@ -23242,8 +23318,15 @@ async function ask(q,options={}) {
     if(!coachBusy&&coachTypedQueue.length){const next=coachTypedQueue.shift();setTimeout(()=>{void ask(next.q,next.options);},0);}
   }
 }
+// Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
+// not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
+const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
+  if(route()==="coach"&&ACTIVE&&!coachIntentDepth&&!pendingCoachChange()){
+    const early=coachIntentClassify(q);
+    if(early&&(COACH_EARLY_INTENTS.has(early.intent)||early.intent==="next_info"&&early.read)&&await coachIntentTyped(q))return;
+  }
   if(route()==="coach"){
     if(await handleSingleSetRefusal(q,"answers"))return;
     const settingRequest=parseCoachSettingRequest(q);
@@ -24352,13 +24435,16 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
         : exs.some(e => e.exId === x.id && !e.skipped) ? `${x.n} is already in today's session` : null;
       if (bad) { rejected.push(bad); continue; }
       const cardio = kindOf(x) === "cardio";
-      exs.push(makeExercise({exId:x.id, sets:1, reps:String(c.reps || ""), rest:0, load:c.load || "", ...(cardio ? {kind:"cardio"} : {})}));
-      diff.push(`Add ${c.reps} of ${x.n.replace(/ — (.+)$/, " ($1)")} at the end — ${c.why || ""}`);
+      const n = Math.max(1, Math.min(cardio ? 30 : 6, Number(c.sets) || 1));
+      const added = makeExercise({exId:x.id, sets:n, reps:String(c.reps || ""), rest:cardio ? (Number(c.rest) || 0) : 60, load:c.load || "", ...(cardio ? {kind:"cardio"} : {})});
+      if (!cardio) added.target.rest = manualRestDefault(added);
+      exs.push(added);
+      diff.push(cardio && Number(c.rest) > 0 ? `Add ${x.n.replace(/ — (.+)$/, " ($1)")}: ${n} rounds of ${c.reps}, ${c.rest} s easy at the end — ${c.why || ""}` : cardio ? `Add ${c.reps} of ${x.n.replace(/ — (.+)$/, " ($1)")} at the end — ${c.why || ""}` : `Add ${x.n}: ${n} × ${c.reps} at the end — ${c.why || ""}`);
       continue;
     }
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
-    if (started(e) && c.op !== "sets" && c.op !== "reps") { rejected.push(`${e.name} already has logged sets`); continue; }
+    if (started(e) && c.op !== "sets" && c.op !== "reps" && c.op !== "rest") { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
@@ -24371,6 +24457,7 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
       if (exs.indexOf(e) < at || !between.length) { rejected.push(`${e.name} is already next`); continue; }
       exs.splice(exs.indexOf(e), 1); exs.splice(at, 0, e);
       diff.push(midLift ? `Do ${e.name} next, after ${cur.name} — ${c.why || "you asked"}` : `Do ${e.name} next, before ${cur.name} — ${c.why || "you asked"}`); }
+    else if (c.op === "rest") { const sec = Math.round(Number(c.rest)); if (!(sec >= 15 && sec <= 600)) { rejected.push(`${e.name}: rest must be 15 seconds to 10 minutes`); continue; } if (e.target?.rest === sec) { rejected.push(`${e.name} already rests ${sec}s`); continue; } e.target = {...e.target, rest:sec}; diff.push(`${e.name}: ${sec >= 60 && sec % 60 === 0 ? sec / 60 + " min" : sec + "s"} rest between sets — ${c.why || ""}`); }
     else if (c.op === "order") {
       const o = exs.find(x => x.name === c.other && !x.skipped);
       if (!o) { rejected.push(`"${c.other}" isn't in today's session`); continue; }

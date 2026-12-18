@@ -161,6 +161,16 @@ no false completion claims).
   the last time it was logged, a new heaviest set when it is one, "first time logged" when there's nothing to compare.
   Facts only from saved sets; recommendations stay separate.
 
+- 2026-12-18 batch B10–B11 (matrix 92/92, full local regression): typed Coach now handles on-device — correcting the
+  last logged set ("that set was 6 reps not 8", "change my last set to 7 reps at 175"; Undo restores it; it no longer
+  edits a set from an older workout); weight for a named lift ("bump bench up to 190", "make curls 30 pounds"); rest
+  targets ("make the rest 2 minutes", "60 seconds rest on curls", "shorter rest"); adding a library exercise ("add
+  lateral raises"); removing the last exercise; "something else instead of rows"; "I don't have a cable machine today";
+  "end the workout early" (asks); "go back to bench"; reads of the next set's reps/weight, today's total volume and
+  time left; interval blocks ("30 seconds hard and 60 easy for 10 rounds on the bike") using the interval data model.
+  Bugs fixed: that interval sentence started a 30-second rest timer; "what's my target weight" opened the body-weight
+  goal mid-workout. Not yet: warm-up/cool-down edits from Coach ("add a 5 minute warm-up", "skip the warm-up").
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key

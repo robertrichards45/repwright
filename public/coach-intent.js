@@ -122,7 +122,7 @@
     // Rest.
     if (/\b(?:skip|end|stop|cut|kill|cancel|done with|over with|no more|forget)\b(?: (?:the|my|this))? ?(?:rest|resting|timer|break)\b|\bdo not need (?:the |any |more )?rest\b|\brest is over\b|\bdone resting\b|\bno rest\b/.test(t) && !/\bthe rest (?:of|after)\b|\brest of (?:it|the|my|this|today)\b/.test(t))
       return resting || paused ? out("rest_skip", "skip rest") : null;
-    if (/\b(?:more|another|extra|longer|extend|add)\b/.test(t) && /\b(?:rest|time|seconds?|minute|break)\b/.test(t) && !/\b(?:set|sets|reps?|weight|pounds?|lb|kg|exercise)\b/.test(t)) {
+    if (/\b(?:more|another|extra|longer|extend|add)\b/.test(t) && /\b(?:rest|time|seconds?|minute|break)\b/.test(t) && !/\b(?:set|sets|reps?|weight|pounds?|lb|kg|exercise|hard|easy|rounds?|intervals?|sprints?|bike|row|rower|treadmill|elliptical|warm ?up|cool ?down|cardio|cycling)\b/.test(t)) {
       const s = seconds(t) || 30;
       if (s < 5 || s > 300) return null;
       return resting ? out("rest_more", `add ${s} seconds to my rest`, {seconds:s}) : out("rest_start", `start rest for ${s} seconds`, {seconds:s});
@@ -181,6 +181,72 @@
     if (/^(?:make it|go|let us go|i want to go|i need to go|put more|more)? ?(?:heavier|lighter)(?: please| now| next set| on the next set)?$|^(?:go|let us go) (?:up|down) (?:in|on) weight$/.test(t))
       return out("weight_feel", /heavier|up/.test(t) ? "make it heavier" : "make it lighter", {heavier:/heavier|up/.test(t)});
 
+    // Reads of the next set's targets: "how many reps should I do", "what's my target weight", "what am I lifting next".
+    if (ctx.active && /^(?:how many reps (?:should|do) i (?:do|go for|aim for)(?: on this(?: set)?| next| now)?|what(?: is)? (?:my |the )?(?:target|goal) reps|how many reps (?:am i|are we) (?:doing|going for))$/.test(t))
+      return out("next_info", "how many reps for my next set", {read:"reps"});
+    if (ctx.active && /^(?:what(?: is)? (?:my |the )?(?:target|working) (?:weight|load)(?: (?:for )?(?:this|the next|my next) set)?|what (?:weight|load) am i (?:using|lifting|doing)(?: next| now| on this set)?|what am i lifting(?: next| now)?)$/.test(t))
+      return out("next_info", "what is the weight for my next set", {read:"load"});
+    // Today's total so far: "how much have I lifted today".
+    if (ctx.active && /^(?:how much (?:weight )?have i (?:lifted|moved|done)(?: today| so far| in total)*|what(?: is)? my (?:total )?(?:volume|tonnage)(?: today| so far)*|total (?:volume|weight)(?: today| so far)?)$/.test(t))
+      return out("volume_today", null, {action:"volume_today"});
+    // A logged set said again with different numbers: "that set was 6 reps not 8", "I did 185 for 5 on that last one".
+    let cm = /^(?:no |actually |wait |sorry |oops )?(?:that|the last|my last|the previous|my previous) set was (\d{1,2})(?: reps?)?(?: not \d{1,2}(?: reps?)?)?(?: at (\d{2,4}(?:\.\d{1,2})?))?$/.exec(t)
+      || /^(?:change|fix|correct|make|update|edit|log) (?:my |the |that )?(?:last|previous) set (?:to|as) (\d{1,2}) reps?(?: at (\d{2,4}(?:\.\d{1,2})?))?$/.exec(t);
+    if (cm && ctx.active) return out("correct_last", null, {action:"correct_last", reps:Number(cm[1]), ...(cm[2] ? {weight:Number(cm[2]), unit} : {})});
+    cm = /^(?:i |actually i |no i )?(?:did|got|lifted|hit) (\d{2,4}(?:\.\d{1,2})?) (?:for|x) (\d{1,2})(?: reps?)? (?:on|for) (?:that|the|my) (?:last|previous)(?: one| set)?$/.exec(t);
+    if (cm && ctx.active) return out("correct_last", null, {action:"correct_last", reps:Number(cm[2]), weight:Number(cm[1]), unit});
+    // Weight for a named lift: "bump bench up to 190", "lower the weight on rows to 110", "make curls 30 pounds".
+    cm = new RegExp(`^(?:bump|raise|increase|lower|drop|reduce|change|set|make|put|move)(?: up| down)? (?:the (?:weight|load) (?:on|for) )?(?:my |the )?(.+?)(?: weight| load)?(?: up| down)? (?:to |at )?(\\d{1,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(t);
+    if (cm && ctx.active && !/\b(?:sets?|reps?|minutes?|seconds?|rest)\b/.test(cm[1])) {
+      const named = exerciseIn(cm[1], ctx), w = Number(cm[2]), u = cm[3] ? UNITS[cm[3]] : unit;
+      if (named && w > 0 && w <= 2000 && !(w <= 20 && !cm[3])) return out("weight_named", `change my remaining ${named.toLowerCase()} sets to ${w} ${u}`, {exercise:named, weight:w, unit:u});
+    }
+    // Rest between sets (a target, not the running timer): "make the rest 2 minutes", "60 seconds rest on curls",
+    // "shorter rest please".
+    cm = /^(?:make|set|change|put|keep)(?: (?:the|my))? rests?(?: time)?(?: between sets)? (?:to |at )?(\d{1,3}|a|one|two|three) ?(seconds?|secs?|minutes?|mins?)(?: (?:on|for) (?:the |my )?(.+?))?(?: today| please)?$/.exec(t)
+      || /^(?:rest|give me) (\d{1,3}) ?(seconds?|secs?|minutes?|mins?) (?:of rest )?between (?:sets|each set)(?: (?:on|for) (?:the |my )?(.+?))?(?: today)?$/.exec(t);
+    if (cm && ctx.active) {
+      const n = {a:1, one:1, two:2, three:3}[cm[1]] ?? Number(cm[1]), sec = /^m/.test(cm[2]) ? n * 60 : n;
+      const named = cm[3] ? exerciseIn(cm[3], ctx) : null;
+      if (sec >= 15 && sec <= 600 && (!cm[3] || named)) return out("rest_target", null, {action:"rest_target", seconds:sec, exercise:named || ctx.current, all:false});
+    }
+    if (ctx.active && /^(?:(?:can (?:we|i|you) )?(?:do |have |use |make it |give me )?(?:shorter|less|quicker) rests?(?: (?:periods?|times?|between sets))?|cut (?:the |my )?rests? (?:down|shorter)|(?:shorten|reduce) (?:the |my )?rests?(?: (?:periods?|times?))?)(?: today| please| for the rest of the workout)*$/.test(t))
+      return out("rest_target", null, {action:"rest_target", delta:-30, all:true});
+    if (ctx.active && /^(?:(?:can (?:we|i|you) )?(?:do |have |use |make it |give me )?(?:longer|more) rests? (?:periods?|times?|between sets)|(?:lengthen|increase) (?:the |my )?rests?(?: (?:periods?|times?))?)(?: today| please| for the rest of the workout)*$/.test(t))
+      return out("rest_target", null, {action:"rest_target", delta:30, all:true});
+    // Adding a lift today: "add lateral raises", "add face pulls at the end" (names checked against the library).
+    cm = /^(?:let us |can you |please |also |i want to |could you )?(?:add|throw in|put in|include|tack on)(?: some| a few sets of| a couple sets of| an?)? (.+?)(?: at the end| to the end| after| too| as well| to (?:today|this workout|the workout)| today| please)*$/.exec(t);
+    if (cm && ctx.active && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
+      return out("add_exercise", null, {action:"add_exercise", name:cm[1]});
+    if (ctx.active && /^(?:remove|drop|skip|cut|delete|take out|lose) (?:the )?(?:last|final) (?:exercise|lift|movement|one)(?: today)?$/.test(t))
+      return out("skip_last", null, {action:"skip_last"});
+    // "Give me something else instead of lunges" / "something different for curls".
+    cm = /^(?:give me|i want|let us do|can i do|i need) (?:something|anything) (?:else|different|other)(?: (?:instead of|than|for|in place of) (?:the |my )?(.+?))?$/.exec(t)
+      || /^(?:something|anything) (?:else|different) (?:instead of|for) (?:the |my )?(.+?)$/.exec(t);
+    if (cm && ctx.active) { const named = cm[1] ? exerciseIn(cm[1], ctx) : ctx.current; if (named) return out("replace_any", `swap ${named.toLowerCase()} for something else`, {exercise:named}); }
+    // Missing equipment today: "I don't have a cable machine today", "no barbell today".
+    cm = /^(?:i |we )?(?:do not|dont|don't) have (?:a |an |any |the )?(barbell|barbells|bar|cable machine|cable|cables|cable tower|machine|machines|bench|rack|squat rack|smith machine|kettlebell|kettlebells|dumbbells|leg press)(?: here| today| at this gym| right now)*$/.exec(t)
+      || /^(?:no|there is no|there are no) (barbell|barbells|bar|cable machine|cable|cables|cable tower|machines|bench|rack|squat rack|smith machine|kettlebells|dumbbells|leg press)(?: here| today| at this gym| right now| available)*$/.exec(t);
+    if (cm && ctx.active) return out("no_gear", `replace all ${cm[1].replace(/s$/, "").replace(/^(?:cable machine|cable tower)$/, "cable")} exercises`, {gear:cm[1]});
+    // Ending early: "end the workout early", "I'm stopping here".
+    if (/^(?:end|finish|stop|wrap up) (?:the |my |this )?(?:workout|session|training)? ?(?:early|now|here|already)$|^(?:i am|i'm|we are) (?:stopping|ending|finishing) (?:here|now|early|for today)$/.test(t))
+      return ctx.active && !question ? out("finish_workout", "finish my workout") : null;
+    // "Go back to bench" / "back to rows": that lift now, when it still has unfinished sets.
+    cm = /^(?:let us |can we |i want to )?(?:go back|get back|return|head back|switch back) to (?:the |my )?(.+?)(?: now)?$|^(?:back to|restart|resume) (?:the |my )?(.+?)$/.exec(t);
+    if (cm && ctx.active && !/\b(?:how|way|what|before|it|that|this|normal|original|previous)\b/.test(cm[1] || cm[2])) { const named = exerciseIn(cm[1] || cm[2], ctx); if (named) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
+    // Intervals: "30 seconds hard and 60 seconds easy for 10 rounds on the bike" — one interval block at the end today.
+    if (ctx.active && /\b(?:hard|fast|sprint|work|on)\b/.test(t) && /\b(?:easy|slow|recovery|recover|off|rest)\b/.test(t) && /\b(?:rounds?|times|x \d|intervals?)\b/.test(t)) {
+      const work = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?) (?:of )?(?:hard|fast|sprint|sprinting|work|on|all out)/.exec(t);
+      const rec = /(\d{1,3}) ?(seconds?|secs?|s|minutes?|mins?) (?:of )?(?:easy|slow|recovery|recover|off|rest)/.exec(t);
+      const rounds = /(\d{1,2}) (?:rounds?|times|intervals?)\b|\bx ?(\d{1,2})\b|(?:rounds?|times) of (\d{1,2})/.exec(t);
+      const toSec = m => m ? Number(m[1]) * (/^m/.test(m[2]) ? 60 : 1) : 0;
+      const machine = (/\b(rower|rowing|row|treadmill|elliptical|air bike|assault bike|bike|cycling|spin)\b/.exec(t) || [, "bike"])[1];
+      const w = toSec(work), r = toSec(rec), n = rounds ? Number(rounds[1] || rounds[2] || rounds[3]) : 0;
+      if (w >= 5 && w <= 600 && r >= 5 && r <= 600 && n >= 1 && n <= 30) return out("add_intervals", null, {action:"add_intervals", work:w, recovery:r, rounds:n, machine});
+    }
+    // How long is left: "how long is the rest of my workout", "how much longer".
+    if (ctx.active && /^(?:how (?:much )?long(?:er)? (?:is|will) (?:the rest of )?(?:my |this |the )?(?:workout|session)(?: take)?(?: left)?|how much longer(?: is (?:my |this |the )?(?:workout|session))?|how much time is left(?: in (?:my |this |the )?(?:workout|session))?|how long do i have left|when will i be done|how long until i am done)$/.test(t))
+      return out("time_left", null, {action:"time_left"});
     // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
     const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));
     if (tl && ctx.active && !asks) { const n = Number(tl[1]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }
