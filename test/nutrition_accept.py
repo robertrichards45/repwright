@@ -348,6 +348,62 @@ async def correct_exact_manual_diary_entry(browser):
     await ctx.close()
 
 
+async def jump_to_saved_diary_date(browser):
+    ctx=await browser.new_context(viewport={"width":320,"height":700},timezone_id="America/New_York",service_workers="block")
+    posts=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            posts.append(r.request.method)
+            return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    page.set_default_timeout(6000)
+    await page.clock.install(time="2026-12-09T23:58:00-05:00")
+    await page.goto(BASE+"/#fuel")
+    await page.evaluate("""async()=>{
+      await RWDB.put('meals','2026-10-17',[{id:'older',name:'October lunch',cal:250,protein:12}]);
+      await RWDB.put('meals','2026-12-09',[{id:'today',name:'December dinner',cal:470,protein:20}]);
+    }""")
+    await page.reload()
+    journal=page.get_by_role("region",name="Daily log")
+    choose=page.get_by_role("button",name="Choose journal date",exact=True)
+    await expect(journal).to_contain_text("December dinner")
+    before=await page.evaluate("()=>RWDB.all('meals')")
+    await expect(choose).to_be_visible(timeout=3000)
+    draft=page.get_by_role("textbox",name="Describe a meal")
+    await draft.fill("Unsaved meal")
+    await choose.click()
+    await expect(page.get_by_role("dialog",name="Choose journal date")).to_have_count(0)
+    await expect(draft).to_have_value("Unsaved meal")
+    await draft.fill("")
+    await choose.click()
+    dialog=page.get_by_role("dialog",name="Choose journal date")
+    field=dialog.get_by_label("Journal date")
+    await field.fill("2026-12-12")
+    await dialog.get_by_role("button",name="Show date").click()
+    await expect(dialog.get_by_role("status")).to_contain_text("today or an earlier date")
+    await field.fill("2026-10-17")
+    await expect(journal).to_contain_text("December dinner")
+    await dialog.get_by_role("button",name="Show date").click()
+    await expect(dialog).to_have_count(0)
+    await expect(journal).to_contain_text("October lunch")
+    await expect(journal).not_to_contain_text("December dinner")
+    await expect(choose).to_be_focused()
+    await page.clock.fast_forward(130_000)
+    await page.evaluate("()=>window.dispatchEvent(new Event('focus'))")
+    await expect(journal).to_contain_text("October lunch")
+    await choose.click()
+    await dialog.get_by_role("button",name="Today",exact=True).click()
+    await expect(journal).to_contain_text("Nothing logged.")
+    await choose.click()
+    await expect(field).to_have_value("2026-12-10")
+    await dialog.get_by_role("button",name="Cancel").click()
+    await page.get_by_role("button",name="Previous day").click()
+    await expect(journal).to_contain_text("December dinner")
+    assert await page.evaluate("()=>RWDB.all('meals')")==before and not posts
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -885,6 +941,7 @@ async def main():
         assert await coach.evaluate("()=>!__nutritionPhoneSpeech.length&&!__nutritionNative.some(m=>m.type==='guidedCue')")
         assert not requests,requests
         await coach_ctx.close()
+        await jump_to_saved_diary_date(browser)
         await direct_train_typed_portion(browser)
         await correct_exact_manual_diary_entry(browser)
         await browser.close()

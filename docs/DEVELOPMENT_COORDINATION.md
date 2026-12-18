@@ -319,3 +319,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Scope: read-only trend presentation in `public/body-measurements.js` and the Body chart mount in `public/app.js`, with the existing body measurement unit and browser fixtures. Optional recorded measurements get their own comparisons instead of appearing only in raw History. Like methods and sides stay separate. No measurement writer, backup format, Coach action, or native bridge changes.
 - Acceptance: a local browser fixture saves and revisits both arms with differing methods; only comparable readings show a delta and plotted trend. Browser and unit evidence do not establish physical iPhone behavior.
+
+## Dot · Nutrition journal date navigation · 2026-12-18
+
+- Scope: the Daily log date picker and read-only day selection in `public/app.js`, plus the existing Nutrition browser fixture. No changes to nutrition writes, photo/barcode processing, Coach, or native code.
+- Acceptance: navigate directly to an older diary date, return to local Today after midnight, preserve an unsaved meal description, and leave both saved days untouched.
