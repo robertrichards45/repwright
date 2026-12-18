@@ -18,7 +18,7 @@ async def main():
         await page.goto(BASE+"/#coach")
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await ctx.set_offline(True);await page.reload()
-        await page.get_by_role("textbox",name="Message").fill("Build me a workout plan for strength, 4 days per week, 40 minutes")
+        await page.get_by_role("textbox",name="Message").fill("Build me a workout plan for strength, 4 days per week, 40 minutes. I don't like full body workouts.")
         await page.get_by_role("button",name="Send",exact=True).click()
         d=page.get_by_role("dialog",name="Draft a new workout plan")
         await expect(d.get_by_label("Primary goal")).to_have_value("strength")
@@ -32,6 +32,10 @@ async def main():
         await expect(page.locator("#rwBuildGoal")).to_have_value("strength")
         await expect(page.locator("#rwBuildDays")).to_have_value("4")
         await expect(page.locator("#rwBuildMinutes")).to_have_value("40")
+        await expect(page.locator("#rwBuildSplit")).to_have_value("focusedAuto")
+        await page.locator('[data-premium="buildRules"]').click()
+        await expect(page.locator(".builder-split-summary")).to_contain_text("Upper / lower")
+        assert not await page.locator(".builder-session-title",has_text="Full body").count()
         assert await page.evaluate("()=>RWDB.all('programs')")==[]
         await page.evaluate("""async()=>{
           const sample=RW.makeStarterProgram(),day=sample.blocks[0].days.find(d=>d.items.some(i=>i.ex==='Barbell bench press'));

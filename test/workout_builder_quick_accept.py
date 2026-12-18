@@ -57,11 +57,33 @@ async def main():
         check("Part 1 of" in r["why"] or len(mins) <= 1, "split cardio is explained")
         budget = await page.locator("#rwBuilderTimeBudget").inner_text()
         check("against your 45-minute limit" in budget and "Shorten" not in budget, f"fits the time limit with phases ({budget})")
+        totals = await page.evaluate("""()=>[...document.querySelectorAll('[data-builder-session]')].map(card=>{
+          const steps=[...card.querySelectorAll('.builder-time-steps dd')].map(step=>Number(step.textContent.split(' ')[0]));
+          return {total:Number(card.querySelector('[data-builder-session-estimate]').textContent.split(' ')[0]), steps};
+        })""")
+        check(all(t["steps"][0] == 7 and t["steps"][2] == 4 and sum(t["steps"]) == t["total"] <= 45 for t in totals),
+              "every session shows its actual warm-up, work, cool-down and full estimate")
+        jump=page.locator('[data-builder-session-jump="0:1"]')
+        await jump.click()
+        await expect(page.locator('[data-builder-session="0:1"] .builder-session-title')).to_be_focused()
+        await expect(jump.locator("[data-builder-jump-time]")).to_have_text(f'{totals[1]["total"]}m')
+        warmup = page.locator('[data-rw-phase-context="builder"][data-rw-phase-target="warmup"]')
+        estimate = page.locator("[data-builder-session-estimate]").first
+        await warmup.fill("15")
+        await expect(estimate).to_have_text(f'{totals[0]["total"] + 8} min total')
+        await expect(jump.locator("[data-builder-jump-time]")).to_have_text(f'{totals[1]["total"] + 8}m')
+        check(await page.locator(".builder-time-over").count() > 0, "changing phase timers immediately identifies sessions over the limit")
+        await warmup.fill("invalid")
+        await expect(estimate).to_have_text("Check phase targets")
+        await warmup.fill("7")
+        await expect(estimate).to_have_text(f'{totals[0]["total"]} min total')
         await page.get_by_role("button", name="Save for later").click()
         await page.wait_for_function("async()=>(await RWDB.all('programs')).length===1")
         saved = await page.evaluate("async()=>{const a=(await RWDB.all('programs'))[0];return Array.isArray(a)?a[1]:a}")
         days = [d for blk in saved["blocks"] for d in blk["days"]]
         check(all(d.get("phaseTargets", {}).get("warmup") == 7 for d in days), "saved plan carries the warm-up target on every session")
+        actual = await page.evaluate("days=>days.map(day=>RWCoachActions.estimateDayMinutes(day))", days)
+        check(actual == [t["total"] for t in totals], "preview time matches the exact saved workouts")
         check(saved["preferences"]["maxCardioBlock"] == "10", "cardio preference saved with the plan")
         check(saved.get("quality") and "checks" in saved["quality"], "plan checks saved with the plan")
         await page.evaluate("async()=>{for(const p of await RWDB.all('programs'))await RWDB.del('programs',Array.isArray(p)?p[0]:p.id)}")
@@ -79,6 +101,14 @@ async def main():
         r = await build(page)
         check("against your 15-minute limit" in await page.locator("#rwBuilderTimeBudget").inner_text(), "15-minute plan stays inside the limit")
         check("You're new" in r["why"], "beginner effort guidance is explained once per session")
+        check(int(dict(r["warm"])["warmup"]) > 0 and int(dict(r["warm"])["cooldown"]) > 0, "short strength session reserves both phase targets")
+
+        print("10 minutes, cycling intervals only")
+        await profile(page, goals=["conditioning"], experience="intermediate", daysPerWeek=2, sessionMin=10,
+                      equipment=["bk"], activities=["intervals"], onlyActivities=True)
+        r = await build(page)
+        check(dict(r["warm"]) == {"warmup":"2","cooldown":"1"}, "compact interval plan retains both phase targets")
+        check(await page.locator(".builder-time-over").count() == 0, "compact interval workouts fit in ten minutes")
 
         print("Manual builder keeps the full form")
         await page.goto(BASE + "/#build/manual"); await page.wait_for_selector("#rwBuildCustomize")
