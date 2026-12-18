@@ -17666,12 +17666,43 @@ async function coachPhaseTurn(q,hit){
   if(result.ok&&hit.phase==="warmup"&&hit.op!=="start"&&guide.enabled())void guide.nextCue();
   return true;
 }
+// Redesign today from plain words (CO-§9, §20): the Workout Builder's adaptive day makes the new exercises with this
+// workout's equipment, the athlete's exclusions and the time that's left; lifts with logged sets (and "keep the first
+// two") stay. A redesign replaces several lifts, so it is always reviewed; "add more chest work" adds only.
+async function coachRedesignToday(q,hit){
+  const list=ACTIVE.exercises.filter(e=>!e.skipped), keepN=Number(hit.keep)||0;
+  const kept=list.filter((e,i)=>started(e)||i<keepN), replace=hit.action==="add_focus"?[]:list.filter(e=>!kept.includes(e));
+  const gear=ACTIVE.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home");
+  const usedMin=Math.round(sessionMinutes(kept.filter(e=>e.sets.some(z=>!z.done))));
+  const minutes=hit.action==="add_focus"?15:Math.max(15,Math.min(60,Math.round(sessionMinutes(list.filter(e=>e.sets.some(z=>!z.done)))-usedMin)||30));
+  let draft;
+  try{draft=premiumBridge.todayWorkout({minutes,focus:hit.focus||"auto",groups:hit.group?[hit.group]:[],feeling:hit.feeling||"normal",gear:gear.filter(k=>k!=="bw")});}
+  catch(error){return coachPost(q,`${error.message||"I couldn’t build that with today’s equipment."} Nothing changed.`,{movementNoWriteAt:Date.now()}),true;}
+  const have=new Set(kept.map(e=>e.exId)), items=(draft.items||[]).filter(it=>!have.has(it.exId)).slice(0,hit.action==="add_focus"?2:6);
+  if(!items.length)return coachPost(q,"The builder didn’t find anything new that fits today’s equipment and your rules. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const ops=[...replace.map(e=>({op:"remove",exercise:e.name,why:"making room for the new plan for today",explicit:true})),
+    ...items.map(it=>({op:"add",exId:it.exId,sets:it.sets,reps:it.reps,rest:it.rest,load:it.load||"",why:hit.action==="add_focus"?`more ${hit.group}`:"built for today"}))];
+  const what=hit.action==="add_focus"?`More ${hit.group} today`:hit.recovery?"Recovery workout today":hit.focus&&hit.focus!=="auto"?`${{upper:"Upper-body",lower:"Lower-body",full:"Full-body",conditioning:"Conditioning"}[hit.focus]||"New"} workout today`:"Something different today";
+  await coachTodayChange(q,ops,`${draft.reason?draft.reason+" ":""}Built by the Workout Builder from this workout’s equipment and your rules, about ${minutes} min.${kept.length?` Kept: ${kept.map(e=>e.name).join(", ")}.`:""} Only today changes; your plan stays the same.`,what,{routine:hit.action==="add_focus"});
+  return true;
+}
+// "Make this harder without adding weight": one more set on each unstarted lift (up to 5) and 15 s less rest.
+async function coachHarderToday(q){
+  const list=ACTIVE.exercises.filter(e=>!e.skipped&&e.kind==="strength"&&!started(e)&&e.sets.length<5);
+  if(!list.length)return coachPost(q,"Every lift left already has logged sets or 5 sets, so I left it. Nothing changed.",{movementNoWriteAt:Date.now()}),true;
+  const ops=list.flatMap(e=>[{op:"sets",exercise:e.name,sets:e.sets.length+1,why:"more work, same weight"},
+    ...(Number.isInteger(e.target?.rest)&&e.target.rest>45?[{op:"rest",exercise:e.name,rest:e.target.rest-15,why:"shorter rest"}]:[])]).slice(0,8);
+  await coachTodayChange(q,ops,"Harder without adding weight: one more set and a little less rest on lifts you haven’t started. Only today changes.","Harder today, same weights");
+  return true;
+}
 async function coachIntentTyped(q){
   if(await coachCompoundRead(q))return true;
   const hit=coachIntentClassify(q);
   if(!hit)return false;
   if(hit.action==="skip_after"&&ACTIVE)return coachSkipAfter(q,hit);
   if(hit.action==="volume_today"&&ACTIVE)return coachVolumeToday(q);
+  if((hit.action==="redesign"||hit.action==="add_focus")&&ACTIVE)return coachRedesignToday(q,hit);
+  if(hit.action==="harder"&&ACTIVE)return coachHarderToday(q);
   if(hit.action==="phase"&&ACTIVE)return coachPhaseTurn(q,hit);
   if(hit.action==="time_left"&&ACTIVE){
     const left=Math.max(0,Math.ceil(sessionMinutes(ACTIVE.exercises)));
@@ -23538,7 +23569,7 @@ async function ask(q,options={}) {
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
-const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase"]);
+const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
   if(route()==="coach"&&ACTIVE&&!coachIntentDepth&&!pendingCoachChange()){
@@ -24629,7 +24660,7 @@ function showTodayChanges(P0, changes, explain, mins = null, title = "Coach sugg
 }
 // Today's workout change from the athlete's own clear words: with "without asking" on it is applied at once through
 // the same verified write (with Undo); otherwise it opens the Adjust-today review as before.
-async function coachTodayChange(q, ops, explain, title) {
+async function coachTodayChange(q, ops, explain, title, opts = {}) {
   if (ops.length === 1 && ops[0].exercise && ["sets","reps"].includes(ops[0].op)) setCoachFocus(ops[0].exercise, {op:ops[0].op, sets:ops[0].sets, reps:ops[0].reps, title});
   const failed = rejected => `I couldn’t change that in today’s workout${rejected?.length ? `: ${rejected.slice(0, 2).join("; ")}` : ""}. Nothing changed.`;
   if (S.settings.coachAutoApply === false || coachCapture) {
@@ -24638,13 +24669,13 @@ async function coachTodayChange(q, ops, explain, title) {
   }
   const P = buildTodayChanges(ACTIVE, ops, explain, null, title);
   if (!P.diff.length || P.fallback) return coachPost(q, failed(P.rejected), {movementNoWriteAt:Date.now()});
-  return offerActiveP(q, {...P, expectedWorkout:JSON.stringify(ACTIVE)}, `${P.title}.`);
+  return offerActiveP(q, {...P, expectedWorkout:JSON.stringify(ACTIVE), ...(opts.routine === false ? {routine:false} : {})}, `${P.title}.`);
 }
 function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach suggestion") {
   const eq = P0.equipmentToday?workoutEquipment(P0.exercises):equipFor(S.activeEquip || "home");
   const r = {changes, explain};
   const exs = cloneEx(P0.exercises); const diff = [], rejected = [];
-  for (const c of (r.changes || []).slice(0, 8)) {
+  for (const c of (r.changes || []).slice(0, 12)) {
     // A new block for today only (Coach "add 10 minutes on the bike"): library, equipment and avoidance rules apply.
     if (c.op === "add") {
       const x = EXI.get(c.exId);
