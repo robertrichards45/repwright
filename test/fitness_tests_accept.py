@@ -171,6 +171,24 @@ async def main():
         h=q.get_by_role("region",name="Fitness test preparation");await expect(h.get_by_role("button",name="Create custom test")).to_be_visible()
         await h.locator("#ftImport").set_input_files(path);await expect(h).to_contain_text("Fitness tests imported")
         imported=await q.evaluate("async()=>await RWDB.get('kv','fitnessTests')");assert imported==state
+        # Same-version actual readings can show a trend without guessing missing events.
+        await h.get_by_role("button",name="Open",exact=True).last.click()
+        await h.locator("#ftDate").fill("2026-12-01")
+        await h.locator('[data-ft-reading="0"]').fill("26")
+        await h.locator("#ftProtocol").check()
+        await h.get_by_role("button",name="Review results").click()
+        await h.get_by_role("button",name="Save reviewed result").click()
+        change=h.get_by_role("region",name="Recent attempt changes")
+        await expect(change).to_be_visible(timeout=3500)
+        await expect(change).to_contain_text("2026-12-01")
+        await expect(change).to_contain_text("2026-12-07")
+        await expect(change).to_contain_text("+4 rep")
+        await expect(change).to_contain_text("Not recorded in both attempts")
+        before_changes=await q.evaluate("()=>RWDB.get('kv','fitnessTests')")
+        await h.get_by_role("button",name="Back to tests").click()
+        await h.get_by_role("button",name="Open",exact=True).first.click()
+        await expect(change).to_have_count(0)
+        assert await q.evaluate("()=>RWDB.get('kv','fitnessTests')")==before_changes
         # Point rules use the same score engine and preserve minimum event thresholds.
         await g.get_by_role("button",name="Create custom test").click()
         await g.locator("#ftName").fill("Points example")

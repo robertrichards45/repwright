@@ -112,3 +112,23 @@ test('fitness test history rejects unmatched readings rather than silently dropp
   assert.deepEqual(await M.validateState(stored,digest),stored);
   assert.deepEqual(M.normalizeReadings(t.spec,{...valid,run:null}),valid);
 });
+
+test('recent attempt changes use only two unambiguous dates on the original test version',async()=>{
+ let state=await M.addVersion(null,spec(),digest);
+ state=await M.addVersion(state,{...spec(),version:'v2'},digest);
+ const [original,revised]=state.tests, today='2026-12-09';
+ const save=(test,id,date,readings)=>{state=M.addResult(state,test,{id,date,today,confirmed:true,readings});};
+ save(original,'earlier','2026-12-03',{push:{value:25,unit:'rep'},run:{value:12,unit:'min'}});
+ save(original,'latest','2026-12-06',{push:{value:28,unit:'rep'},run:{value:700,unit:'s'}});
+ save(revised,'revised','2026-12-08',{push:{value:41,unit:'rep'}});
+ const snapshot=JSON.stringify(state);
+ const changes=M.recentAttemptChanges(original,state.results,today);
+ assert.equal(changes.previousDate,'2026-12-03');
+ assert.equal(changes.latestDate,'2026-12-06');
+ assert.deepEqual(changes.events.map(e=>e.change),[3,-20]);
+ assert.equal(M.recentAttemptChanges(revised,state.results,today),null);
+ assert.equal(M.recentAttemptChanges(original,state.results,'2026-12-05'),null);
+ assert.equal(JSON.stringify(state),snapshot);
+ save(original,'same-day','2026-12-06',{push:{value:20,unit:'rep'}});
+ assert.deepEqual(M.recentAttemptChanges(original,state.results,today),{previousDate:'2026-12-03',latestDate:'2026-12-06',ambiguous:true});
+});
