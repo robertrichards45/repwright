@@ -19,7 +19,9 @@ async def main():
             if not u.startswith(BASE+"/"): return await r.abort()
             if u.endswith("/api/health"): return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
             if "/api/ai" in u:
-                calls.append(json.loads(r.request.post_data or "{}")); return await r.fulfill(json={"text":reply["text"]})
+                calls.append(json.loads(r.request.post_data or "{}"))
+                t = reply["text"].pop(0) if isinstance(reply["text"], list) else reply["text"]
+                return await r.fulfill(json={"text":t})
             return await r.continue_()
         await ctx.route("**/*", lb)
         page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
@@ -76,6 +78,22 @@ async def main():
         assert await st() == before and await page.locator("#sheet").count() == 1, "review mode keeps the review"
         await page.locator("#sheet [data-act=close]").first.click()
         print("  ok with auto-apply off the AI's change is reviewed")
+
+        await fresh()
+        r = await say("rows are a joke today", ["Rows are too light, so I'll bump them to 120 so they count.",
+                      "Heavier rows.\n" + BLOCK([{"op":"update","exercise":"Seated cable row","weight":120,"unit":"lb","sets":3}])])
+        s = json.loads(await st())
+        assert open_w(s, R) == [".120"] * 3 and "Nothing was changed" not in r and "couldn" not in r, (r, s)
+        print("  ok a reply that promises a change without the block is asked once more; the block is applied, not called a failure")
+
+        await say("swap my curls for something easier on the elbows", "Hammer curls.\n" + BLOCK([{"op":"replace","from":"Dumbbell curl","to":"Hammer curl"}]))
+        await fresh(auto=False)
+        await say("my elbows hate curls today", "Try hammer curls.\n" + BLOCK([{"op":"replace","from":"Dumbbell curl","to":"Hammer curl"}]))
+        await page.locator("#sheet [data-act=close]").first.click()
+        before = await st()
+        await say("ok which is better for my elbows though", "Hammer curls keep the wrist neutral.")
+        assert await st() == before, "a question that starts with 'ok' never confirms a waiting change"
+        print("  ok 'ok, which is better…?' is a question, not a yes")
 
         n0 = len(calls)
         r = await say("can you change my plan?")

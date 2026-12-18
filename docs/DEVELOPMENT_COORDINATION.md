@@ -365,3 +365,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · distinguish marked days from logged workouts in Progress · 2026-12-18
 
 - Scope: Progress totals, weekly consistency and strength selector in `public/app.js`, plus the records browser fixture. Completion-only entries remain visible in Calendar and History but cannot add a workout, strength option or record to Progress. No change to completion, workout data or Coach.
+
+## Dot · keep barcode photo returns attached to the right scan · 2026-12-18
+
+- Scope: Nutrition's barcode dialog in `public/premium.js` and its browser regression. Older camera/library results cannot replace digits entered more recently or supersede a newer chooser. Cancel preserves the current review. Photos still decode on-device and lookups remain explicit. No changes to Coach, provider calls, or native code.
