@@ -341,3 +341,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · versioned fitness test progress · 2026-12-18
 
 - Scope: read-only recent-attempt differences in `public/fitness-tests.js` and the existing custom fitness unit/browser fixtures. Comparisons use the last two unambiguous dates on the same saved rules version and normalize compatible units. Missing results stay unknown. No new rules or official readiness claims, writes, Coach, or native changes.
+
+## Dot · reusable meals from exact diary rows · 2026-12-18
+
+- Scope: `public/premium.js` Saved Meals review and `public/db.js` local save, plus the existing Nutrition browser fixture. The selected journal date, exact displayed entries, and current saved list are checked together; a stale review saves nothing. No meal diary, Coach, provider, or native changes.

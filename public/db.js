@@ -777,6 +777,35 @@ window.RWDB = (() => {
         return {saved:true,duplicate:false,meals:next};
       },owned?"kv":undefined);
     },
+    async saveReviewedMealPreset({day,expectedDiary,expectedPresets,id,name,indexes,stillCurrent}={}){
+      const fail=reason=>({saved:false,reason});
+      if(!foodCorrectionDay(day)||typeof expectedDiary!=="string"||typeof expectedPresets!=="string"||
+         typeof id!=="string"||!id||typeof name!=="string"||!name.trim()||name.trim().length>60||
+         !Array.isArray(indexes)||!indexes.length||new Set(indexes).size!==indexes.length||
+         indexes.some(i=>!Number.isSafeInteger(i)||i<0)||typeof stillCurrent!=="function")return fail("invalid");
+      const result=await tx("kv","readwrite",async (store,meals)=>{
+        const latest=await req(store.get("state"));
+        const rows=await req(meals.get(day));
+        if(!stillCurrent()||latest?.settings?.nutritionOn===false)return fail("scope");
+        if(!Array.isArray(rows)||JSON.stringify(rows)!==expectedDiary)return fail("diary");
+        const presets=latest?.savedMeals??[];
+        if((latest!=null&&(typeof latest!=="object"||Array.isArray(latest)))||!Array.isArray(presets)||JSON.stringify(presets)!==expectedPresets||
+           presets.length>=100||presets.some(p=>p?.id===id))return fail("presets");
+        const items=[];
+        for(const i of indexes){
+          const row=rows[i];
+          if(!row||typeof row!=="object"||Array.isArray(row))return fail("invalid");
+          const {id:sourceId,...item}=row;
+          items.push(item);
+        }
+        if(!stillCurrent())return fail("scope");
+        const savedMeals=[...presets,{id,name:name.trim(),items}];
+        await req(store.put({...latest,savedMeals},"state"));
+        return {saved:true,savedMeals};
+      },"meals",false);
+      if(result.saved)announce("kv");
+      return result;
+    },
     canCorrectManualFoodEntry, previewManualFoodCorrection,
     async correctManualFoodEntry({day,id,expected,changes}={}){
       if(!foodCorrectionDay(day)||typeof id!=="string"||!id.trim()||typeof expected!=="string")

@@ -404,6 +404,60 @@ async def jump_to_saved_diary_date(browser):
     assert await page.evaluate("()=>RWDB.all('meals')")==before and not posts
     await ctx.close()
 
+async def save_reusable_meal_from_exact_diary(browser):
+    ctx=await browser.new_context(viewport={"width":390,"height":844},timezone_id="UTC",service_workers="block")
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+    page=await ctx.new_page()
+    page.set_default_timeout(6500)
+    await page.clock.set_fixed_time("2026-12-09T12:00:00Z")
+    await page.goto(BASE+"/#fuel")
+    day="2026-12-09"
+    await page.evaluate("""async day=>{
+      const state=(await RWDB.get('kv','state'))??window.__rw.state.S;
+      await RWDB.put('kv','state',{...state,savedMeals:[]});
+      await RWDB.put('meals',day,[{id:'appeared',name:'Turkey wrap',cal:200},{id:'other',name:'Apple',cal:80}]);
+    }""",day)
+    await page.reload()
+    open_saved=page.get_by_role("button",name="Saved meals",exact=True)
+    dialog=page.get_by_role("dialog",name="Saved meals")
+    await open_saved.click()
+    await expect(dialog.get_by_label("Turkey wrap")).to_be_checked()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    # The durable day changes after the sheet opened; the checkbox still shows Turkey wrap.
+    await page.evaluate("""async day=>{
+      const items=await RWDB.get('meals',day);
+      await RWDB.put('meals',day,[{id:'replacement',name:'Soup',cal:160},items[1]]);
+    }""",day)
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("The diary changed",timeout=3500)
+    assert (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]==[]
+    await page.reload()
+    await open_saved.click()
+    await expect(dialog.get_by_label("Soup")).to_be_checked()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    # A newer reusable meal from another window cannot be replaced either.
+    await page.evaluate("""async()=>{
+      const state=await RWDB.get('kv','state');
+      await RWDB.put('kv','state',{...state,savedMeals:[{id:'peer-preset',name:'Peer meal',items:[{name:'Orange',cal:80}]}]});
+    }""")
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("Saved meals changed")
+    assert [row["id"] for row in (await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]]==["peer-preset"]
+    await page.reload()
+    await open_saved.click()
+    await dialog.get_by_label("Apple").uncheck()
+    await dialog.get_by_label("New meal name").fill("Lunch")
+    before=await page.evaluate("d=>RWDB.get('meals',d)",day)
+    await dialog.get_by_role("button",name="Save selected foods").click()
+    await expect(page.locator(".toast")).to_contain_text("Meal saved.")
+    result=(await page.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]
+    assert len(result)==2 and result[0]["id"]=="peer-preset" and result[1]["name"]=="Lunch"
+    assert result[1]["items"]==[{"name":"Soup","cal":160}]
+    assert await page.evaluate("d=>RWDB.get('meals',d)",day)==before
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
@@ -941,6 +995,7 @@ async def main():
         assert await coach.evaluate("()=>!__nutritionPhoneSpeech.length&&!__nutritionNative.some(m=>m.type==='guidedCue')")
         assert not requests,requests
         await coach_ctx.close()
+        await save_reusable_meal_from_exact_diary(browser)
         await jump_to_saved_diary_date(browser)
         await direct_train_typed_portion(browser)
         await correct_exact_manual_diary_entry(browser)
