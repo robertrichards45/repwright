@@ -214,8 +214,15 @@
       if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
     }
     // Sets or reps for the lift you're on: "change this to 15 reps", "make it 4 sets".
-    m = /^(?:change|make|set|switch|do|bump|drop|put) (?:this|it|that)(?: exercise| lift| one)? (?:to |at )?(\d{1,2}) (reps?|sets?)(?: (?:instead|today|now))?$/.exec(t);
-    if (m && ctx.active && ctx.current) return out("prescribe", `change ${ctx.current} to ${Number(m[1])} ${/^r/.test(m[2]) ? "reps" : "sets"}`, {exercise:ctx.current});
+    // "it"/"that" is the lift we were just talking about (a swap or change a moment ago); "this" is the one you're on.
+    m = /^(?:change|make|set|switch|do|bump|drop|put) (this|it|that)(?: exercise| lift| one)? (?:to |at )?(\d{1,2}) (reps?|sets?)(?: (?:instead|today|now))?$/.exec(t);
+    const referent = m && (m[1] !== "this" && ctx.focus || ctx.current);
+    if (m && ctx.active && referent) return out("prescribe", `change ${referent} to ${Number(m[2])} ${/^r/.test(m[3]) ? "reps" : "sets"}`, {exercise:referent});
+    // "Make that permanent" / "keep it like that from now on": the change just made, for future workouts too.
+    if (/^(?:actually |ok |okay |and |also |yes |yeah )?(?:make|keep|do) (?:that|it|this|those|the change|that change|these changes|those changes)(?: change| changes)? (?:permanent(?:ly)?|for good|from now on|going forward|every (?:week|time)|for (?:all )?future workouts|in (?:my|the) (?:plan|program))(?: (?:for|in) (?:all )?(?:future workouts|my (?:plan|program)|the (?:plan|program)))?(?: too| as well)?$|^(?:keep|leave) it (?:like that|that way) (?:from now on|for good|going forward)$|^(?:do|use) (?:that|this|it) (?:from now on|every time|every week|going forward|in future workouts)$/.test(t))
+      return out("make_permanent", null, {action:"make_permanent"});
+    if (/^(?:but |and )?(?:keep|leave) (?:today'?s?|the|my) (?:weights?|loads?|workout)(?: today)?(?: (?:the same|as (?:it is|they are)|alone|unchanged))?(?: today)?$/.test(t))
+      return out("keep_today", null, {action:"keep_today"});
     // "Remove that exercise" / "get rid of this one": the lift you're on.
     if (/^(?:remove|delete|drop|cut|ditch|get rid of|take out|lose) (?:this|that|the current)(?: exercise| lift| one| movement)?$/.test(t) && ctx.active && ctx.current)
       return out("skip_exercise", `skip ${ctx.current}`, {exercise:ctx.current});
