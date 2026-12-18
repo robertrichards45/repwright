@@ -189,7 +189,7 @@ test("strength estimates use only finished, bounded, comparable evidence per ses
   const before=JSON.stringify(rows);
   const result=R.strengthEstimateSeries(rows,"bench",{now:T,day:s=>s.start-DAY});
   assert.deepStrictEqual(result.map(g=>[g.basis,g.points.length]),[["each",2],["total",1]]);
-  assert.deepStrictEqual(result[0].points[0],{date:T-3*DAY,start:T-2*DAY,estimate:105,loadLb:90,reps:5});
+  assert.deepStrictEqual(result[0].points[0],{date:T-3*DAY,start:T-2*DAY,estimate:105,loadLb:90,reps:5,sessionId:"s2"});
   assert.ok(Math.abs(result[0].points[1].loadLb-99.208) < .001);
   assert.strictEqual(result[1].points[0].estimate,210);
   assert.deepStrictEqual(R.strengthEstimateSeries(rows,"other",{now:T}),[]);
