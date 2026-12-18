@@ -1182,7 +1182,7 @@ function workoutReminderSettings(){
       <label class="f">Name for this schedule<input type="text" id="reminderPresetName" maxlength="40" autocomplete="off" placeholder="Night shift"></label>
       <button class="btn sm" data-act="saveReminderPreset">Save draft as preset</button>
       <label class="f">Saved schedule<select id="reminderPresetPick"><option value="">Choose a saved schedule</option>${RWWorkoutReminders.presets(workoutReminderPresets).map(({name})=>opt(name,name,"")).join("")}</select></label>
-      <div class="row wrap"><button class="btn sm" data-act="loadReminderPreset">Load into draft</button><button class="btn sm ghost" data-act="deleteReminderPreset">Delete saved schedule</button></div>
+      <div class="row wrap"><button class="btn sm" data-act="loadReminderPreset">Load into draft</button>${RWWorkoutReminders.replacePreset ? '<button class="btn sm" data-act="updateReminderPreset">Update saved schedule</button>' : ""}<button class="btn sm ghost" data-act="deleteReminderPreset">Delete saved schedule</button></div>
     </details>` : ""}</section>`;
 }
 function readReminderScheduleForm(){
@@ -1208,30 +1208,68 @@ function loadReminderPreset(){
 }
 async function changeReminderPreset(action,expected){
   if(route()!=="settings"||workoutReminderSaving||!RWWorkoutReminders.savePreset)return false;
+  if(action==="update"&&(!expected?.dialog?.isConnected||$("#sheet")!==expected.dialog))return false;
   if(expected&&workoutReminderPresets!==expected.state){toast("Workout reminder settings changed. Choose the preset again.");return false;}
   workoutReminderSaving=true;
   try{
     const before=workoutReminderPresets;
     const next=action==="save"?RWWorkoutReminders.savePreset(before,$("#reminderPresetName")?.value,readReminderScheduleForm())
-      :RWWorkoutReminders.removePreset(before,expected.name);
+      :action==="update"?expected.next:RWWorkoutReminders.removePreset(before,expected.name);
     if(!await RWDB.compareAndPutWorkoutReminderPresets(JSON.stringify(before),next)){
       workoutReminderPresets=(await RWDB.get("kv","workoutReminderPresets"))??null;
-      closeSheet();render();toast("Saved schedules changed in another tab. Review and try again.");return false;
+      if(action!=="update"||$("#sheet")===expected.dialog)closeSheet();
+      if(route()==="settings")render();
+      toast("Saved schedules changed in another tab. Review and try again.");return false;
     }
     workoutReminderPresets=next;
     const pick=route()==="settings"?$("#reminderPresetPick"):null;
     if(pick){
       pick.replaceChildren(new Option("Choose a saved schedule",""),...RWWorkoutReminders.presets(next).map(({name})=>new Option(name,name)));
+      if(action==="update")pick.value=expected.name;
       if(action==="save"){
         pick.value=next.presets.at(-1).name;
         const input=$("#reminderPresetName");
         if(input)input.value="";
       }
     }
-    toast(action==="save"?"Schedule preset saved. Your current reminders didn’t change.":"Preset deleted. Your current reminders didn’t change.");
+    const result={save:"Schedule preset saved.",update:"Schedule preset updated.",delete:"Preset deleted."}[action];
+    toast(result+" Your current reminders didn’t change.");
     return true;
   }catch(e){toast(e.message||"Could not update the saved schedule.");return false;}
   finally{workoutReminderSaving=false;}
+}
+function confirmUpdateReminderPreset(){
+  if(route()!=="settings"||workoutReminderSaving||!RWWorkoutReminders.replacePreset)return;
+  const state=workoutReminderPresets, entry=RWWorkoutReminders.findPreset(state,$("#reminderPresetPick")?.value);
+  if(!entry)return toast("Choose a saved schedule first.");
+  let next;
+  try{next=RWWorkoutReminders.replacePreset(state,entry.name,readReminderScheduleForm());}
+  catch(error){return toast(error.message);}
+  const describe=schedule=>{
+    const hours=`${schedule.start} to ${schedule.end}${schedule.start>schedule.end?" (overnight)":""}`;
+    const quiet=schedule.quietFrom?` · Quiet hours: ${schedule.quietFrom} to ${schedule.quietUntil}`:" · No quiet hours";
+    let label=schedule.mode==="custom"?schedule.days.map(day=>DOWL[day]).join(", "):"Planned workout days";
+    if(schedule.mode==="rotation"){
+      const runs=[];
+      for(const kind of schedule.rotation.pattern.split(", ")){
+        const last=runs.at(-1);
+        if(last?.kind===kind)last.n++;else runs.push({kind,n:1});
+      }
+      label=`Rotation from ${schedule.rotation.anchor}: ${runs.map(({kind,n})=>n===1?kind:`${kind} ×${n}`).join(", ")}`;
+    }
+    return `${label} · ${hours}${quiet}`;
+  };
+  const replacement=next.presets.find(x=>x.name===entry.name);
+  const dialog=sheet(`<h3>Update saved schedule?</h3><p>Replace the saved preset <b>${esc(entry.name)}</b> with this draft. Your current reminders will not change.</p>
+    <p class="small"><b>Saved:</b> ${esc(describe(entry.schedule))}</p>
+    <p class="small"><b>New preset:</b> ${esc(describe(replacement.schedule))}</p>
+    <div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="updateReminderPresetConfirmed">Update preset</button></div>`);
+  const button=dialog.querySelector("#updateReminderPresetConfirmed");
+  button.onclick=async()=>{
+    button.disabled=true;
+    if(await changeReminderPreset("update",{state,name:entry.name,next,dialog})){if(dialog.isConnected)closeSheet();}
+    else button.disabled=false;
+  };
 }
 function confirmRemoveReminderPreset(){
   if(route()!=="settings")return;
@@ -25893,6 +25931,7 @@ document.addEventListener("click", async e => {
     case "dismissReleaseNotice": await dismissReleaseNotice();break;
     case "saveReminderPreset": await changeReminderPreset("save");break;
     case "loadReminderPreset": loadReminderPreset();break;
+    case "updateReminderPreset": confirmUpdateReminderPreset();break;
     case "deleteReminderPreset": confirmRemoveReminderPreset();break;
     case "saveWorkoutReminders": await changeWorkoutReminder("save");break;
     case "snoozeWorkoutReminder": await changeWorkoutReminder("snooze",b.dataset.reminderDate);break;
