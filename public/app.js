@@ -15191,7 +15191,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     return true;
   }
   // Done with one exercise: the unfinished sets of the current lift are skipped; logged sets stay.
-  if((m=/^(?:i'm |i am |im )?(?:done|finished|through) with (?:the |my )?(.+?)(?: for today| now)?$|^(?:finish|end|wrap up|move on from) (?:the |my )?(.+?)(?: for today| now)?$/.exec(t))){
+  if(!/^(?:finish|end)(?: up)? (?:with|on) (?:an? )?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty)\b/.test(t)&&(m=/^(?:i'm |i am |im )?(?:done|finished|through) with (?:the |my )?(.+?)(?: for today| now)?$|^(?:finish|end|wrap up|move on from) (?:the |my )?(.+?)(?: for today| now)?$/.exec(t))){
     const name=m[1]||m[2];
     if(/^(?:workout|session|training|today|it|this|that|everything|all)$/.test(name))return false;
     const hits=coachWorkoutExercise(name).matches;
@@ -15262,7 +15262,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
       const P={...proposeEquip([key],"without"),title:`Today without the ${RW.EQUIP[key].toLowerCase().split(" /")[0]}`};
       const kept=workout.exercises.filter(e=>!e.skipped&&started(e)&&!hasEquip(exOf(e.exId).e,workoutEquipment(workout.exercises).filter(k=>k!==key)));
       if(kept.length)P.rejected=[...(P.rejected||[]),...kept.map(e=>`${e.name} already has logged sets, so it stays as it is`)];
-      if(!P?.diff?.length)return post(`Nothing left in today’s workout uses ${RW.EQUIP[key].toLowerCase()}. Nothing changed.`),true;
+      if(!P?.diff?.length)return post(kept.length?`${kept.map(e=>e.name).join(", ")} already has logged sets, so it stays as it is, and nothing else today uses ${RW.EQUIP[key].toLowerCase()}. Nothing changed.`:`Nothing left in today’s workout uses ${RW.EQUIP[key].toLowerCase()}. Nothing changed.`),true;
       if(S.settings.coachAutoApply!==false)return await offerActiveP(q,{...P,expectedWorkout:JSON.stringify(workout)},`Swapping the ${RW.EQUIP[key].toLowerCase()} exercises for today.`),true;
       await post(`Here’s this workout without ${RW.EQUIP[key].toLowerCase()}. Review it; nothing changes until you accept.`);
       showProposal(P);
@@ -15285,7 +15285,8 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
         const e=hits[0];
         if(next?.e===e)return post(`You’re already on ${e.name}.`),true;
         if(e.sets.some(z=>z.done))return post(`${e.name} already has logged sets. Finish the current exercise, or skip it, and ${e.name} comes back up in order.`),true;
-        await coachTodayChange(q,[{op:"move_next",exercise:e.name,why:"you asked"}],"Only today’s order changes.",`Do ${e.name} next`);
+        const now=/\b(?:switch to|go to|now|first|instead)\b/.test(t);
+        await coachTodayChange(q,[{op:"move_next",exercise:e.name,why:"you asked",...(now?{now:true}:{})}],"Only today’s order changes.",now?`Switch to ${e.name} now`:`Do ${e.name} next`);
         return true;
       }
     }
@@ -17244,7 +17245,7 @@ async function coachAddCardio(q,hit){
   const word=String(hit.machine||"").toLowerCase();
   const eq=ACTIVE?.equipmentToday?workoutEquipment(ACTIVE.exercises):equipFor(S.activeEquip||"home");
   const general=/^(?:cardio|conditioning)$/.test(word);
-  const named=general?null:RWCoachActions.cardioExercise(word.replace(/^(?:stationary|exercise) bike$|^rower$/,m=>m==="rower"?"row":"bike"),EX);
+  const named=general?null:RWCoachActions.cardioExercise({rower:"row","stationary bike":"bike","exercise bike":"bike",treadmill:"treadmill walk"}[word]||word,EX);
   const pick=general?["spin-bike-steady","incline-treadmill-walk","rowing-machine-steady","elliptical-steady","brisk-walk-outdoors"].map(id=>EXI.get(id))
     .find(x=>x&&hasEquip(x.e,eq)&&allowed(x,{...trainingProfile(),equipment:eq})):named;
   if(!pick){await coachPost(q,general?"None of the cardio machines are available with today’s equipment. Nothing changed.":`I don’t know a cardio exercise for “${hit.machine}”. Nothing changed.`,{movementNoWriteAt:Date.now()});return true;}
@@ -17304,7 +17305,9 @@ function coachAsk(q, question, state, choices = null, extra = null) {
 }
 // Routine, undoable workout changes (rest timer, a stated set, small weight steps) apply at once when the athlete
 // has "Do routine workout changes without asking" on (default). Everything else waits for a yes.
-const coachAutoApplies=proposal=>proposal?.routine===true&&S.settings.coachAutoApply!==false;
+// Routine changes apply at once only from typed chat. Spoken requests keep their yes/no step (speech can mishear),
+// and plan-wide changes always ask (CO-§8: permanent or multi-workout changes are confirmed).
+const coachAutoApplies=proposal=>proposal?.routine===true&&S.settings.coachAutoApply!==false&&!coachCapture;
 async function offerCoachChange(q, proposal, apply, say = null) {
   if(coachAutoApplies(proposal)){
     const posted=await offerCoachChangeCard(q,{...proposal},apply,proposal.title+".");
@@ -18005,7 +18008,7 @@ function offerProgramPlan(q, plan, {title, reason, label, confirm, major = true,
   if (notes.length) reason = `${reason || ""}${reason ? " " : ""}Review note: ${notes.join(" ")}`;
   // A plan change the athlete asked for in clear words is routine (saved with Undo and Edit history) unless it
   // removes or clears something, or is a special review (scheduled dates, a lift review, phases, cardio sections).
-  const routine=!scheduledPlan&&!liftReview&&!phaseTarget&&!cardioSection&&!/\b(?:remove|delete|clear|cancel|drop|new plan|rebuild)\b/i.test(String(title||""));
+  const routine=false; // plan edits change future workouts: always reviewed
   return offerCoachChange(q, {title, rows:plan.rows, reason, scopeLabel:label, major,phaseTarget,cardioSection,scheduledPlan,showAllRows,liftReview,workoutTrace:true,routine,
     confirm:confirm || `${title} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`},
     async () => {
@@ -24152,8 +24155,15 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
     else if (c.op === "reps") { const reps = String(c.reps||"").trim(); if (!/^\d{1,2}(?:-\d{1,2})?$/.test(reps) || reps.split("-").some(x => +x < 1 || +x > 50)) { rejected.push(`${e.name}: reps must be 1 to 50`); continue; } const before = e.target?.reps; e.target = {...(e.target || {}), reps}; diff.push(`${e.name}: ${before ? `${before} → ` : ""}${reps} reps on the unfinished sets — ${c.why || "finished sets stay as logged"}`); }
-    else if (c.op === "move_next") { const cur = exs.find(x => !x.skipped && x !== e && x.sets.some(z => !z.done)); const at = cur ? exs.indexOf(cur) : -1; if (!cur || at > exs.indexOf(e)) { rejected.push(`${e.name} is already next`); continue; } exs.splice(exs.indexOf(e), 1); exs.splice(at, 0, e); diff.push(`Do ${e.name} next, before ${cur.name} — ${c.why || "you asked"}`); }
-    else if (c.op === "move_last") { exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
+    else if (c.op === "move_next") {
+      // Mid-lift ("do curls next" with bench half done) means after the lift you're on; otherwise it goes first.
+      const cur = exs.find(x => !x.skipped && x !== e && x.sets.some(z => !z.done)); if (!cur) { rejected.push(`${e.name} is already next`); continue; }
+      const midLift = started(cur) && !c.now, at = exs.indexOf(cur) + (midLift ? 1 : 0);
+      const between = exs.slice(at, exs.indexOf(e)).filter(x => !x.skipped);
+      if (exs.indexOf(e) < at || !between.length) { rejected.push(`${e.name} is already next`); continue; }
+      exs.splice(exs.indexOf(e), 1); exs.splice(at, 0, e);
+      diff.push(midLift ? `Do ${e.name} next, after ${cur.name} — ${c.why || "you asked"}` : `Do ${e.name} next, before ${cur.name} — ${c.why || "you asked"}`); }
+    else if (c.op === "move_last") { if (!exs.slice(exs.indexOf(e) + 1).some(x => !x.skipped)) { rejected.push(`${e.name} is already the last exercise`); continue; } exs.splice(exs.indexOf(e), 1); exs.push(e); diff.push(`Move ${e.name} to the end — ${c.why || ""}`); }
     else rejected.push(`unknown change "${c.op}"`);
   }
   if (mins && sessionMinutes(exs) > mins * 1.1) rejected.push(`AI plan still runs about ${Math.ceil(sessionMinutes(exs))} min — over your ${mins}-minute limit`);

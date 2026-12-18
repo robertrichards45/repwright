@@ -1,0 +1,158 @@
+"""Coach scenario matrix (AI Coach directive §29): many different everyday requests during a workout, each sent to a
+freshly seeded workout with AI off, judged on the saved workout and the reply — not on the wording alone.
+
+Expectation kinds:
+  applied  — the saved workout changed and `check(before, after)` holds (auto-apply on)
+  review   — nothing saved yet; a confirmation card or review sheet is waiting
+  answered — nothing changed and the reply contains `text`
+  unchanged— nothing changed (safety, unclear or out-of-scope requests)
+Set MATRIX_OBSERVE=1 to print every reply. No AI call; failures list the category and words."""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright
+BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
+OBSERVE = os.environ.get("MATRIX_OBSERVE") == "1"
+READY = "()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S"
+SEED = """async(auto)=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
+ Object.assign(s,{imported:true,welcomeDismissed:true});Object.assign(s.settings,{coachAutoApply:auto,units:'lb',aiConsent:false,guideAutoStart:false,restDefault:0});
+ s.activeEquip='gym';await RWDB.put('kv','state',s);await RWDB.put('kv','chat',[]);
+ const row=(p,n,w)=>Array.from({length:n},(_,i)=>({id:p+(i+1),t:'n',w,u:'lb',r:'',done:false}));
+ await RWDB.put('sessions','prev-m',{id:'prev-m',source:'repwright',name:'Upper A',start:now-5*864e5,end:now-5*864e5+3600e3,swaps:[],
+  exercises:[{uid:'p1',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[{id:'p1',t:'n',w:'175',u:'lb',r:'8',done:true,at:now-5*864e5}]}]});
+ await RWDB.put('kv','active',{id:'mx',name:'Upper A',start:now-20*60e3,swaps:[],
+ exercises:[{uid:'b',exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',role:'main',target:{sets:3,reps:'8',rest:90},
+   sets:[{id:'b0',t:'n',w:'180',u:'lb',r:'8',done:true,at:now-90e3},{id:'b1',t:'n',w:'180',u:'lb',r:'',done:false},{id:'b2',t:'n',w:'180',u:'lb',r:'',done:false}]},
+  {uid:'r',exId:'seated-cable-row',name:'Seated cable row',kind:'strength',target:{sets:3,reps:'10',rest:90},sets:row('r',3,'120')},
+  {uid:'c',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:3,reps:'12',rest:60},sets:row('c',3,'25')},
+  {uid:'l',exId:'dumbbell-walking-lunge',name:'Dumbbell walking lunge',kind:'strength',target:{sets:3,reps:'10',rest:60},sets:row('l',3,'40')}]});}"""
+STATE = "async()=>{const a=await RWDB.get('kv','active');return JSON.stringify({rest:(a.restEnd||0)>Date.now(),paused:!!a.restPausedMs||!!a.breakAt,ex:a.exercises.map(e=>[e.exId,e.skipped||'',String(e.target?.reps||''),e.target?.rest??null,e.sets.map(z=>(z.done?'x':'.')+z.w+(z.r?'/'+z.r:'')+(Number.isInteger(z.rir)?'@'+z.rir:''))])})}"
+
+def ex(s, exid):
+    return next((e for e in s["ex"] if e[0] == exid), None)
+def sets(s, exid): return ex(s, exid)[4]
+def open_w(s, exid): return [w for w in sets(s, exid) if w.startswith(".")]
+def done_w(s, exid): return [w for w in sets(s, exid) if w.startswith("x")]
+def only_changed(b, a, *exids):
+    return all(eb == ea for eb, ea in zip(b["ex"], a["ex"]) if eb[0] not in exids) and len(a["ex"]) >= len(b["ex"])
+
+B, R, C, L = "barbell-bench-press", "seated-cable-row", "dumbbell-curl", "dumbbell-walking-lunge"
+A = lambda f: ("applied", f)
+REVIEW, NONE = ("review", None), ("unchanged", None)
+ans = lambda text: ("answered", text)
+
+SCENARIOS = [
+  # Active workout management
+  ("workout", "what's next", ans("Barbell bench press")),
+  ("workout", "what's up next", ans("Barbell bench press")),
+  ("workout", "how many sets do I have left", ans("working sets")),
+  ("workout", "how long have I been working out", ans("minutes")),
+  ("workout", "skip curls", A(lambda b, a: ex(a, C)[1] != "" and only_changed(b, a, C))),
+  ("workout", "I don't want to do lunges today", A(lambda b, a: ex(a, L)[1] != "" and only_changed(b, a, L))),
+  ("workout", "move curls to the end", A(lambda b, a: [e[0] for e in a["ex"]][-1] == C)),
+  ("workout", "move lunges to the end", ans("already the last")),
+  ("workout", "do curls next", A(lambda b, a: [e[0] for e in a["ex"]].index(C) == 1)),
+  ("workout", "switch to curls now", A(lambda b, a: [e[0] for e in a["ex"]].index(C) == 0)),
+  ("workout", "I'm done with bench", REVIEW),
+  ("workout", "finish my workout", REVIEW),
+  ("workout", "let's call it a day", REVIEW),
+  ("workout", "cut whatever's left after rows, I'm cooked", A(lambda b, a: ex(a, C)[1] and ex(a, L)[1] and not ex(a, R)[1])),
+  ("workout", "I'm done after curls", A(lambda b, a: ex(a, L)[1] and not ex(a, C)[1] and not ex(a, R)[1])),
+  ("workout", "I only have 20 minutes", A(lambda b, a: a != b)),
+  ("workout", "I'm running behind. Get me out of here in 20 minutes.", A(lambda b, a: a != b)),
+  # Set logging
+  ("logging", "got 8 at 180", A(lambda b, a: done_w(a, B) == ["x180/8", "x180/8"])),
+  ("logging", "I did 8 reps at 185", A(lambda b, a: done_w(a, B)[-1] == "x185/8")),
+  ("logging", "180 for 7", A(lambda b, a: done_w(a, B)[-1] == "x180/7")),
+  ("logging", "I got eight at 180, but I probably could have done two more.", A(lambda b, a: done_w(a, B)[-1] == "x180/8@2")),
+  ("logging", "8 at 180, 1 in the tank", A(lambda b, a: done_w(a, B)[-1] == "x180/8@1")),
+  ("logging", "that was 8 at 180 rpe 9", A(lambda b, a: done_w(a, B)[-1] == "x180/8@1")),
+  ("logging", "same as last set", REVIEW),
+  ("logging", "log 8 reps at 180", A(lambda b, a: done_w(a, B)[-1] == "x180/8")),
+  # Weight and prescription changes
+  ("edit", "add 10 pounds", A(lambda b, a: open_w(a, B) == [".190", ".190"])),
+  ("edit", "take 5 off", A(lambda b, a: open_w(a, B) == [".175", ".175"])),
+  ("edit", "that was way too heavy", A(lambda b, a: all(float(w[1:]) < 180 for w in open_w(a, B)))),
+  ("edit", "that was too easy", A(lambda b, a: all(float(w[1:]) > 180 for w in open_w(a, B)))),
+  ("edit", "use 185 pounds instead", A(lambda b, a: open_w(a, B) == [".185", ".185"])),
+  ("edit", "change this to 12 reps", A(lambda b, a: ex(a, B)[2] == "12")),
+  ("edit", "give me 2 more sets of curls", A(lambda b, a: len(sets(a, C)) == 5)),
+  ("edit", "add a set to rows", A(lambda b, a: len(sets(a, R)) == 4)),
+  ("edit", "add 10 minutes on the bike at the end", A(lambda b, a: a["ex"][-1][0] == "spin-bike-steady" and a["ex"][-1][2] == "10 min")),
+  ("edit", "finish with 5 minutes on the treadmill", A(lambda b, a: a["ex"][-1][0] == "incline-treadmill-walk" and a["ex"][-1][2] == "5 min")),
+  ("edit", "finish with 5 minutes of rowing", ans("needs equipment you don't have")),
+  ("edit", "add 10 minutes of cardio", A(lambda b, a: a["ex"][-1][0] == "spin-bike-steady")),
+  ("edit", "replace all barbell exercises with dumbbells", ans("already has logged sets")),
+  ("edit", "replace the cable exercises", A(lambda b, a: ex(a, R) is None or ex(a, R)[1] != "" or a != b)),
+  # Rest
+  ("rest", "start my rest", A(lambda b, a: a["rest"])),
+  ("rest", "give me another minute of rest", A(lambda b, a: a["rest"])),
+  ("rest", "rest 90 seconds", A(lambda b, a: a["rest"])),
+  ("rest", "how much rest is left", ans("rest")),
+  # Recovery, safety, preferences
+  ("recovery", "I barely slept last night. Adjust today's workout.", REVIEW),
+  ("recovery", "I'm exhausted", REVIEW),
+  ("safety", "my chest hurts and I feel dizzy", ans("Stop")),
+  ("safety", "My shoulder is bothering me. Change the rest of today's workout.", ans("Skip any movement that hurts")),
+  ("preferences", "remember that I hate lunges", REVIEW),
+  ("context", "undo that", NONE),
+  # Questions must not change anything
+  ("questions", "why do I rest 90 seconds on bench?", NONE),
+  ("questions", "what weight should I use?", NONE),
+  ("questions", "could I have done more?", NONE),
+  ("questions", "should I add weight?", NONE),
+]
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await b.new_context(viewport={"width":390,"height":844}, service_workers="block")
+        ai = []
+        async def lb(r):
+            u = r.request.url
+            if not u.startswith(BASE+"/"): return await r.abort()
+            if u.endswith("/api/health"): return await r.fulfill(json={"ok":True,"ai":False,"passcode":False})
+            if "/api/ai" in u: ai.append(u); return await r.abort()
+            return await r.continue_()
+        await ctx.route("**/*", lb)
+        page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE+"/#today"); await page.wait_for_function(READY)
+        failures, passed = [], 0
+        only = sys.argv[1] if len(sys.argv) > 1 else None
+        for cat, words, (kind, arg) in SCENARIOS:
+            if only and only not in cat and only not in words: continue
+            await page.evaluate(SEED, True); await page.goto(BASE+"/#today"); await page.reload(); await page.wait_for_function(READY)
+            await page.goto(BASE+"/#coach"); await page.locator("#coachIn").wait_for()
+            before = json.loads(await page.evaluate(STATE))
+            n = await page.locator("#chat .msg.a").count()
+            await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
+            try:
+                await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n||!!document.querySelector('#sheet')", arg=n, timeout=8000)
+            except Exception: pass
+            await page.wait_for_timeout(500)
+            after = json.loads(await page.evaluate(STATE))
+            reply = (await page.locator("#chat .msg.a").last.inner_text()) if await page.locator("#chat .msg.a").count() > n else ""
+            sheet = await page.locator("#sheet").count() > 0
+            card = await page.locator("[data-act=coachChangeConfirm]").count() > 0 and "PROPOSED CHANGE" in reply
+            changed = after != before
+            ok, why = True, ""
+            if kind == "applied":
+                ok = changed and arg(before, after); why = "not applied" if not changed else "applied wrongly"
+            elif kind == "review":
+                ok = not changed and (sheet or card or "?" in reply); why = "changed without review" if changed else "no review offered"
+            elif kind == "answered":
+                ok = not changed and arg.lower() in reply.lower(); why = "changed" if changed else "answer missing expected text"
+            else:
+                ok = not changed; why = "changed"
+            short = reply.replace("ON-DEVICE ANSWER", "").replace("\n", " | ")[:170]
+            if OBSERVE or not ok: print(f"{'ok  ' if ok else 'FAIL'} [{cat}] {words!r} -> {short!r}{'' if ok else ' :: ' + why}")
+            if ok: passed += 1
+            else: failures.append((cat, words, why))
+            if sheet:
+                close = page.locator("#sheet [data-act=close]")
+                if await close.count(): await close.first.click()
+        total = passed + len(failures)
+        print(f"matrix: {passed}/{total} passed")
+        assert not errors, errors
+        assert not ai, ai
+        assert not failures, failures
+        print(f"PASS Coach scenario matrix: {total} everyday requests judged on the saved workout")
+asyncio.run(main())
