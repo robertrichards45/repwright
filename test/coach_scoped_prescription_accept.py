@@ -334,6 +334,23 @@ async def main():
         await expect(r).to_contain_text(f"None of your {squat_day} workouts include")
         check(await page.evaluate(BLOCKS) == original, "a weekday without the lift saves nothing")
 
+        # A change said as a difference ("add 2 reps to squats every Saturday") changes that weekday in every week
+        card = await say(f"add 2 reps to squats every {squat_day}")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        await expect(card).to_contain_text(f"{squat_day} in this program")
+        check(await page.evaluate(BLOCKS) == original, "the weekday reps review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        squats = await page.evaluate(ITEMS, "back-squat")
+        check(all(x[2] == 3 and x[3] == "7" for x in squats if 4 in x[0]), f"every later {squat_day} back squat is 3x7 {squats}")
+        check(all(x[3] == "10" for x in await page.evaluate(ITEMS, "hack-squat-machine")), "the hack squat keeps 10 reps")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo restored the weekday squat reps")
+        r = await say(f"add 2 sets to bench every {squat_day}")
+        await expect(r).to_contain_text(f"None of your {squat_day} workouts include")
+        check(await page.evaluate(BLOCKS) == original, "a weekday difference without the lift saves nothing")
+
         # "Do 4 sets of 8 on bench every week" reads like "make bench 4x8 from now on"
         card = await say("do 4 sets of 8 on bench every week")
         await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
