@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
-const {add,verify}=require('../public/backup-integrity');
+const {add,verify,mergeMealDay}=require('../public/backup-integrity');
 const digest=async s=>createHash('sha256').update(s).digest('hex');
 const record=()=>({app:'Repwright',version:1,state:{settings:{unit:'lb',name:'fixture'}},programs:[],sessions:[{id:'a',exercises:[]}]});
 test('new backup checksums survive JSON formatting and reordered object keys',async()=>{
@@ -126,4 +126,18 @@ test('unambiguous active restore preserves legacy rows and scopes set IDs to one
     {name:"Old exercise"},{name:"Older exercise"}]}};
   assert.equal(await verify(source,digest),"legacy");
   assert.equal(await verify(await add(source,digest),digest),"checked");
+});
+
+test('meal overlap keeps local entries and adds only distinct precise IDs',()=>{
+  const local=[{id:'same-date-local',name:'Kept',cal:100}];
+  const incoming=[{id:'same-date-local',name:'Do not overwrite',cal:200},{id:'new-row',name:'Add',cal:210,source:'manual'}];
+  const before=JSON.stringify(local);
+  const result=mergeMealDay(local,incoming);
+  assert.deepEqual(result,{expected:before,next:[local[0],incoming[1]],added:1});
+  assert.equal(JSON.stringify(local),before);
+  assert.equal(mergeMealDay(result.next,incoming),null);
+  for(const ambiguous of [[{name:'legacy'}],[{id:''}],[{id:'duplicate'},{id:'duplicate'}],[null]]){
+    assert.equal(mergeMealDay(local,ambiguous),null);
+    assert.equal(mergeMealDay(ambiguous,incoming),null);
+  }
 });

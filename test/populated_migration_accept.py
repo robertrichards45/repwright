@@ -161,6 +161,46 @@ async def main():
         merged = await other.evaluate(SNAP)
         check("own-1" in merged["sessions"] and len(merged["sessions"]) == 121, "the phone's own workout stays and all 120 are added")
         check("my own chat" in merged["chat"] and "Message 0" not in merged["chat"], "the phone's own Coach conversation is kept, not mixed")
+        # A used phone can explicitly merge otherwise-skipped overlapping diary days.
+        # Only exact, distinct entry IDs qualify; no-ID legacy days stay untouched.
+        overlap=await phone(browser, errors)
+        day, legacy_day=sorted(before["meals"])[-2:]
+        original=json.loads(before["meals"][day])[0]
+        local_entry={**original,"id":"device-only-meal","name":"Local lunch"}
+        legacy_entry={"name":"Legacy entry with no ID","cal":90}
+        await overlap.evaluate("""async ({d,old,local,legacy})=>{
+          await RWDB.put('meals',d,[local]);
+          await RWDB.put('meals',old,[legacy]);
+        }""",{"d":day,"old":legacy_day,"local":local_entry,"legacy":legacy_entry})
+        await overlap.reload()
+        await overlap.goto(BASE+"/#settings")
+        await overlap.locator("#restore").set_input_files(path)
+        merge=overlap.get_by_role("checkbox",name="Add 1 new entry to existing meal log days")
+        await expect(merge).to_be_visible(timeout=3500)
+        await expect(merge).not_to_be_checked()
+        await merge.check()
+        # An exact overlap changed after review: the whole restore must refuse.
+        await overlap.evaluate("""async ({d,local})=>{
+          await RWDB.put('meals',d,[local,{id:'peer-meal',name:'Peer lunch',cal:50}]);
+        }""",{"d":day,"local":local_entry})
+        await overlap.locator("#restoreConfirm").click()
+        await expect(overlap.locator(".toast")).to_contain_text("Nothing from the backup was saved")
+        unchanged=await overlap.evaluate(SNAP)
+        assert not unchanged["sessions"]
+        assert [r["id"] for r in json.loads(unchanged["meals"][day])]==["device-only-meal","peer-meal"]
+        await overlap.reload()
+        await overlap.locator("#restore").set_input_files(path)
+        await merge.check()
+        await overlap.locator("#restoreConfirm").click()
+        await expect(overlap.locator(".toast")).to_contain_text("Backup restored")
+        result=await overlap.evaluate(SNAP)
+        rows=json.loads(result["meals"][day])
+        assert rows[0]==local_entry and rows[1]["id"]=="peer-meal" and rows[2]==original
+        assert json.loads(result["meals"][legacy_day])==[legacy_entry]
+        assert len(result["sessions"])==120
+        await overlap.locator("#restore").set_input_files(path)
+        await expect(overlap.locator("#restoreConfirm")).to_be_visible()
+        await expect(merge).to_have_count(0)
         check(not errors, f"no page errors: {errors}")
         await browser.close()
         print("PASS Populated migration: a full account moves to a new install with nothing lost, restoring twice duplicates nothing, and restoring onto a used phone only adds")

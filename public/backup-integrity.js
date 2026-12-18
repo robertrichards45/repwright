@@ -86,7 +86,18 @@
     verifyRestoreRecords(payload);
     return "checked";
   }
-  const api={add,verify};
+  function mergeMealDay(local,incoming){
+    const identities=rows=>{
+      if(!Array.isArray(rows)||rows.some(row=>!recordRow(row)||typeof row.id!=="string"||!row.id.trim()))return null;
+      const ids=new Set(rows.map(row=>row.id));
+      return ids.size===rows.length?ids:null;
+    };
+    const existing=identities(local);
+    if(!existing||!identities(incoming))return null;
+    const added=incoming.filter(row=>!existing.has(row.id));
+    return added.length?{expected:JSON.stringify(local),next:[...local,...added],added:added.length}:null;
+  }
+  const api={add,verify,mergeMealDay};
   if(typeof module==="object"&&module.exports)module.exports=api;
   else root.RWBackupIntegrity=api;
 })(typeof window==="undefined"?globalThis:window);
