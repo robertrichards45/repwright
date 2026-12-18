@@ -1,0 +1,96 @@
+"""Coach app tools (owner directive 2026-12-18: one conversational AI with controlled access to the whole app).
+The AI asks for data in a beyondrep-tools block and gets it back for a second reply; it asks for actions (on-device
+commands, food logging, settings) and the app runs them through verified, undoable paths, reports each result itself,
+and never lets the AI's own words claim success. A command the app doesn't know is reported as not done, with no
+further AI call. Mocked AI."""
+import asyncio, json, os, datetime
+from playwright.async_api import async_playwright
+src = open(os.path.join(os.path.dirname(__file__), "coach_matrix_accept.py")).read().split("SCENARIOS = [")[0]
+exec(src)
+TOOLS = lambda calls: "```beyondrep-tools\n" + json.dumps({"calls":calls}) + "\n```"
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+        ctx = await b.new_context(viewport={"width":390,"height":844}, service_workers="block")
+        calls, reply = [], {"text":""}
+        async def lb(r):
+            u = r.request.url
+            if not u.startswith(BASE+"/"): return await r.abort()
+            if u.endswith("/api/health"): return await r.fulfill(json={"ok":True,"ai":True,"provider":"openai","passcode":False})
+            if "/api/ai" in u:
+                calls.append(json.loads(r.request.post_data or "{}"))
+                t = reply["text"].pop(0) if isinstance(reply["text"], list) else reply["text"]
+                return await r.fulfill(json={"text":t})
+            return await r.continue_()
+        await ctx.route("**/*", lb)
+        page = await ctx.new_page(); errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        await page.goto(BASE+"/#today"); await page.wait_for_function(READY)
+        await page.evaluate(SEED, True)
+        today = await page.evaluate("()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}")
+        await page.evaluate("""async(day)=>{const s=await RWDB.get('kv','state');Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',nutritionOn:true,restDefault:90});
+          s.coachMemory=[];await RWDB.put('kv','state',s);await RWDB.put('meals',day,[{id:'f1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);}""", today)
+        await page.goto(BASE+"/#today"); await page.reload(); await page.wait_for_function(READY)
+        await page.goto(BASE+"/#coach"); await page.locator("#coachIn").wait_for()
+        async def say(words, ai_text=None):
+            if ai_text is not None: reply["text"] = ai_text
+            n = await page.locator("#chat .msg.a").count()
+            await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
+            await page.wait_for_function("n=>document.querySelectorAll('#chat .msg.a').length>n&&!document.querySelector('#chat .spin')", arg=n, timeout=15000)
+            await page.wait_for_timeout(900)
+            return " // ".join([await page.locator("#chat .msg.a").nth(i).inner_text() for i in range(n, await page.locator("#chat .msg.a").count())])
+        async def confirm():
+            await page.locator("[data-act=coachChangeConfirm]").last.click(); await page.wait_for_timeout(900)
+        state = lambda: page.evaluate("async()=>{const s=await RWDB.get('kv','state');return {rest:s.settings.restDefault,memory:(s.coachMemory||[]).map(m=>m.text)}}")
+        meals = lambda: page.evaluate("async(d)=>(await RWDB.get('meals',d)||[]).map(f=>f.name)", today)
+
+        n0 = len(calls)
+        r = await say("how much protein have I had today and is that enough?",
+                      ["Let me check your diary.\n" + TOOLS([{"tool":"read","name":"nutrition","args":{"date":"today"}}]),
+                       "You've had 15 g of protein so far, all from Greek yogurt. Aim for roughly 140 g today."])
+        assert len(calls) == n0 + 2, "a read costs exactly one extra AI round"
+        second = calls[-1]["messages"][-1]["content"]
+        assert "APP DATA" in second and "Greek yogurt" in second and '"protein":15' in second.replace(" ", ""), second[:400]
+        assert "15 g of protein" in r and "beyondrep-tools" not in r, r
+        print("  ok a read tool returns this device's data to the AI, which answers from it in one extra round")
+
+        r = await say("I had 2 eggs and toast for breakfast",
+                      "Nice. I've logged your breakfast.\n" + TOOLS([{"tool":"food_log","meal":"breakfast","date":"today","items":[
+                        {"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5},{"name":"1 slice whole wheat toast","cal":80,"protein":4,"carbs":14,"fat":1}]}]))
+        assert "I've logged" not in r and await meals() == ["Greek yogurt"], ("nothing logged or claimed before the yes", r)
+        assert "about 223 kcal" in r, r
+        await confirm()
+        assert await meals() == ["Greek yogurt", "2 large eggs", "1 slice whole wheat toast"], await meals()
+        last = await page.locator("#chat .msg.a").last.inner_text()
+        assert "Logged breakfast" in last, last
+        await say("undo that")
+        assert await meals() == ["Greek yogurt"], await meals()
+        print("  ok food from a description is reviewed, saved, read back and undoable; the AI's own claim is removed")
+
+        r = await say("can you make my default rest 2 minutes?",
+                      "Sure, two minutes between sets by default.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":120}]))
+        assert (await state())["rest"] == 90 and "Change Default rest to 120 s?" in r, r
+        await confirm()
+        assert (await state())["rest"] == 120, await state()
+        await say("undo that")
+        assert (await state())["rest"] == 90, await state()
+        print("  ok a setting change is reviewed, saved, verified and undoable")
+
+        r = await say("I really can't stand burpees, keep that in mind",
+                      "Got it.\n" + TOOLS([{"tool":"command","text":"remember that I hate burpees"}]))
+        assert "Save “I hate burpees” to Coach memory?" in r or "burpees" in r, r
+        await confirm()
+        assert any("burpees" in m for m in (await state())["memory"]), await state()
+        print("  ok a command runs through the on-device handler (memory), with its own review")
+
+        n0 = len(calls)
+        r = await say("book me a massage for friday", "I'll see what I can do.\n" + TOOLS([{"tool":"command","text":"book a massage on friday at 5pm"}]))
+        assert len(calls) == n0 + 1 and "couldn’t do “book a massage on friday at 5pm”" in r, (len(calls) - n0, r)
+        print("  ok a command the app doesn't know is reported as not done and never goes back to the AI")
+
+        r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
+        assert (await state())["rest"] == 90 and "Nothing changed" in r, r
+        print("  ok an out-of-range setting is refused by the app")
+        assert not errors, errors
+    print("PASS Coach app tools: reads, food logging, settings and on-device commands, all verified by the app")
+asyncio.run(main())
