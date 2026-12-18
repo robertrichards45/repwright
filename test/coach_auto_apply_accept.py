@@ -12,7 +12,7 @@ SEED = """async(auto)=>{const now=Date.now();const s=await RWDB.get('kv','state'
  await RWDB.put('kv','active',{id:'auto',name:'Lower A',start:now-5*60e3,swaps:[],
  exercises:[{uid:'q',exId:'back-squat',name:'Back squat',kind:'strength',role:'main',target:{sets:3,reps:'5',rest:60},sets:sets('q',185)},
   {uid:'l',exId:'dumbbell-walking-lunge',name:'Dumbbell walking lunge',kind:'strength',target:{sets:3,reps:'10',rest:60},sets:sets('l',40)},
-  {uid:'c',exId:'standing-calf-raise',name:'Standing calf raise',kind:'strength',target:{sets:3,reps:'12',rest:45},sets:sets('c',100)}]});}"""
+  {uid:'c',exId:'standing-calf-raise-machine',name:'Standing calf raise (machine)',kind:'strength',target:{sets:3,reps:'12',rest:45},sets:sets('c',100)}]});}"""
 EX = "async()=>{const a=await RWDB.get('kv','active');return JSON.stringify(a.exercises.map(e=>[e.uid,e.skipped||'',e.target.reps,e.sets.filter(z=>z.t!=='w').map(z=>z.w).join(' ')]))}"
 
 async def run(browser, auto):

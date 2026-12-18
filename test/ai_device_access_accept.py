@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ADMIN = "synthetic-ai-device-admin-key-for-tests"
 LEGACY = "fixture-legacy-app-pass"
 TEST_CREDENTIAL = "synthetic-test-credential-for-device-access-only"
+NATIVE_KEY = "synthetic-native-build-key-for-device-access-only"
 SOURCE = r"""
 const http=require('http'), listen=http.Server.prototype.listen;
 http.Server.prototype.listen=function(...args){this.once('listening',()=>console.log('QA_PORT='+this.address().port));return listen.apply(this,args);};
@@ -93,6 +94,29 @@ async def check(base):
         await guest.wait_for_function("async()=>{const h=await (await fetch('/api/health')).json();return h.deviceAccess.authorized&&!h.passcode;}")
         await guest.wait_for_function("()=>window.__rw.state.S.settings.aiPass===''")
         assert await catalog(guest)==200
+        # The signed TestFlight shell's separate build key remains usable
+        # without an approval, and cannot mint a durable trusted-device session.
+        native=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+        await native.add_init_script("window.RW_NATIVE={appPass:"+json.dumps(NATIVE_KEY)+"};")
+        native_page=await native.new_page()
+        await native_page.goto(base+"/#coach")
+        await native_page.wait_for_function("()=>window.__rw?.state.S.settings.aiPass===" + json.dumps(NATIVE_KEY))
+        await native_page.evaluate("""async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,
+          settings:{...s.settings,aiConsent:true,aiConsentProvider:'openai',coachMicMuted:false}});}""")
+        await native_page.reload()
+        await native_page.wait_for_function("()=>window.__rw?.state.S.settings.aiPass===" + json.dumps(NATIVE_KEY))
+        await native_page.locator('[data-act="liveCoach"]').first.click()
+        await expect(native_page.locator("#liveCoachStart")).to_be_enabled()
+        await expect(native_page.get_by_role("link",name="Connect this device",exact=True)).to_have_count(0)
+        assert await native_page.evaluate("""async()=>{const h=await (await fetch('/api/health')).json();
+          const r=await fetch('/api/model-check',{method:'POST',headers:{'content-type':'application/json',
+            'x-rw-provider':'openai','x-rw-pass':window.__rw.state.S.settings.aiPass},body:'{"kind":"catalog"}'});
+          return !h.deviceAccess.authorized&&r.status===200;}""")
+        build=await p.request.new_context(base_url=base,extra_http_headers={"x-rw-pass":NATIVE_KEY})
+        assert (await build.post("/api/ai-access/migrate",data={})).status==401
+        await native_page.goto(base+"/#settings/ai")
+        await expect(native_page.get_by_role("button",name="Use trusted-device access")).to_be_visible()
+        await expect(native_page.locator('[data-setv="aiPass"]')).to_have_count(0)
         # Disconnecting a trusted phone invalidates its server-side credential.
         await page.goto(base+"/#settings/ai")
         await page.get_by_role("button",name="Disconnect AI access").click()
@@ -106,6 +130,7 @@ def main():
         env={**os.environ,"PORT":"0","OPENAI_API_KEY":"fixture-unused","APP_PASSCODE":LEGACY,
              "RW_AI_ACCESS_FILE":str(Path(folder)/"devices.json"),"RW_AI_ACCESS_ADMIN_KEY":ADMIN,
              "TEST_PASSCODE_SHA256":hashlib.sha256(TEST_CREDENTIAL.encode()).hexdigest(),"TEST_AI_DAILY_REQUESTS":"2",
+             "APP_BUILD_KEY_REPOSITORY":"fixture/beyondrep","APP_BUILD_KEY":NATIVE_KEY,
              "RW_USAGE_LEDGER_FILE":"","RW_FEEDBACK_FILE":"","RW_DIAGNOSTICS_DIR":"","RAILWAY_PUBLIC_DOMAIN":""}
         child=subprocess.Popen(["node","-e",SOURCE],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         try:

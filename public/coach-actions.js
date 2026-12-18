@@ -2775,7 +2775,9 @@
   function parseGearToday(text) {
     const t = listWords(text).replace(/[.!]+$/, "");
     if (!t || String(text).includes("?")) return null;
-    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(t);
+    // "I can only use dumbbells now, someone took the bench": the reason after a comma or "because" is dropped.
+    const lead = t.replace(/\bcan only use\b/, "can use only").replace(/\bcan only do\b/, "can use only").split(/,|;| (?:because|since|cause|cuz|someone|somebody|some guy|the \w+ (?:is|are) (?:taken|busy|broken)) /)[0].trim();
+    const m = /^(?:i |we )?(?:only |just )?(?:have|got|have got|'?ve got|can use|am using|'?m using|have access to)? ?(?:only |just )(?:have |got )?(?:access to )?(?:some |a pair of |a set of |my )?(.+?) (?:today|tonight|right now|now|at the moment|for (?:this|today'?s) (?:workout|session))(?: only)?$/.exec(lead);
     if (!m) return null;
     const words = m[1].split(/,? and |, | & | plus /).map(w => w.replace(/^(?:a |an |some |my |the )/, "").trim()).filter(Boolean);
     const gear = [];
