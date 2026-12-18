@@ -162,3 +162,20 @@ test("navigation and order: 'skip ahead to' goes there, 'flip X and Y' reorders,
   assert.equal(I.classify("make it four sets", {...ctx, focus:"Dumbbell curl"}).exercise, "Dumbbell curl");
   assert.equal(I.classify("make this four sets", {...ctx, focus:"Dumbbell curl"}).exercise, "Barbell bench press");
 });
+
+test("redesigning today: focus, recovery, keep-first-N, more of a muscle, harder; 'chest' alone is not a symptom", () => {
+  const ctx = {...LIFTING, exercises:["Barbell bench press","Seated cable row","Dumbbell curl"]};
+  const c = q => I.classify(q, ctx);
+  assert.equal(c("make today an upper-body workout")?.focus, "upper");
+  assert.equal(c("replace today's workout with cardio")?.focus, "conditioning");
+  assert.equal(c("let's just do legs instead")?.focus, "lower");
+  assert.equal(c("make this a recovery workout")?.recovery, true);
+  assert.equal(c("give me something different today")?.intent, "redesign");
+  assert.equal(c("keep the first two exercises and change everything else")?.keep, 2);
+  assert.equal(c("add more chest work")?.group, "chest");
+  assert.equal(c("I want to focus more on my chest")?.group, "chest");
+  assert.equal(c("make it harder")?.intent, "harder");
+  assert.equal(c("add lateral raises")?.intent, "add_exercise");
+  for (const q of ["my chest feels tight", "chest pain", "my chest hurts"]) assert.equal(c(q), null, q);
+  assert.equal(c("what's an upper body workout?"), null);
+});

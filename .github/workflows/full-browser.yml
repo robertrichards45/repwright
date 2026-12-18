@@ -180,6 +180,7 @@ jobs:
             test/coach_review_accept.py \
             test/coach_phase_accept.py \
             test/coach_compound_five_accept.py \
+            test/coach_redesign_accept.py \
             test/native_passcode_accept.py \
             test/coach_memory_words_accept.py \
             test/coach_checkin_reference_accept.py \

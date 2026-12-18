@@ -102,7 +102,7 @@
     const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
 
     // Safety words are never reinterpreted here.
-    if (/\b(?:hurt|hurts|pain|injur|dizzy|chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
+    if (/\b(?:hurt|hurts|pain|injur|dizzy|chest (?:pains?|tight|tightness|pressure|hurts?|feels|is)|tight chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
 
     // Break / pause the workout: many ways to say "hold on".
     const breakWords = /\b(?:pause(?: (?:my|the|this))? (?:workout|session|training|everything|it)|pause$|^pause\b|hold on|hang on|give me (?:a|1|another) (?:second|sec|minute|moment|min)|^1 (?:second|moment|minute)$|just a (?:second|minute|moment|sec)|wait (?:a|1) (?:second|minute|moment|sec)|^wait$|hold up|water break|bathroom break|restroom break|need a (?:break|breather|second|minute)|take a (?:break|breather|quick break)|catch my breath|breather|time ?out|stop (?:the |my )?(?:timer|clock|workout|everything) for (?:a|1) (?:second|minute|moment|sec)|be right back|brb)\b/;
@@ -216,7 +216,7 @@
       return out("rest_target", null, {action:"rest_target", delta:30, all:true});
     // Adding a lift today: "add lateral raises", "add face pulls at the end" (names checked against the library).
     cm = /^(?:let us |can you |please |also |i want to |could you )?(?:add|throw in|put in|include|tack on)(?: some| a few sets of| a couple sets of| an?)? (.+?)(?: at the end| to the end| after| too| as well| to (?:today|this workout|the workout)| today| please)*$/.exec(t);
-    if (cm && ctx.active && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
+    if (cm && ctx.active && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !/^(?:more|extra|additional|some more)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
       return out("add_exercise", null, {action:"add_exercise", name:cm[1]});
     if (ctx.active && /^(?:remove|drop|skip|cut|delete|take out|lose) (?:the )?(?:last|final) (?:exercise|lift|movement|one)(?: today)?$/.test(t))
       return out("skip_last", null, {action:"skip_last"});
@@ -261,6 +261,24 @@
         return out("phase", null, {action:"phase", phase, op:"start", minutes:mins ? Number(mins) : null});
       if (/^(?:i |just )?(?:did|finished|completed|done with|have done)(?: my| the| a)?(?: \d{1,2} ?(?:minutes?|mins?|minute))?(?: of)? (?:warm ?up|cool ?down)(?: for \d{1,2} ?(?:minutes?|mins?))?$|^(?:warm ?up|cool ?down) (?:is )?(?:done|finished|complete)(?: \d{1,2} ?(?:minutes?|mins?))?$/.test(t))
         return out("phase", null, {action:"phase", phase, op:"done", minutes:mins ? Number(mins) : null});
+    }
+    // Redesigning today (CO-§9): the Workout Builder makes the new part; lifts with logged sets always stay.
+    if (ctx.active && !asks) {
+      const focusWord = w => /^upper/.test(w) ? "upper" : /^lower|^leg/.test(w) ? "lower" : /^full|^total/.test(w) ? "full" : /^(?:cardio|conditioning|hiit)/.test(w) ? "conditioning" : null;
+      let rm = /^(?:make|turn|change|switch)(?: today| this(?: workout)?| it| today'?s workout| the workout)(?: into| to)? (?:an? )?(upper|lower|full|total|leg)[ -]?(?:body)?(?: workout| day| session)?(?: instead)?$/.exec(t)
+        || /^(?:replace|swap|switch|change) (?:today'?s?|this|the|my) (?:workout|session)(?: today)? (?:with|for|to|into) (?:some |a |an )?(cardio|conditioning|hiit|upper body|lower body|full body|legs|upper|lower)(?: workout| session| instead)?$/.exec(t)
+        || /^(?:let us |can we |i want to )?(?:just )?do (?:some )?(cardio|conditioning|upper body|lower body|legs|full body) (?:instead|today instead)$/.exec(t);
+      if (rm && focusWord(rm[1])) return out("redesign", null, {action:"redesign", focus:focusWord(rm[1])});
+      if (/^(?:make|turn) (?:today|this(?: workout)?|it|the workout) (?:into )?(?:a |an )?(?:recovery|easy|light|deload|active recovery|gentle) (?:workout|day|session)$|^(?:give me|i want|i need|let us do) (?:a |an )?(?:recovery|easy|light|active recovery|gentle) (?:workout|day|session)(?: today| instead)?$/.test(t))
+        return out("redesign", null, {action:"redesign", focus:"auto", feeling:"tired", recovery:true});
+      if (/^(?:give me|i want|let us do|can we do|i need|let us try) (?:something|a workout|a session) (?:different|else|new)(?: today| instead)?$|^(?:mix it up|switch it up|change it up)(?: today)?$/.test(t))
+        return out("redesign", null, {action:"redesign", focus:"auto"});
+      rm = /^(?:keep|leave) (?:the )?first (one|two|three|four|\d) (?:exercises?|lifts?|movements?)(?: and| but| then)? (?:change|replace|swap|redo|switch) (?:everything else|the rest|all the rest)$/.exec(t);
+      if (rm) return out("redesign", null, {action:"redesign", focus:"auto", keep:{one:1,two:2,three:3,four:4}[rm[1]] ?? Number(rm[1])});
+      rm = /^(?:add|give me|i want|throw in|let us do|can we do|i need) (?:some )?(?:more|extra|additional|some extra) (chest|back|shoulders?|delts|biceps|triceps|arms|legs|glutes|core|abs|quads|hamstrings)(?: work| exercises?| stuff| volume| training)?(?: today| at the end| too)?$|^(?:i want to )?(?:focus|hit) (?:more )?(?:on )?(?:my )?(chest|back|shoulders?|biceps|triceps|arms|legs|glutes|core|abs)(?: more)?(?: today)?$/.exec(t);
+      if (rm) { const g = (rm[1] || rm[2]).replace(/^shoulder$/, "shoulders").replace(/^delts$/, "shoulders").replace(/^abs$/, "core").replace(/^(?:quads|hamstrings)$/, "legs"); return out("add_focus", null, {action:"add_focus", group:g}); }
+      if (/^(?:make )?(?:this|today|it|the workout|this workout)(?: workout)? (?:a bit |a little |way )?(?:more challenging|harder|tougher|more intense)(?: without (?:adding|more|increasing|changing) (?:the )?(?:weight|load))?$|^(?:make it|make this) (?:a bit |a little )?harder without (?:adding|more) weight$/.test(t))
+        return out("harder", null, {action:"harder"});
     }
     // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
     const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));

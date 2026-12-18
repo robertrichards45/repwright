@@ -187,6 +187,15 @@ no false completion claims).
   prescriptions ("make bench 4 sets", "do curls for 15 reps") work. Before: 2 of 5 parts were done. `coach_change`
   test wording for its AI claim-guard cases now names program scope, since the plain wording is handled on-device.
 
+- 2026-12-18 batch B15 (`coach_redesign_accept`, full local regression): redesign today from plain words with the
+  Workout Builder (CO-§9, §20) — "make today an upper-body workout", "replace today's workout with cardio", "make this a
+  recovery workout", "give me something different today", "keep the first two exercises and change everything else"
+  are reviewed (replacing several lifts is a big change), built from this workout's equipment, the athlete's rules and
+  the time left; lifts with logged sets always stay; upper-body redesign verified to add no lower-body lift. "Add more
+  chest work" adds 1–2 Builder-picked chest lifts at once (Undo); "make this harder without adding weight" adds a set
+  and trims rest on lifts not started. Bug fixed: any sentence containing "chest" was treated as a possible symptom
+  and skipped all on-device handling; only chest pain/tightness/pressure wording is now.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
