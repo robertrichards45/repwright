@@ -12234,6 +12234,7 @@ VIEWS.connect = () => `<div class="stack connections-page"><header class="card p
     <div class="row"><button class="btn" data-act="pastWorkout">Add past workout</button><a class="btn" href="#settings">Restore a backup</a></div>
   </section></div>`;
 VIEWS.connect.after = () => {
+  for(const input of [$("#calStart"),$("#calTime"),$("#calWeeks")])if(input)input.oninput=clearCalPreview;
   $$("[data-connect-jump]").forEach(button => button.onclick = () => {
     const heading = document.getElementById(button.dataset.connectJump);
     heading?.focus({preventScroll:true});
@@ -12774,13 +12775,56 @@ Set 1: 135 lb × 8</pre><div id="historyImageHost"></div></details>
   draw();
 }
 function calEvents() {
-  const p = prog(); if (!p) return []; const start = parseYmd($("#calStart").value || ymd()); const [hh, mm] = ($("#calTime").value || "18:00").split(":").map(Number); const weeks = +$("#calWeeks").value; const ev = [];
-  for (let i = 0; i < weeks * 7; i++) { const d = new Date(start); d.setDate(d.getDate() + i); const wk = programWeekAt(d); if (wk < 1 || wk > p.weeksTotal) continue; const day = dayFor(p, wk, d.getDay()); if (!day) continue; const s = new Date(d); s.setHours(hh, mm, 0, 0); ev.push({uidKey:`rw-${p.id}-${ymd(d)}-${day.dow}@repwright`, title:`${day.name} · Week ${wk}`, s, e:new Date(s.getTime() + estMinutes(day) * 60000), body:day.items.filter(i => i.kind !== "warmup").map(i => `${i.ex}: ${i.sets} × ${i.reps}`).join("\n")}); }
+  const p=prog(), startKey=$("#calStart")?.value, time=$("#calTime")?.value, weeks=Number($("#calWeeks")?.value);
+  const validDate=key=>typeof key==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(key)&&ymd(parseYmd(key))===key;
+  if(!p||!validDate(S.startDate)||!validDate(startKey)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||![1,2,4,8,12].includes(weeks))return [];
+  const start=parseYmd(startKey),[hh,mm]=time.split(":").map(Number), overrides=S.dayOverrides||{}, ev=[];
+  for(let i=0;i<weeks*7;i++){
+    const d=addDays(start,i),key=ymd(d),override=overrides[key];
+    if(key<S.startDate||override?.type==="rest")continue;
+    let original=key,wk=programWeekAt(d),dow=d.getDay();
+    if(override?.type==="moved"){
+      original=override.from;const from=overrides[original];
+      if(!validDate(original)||original<S.startDate||original===key||from?.type!=="rest"||from.to!==key||
+          from.wk!==override.wk||from.dow!==override.dow)continue;
+      wk=override.wk;dow=override.dow;
+      if(wk!==programWeekAt(parseYmd(original))||dow!==parseYmd(original).getDay())continue;
+    }
+    if(wk<1||wk>p.weeksTotal)continue;
+    const day=dayFor(p,wk,dow);
+    if(!day)continue;
+    const begins=new Date(d);begins.setHours(hh,mm,0,0);
+    const end=new Date(begins.getTime()+estMinutes(day)*60000);
+    if(!Number.isFinite(+end)||end<=begins)continue;
+    ev.push({uidKey:`rw-${p.id}-${original}-${dow}@repwright`,title:`${day.name} · Week ${wk}`,s:begins,e:end,
+      body:day.items.filter(item=>item.kind!=="warmup").map(item=>`${item.ex}: ${item.sets} × ${item.reps}`).join("\n")});
+  }
   return ev;
 }
-function calPrevHtml() { return `<div class="card" style="background:var(--card2)"><b>${calPreview.length} events</b><div class="list">${calPreview.slice(0, 40).map(e => `<div class="li"><span class="grow"><b>${esc(e.title)}</b><span class="small mute">${esc(e.s.toLocaleString(undefined, {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))} – ${esc(e.e.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}))}</span></span></div>`).join("")}</div><p class="small mute">Re-exporting the same dates updates these events instead of duplicating them (stable event IDs).</p><button class="btn pri" data-act="calDownload">Download calendar file</button></div>`; }
-function icsText(ev) { const st = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`; const e2 = s => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;"); const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; const now = new Date(); const utc = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
-  return ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//BeyondRep//EN","CALSCALE:GREGORIAN", ...ev.flatMap(x => ["BEGIN:VEVENT", `UID:${x.uidKey}`, `DTSTAMP:${utc}`, `DTSTART;TZID=${tz}:${st(x.s)}`, `DTEND;TZID=${tz}:${st(x.e)}`, `SUMMARY:${e2("BeyondRep: " + x.title)}`, `DESCRIPTION:${e2(x.body)}`, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n"); }
+function clearCalPreview(){
+  calPreview=null;
+  const view=$("#calPrev");
+  if(view)view.replaceChildren();
+}
+function calPrevHtml() { return `<div class="card" style="background:var(--card2)"><b>${calPreview.length} events</b><div class="list">${calPreview.slice(0, 40).map(e => `<div class="li"><span class="grow"><b>${esc(e.title)}</b><span class="small mute">${esc(e.s.toLocaleString(undefined, {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))} – ${esc(e.e.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}))}</span></span></div>`).join("")}</div><p class="small mute">${calPreview.length>40?`First 40 shown. The file includes all ${calPreview.length} events. `:""}Event IDs stay the same when a workout moves. Check your calendar after importing; some calendars won’t replace existing events.</p><button class="btn pri" data-act="calDownload">Download calendar file</button></div>`; }
+function icsText(ev) {
+  const utc=d=>d.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
+  const text=s=>String(s).replace(/\\/g,"\\\\").replace(/\r\n|\r|\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
+  const now=utc(new Date());
+  const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//BeyondRep//EN","CALSCALE:GREGORIAN",
+    ...ev.flatMap(x=>["BEGIN:VEVENT",`UID:${text(x.uidKey)}`,`DTSTAMP:${now}`,`DTSTART:${utc(x.s)}`,`DTEND:${utc(x.e)}`,
+      `SUMMARY:${text("BeyondRep: "+x.title)}`,`DESCRIPTION:${text(x.body)}`,"END:VEVENT"]),"END:VCALENDAR"];
+  const encoder=new TextEncoder(),fold=line=>{
+    let octets=0,out="";
+    for(const character of line){
+      const size=encoder.encode(character).length;
+      if(octets+size>75){out+="\r\n ";octets=1;}
+      out+=character;octets+=size;
+    }
+    return out;
+  };
+  return lines.map(fold).join("\r\n")+"\r\n";
+}
 function foodCsvDay(value) {
   const raw=String(value??"").trim();
   if(!raw)return null;
@@ -25668,7 +25712,11 @@ document.addEventListener("click", async e => {
     }
     case "pastWorkout": pastWorkoutSheet(+b.dataset.offset || 0); break;
     case "calPreview": calPreview = calEvents(); if (!calPreview.length) toast("No planned sessions in that range"); $("#calPrev").innerHTML = calPreview.length ? calPrevHtml() : ""; break;
-    case "calDownload": download("beyondrep-workouts.ics", icsText(calPreview), "text/calendar"); break;
+    case "calDownload":
+      if(route()!=="connect"||!calPreview?.length||JSON.stringify(calPreview)!==JSON.stringify(calEvents())){
+        clearCalPreview();toast("The schedule or export dates changed. Review events again.");break;
+      }
+      download("beyondrep-workouts.ics",icsText(calPreview),"text/calendar");break;
     case "exportFood": {
       const rows=window.RWNutritionReview?.foodCsvRows?.(FOOD);
       if(!rows){toast("Reload BeyondRep before exporting Nutrition.");break;}
