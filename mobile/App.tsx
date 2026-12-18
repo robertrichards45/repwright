@@ -12,6 +12,7 @@ import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
+import { classifyLaunchLink, type LaunchLink } from './launch-link';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
@@ -21,7 +22,8 @@ const VERSION = Constants.expoConfig?.version ?? '';
 // The app passcode, built in fetched at TestFlight build time (never in the repository), so testers
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
-const WIDGET: boolean = (Constants.expoConfig?.extra as any)?.widget === true;
+// The first Home Screen widget is navigation-only, with no summary export.
+const WIDGET_SUMMARIES: boolean = false;
 const APP_GROUP = 'group.com.robert.repwright';
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
@@ -48,7 +50,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET_SUMMARIES)}, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -58,42 +60,53 @@ export default function App() {
   const musicGeneration = useRef(0);
   const musicBusy = useRef(false);
   const pendingCheckIn = useRef(false);
-  const pendingToday = useRef(false);
+  const pendingNavigation = useRef<Exclude<LaunchLink, 'check-in'> | null>(null);
+  const launchEpoch = useRef(0);
   const healthAuthorization = useRef<Promise<unknown> | null>(null);
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
   const checkIn = useCallback(() => {
     if (!ready.current || AppState.currentState !== 'active') return;
-    if (pendingToday.current && ref.current) {
-      pendingToday.current = false;
-      ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+    const next = pendingNavigation.current;
+    if (next && ref.current) {
+      pendingNavigation.current = null;
+      if (next === 'workout') emitGuided('rw-open-workout-shortcut');
+      else {
+        emitGuided('rw-clear-workout-shortcut');
+        ref.current.injectJavaScript("window.location.hash = '#today'; true;");
+      }
     }
     if (!pendingCheckIn.current) return;
     pendingCheckIn.current = false;
+    emitGuided('rw-clear-workout-shortcut');
+    const accepted = launchEpoch.current;
     setTimeout(() => {
+      if (launchEpoch.current !== accepted) return;
       if (ready.current && AppState.currentState === 'active') emitGuided('rw-guided-wake');
       else pendingCheckIn.current = true;
     }, 350);
   }, [emitGuided]);
   useEffect(() => {
-    let mounted = true;
+    let mounted = true, seenLiveLink = false;
     const link = (url: string | null | undefined) => {
-      if (!mounted) return;
-      if (url === 'repwright://today' || url === 'repwright://today/') pendingToday.current = true;
-      else if (url === 'repwright://coach/check-in' || url === 'repwright://coach/check-in/') pendingCheckIn.current = true;
-      else return;
+      const next = classifyLaunchLink(url);
+      if (!mounted || !next) return false;
+      launchEpoch.current++;
+      pendingCheckIn.current = next === 'check-in';
+      pendingNavigation.current = next === 'check-in' ? null : next;
       checkIn();
+      return true;
     };
-    const urls = Linking.addEventListener('url', event => link(event.url));
+    const urls = Linking.addEventListener('url', event => { if (link(event.url)) seenLiveLink = true; });
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
         if (ready.current) emitGuided('rw-health-resume');
       } else stopGuidedNative();
     });
-    void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+    void Linking.getInitialURL().then(url => { if (!seenLiveLink) link(url); }).catch(() => {});
+    return () => { mounted = false; launchEpoch.current++; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -141,7 +154,7 @@ export default function App() {
       }
       // Home/Lock Screen widget summary: written to the shared App Group, then the widget reloads.
       if (m.type === 'widgetSummary') {
-        if (!WIDGET || e.nativeEvent.url?.split('#')[0] !== APP_URL || !m.summary || typeof m.summary !== 'object') return;
+        if (!WIDGET_SUMMARIES || e.nativeEvent.url?.split('#')[0] !== APP_URL || !m.summary || typeof m.summary !== 'object') return;
         const s = m.summary;
         const text = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : undefined;
         const num = (v: unknown) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < 10000 ? Math.round(v as number) : undefined;

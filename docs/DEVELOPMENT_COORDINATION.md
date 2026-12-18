@@ -373,3 +373,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep dated workout records visible immediately in Progress · 2026-12-18
 
 - Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.
+
+## Dot · reconcile the first workout widget with the existing Expo extension · 2026-12-18
+
+- Scope: the existing `mobile/targets/widget` target (no second signing path), its dedicated route through `mobile/launch-link.ts` and the native shell, and navigation-only web fixtures. Home Screen first, no summary export or Lock Screen workout text; valid foreground tap opens the same running workout or Today. Keep the ordinary Today and deliberate Coach Check-in URLs distinct. No microphone changes outside explicit link ordering, no API calls, and no build, signing or workflow trigger change in this source candidate.
