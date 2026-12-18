@@ -57,9 +57,9 @@ async def strength_trend_evidence(browser):
         pg=await c.new_page()
         await pg.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
         await pg.goto(BASE+"/#today")
-        await pg.wait_for_function("()=>!!window.__rw?.state.S")
+        await pg.wait_for_function("()=>window.__brLaunch?.isReady()&&!!window.__rw?.state.S")
         saved=await pg.evaluate("""async()=>{
-          await RWDB.put('kv','state',{...__rw.state.S,settings:{...__rw.state.S.settings,units:'lb'}});
+          await RWDB.put('kv','state',{...__rw.state.S,volumeBasisVersion:1,settings:{...__rw.state.S.settings,units:'lb'}});
           const z=(w,r,o={})=>({t:'n',w:String(w),u:'lb',r:String(r),done:true,...o});
           const data=[
             ['each-first',1,'each',[z(45,5),z(300,5,{done:false}),z(100,6,{t:'w'}),z(120,8,{t:'d'})]],
@@ -91,7 +91,8 @@ async def strength_trend_evidence(browser):
         await expect(pg.locator("#exFig")).to_contain_text("at least 2 sessions")
         await mode.select_option("each")
         await expect(pg.locator("#exFig circle")).to_have_count(2)
-        assert await pg.evaluate("()=>RWDB.all('sessions')")==saved
+        reread=await pg.evaluate("()=>RWDB.all('sessions')")
+        assert reread==saved, [(key, before.get("volumeLb"), after.get("volumeLb")) for (key,before),(_,after) in zip(saved,reread) if before != after]
     finally:
         await c.close()
 
