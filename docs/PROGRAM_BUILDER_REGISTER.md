@@ -96,6 +96,31 @@ The profile suite runs the shared Workout Builder score, lists common programmin
 
 The synthetic matrix establishes structural fit for the tested inputs. Release still requires the full create, review, modify, execute and adapt cycle plus independent professional review. Automated tests use synthetic logs and simulated model responses.
 
+## Intelligent Workout Builder directive check (2026-12-18, Claude)
+
+The owner's "Intelligent Workout Builder and Adaptive Programming Engine" directive was compared with this register and the code at `2cb2f744`. Its sections are already implemented by the batches above:
+- Validation and repair (§5): `builder-quality.js` and `workout-intent.js`.
+- Progression (§6): `progression.js`, #737 and #741.
+- Recovery (§7): `training-load.js` and the readiness check-in.
+- Schedules (§8): workout-day rollover (default 4 AM), travel, pause and moved days.
+- Equipment and ceilings (§9): #703, #707 and #716.
+- Session phases (§10): `workout-phases.js`.
+- Cardio and intervals (§11).
+- Creation paths (§12): Quick Build, Builder, manual, Plan Studio, Workout for today and the Coach builder entry.
+- Preferences (§13), and Coach operations (§15) through `coach-actions.js`.
+
+Re-run at `2cb2f744`, all passing:
+- `builder-quality`, `workout-intent` and `training-load` unit tests: 19/19.
+- `builder_scenarios_accept.py`: 19 scenarios.
+- `programming_quality_accept.py` and `workout_builder_quick_accept.py`.
+- `program_builder_profile_matrix.py`: 1,004 profiles; 1,000 valid, 4 explained refusals, no problems.
+
+Next highest-impact gaps, unchanged from "Internal synthetic quality evaluation":
+- Event preparation and distance-based cardio time bounds.
+- More interval formats.
+- Independent professional review of reference plans.
+- Physical-iPhone verification.
+
 ## Mandatory scenarios (directive §25)
 
 `test/builder_scenarios_accept.py` builds each profile offline through the real builder UI (no AI requests) and
