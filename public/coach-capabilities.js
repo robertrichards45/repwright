@@ -41,7 +41,7 @@
     C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"remove the snack I just logged"}),
-    C("nutrition.targets", "Nutrition", "Calorie and macro targets", {via:"none", status:"missing", note:"no stored targets in the app yet"}),
+    C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
     C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I weighed 212 pounds today"}),
@@ -60,7 +60,8 @@
     C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
     C("reminders.edit", "Reminders", "Change workout reminders", {via:"none", status:"missing", note:"Dot owns reminders; needs a shared write API"}),
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I only have dumbbells today"}),
-    C("tests.view", "Fitness tests", "Fitness test attempts and scores", {via:"none", status:"missing"}),
+    C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
+    C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
   ];
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",
@@ -71,6 +72,7 @@
     memory:"Coach memory notes: {}",
     settings:"current app settings: {}",
     reminders:"workout reminder settings: {}",
+    tests:"fitness test attempts and readings: {}",
   };
   function prompt() {
     const commands = LIST.filter(c => c.via === "command" && c.status !== "excluded" && c.example).map(c => `${c.label} → "${c.example}"`);
@@ -83,6 +85,7 @@ Read tools (the app sends the data back and asks you to answer; request only wha
 Action tools (the app executes them, verifies the saved result and tells the athlete exactly what happened; never say they're done yourself):
 {"tool":"command","text":"..."} runs one exact on-device command, one action per command, in plain words like these: ${commands.join("; ")}.
 {"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
+{"tool":"nutrition_target","cal":2400,"protein":180,"carbs":250,"fat":70} saves the daily targets the athlete agreed to (any subset; reviewed first).
 {"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
 Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
   }

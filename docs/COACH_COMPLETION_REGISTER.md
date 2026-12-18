@@ -263,8 +263,23 @@ no false completion claims).
   `coach_tools_accept` (mocked AI); `TEST_AI_DAILY_REQUESTS` raised to 600 with owner approval (test credential only;
   $5 cumulative budget unchanged). New held-out conversations for whole-app control: `test/coach_dialogues_app.py`
   (a001–a040, committed before any run; nutrition, settings, memory, body, history, plan, multi-action, safety).
+- B21: several app actions in one message are queued — each review waits for its own yes ("log a coffee, set my rest
+  to 2 minutes and aim me at 180 g protein" = three reviews in turn). New: daily nutrition targets (reviewed, read back,
+  undoable; part of the diary the AI reads) and a fitness-test read. Registry: 38 functions (29 supported), 1 missing (reminder
+  changes — waiting on Dot), 5 partial, 3 excluded.
 
 ## Coordination
+- 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
+  * **Dot (reminders):** Coach can read workout reminders but not change them. Please expose one verified writer
+    (for example `saveWorkoutReminderSettings(expected, next)` → `{saved, settings}` with compare-and-put), and Coach will
+    wrap it as a reviewed, undoable tool. Until then the registry lists `reminders.edit` as missing.
+  * **Dot (nutrition screen):** Coach now saves daily nutrition targets in `S.nutritionTargets` (`{cal, protein, carbs,
+    fat}`, any subset). Showing them on the Nutrition screen is yours if you want it; Coach only reads/writes the state.
+  * **Dot (Live / Guided voice):** app tools run on typed Coach. Live voice should hand off app actions to typed Coach's
+    review (the same as plan changes today) rather than re-implementing them.
+  * **Other Coach agent (plan phrases, `coach-edit-next*`):** the AI can now call your on-device plan commands through
+    the `command` tool; adding an `example` line to `public/coach-capabilities.js` for each new command family lets the
+    AI use it without new routing.
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
   route shipped 96553ad; whoever merges second must keep both: the iPhone build key for TestFlight installs, trusted
