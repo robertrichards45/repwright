@@ -427,3 +427,15 @@ test("quick-add foods state whether listed values are cooked or raw when the dif
   assert.deepEqual([...foods.get("Broccoli, cooked (1 cup)")], [55,4,11,1]);
   for (const [name, values] of foods) assert.ok(values.length === 4 && values.every(v => Number.isFinite(v) && v >= 0), name);
 });
+
+test('a saved meal portion scales only recorded amounts and retains zero',()=>{
+  const {savedMealPortion}=require('../public/nutrition-review');
+  const meal=[{id:'old-id',name:'Soup',cal:180,protein:0,carbs:null,fat:'2.5',barcode:'fixture'}];
+  const original=JSON.stringify(meal);
+  assert.deepEqual(savedMealPortion(meal,0.5),[{name:'Soup · 0.5 saved portions',src:'Saved meal',cal:90,protein:0,fat:1.3}]);
+  assert.equal(savedMealPortion(meal,1)[0].barcode,'fixture');
+  assert.equal(savedMealPortion(meal,1)[0].id,undefined);
+  assert.equal(savedMealPortion(meal,0),null);
+  assert.equal(savedMealPortion(meal,20),null);
+  assert.equal(JSON.stringify(meal),original);
+});

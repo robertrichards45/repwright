@@ -351,3 +351,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · reusable meals from exact diary rows · 2026-12-18
 
 - Scope: `public/premium.js` Saved Meals review and `public/db.js` local save, plus the existing Nutrition browser fixture. The selected journal date, exact displayed entries, and current saved list are checked together; a stale review saves nothing. No meal diary, Coach, provider, or native changes.
+
+## Dot · review a saved meal portion · 2026-12-18
+
+- Scope: Saved Meals in `public/premium.js`, offline portion arithmetic in `public/nutrition-review.js`, and exact local append in `public/db.js`. Full-portion Log still works; a separate portion review shows the dated journal and does not write until confirmed. Only recorded amounts scale; missing nutrients stay missing. No changes to Coach, dietary guidance, provider or native behavior.

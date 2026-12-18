@@ -2489,12 +2489,53 @@ window.RWPremium = (() => {
     }
     const nutrientLabel = key => ({cal:"Calories", protein:"Protein (g)", carbs:"Carbs (g)", fat:"Fat (g)"})[key];
     let savedMealLogBusy=false;
-    const mealItemsHTML = items => items.map(item => `${esc(item.name)} · ${round(Number(item.cal) || 0)} kcal`).join("<br>");
+    const mealItemsHTML = items => items.map(item=>{
+      const cal=RWNutritionReview.recordedCsvValue?.(item.cal)??(item.cal??"");
+      return `${esc(item.name)} · ${cal===""?"Calories not recorded":esc(String(cal))+" kcal"}`;
+    }).join("<br>");
+    const currentSavedMealSheet=(dialog,scope)=>dialog?.isConnected&&$("#sheet")===dialog&&scope&&route()==="fuel"&&
+      state().S.settings.nutritionOn&&scope.day===state().fuelDate&&(!scope.wasToday||scope.day===ymd());
+    async function logReviewedMealPreset(button,dialog,scope,meal,amount){
+      const current=()=>currentSavedMealSheet(dialog,scope);
+      if(savedMealLogBusy||!current())return;
+      if(typeof RWDB.appendReviewedMealPreset!=="function"||typeof RWNutritionReview.savedMealPortion!=="function")
+        return toast("Reload BeyondRep before logging a saved meal.");
+      const items=RWNutritionReview.savedMealPortion(meal.items,amount);
+      if(!items)return toast("This saved meal or portion could not be read.");
+      const entries=items.map(item=>({...item,id:uid()}));
+      savedMealLogBusy=button.disabled=true;
+      try{
+        const result=await RWDB.appendReviewedMealPreset({day:scope.day,id:meal.id,expected:JSON.stringify(meal),entries,stillCurrent:current});
+        if(!result.saved){
+          if(current())toast(result.reason==="preset"?"The saved meal changed. Reload before logging it.":"Couldn’t log this meal. Reopen Saved meals and try again.");
+          return;
+        }
+        state().FOOD[scope.day]=result.meals;
+        if(current()){closeSheet();render();toast(`${meal.name} logged.`);}
+      }catch{if(current())toast("Couldn’t log this meal. Try again.");}
+      finally{savedMealLogBusy=button.disabled=false;}
+    }
+    function openSavedMealPortion(scope,meal){
+      if(!RWNutritionReview.savedMealAmounts||typeof RWDB.appendReviewedMealPreset!=="function")
+        return toast("Reload BeyondRep before reviewing a saved meal.");
+      const dialog=sheet(`<h3>Review saved meal portion</h3><p>Log <b>${esc(meal.name)}</b> on <b>${esc(scope.day)}</b>. The saved meal won’t change.</p>
+        <label class="f">Amount to log<select id="rwSavedMealAmount">${RWNutritionReview.savedMealAmounts.map(x=>option(x,`${x} portion${x===1?"":"s"}`,1)).join("")}</select></label>
+        <p role="status" class="small"></p><div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="rwSavedMealConfirm">Log this amount</button></div>`);
+      const pick=dialog.querySelector("#rwSavedMealAmount"),status=dialog.querySelector("[role=status]"),save=dialog.querySelector("#rwSavedMealConfirm");
+      const preview=()=>{
+        const items=RWNutritionReview.savedMealPortion(meal.items,Number(pick.value));
+        save.disabled=!items;
+        status.innerHTML=items?mealItemsHTML(items):"This saved meal or portion could not be read.";
+      };
+      pick.onchange=preview;
+      save.onclick=()=>void logReviewedMealPreset(save,dialog,scope,meal,Number(pick.value));
+      preview();
+    }
     function savedMealsDialog() {
       const {S, FOOD, fuelDate} = state();
       const today = FOOD[fuelDate] || [];
       const dialog=sheet(`<h3>Saved meals</h3><p class="small mute">Save selected foods as a reusable meal. Logging a saved meal adds new entries without editing the original.</p>
-        <div class="list">${(S.savedMeals || []).map(m => `<div class="li"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${mealItemsHTML(m.items)}</span></span>${btn("logSavedMeal","Log",`data-id="${esc(m.id)}"`)}${btn("deleteSavedMeal","Delete",`data-id="${esc(m.id)}"`)}</div>`).join("") || "<p class='small mute'>No reusable meals yet.</p>"}</div>
+        <div class="list">${(S.savedMeals || []).map(m => `<div class="li"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${mealItemsHTML(m.items)}</span></span>${btn("logSavedMeal","Log",`data-id="${esc(m.id)}"`)}${RWNutritionReview.savedMealAmounts?btn("reviewSavedMealPortion","Review portion",`data-id="${esc(m.id)}"`):""}${btn("deleteSavedMeal","Delete",`data-id="${esc(m.id)}"`)}</div>`).join("") || "<p class='small mute'>No reusable meals yet.</p>"}</div>
         ${today.length ? `<label class="f">New meal name<input id="rwMealName" maxlength="60"></label><div class="list">${today.map((f,i) => `<label class="li"><input type="checkbox" data-rw-meal-index value="${i}" checked> ${esc(f.name)}</label>`).join("")}</div>${btn("saveMeal","Save selected foods")}` : "<p class='small mute'>Log food on the selected day to save it as a reusable meal.</p>"}`);
       dialog.savedMealScope={day:fuelDate,wasToday:fuelDate===ymd(),expectedDiary:JSON.stringify(today),expectedPresets:JSON.stringify(S.savedMeals||[])};
     }
@@ -2525,20 +2566,12 @@ window.RWPremium = (() => {
         S.savedMeals = S.savedMeals.filter(m => m.id !== button.dataset.id);
         await saveState(); savedMealsDialog();
       } else {
-        const meal=S.savedMeals.find(x=>x.id===button.dataset.id), dialog=button.closest("#sheet");
+        const meal=S.savedMeals.find(x=>x.id===button.dataset.id),dialog=button.closest("#sheet");
         if(!meal||savedMealLogBusy||!dialog?.isConnected)return;
         const scope=dialog.savedMealScope;
-        if(!scope||route()!=="fuel"||scope.day!==fuelDate||(scope.wasToday&&scope.day!==ymd()))
-          return toast("The journal day changed. Reopen Saved meals.");
-        const items=meal.items.map(item=>({...copy(item),id:uid()}));
-        savedMealLogBusy=button.disabled=true;
-        try{
-          FOOD[scope.day]=await RWDB.appendFoodEntries(scope.day,items);
-          if(dialog.isConnected)closeSheet();
-          if(route()==="fuel")render();
-          toast(`${meal.name} logged.`);
-        }catch{toast("Couldn’t log this meal. Try again.");}
-        finally{savedMealLogBusy=button.disabled=false;}
+        if(!currentSavedMealSheet(dialog,scope))return toast("The journal day changed. Reopen Saved meals.");
+        if(action==="reviewSavedMealPortion")openSavedMealPortion(scope,copy(meal));
+        else await logReviewedMealPreset(button,dialog,scope,copy(meal),1);
       }
     }
     function voiceCoach() {
@@ -3560,7 +3593,7 @@ window.RWPremium = (() => {
         }
         if (action === "barcode") return barcodeDialog();
         if (action === "savedMeals") return savedMealsDialog();
-        if (["saveMeal","deleteSavedMeal","logSavedMeal"].includes(action)) await savedMealAction(action, button);
+        if (["saveMeal","deleteSavedMeal","logSavedMeal","reviewSavedMealPortion"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
     // Read playback only. A loaded or deliberately paused file doesn't

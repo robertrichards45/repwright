@@ -22,6 +22,22 @@
     // formatting artifacts as measurements. Numeric values are already stored.
     return /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(decimal)&&Number.isFinite(Number(decimal))?decimal:'';
   }
+  const savedMealAmounts=Object.freeze([0.25,0.5,1,1.5,2,3]);
+  function savedMealPortion(items,amount){
+    if(!savedMealAmounts.includes(amount)||!Array.isArray(items)||!items.length||
+       items.some(item=>!item||Array.isArray(item)||typeof item.name!=="string"||!item.name.trim()))return null;
+    return items.map(item=>{
+      const {id,...original}=item;
+      if(amount===1)return original;
+      const scaled={name:`${item.name} · ${amount} saved portion${amount===1?"":"s"}`,src:"Saved meal"};
+      for(const key of fields){
+        const saved=recordedCsvValue(item[key]);
+        const amountValue=saved===""?null:Number(saved)*amount;
+        if(amountValue!==null&&Number.isFinite(amountValue))scaled[key]=Number(amountValue.toFixed(1));
+      }
+      return scaled;
+    });
+  }
   function foodCsvRows(foodLog){
     const rows=[['Date','Food','Calories','Protein (g)','Carbs (g)','Fat (g)','Source','Meal','Saved portions']];
     for(const date of Object.keys(foodLog??{}).sort()){
@@ -312,5 +328,5 @@
       throw Error(failure);
     return result;
   }
-  const api={foodCsvRows,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas,composeMealPhotoViews,validMealClipDuration,mealClipFrame};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
+  const api={foodCsvRows,savedMealPortion,savedMealAmounts,recordedCsvValue,daysBefore,dayFacts,parseFoodLogReadback,formatFoodLogReadback,review,renderResult,mount,validMealTime,savedMealTimes,mealTimeAnswer,pantryMealIdeas,composeMealPhotoViews,validMealClipDuration,mealClipFrame};if(typeof module==='object'&&module.exports)module.exports=api;else root.RWNutritionReview=api;
 })(typeof window==='undefined'?globalThis:window);
