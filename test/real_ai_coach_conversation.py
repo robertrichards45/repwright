@@ -53,7 +53,7 @@ SEED = """async([pass,auto])=>{const now=Date.now();const s=await RWDB.get('kv',
   {uid:'o',exId:'standing-overhead-press-barbell',name:'Standing overhead press (barbell)',kind:'strength',target:{sets:3,reps:'8',rest:90},sets:sets('o',95)},
   {uid:'r',exId:'seated-cable-row',name:'Seated cable row',kind:'strength',target:{sets:3,reps:'10',rest:60},sets:sets('r',100)},
   {uid:'c',exId:'dumbbell-curl',name:'Dumbbell curl',kind:'strength',target:{sets:3,reps:'12',rest:60},sets:sets('c',25)}]});}"""
-SNAP = "async()=>JSON.stringify((await RWDB.get('kv','active'))?.exercises?.map(e=>[e.uid,e.exId,e.skipped||'',e.target?.reps||'',e.sets.map(z=>(z.done?'x':'.')+z.w+(z.r?'/'+z.r:''))]))"
+SNAP = "async()=>JSON.stringify([(await RWDB.get('kv','active'))?.restEnd||0,(await RWDB.get('kv','active'))?.exercises?.map(e=>[e.uid,e.exId,e.skipped||'',e.target?.reps||'',e.sets.map(z=>(z.done?'x':'.')+z.w+(z.r?'/'+z.r:''))])])"
 
 def weights(snap, uid):
     for e in json.loads(snap or "[]"):

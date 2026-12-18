@@ -15061,7 +15061,7 @@ async function coachGuidedLocalAnswer(text){
 // "I'm done with squats", "finish my workout", "that was too heavy", "make it lighter", "change the weight to 200",
 // "add 2 sets to lunges", "take a set off squats"; and reads: "how many sets left on squats", "how long have I been
 // working out". Typed Coach only; returns false when the words are something else.
-const COACH_FEELING=/\b(?:tired|exhausted|fatigued|drained|wiped|beat|no energy|low energy|didn'?t sleep|did not sleep|slept (?:badly|poorly|bad|terribly|like crap)|bad sleep|rough night|(?:really |very |super )?sore|take it easy|go easy|make (?:the rest of )?(?:today|this|it|the workout) easier|easier (?:today|workout|session))\b/;
+const COACH_FEELING=/\b(?:tired|exhausted|fatigued|drained|wiped|beat|no energy|low energy|didn'?t sleep|did not sleep|couldn'?t sleep|barely slept|hardly slept|barely any sleep|no sleep|poor sleep|slept (?:badly|poorly|bad|terribly|like crap)|bad sleep|rough night|(?:really |very |super )?sore|take it easy|go easy|make (?:the rest of )?(?:today|this|it|the workout) easier|easier (?:today|workout|session))\b/;
 const COACH_COUNT={a:1,an:1,one:1,another:1,two:2,three:3,four:4,five:5,couple:2,"a couple":2,"a couple of":2};
 function coachWorkoutExercise(words){
   const raw=RWCoachActions.normalize(String(words||"")).replace(/^(?:the|my|this) /,"").replace(/[^a-z0-9 ]/g,"");
@@ -20505,10 +20505,13 @@ async function coachResume(q, asked, scope) {
   // "Can you change my plan?" or a scope answer gets the examples; a request that says what to change (Coach's own
   // advice, an exercise, heavier/lighter, sets or reps) goes to Coach with AI when it's on.
   const said=RWCoachActions.normalize(q);
-  const specific=/\b(?:like you|you (?:said|suggested|recommended|mentioned)|your (?:advice|suggestions?|recommendations?)|swap|replace|switch|add|remove|drop|take out|heavier|lighter|more weight|less weight|sets?|reps?|instead)\b/.test(said)
+  const specific=/\b(?:like you|you (?:said|suggested|recommended|mentioned)|your (?:advice|suggestions?|recommendations?)|swap|replace|switch|add|remove|drop|take out|heavier|lighter|more weight|less weight|sets?|reps?|instead|permanent(?:ly)?|for good|from now on|future workouts|hurts?|hurting|pain|painful|bother(?:s|ing)?|injur(?:y|ed)|tweak(?:ed)?|strain(?:ed)?)\b/.test(said)
     ||!!RWCoachActions.matchExercise(said.replace(/\b(?:can|could|you|u|please|change|edit|my|the|today'?s?|workout|plan|program|routine|exercise)\b/g," ").trim(),coachKnownExercises(),[]);
   if(specific&&await coachCloudInstead(q))return;
   coachChangeQuestion = null;
+  // Without AI, a pain report still gets the safe on-device answer first, then the examples.
+  if(/\b(?:hurts?|hurting|pain|painful|bother(?:s|ing)?|injur(?:y|ed)|tweak(?:ed)?|strain(?:ed)?)\b/.test(said))
+    return coachPost(q, `Skip any movement that hurts and don’t push through pain. ${hints[scope] || hints.program} If the pain is sharp or doesn’t ease, stop for today and get it checked.`);
   return coachPost(q, hints[scope] || hints.program);
 }
 const exactSidedHistoryTextHint="Use typed Coach chat to review and approve an exact dated left or right History correction. No set was changed.";
