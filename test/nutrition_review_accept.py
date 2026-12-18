@@ -28,6 +28,46 @@ async def capture_meal(page):
     assert await page.evaluate("() => mealCameraTrack.readyState") == "ended"
 
 
+async def camera_fallback_picker(browser, mode):
+    """The camera can hand off to the right photo picker without a paid request or diary write."""
+    ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    outside=[]
+    async def route(r):
+        if not r.request.url.startswith(BASE+"/") or r.request.method!="GET":
+            outside.append(r.request.url)
+            return await r.abort()
+        if r.request.url.endswith("/api/health"):
+            return await r.fulfill(json={"ok":True,"ai":False})
+        return await r.continue_()
+    await ctx.route("**/*",route)
+    page=await ctx.new_page()
+    await page.goto(BASE+"/#fuel")
+    choose=page.get_by_role("button",name="Choose meal photo",exact=True)
+    await choose.wait_for()
+    before=await page.evaluate("()=>RWDB.all('meals')")
+    await page.evaluate("""mode=>{
+      if(mode==='missing') navigator.mediaDevices.getUserMedia=undefined;
+      else navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};
+    }""",mode)
+    await page.get_by_role("button",name="Take meal photo",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Meal camera")
+    await expect(dialog.get_by_role("status")).to_have_text("Camera unavailable. Choose an existing photo instead.")
+    await expect(dialog.get_by_role("button",name="Capture photo",exact=True)).to_be_disabled()
+    async with page.expect_file_chooser() as fallback:
+        await dialog.get_by_role("button",name="Choose existing photo",exact=True).click()
+    await expect(dialog).to_have_count(0)
+    picker=await fallback.value
+    assert await picker.element.get_attribute("id")=="mealPhoto"
+    photo=str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png")
+    await picker.set_files(photo)
+    preview=page.get_by_role("region",name="Food estimate").get_by_role("img",name="Selected meal photo preview")
+    await expect(preview).to_be_visible()
+    assert await page.evaluate("()=>RWDB.all('meals')")==before
+    assert not outside,outside
+    await ctx.close()
+    print("PASS meal camera fallback",mode)
+
+
 async def picker_survives_same_day_refresh(browser):
     """A genuine photo-picker return survives a benign detached DOM input."""
     ctx=await browser.new_context(viewport={"width":390,"height":844},service_workers="block")
@@ -718,6 +758,15 @@ async def main():
         code=dialog.get_by_label("Barcode number")
         lookup=dialog.get_by_role("button",name="Look up product")
         photo=dialog.locator("#rwBarcodeFile")
+        capture=dialog.locator("#rwBarcodeCapture")
+        await expect(capture).to_have_attribute("capture","environment",timeout=2000)
+        async with page.expect_file_chooser() as capture_choice:
+            await dialog.get_by_role("button",name="Take barcode photo").click()
+        assert await (await capture_choice.value).element.get_attribute("id") == "rwBarcodeCapture"
+        async with page.expect_file_chooser() as library_choice:
+            await dialog.get_by_role("button",name="Choose photo",exact=True).click()
+        assert await (await library_choice.value).element.get_attribute("id") == "rwBarcodeFile"
+        assert await photo.get_attribute("capture") is None
         await photo.set_input_files({"name":"blurred.png","mimeType":"image/png","buffer":b"not an image"})
         await expect(dialog.get_by_text("Couldn’t read the barcode",exact=False)).to_be_visible()
         await photo.set_input_files(str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"))
@@ -741,7 +790,7 @@ async def main():
               return frame.toDataURL('image/png');
             }""",{"original":image64,"rotated":rotated})
             return {"name":"phone-frame.png","mimeType":"image/png","buffer":base64.b64decode(url.split(",")[1])}
-        for target,rotated in [(photo,False),(photo,True)]:
+        for target,rotated in [(capture,False),(capture,True)]:
             await code.fill("")
             await target.set_input_files(await phone_frame(rotated))
             await expect(code).to_have_value("9876543210128")
@@ -1089,9 +1138,20 @@ async def main():
         await expect(scanner.get_by_text("Camera access was not granted.",exact=False)).to_be_visible()
         await expect(scanner.locator("#rwBarcodeCode")).to_be_enabled()
         await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_enabled()
+        await scanner.get_by_role("button",name="Cancel",exact=True).click()
+        await cp.evaluate("()=>{navigator.mediaDevices.getUserMedia=undefined}")
+        await cp.get_by_role("button",name="Scan barcode",exact=True).click()
+        await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_have_count(0)
+        async with cp.expect_file_chooser() as direct_choice:
+            await scanner.get_by_role("button",name="Take barcode photo",exact=True).click()
+        await (await direct_choice.value).set_files(str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"))
+        await expect(scanner.locator("#rwBarcodeCode")).to_have_value("9876543210128")
+        assert len(camera_calls)==1
         await camera_ctx.close()
         assert not errors,errors
         await picker_survives_same_day_refresh(b)
+        for mode in ("missing","denied"):
+            await camera_fallback_picker(b,mode)
         await photo_review_item_controls(b)
         for mode in ("saved","cancel","late-rest","ambiguous","optout","unowned","other-day"):
             await guided_rest_shortcut_portion(b,mode)

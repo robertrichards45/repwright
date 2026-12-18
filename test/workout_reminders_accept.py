@@ -6,8 +6,54 @@ from playwright.async_api import async_playwright, expect
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
 
+
+async def completed_history_accept(pw):
+    browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+    for name,now,hour_window,record_date,record_time in [
+        ("early same-day",datetime(2026,12,7,7,40,tzinfo=timezone.utc),("07:00","09:00"),"2026-12-07",""),
+        ("overnight exact time",datetime(2026,12,8,0,45,tzinfo=timezone.utc),("22:00","02:00"),"2026-12-08","00:20"),
+        ("overnight opening date",datetime(2026,12,8,0,45,tzinfo=timezone.utc),("22:00","02:00"),"2026-12-07",""),
+    ]:
+        ctx=await browser.new_context(timezone_id="UTC")
+        await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())
+        page=await ctx.new_page()
+        await page.clock.set_fixed_time(now)
+        await page.goto(BASE+"/#settings")
+        config=page.get_by_role("region",name="Workout reminder settings")
+        await config.locator("#workoutReminderEnabled").check()
+        await config.locator("#workoutReminderMode").select_option("custom")
+        for switch in await config.locator("[data-workout-reminder-day]").all():
+            await switch.set_checked(await switch.get_attribute("data-workout-reminder-day")=="1")
+        await config.locator("#workoutReminderStart").fill(hour_window[0])
+        await config.locator("#workoutReminderEnd").fill(hour_window[1])
+        await config.get_by_role("button",name="Save workout reminders").click()
+        await expect(page.locator(".toast")).to_contain_text("settings saved")
+        reminder=page.get_by_role("region",name="Workout reminder",exact=True)
+        await page.goto(BASE+"/#today")
+        await expect(reminder).to_be_visible()
+        await page.goto(BASE+"/#history")
+        await page.get_by_role("button",name="Add past workout",exact=True).click()
+        form=page.locator("#pastForm")
+        await form.get_by_label("Workout name").fill("Completion without set details")
+        await form.get_by_label("Actual workout date").fill(record_date)
+        if record_time: await form.get_by_label("Start time").fill(record_time)
+        await form.get_by_role("button",name="Save selected workouts").click()
+        await expect(form).to_have_count(0)
+        await expect(page.get_by_text("Completion without set details",exact=True)).to_be_visible()
+        await page.goto(BASE+"/#today")
+        await expect(page.locator("#workoutReminderHost")).to_be_attached()
+        await expect(reminder).to_have_count(0,timeout=1800)
+        await page.clock.set_fixed_time(now+timedelta(days=7))
+        await page.reload()
+        await expect(reminder).to_be_visible()
+        await ctx.close()
+        print("PASS actual saved workout suppresses only its reminder:",name)
+    await browser.close()
+
+
 async def main():
     async with async_playwright() as pw:
+        await completed_history_accept(pw)
         b=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
         await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") else r.abort())

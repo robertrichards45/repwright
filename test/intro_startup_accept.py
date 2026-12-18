@@ -35,12 +35,37 @@ async def main():
         print("Timeline, assets and permanent silence (first launch, then a cached launch)")
         ctx = await fresh(audio_ok); page = await ctx.new_page(); errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        await page.goto(BASE + "/"); await wait_ready(page); await page.wait_for_timeout(4300)
-        ev = events(await trace_of(page))
+        if os.environ.get("RW_TEST_LATE_IMPACT"):
+            # Reproduce a delayed diagnostic callback without altering CSS animation.
+            await page.add_init_script("""(() => {
+              const schedule = window.setTimeout.bind(window);
+              window.setTimeout = (fn, delay, ...args) => schedule(fn,
+                delay === 400 && document.querySelector('.br-launch.br-go') ? 520 : delay, ...args);
+            })()""")
+        await page.goto(BASE + "/")
+        await page.wait_for_function("""()=>document.querySelector('.br-launch.br-go .br-launch-shield')
+          ?.getAnimations().some(a=>a.animationName === 'brHeavyStrike')""")
+        visual_impact = await page.evaluate("""()=>{
+          const hit=document.querySelector('.br-launch-shield').getAnimations().find(a=>a.animationName==='brHeavyStrike');
+          const timing=hit.effect.getComputedTiming();
+          const contact=hit.effect.getKeyframes().find(f=>f.transform==='scale(0.9)');
+          return contact ? timing.duration * contact.computedOffset : null;
+        }""")
+        check(visual_impact is not None and 380 <= visual_impact <= 460,
+              f"the shield reaches contact about 0.40 s into its animation ({visual_impact} ms)")
+        await wait_ready(page); await page.wait_for_timeout(4300)
+        launch_trace = await trace_of(page)
+        ev = events(launch_trace)
+        check(sum(e["e"] == "impact" for e in launch_trace["events"]) == 1, "single impact diagnostic")
         for name in ["launch", "script-init", "first-frame", "intro-shown", "assets-available", "animation-start", "impact", "app-ready", "intro-completed"]:
             check(name in ev, f"diagnostic event recorded: {name}")
         gap = ev["impact"]["t"] - ev["animation-start"]["t"]
-        check(380 <= gap <= 460, f"impact lands about 0.40 s into the sequence ({gap} ms)")
+        # A busy runner can deliver this silent main-thread callback later
+        # without changing the visual keyframe above.
+        check(gap >= 380 and ev["impact"]["t"] < ev["intro-completed"]["t"],
+              f"impact diagnostic fires during the sequence, not early ({gap} ms)")
+        if os.environ.get("RW_TEST_LATE_IMPACT"):
+            check(gap >= 500, "fixture delayed the diagnostic past the old timing bound")
         check(await page.evaluate("document.querySelector('img.br-launch-cracks')") is None, "intro removed after hand-over")
         check("fracture-late" not in ev, "fracture texture ready by the impact")
         check(not any(k.startswith("audio-") for k in ev), "no intro audio events")

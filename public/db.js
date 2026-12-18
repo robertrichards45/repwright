@@ -1219,6 +1219,8 @@ window.RWDB = (() => {
       return new Promise((resolve, reject) => {
         const importedActive = (changes.kv || []).find(([key])=>key==="active")?.[1];
         const selectedPlan = (changes.kv || []).find(([key])=>key==="state")?.[1]?.activeProgramId;
+        const emptyDeviceSlots = ["chat","workoutReminders","bodyReminder"]
+          .filter(key=>(changes.kv||[]).some(([incoming])=>incoming===key));
         const stores = new Set(Object.keys(changes));
         if(selectedPlan)stores.add("programs");
         if(importedActive)stores.add("sessions");
@@ -1288,8 +1290,23 @@ window.RWDB = (() => {
             mergeAndWrite();
           }catch(error){conflict=error;tx.abort();}};
         };
+        const checkEmptyDeviceSlots=index=>{
+          if(index>=emptyDeviceSlots.length)return checkActive();
+          // Recheck these fill-only slots in the restore transaction.
+          const read=tx.objectStore("kv").get(emptyDeviceSlots[index]);
+          read.onerror=()=>reject(read.error);
+          read.onsuccess=()=>{
+            const local=read.result;
+            if(local!=null&&!(Array.isArray(local)&&!local.length)){
+              conflict=Error("Backup records changed during restore");
+              tx.abort();
+              return;
+            }
+            checkEmptyDeviceSlots(index+1);
+          };
+        };
         const checkExtras=index=>{
-          if(index>=extraMerges.length)return checkActive();
+          if(index>=extraMerges.length)return checkEmptyDeviceSlots(0);
           const extra=extraMerges[index];
           return check(extra.key,extra,"Backup records changed during restore",()=>checkExtras(index+1));
         };

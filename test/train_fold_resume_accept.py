@@ -64,7 +64,23 @@ async def main():
     await pg.reload(); await expect(pg.locator('#ex-second')).to_be_visible()
     guide_then_fold=guide and lock=="skip"
     async def position_at_row():
-     await pg.evaluate("()=>window.scrollTo(0,document.querySelector('#ex-second').getBoundingClientRect().top+scrollY-140)")
+     if lock=="skip" and not guide:
+      # The app captures the pre-fold anchor on scroll. A test-driven
+      # scroll followed by two frames need not have delivered that event.
+      await pg.evaluate("""()=>{
+        const target=document.querySelector('#ex-second').getBoundingClientRect().top+scrollY-140;
+        window.trainTestScrollDelivered=Math.abs(scrollY-target)<=1;
+        if(window.trainTestScrollDelivered)return;
+        const settled=()=>{
+          removeEventListener('scroll',settled);
+          window.trainTestScrollDelivered=true;
+        };
+        addEventListener('scroll',settled);
+        window.scrollTo(0,target);
+      }""")
+      await pg.wait_for_function("()=>window.trainTestScrollDelivered")
+     else:
+      await pg.evaluate("()=>window.scrollTo(0,document.querySelector('#ex-second').getBoundingClientRect().top+scrollY-140)")
      await pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
     if guide_then_fold: await position_at_row()
     if guide:
