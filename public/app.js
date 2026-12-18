@@ -13465,7 +13465,7 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|switched|moved|increased|decreased|lowered|raised)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b/i;
 const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied)\b|\bi(?:'|’)ll\s+(?:now\s+|also\s+|just\s+)?(?:add|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|^\s*(?:adding|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
@@ -20044,11 +20044,12 @@ async function coachChangeTurnInner(q, stage = "all") {
   const intensity=C.parseIntensity(q);
   if(intensity){await coachIntensity(q,intensity);return true;}
   // "Move tomorrow's workout to Friday" names one date: that weekday's workout, this week only.
-  let dayMoveWords=q;
+  // "Can we move tomorrow's workout to Friday?" is the same request asked politely.
+  let dayMoveWords=/^(?:can|could) (?:we|you|i) (?:please )?(?:move|switch|shift|push|swap)\b/i.test(q)?q.replace(/^(?:can|could) (?:we|you|i) (?:please )?/i,"").replace(/\?\s*$/,""):q;
   const relativeDay=/\b(today|tomorrow)(?:'s|’s|s)? (workout|session|training)\b/i.exec(q);
   if(relativeDay&&/\b(?:move|switch|shift|push|swap)\b/i.test(q)){
     const d=addDays(trainingDate(),relativeDay[1].toLowerCase()==="tomorrow"?1:0);
-    dayMoveWords=q.replace(relativeDay[0],`${DOWL[d.getDay()]} workout`)+(/\b(?:this week|next week|every week|each week|program|always|from now on|going forward)\b/i.test(q)?"":" this week");
+    dayMoveWords=dayMoveWords.replace(relativeDay[0],`${DOWL[d.getDay()]} workout`)+(/\b(?:this week|next week|every week|each week|program|always|from now on|going forward)\b/i.test(q)?"":" this week");
     const target=/\bto (sun|mon|tues|wednes|thurs|fri|satur)day\b/i.exec(q);
     if(target&&DOWL[d.getDay()].toLowerCase().startsWith(target[1].toLowerCase())){
       await coachPost(q,`${relativeDay[1][0].toUpperCase()+relativeDay[1].slice(1).toLowerCase()} is already ${DOWL[d.getDay()]}. Nothing changed.`);return true;
@@ -20422,10 +20423,14 @@ async function coachBuildToday(q, {focus, groups = [], minutes}) {
 // current plan can be replaced with the best indoor exercise of the same kind through the plan review.
 const OUTDOOR_EX = x => x.e === "cy" || /\boutdoors?\b/i.test(x.n);
 async function coachNoOutdoor(q) {
-  const outdoor = EX.filter(OUTDOOR_EX), p = prog(), first = curWeek();
+  // "Never schedule outdoor running" keeps only outdoor runs out; "no outdoor workouts" keeps them all out.
+  const said = RWCoachActions.normalize(q);
+  const only = /\b(?:run|runs|running|jog|jogging)\b/.test(said) ? /\b(?:run|jog)/i : /\b(?:cycling|cycle|ride|rides|bike|biking)\b/.test(said) ? /\b(?:cycl|ride|bike)/i : /\b(?:walk|walks|walking)\b/.test(said) ? /\bwalk/i : null;
+  const outdoor = EX.filter(x => OUTDOOR_EX(x) && (!only || only.test(x.n))), p = prog(), first = curWeek();
+  if (!outdoor.length) return coachPost(q, "There are no outdoor exercises of that kind in the library. Nothing changed.");
   const planned = p ? [...new Set(p.blocks.filter(b => b.weeks.some(w => w >= first)).flatMap(b => b.days.flatMap(d => d.items.map(i => i.exId))))] : [];
   const inPlan = outdoor.filter(x => planned.includes(x.id));
-  return coachAsk(q, `Got it, indoors only. I’ll keep ${outdoor.map(x => x.n).join(", ")} out of new plans and Workout for today.${inPlan.length ? ` Your current plan has ${inPlan.map(x => x.n).join(", ")}; I can replace ${inPlan.length === 1 ? "it" : "them"} with indoor cardio (you’ll review it before it’s saved).` : ""}`,
+  return coachAsk(q, `Got it, ${only ? "no outdoor " + (only.source.includes("run") ? "running" : only.source.includes("walk") ? "walking" : "cycling") : "indoors only"}. I’ll keep ${outdoor.map(x => x.n).join(", ")} out of new plans and Workout for today.${inPlan.length ? ` Your current plan has ${inPlan.map(x => x.n).join(", ")}; I can replace ${inPlan.length === 1 ? "it" : "them"} with indoor cardio (you’ll review it before it’s saved).` : ""}`,
     {kind:"outdoor", ids:outdoor.map(x => x.id), inPlan:inPlan.map(x => x.id)},
     [...(inPlan.length ? [["replace", "Use indoor cardio instead"]] : []), ["keep", inPlan.length ? "Keep them out of new plans only" : "Keep them out"], ["cancel", "Never mind"]]);
 }

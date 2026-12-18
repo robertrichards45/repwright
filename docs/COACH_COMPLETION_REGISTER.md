@@ -149,6 +149,13 @@ no false completion claims).
   "Adding 3 more sets…" without a change block (asks the AI once for the change, else says nothing changed).
   Matrix 60/60; `coach_change_accept` and 12 related suites pass.
 
+- 2026-12-18 real-AI run 7 (f2cf642, 15 AI requests, ~$0.049; cumulative ~$0.14 of $5): core 20/20, review-mode 2/2,
+  round-2 phrasings 12/12 after B7 (no longer held-out), **plan-level held-out round 9/10**. Miss: "never schedule outdoor
+  running again" → AI replied "I will ensure outdoor running is not scheduled" with nothing saved. Fixed (B8): that
+  wording now reaches the on-device preference (and only outdoor running is kept out, not every outdoor activity);
+  "I'll ensure / make sure" announcements trigger the claimed-change guard; "can we move tomorrow's workout to
+  Friday?" reaches the day-move path. Running tally of held-out real-AI turns judged before fixes: 17/22 = 77%.
+
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
