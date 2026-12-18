@@ -58,6 +58,12 @@ Railway deployment `9fb5c6b8-d19f-458a-b9aa-7631f260ab80` succeeded at `d1902e1`
 
 ## Coordination and priority
 
+### December 18 · split personalization and complete session review
+
+- Automatic split selection previously used full-body training on almost every one- to four-day schedule. It now chooses among full-body, upper/lower, push/pull/legs and other supported layouts with the customer's goal, frequency, experience, recovery, equipment and stated split preferences. Quick Build has a visible split menu including **Let Coach choose · no full-body days**. Coach's typed and modeled plan requests carry the split into the common Builder.
+- The plan review shows the selected split, the reason, a weekday navigation strip, and the estimated preparation, workout and cool-down durations. Changes to phase minutes update the estimates and over-limit indicators immediately. The saved working prescriptions preserve the same estimates. Generated defaults reserve time for both phases, even in compact sessions; out-of-budget AI prescriptions receive retry and local-build choices.
+- Research supports personalizing the split and tailoring weekly workload and effort. A 2024 meta-analysis found similar strength and hypertrophy outcomes across split and full-body resistance programs when weekly volume was matched. The automated selection rules are product heuristics; they do not establish a superior split for any individual. [Ramos-Campo et al. (2024)](https://pubmed.ncbi.nlm.nih.gov/38595233/), [ACSM resistance training guidance (2026)](https://pubmed.ncbi.nlm.nih.gov/41843416/).
+
 The current master directive assigns the Builder experience to Claude, live voice and Guided workouts to Dot, and backend behavior, integrations and verification to Codex. The progression changes exercise the existing Studio review and Builder handoff. Plan edits still use the confirmed IndexedDB revision path. Completed, current, rescheduled, recovery and locked workouts retain their established protections.
 
 ### Progression targets and regeneration · [#737](https://github.com/robertrichards45/repwright/pull/737)

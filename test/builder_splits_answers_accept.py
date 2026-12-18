@@ -10,7 +10,7 @@ GYM = ["bb", "rk", "bn", "db", "cb", "mc", "pb", "lp", "sm", "kb", "bd", "bk", "
 READ = """()=>{const ex=id=>{const r=RW.EX_RAW.find(r=>r[0].toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')===id)||RW.EX_RAW.find(r=>r[0]===id);return r};
   const phase=document.querySelector('.builder-phase');
   return [...phase.querySelectorAll('.builder-session-title')].map(t=>{const list=t.closest('.list');
-    return {title:t.querySelector('b').textContent, minutes:+(/\\d+/.exec(t.querySelector('.small')?.textContent||'')||[0])[0],
+    return {title:t.querySelector('b').textContent, minutes:+(/\\d+/.exec(t.querySelector('[data-builder-session-estimate]')?.textContent||'')||[0])[0],
       items:[...list.querySelectorAll('.li[data-ex]')].map(li=>({id:li.dataset.ex, kind:li.dataset.kind, name:li.querySelector('.builder-ex>span').firstChild.textContent.trim(), dose:li.querySelector(':scope>b').textContent}))};});}"""
 
 
@@ -55,6 +55,24 @@ async def main():
         await page.wait_for_selector("#rwBuildSplit", state="attached")
         opts = await page.locator("#rwBuildSplit option").all_inner_texts()
         check(len(opts) >= 9, "the split menu offers %d choices" % len(opts))
+        # Quick Build and natural-language preferences use a focused schedule where appropriate.
+        three = await build(page, {}, days=3)
+        check(all(any(group in d["title"] for d in three) for group in ["Push","Pull","Legs"]),
+              "intermediate three-day hypertrophy automatically uses push / pull / legs")
+        check(await page.locator(".quick-build #rwBuildSplit").count() == 1, "split selection is directly in Quick Build")
+        await expect(page.locator(".builder-split-summary")).to_contain_text("Push / pull / legs")
+        four = await build(page, {"goals":["strength"]}, days=4)
+        check(sum("Upper body" in d["title"] for d in four)==2 and sum("Lower body" in d["title"] for d in four)==2,
+              "four-day strength selects upper / lower")
+        new = await build(page, {"experience":"new"}, days=3)
+        check(all("Full body" in d["title"] for d in new), "a new lifter can still receive a full-body baseline")
+        no_full = await build(page, {"goals":["general"]}, days=3, split="focusedAuto")
+        check(all("Full body" not in d["title"] for d in no_full), "focused auto never schedules a full-body day")
+        plain_preference = await build(page, {"goals":["general"]}, days=3, outcome="I don't like whole body splits. I prefer push pull legs.")
+        check(all(any(group in d["title"] for d in plain_preference) for group in ["Push","Pull","Legs"]),
+              "ordinary language chooses the requested split and excludes full-body workouts")
+        await build(page, {"goals":["general"]}, days=1, split="focusedAuto",expect_error="split preferences do not fit")
+        check(True, "a one-day no-full-body preference has an explained refusal")
         for split, n in (("upperLowerFull", 3), ("pplul", 5), ("arnold", 3), ("bodypart", 5), ("torsoLimbs", 4)):
             days = await build(page, {}, split=split, days=n)
             res = await page.evaluate(INTENT_OK, [days, split])
