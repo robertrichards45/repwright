@@ -174,3 +174,24 @@ test("single-side dumbbell rows count once across strength volume paths", () => 
   assert.equal((source.match(/\*\s*handsFor\(e,z\)/g)||[]).length,3);
   assert.doesNotMatch(source,/\*\s*handsFor\(e\)/);
 });
+
+test("strength estimates use only finished, bounded, comparable evidence per session", () => {
+  const sets=[set(90,5),set(100,5,{done:false}),set(300,5,{t:"d"}),set(500,5,{t:"w"}),set(600,5,{u:"stone"}),set(200,13)];
+  const rows=[
+    sess(2,ex(sets,{loadBasis:"each"}),{exercises:[ex(sets,{loadBasis:"each"}),ex([set(80,2)],{loadBasis:"each"})]}),
+    sess(1,ex([set(45,6,{u:"kg",t:"a"})],{loadBasis:"each"})),
+    sess(0,ex([set(180,5)],{loadBasis:"total"})),
+    sess(1,ex([set(250,5)],{loadBasis:"unknown"})),
+    sess(1,ex([set(300,5)],{loadBasis:"each"}),{completionOnly:true}),
+    sess(1,ex([set(300,5)],{loadBasis:"each",assisted:true})),
+    sess(-1,ex([set(280,5)],{loadBasis:"each"}))
+  ];
+  const before=JSON.stringify(rows);
+  const result=R.strengthEstimateSeries(rows,"bench",{now:T,day:s=>s.start-DAY});
+  assert.deepStrictEqual(result.map(g=>[g.basis,g.points.length]),[["each",2],["total",1]]);
+  assert.deepStrictEqual(result[0].points[0],{date:T-3*DAY,start:T-2*DAY,estimate:105,loadLb:90,reps:5});
+  assert.ok(Math.abs(result[0].points[1].loadLb-99.208) < .001);
+  assert.strictEqual(result[1].points[0].estimate,210);
+  assert.deepStrictEqual(R.strengthEstimateSeries(rows,"other",{now:T}),[]);
+  assert.strictEqual(JSON.stringify(rows),before);
+});
