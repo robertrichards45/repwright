@@ -1,0 +1,93 @@
+/* BeyondRep Coach capability registry (owner directive 2026-12-18: one AI with controlled access to the whole app).
+ * Every application function Coach could act on is listed once, with what Coach can do with it today:
+ *   read   – Coach can see it (in its context or through a read tool)
+ *   write  – Coach can change it
+ *   verify – the app reads the saved record back before Coach reports success
+ *   undo   – the change can be reversed from Coach ("undo that" / the Undo button)
+ *   via    – how the AI reaches it: "context" (always in the prompt), "read:<tool>", "change" (beyondrep-change block),
+ *            "tool:<name>" (beyondrep-tools block), "command" (an exact on-device command the AI writes for the app
+ *            to execute and verify), "ui" (stays a manual screen on purpose), "none" (not built yet)
+ *   risk   – "routine" (applied with Undo when the athlete allows it), "confirm" (always reviewed first),
+ *            "excluded" (never through Coach: irreversible, privacy or consent decisions)
+ *   status – "supported", "partial", "missing", "excluded"
+ * The registry is data only; app.js owns the handlers. docs/COACH_CAPABILITIES.md is generated from it
+ * (node test/coach-capabilities.test.cjs --write). */
+(function (root) {
+  "use strict";
+  const C = (id, domain, label, o) => ({id, domain, label, read:false, write:false, verify:false, undo:false, risk:"routine", status:"supported", ...o});
+  const LIST = [
+    // Workout in progress
+    C("workout.view", "Workout", "See the workout in progress (sets, weights, targets, rest)", {read:true, via:"context"}),
+    C("workout.log_set", "Workout", "Log a set (reps, weight, effort)", {read:true, write:true, verify:true, undo:true, via:"command", example:"I did 8 reps at 185"}),
+    C("workout.correct_set", "Workout", "Correct the set just logged", {read:true, write:true, verify:true, undo:true, via:"command", example:"that last set was actually 7 reps at 175"}),
+    C("workout.edit", "Workout", "Swap, add, remove, reorder lifts; sets, reps, weight and rest for today", {read:true, write:true, verify:true, undo:true, via:"change"}),
+    C("workout.rest_timer", "Workout", "Start, skip, pause or extend the rest timer", {read:true, write:true, verify:true, undo:true, via:"command", example:"give me another minute of rest"}),
+    C("workout.phases", "Workout", "Warm-up and cool-down: start, skip, done", {read:true, write:true, verify:true, undo:true, via:"command", example:"skip the cool-down"}),
+    C("workout.finish", "Workout", "Finish the workout", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"finish my workout"}),
+    C("workout.discard", "Workout", "Discard the workout in progress", {via:"ui", risk:"excluded", status:"excluded", note:"irreversible; Train screen only"}),
+    // Program and schedule
+    C("program.view", "Program", "See the plan, this week and upcoming days", {read:true, via:"context+read:plan"}),
+    C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
+    C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
+    C("program.add_day", "Program", "Add a training day", {write:true, via:"command", risk:"confirm", status:"partial", note:"other agent's branch coach-edit-next81"}),
+    C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, via:"command", risk:"confirm", status:"partial", example:"I missed yesterday's workout", note:"the skip choice is saved but not read back"}),
+    // History and progress
+    C("history.view", "History", "Past workouts by date or exercise", {read:true, via:"read:history"}),
+    C("history.progress", "History", "Progress and bests for an exercise", {read:true, via:"read:exercise"}),
+    C("history.correct", "History", "Correct a past set or add a missed set", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"yesterday my second bench set was 225 for 8, not 205"}),
+    C("history.delete", "History", "Delete a past workout", {via:"ui", risk:"excluded", status:"excluded", note:"irreversible; History screen only"}),
+    // Nutrition
+    C("nutrition.view", "Nutrition", "A day's food diary and totals", {read:true, via:"read:nutrition"}),
+    C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
+    C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
+    C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"remove the snack I just logged"}),
+    C("nutrition.targets", "Nutrition", "Calorie and macro targets", {via:"none", status:"missing", note:"no stored targets in the app yet"}),
+    // Body and recovery
+    C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
+    C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I weighed 212 pounds today"}),
+    C("recovery.checkin", "Recovery", "Sleep, soreness and readiness adjustments for today", {read:true, write:true, verify:true, undo:true, via:"change", status:"partial", note:"adjusts today; no stored readiness log"}),
+    // Profile, memory, preferences
+    C("profile.view", "Profile", "Goals, experience, equipment, days and minutes", {read:true, via:"context"}),
+    C("profile.edit", "Profile", "Change goals or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"my main goal is fat loss now"}),
+    C("memory.view", "Preferences", "Coach memory notes", {read:true, via:"read:memory"}),
+    C("memory.edit", "Preferences", "Remember or forget a preference", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"remember that I hate lunges"}),
+    // Settings
+    C("settings.view", "Settings", "App settings", {read:true, via:"read:settings"}),
+    C("settings.edit", "Settings", "Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features", {read:true, write:true, verify:true, undo:true, via:"tool:setting", risk:"confirm"}),
+    C("settings.voice", "Settings", "Coach voice and personality", {via:"ui", status:"partial", note:"chosen with previews in Settings"}),
+    C("settings.privacy", "Settings", "AI consent, sync, sign-in and backups", {via:"ui", risk:"excluded", status:"excluded", note:"consent stays with the person"}),
+    // Reminders and devices
+    C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
+    C("reminders.edit", "Reminders", "Change workout reminders", {via:"none", status:"missing", note:"Dot owns reminders; needs a shared write API"}),
+    C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I only have dumbbells today"}),
+    C("tests.view", "Fitness tests", "Fitness test attempts and scores", {via:"none", status:"missing"}),
+  ];
+  const READ_TOOLS = {
+    history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",
+    exercise:"one exercise's sessions, best sets and estimated max: {\"exercise\":\"name\"}",
+    nutrition:"a day's diary and totals: {\"date\":\"today|yesterday|YYYY-MM-DD\"}",
+    body:"body weight and measurements: {}",
+    plan:"the plan's coming days: {\"days\":14}",
+    memory:"Coach memory notes: {}",
+    settings:"current app settings: {}",
+    reminders:"workout reminder settings: {}",
+  };
+  function prompt() {
+    const commands = LIST.filter(c => c.via === "command" && c.status !== "excluded" && c.example).map(c => `${c.label} → "${c.example}"`);
+    const manual = LIST.filter(c => c.status === "excluded" || c.via === "ui").map(c => c.label.toLowerCase());
+    return `App tools. When you need data that isn't above, or the athlete asks you to do something outside today's workout and the plan, add one block (after your sentence):
+\`\`\`beyondrep-tools
+{"calls":[{"tool":"read","name":"history","args":{"days":30}}]}
+\`\`\`
+Read tools (the app sends the data back and asks you to answer; request only what you need, at most 3): ${Object.entries(READ_TOOLS).map(([k, v]) => `${k} — ${v}`).join("; ")}.
+Action tools (the app executes them, verifies the saved result and tells the athlete exactly what happened; never say they're done yourself):
+{"tool":"command","text":"..."} runs one exact on-device command, one action per command, in plain words like these: ${commands.join("; ")}.
+{"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
+{"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
+Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
+  }
+  const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
+  const api = {LIST, READ_TOOLS, prompt, gaps, get:id => LIST.find(c => c.id === id) || null};
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.RWCapabilities = api;
+})(typeof window !== "undefined" ? window : globalThis);

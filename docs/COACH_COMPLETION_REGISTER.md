@@ -45,6 +45,17 @@ goes to the AI with the conversation, the workout and the plan as context, and t
 change protocol the app verifies before Coach confirms anything. Accuracy is measured on whole conversations, not on
 phrase lists.
 
+Owner direction (2026-12-18, 15:04): Coach is one conversational AI with controlled access to the whole app, not a
+workout editor. **Capability registry** `public/coach-capabilities.js` lists every application function with read /
+write / verify / undo / risk / status and how the AI reaches it; `docs/COACH_CAPABILITIES.md` is generated from it and
+checked by `test/coach-capabilities.test.cjs`. **App tools** (B20): the AI can ask for data in a `beyondrep-tools`
+block (history, exercise progress, a day's diary, body, plan days, memory, settings, reminders — answered from the
+device and sent back for one more reply) and for actions: `command` (an exact on-device command, run through the
+existing handlers with their reviews, verification and Undo, never sent back to the AI), `food_log` (Coach's estimate,
+reviewed, read back, undoable) and `setting` (allowlisted keys, reviewed, verified, undoable). Only the app's own
+result messages say anything was done. Deterministic handlers stay as the fast path for unambiguous requests; food the
+device can't match goes to the AI instead of a refusal.
+
 Routine, undoable workout changes (rest pause/resume/skip/start/extend, a set stated with reps and weight, weight steps
 of up to 10 lb / 5 kg) apply at once with Undo when **Settings → Coach → Do routine workout changes without asking** is on
 (owner decision: default on). Plan edits, deleting, finishing a lift or workout, and anything unclear still ask.
@@ -246,6 +257,12 @@ no false completion claims).
   Any change about one lift (weight steps, load values, AI changes) sets the conversation's lift, so "still too light"
   after curls is about curls. "Sorry, I meant 7" / "no it was 6" correct the set just logged; "make it 5 not 10" is
   left to the AI. Full local regression green.
+- B20 (owner direction 15:04: whole-app control): capability registry (37 functions: 28 supported, 4 partial, 3
+  missing, 3 excluded on purpose — gaps: reminders writes (Dot's area, needs a shared API), nutrition targets, fitness
+  tests, adding a training day (other agent's branch), readiness log); app tools (reads, command, food_log, setting) with
+  `coach_tools_accept` (mocked AI); `TEST_AI_DAILY_REQUESTS` raised to 600 with owner approval (test credential only;
+  $5 cumulative budget unchanged). New held-out conversations for whole-app control: `test/coach_dialogues_app.py`
+  (a001–a040, committed before any run; nutrition, settings, memory, body, history, plan, multi-action, safety).
 
 ## Coordination
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future

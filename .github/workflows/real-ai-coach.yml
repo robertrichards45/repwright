@@ -16,8 +16,11 @@ on:
         description: "conversation (short rounds) or dialogues (multi-turn conversations)"
         default: "conversation"
       dialogues:
-        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 (empty = all)"
+        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
         default: ""
+      dialogue_set:
+        description: "Which conversations: core (d001-d100), app (a001-a040, whole-app control) or all"
+        default: "core"
   push:
     tags: ['real-ai-*']
 permissions:
@@ -63,6 +66,7 @@ jobs:
         if: ${{ github.event.inputs.suite == 'dialogues' }}
         env:
           DIALOGUES: ${{ github.event.inputs.dialogues }}
+          DIALOGUE_SET: ${{ github.event.inputs.dialogue_set }}
         run: |
           python test/real_ai_coach_dialogues.py || status=$?
           python test/coach_dialogue_quality.py report/real-ai-report.json report/dialogue-transcripts.md || true
