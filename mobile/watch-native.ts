@@ -69,7 +69,7 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
 }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet'; key: string; at: number };
+export type QueuedWatchAction = { action: 'logSet'; key: string; at: number; via: 'message' | 'transfer' };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -77,7 +77,7 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   try { raw = watch.takePending(); } catch { return []; }
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((x: any) => x?.action === 'logSet' && typeof x.key === 'string' && KEY.test(x.key)
-    ? [{ action: 'logSet' as const, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now() }] : [])
+    ? [{ action: 'logSet' as const, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(), via: x.via === 'message' ? 'message' as const : 'transfer' as const }] : [])
     .sort((a, b) => a.at - b.at);
 }
 export const watchQueueAvailable = !!watch?.takePending;
