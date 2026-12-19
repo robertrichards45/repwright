@@ -2247,6 +2247,70 @@
   }
 
   // -------- individual planned sets --------
+  // "Increase all my weights by 5 lb", "add 10 lb to every lift", "lower all my main lifts by 10%": every planned
+  // weight at once. kind is "main" or "acc" when said; scope is null when unsaid ("week" or "program" otherwise).
+  function parseBulkLoad(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    let body = t, scope = null, nextWeek = false;
+    const s = / (from now on|going forward|for good|permanently|every week|each week|for the rest of (?:the |my |this )?(?:program|plan)|this week only|this week|next week only|next week|for next week)$/.exec(body);
+    if (s) { body = body.slice(0, s.index); scope = /week/.test(s[1]) && !/every|each/.test(s[1]) ? "week" : "program"; nextWeek = /next week/.test(s[1]); }
+    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|lbs|pounds?|kg|kgs|kilos?|%| percent))?`;
+    const all = String.raw`(?:all (?:of )?(?:my |the )?|every (?:one of my )?|each (?:of my )?)(?:(main|compound|accessory|accessories|strength) )?(?:weights?|lifts?|loads?|exercises?|working weights?|planned weights?)?(?: weights?| loads?)?`;
+    let m, dir, amount, unit, kind;
+    if ((m = new RegExp(String.raw`^(increase|raise|bump(?: up)?|up|decrease|lower|reduce|drop|cut) ${all}(?: up| down)? by ${n}${u}$`).exec(body))) [, dir, kind, amount, unit] = m;
+    else if ((m = new RegExp(String.raw`^(add|put) ${n}${u} (?:on|onto|to) ${all}$`).exec(body))) [, dir, amount, unit, kind] = m;
+    else if ((m = new RegExp(String.raw`^(take|knock|drop) ${n}${u} off(?: of)? ${all}$`).exec(body))) [, dir, amount, unit, kind] = m;
+    else if ((m = new RegExp(String.raw`^(bump|move|put|take) ${all} (up|down) (?:by )?${n}${u}$`).exec(body))) { [, , kind, dir, amount, unit] = m; }
+    else return null;
+    const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down)$/.test(dir.split(" ")[0]);
+    const value = num(amount), percent = /%|percent/.test(unit || "");
+    if (!(value > 0) || (percent ? value > 25 : value > 100)) return {invalid:true, percent};
+    const out = {delta:down ? -value : value, scope};
+    if (percent) out.percent = true;
+    else if (unit) out.unit = /^k/.test(unit) ? "kg" : "lb";
+    if (kind) out.kind = /^acc/.test(kind) ? "acc" : "main";
+    if (nextWeek) out.nextWeek = true;
+    return out;
+  }
+  // Shifts every plain planned weight (and its per-set targets) in the weeks of the scope. A weight said in the other
+  // unit is converted; a percentage rounds to 5 lb or 2.5 kg. A weight that would reach zero is left as it is.
+  function planBulkLoad(program, {delta, unit = null, percent = false, kind = null, scope = "program", currentWeek, week = currentWeek}, library = []) {
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed."};
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    const round = (x, u, step) => Math.round(x / step) * step;
+    const shift = (w, u) => {
+      if (percent) return round(w * (1 + delta / 100), u, u === "kg" ? 2.5 : 5);
+      let d = delta;
+      if (unit && unit !== u) d = u === "kg" ? round(delta * 0.45359237, u, 0.5) : round(delta / 0.45359237, u, 1);
+      return Math.round((w + d) * 100) / 100;
+    };
+    let count = 0, skipped = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) for (const item of day.items) {
+      if (item.kind === "warmup" || (kind && item.kind !== kind)) continue;
+      const load = plainLoad(item.load);
+      if (!load) continue;
+      const w = Number(load.w), next = shift(w, load.u);
+      if (!(next > 0) || next > 2000) { skipped++; continue; }
+      if (next === w) continue;
+      const stale = item.setTargets && JSON.stringify(item.setTargets.base) !== JSON.stringify(setBase(item));
+      const before = item.load;
+      item.load = `${next} ${load.u}`;
+      if (item.setTargets && !stale && Array.isArray(item.setTargets.rows)) {
+        item.setTargets = {...item.setTargets, base:setBase(item), rows:item.setTargets.rows.map(r => {
+          const rw = Number(r.w);
+          if (!r.w || r.u !== load.u) return r;
+          const nw = shift(rw, r.u);
+          return nw > 0 && nw <= 2000 ? {...r, w:String(nw)} : r;
+        })};
+      }
+      count++;
+      if (rows.length < 6) rows.push({label:`${itemName(item, library)} · ${day.name}, week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`, before, after:item.load});
+    }
+    if (!count) return {invalid:skipped ? "That change would take your planned weights to zero or below. Nothing changed." : "There are no planned weights in that part of your plan to change. Nothing changed.", reason:skipped ? "zero" : "none"};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, skipped, weeks:[a, b]};
+  }
   // A planned exercise can carry one target per set, so set 2 can differ from set 1:
   // setTargets = {version:1, base:{exId, reps, load}, rows:[{t:"w"|"n", r, w, u}]}.
   // An empty r or w follows the exercise's own target. "base" records the exercise target the rows were written
@@ -5173,7 +5237,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;
