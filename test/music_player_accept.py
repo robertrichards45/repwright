@@ -93,6 +93,16 @@ async def main():
         await panel.get_by_role("button", name="Now playing and controls").click()
         await expect(panel.locator("#rwAppleStatus")).to_contain_text("didn’t respond", timeout=15000)
         check(True, "no answer from the music app is reported on screen")
+        # iPhone said no to Apple Music before: it won't ask again, so the panel explains the Settings switch and opens it.
+        await panel.get_by_role("button", name="Done").click()
+        await page.evaluate("""()=>{window.RW_NATIVE.openSettings=true;window.sent=[];window.ReactNativeWebView={postMessage:raw=>{const m=JSON.parse(raw);sent.push(m);
+          if(m.type==='appleMusic')setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-apple-music',{detail:{id:m.id,ok:false,reason:'permission'}})),30);}}}""")
+        await page.get_by_role("button", name="Workout music", exact=True).click()
+        panel = page.get_by_role("dialog", name="Workout music", exact=True)
+        await panel.get_by_role("button", name="Allow Apple Music access").click()
+        await expect(panel.locator("#rwAppleStatus")).to_contain_text("Media & Apple Music")
+        await panel.get_by_role("button", name="Open iPhone Settings").click()
+        check(any(m.get("type") == "openSettings" for m in await page.evaluate("()=>sent")), "a refused Apple Music permission explains the Settings switch and opens iPhone Settings")
         check(not errors, f"no page errors {errors}")
         await browser.close()
         print("PASS Workout music player: cover, song, scrub, play/pause, next/previous, shuffle, repeat and playlists")
