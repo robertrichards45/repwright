@@ -56,7 +56,7 @@ How it works:
   copy, local estimate before the AI call in `estimateFoodDraft`, dashboard and recent foods in `VIEWS.fuel`, the
   `relogFood` action.
 - `public/forged-launch.js`: one condition, so an automatic update reload doesn't replay the intro.
-- `public/index.html`, `public/sw.js` (cache `rw-v446-autoupdate`, two new shell files), `server.js` (health
+- `public/index.html`, `public/sw.js` (two new shell files in the service worker), `server.js` (health
   fields), `public/design-premium.css` (nutrition section at the end), `package.json`, `full-browser.yml`.
 
 ### Test evidence (this batch)

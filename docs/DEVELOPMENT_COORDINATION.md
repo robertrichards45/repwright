@@ -14,7 +14,7 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 ## Claude · nutrition experience and automatic updates · 2026-12-18
 
 - Owner directive: premium nutrition and automatic app updates. Claude takes nutrition-specific components and the automatic web-update path. Register: [Nutrition and updates register](NUTRITION_AND_UPDATES_REGISTER.md).
-- Batch 1 scope: new `public/app-update.js`, `public/nutrition-core.js`, `web-build.js`; `/api/health` gains `web` and `minNative`; in `public/app.js` the update toast becomes a safe automatic reload (it waits for workouts, sheets, Coach requests, voice, media, food drafts and unsaved typing), plus `estimateFoodDraft` local-first estimate, `VIEWS.fuel` dashboard and recent foods. One condition in `public/forged-launch.js` skips the intro after an update reload. Service worker cache `rw-v446-autoupdate`.
+- Batch 1 scope: new `public/app-update.js`, `public/nutrition-core.js`, `web-build.js`; `/api/health` gains `web` and `minNative`; in `public/app.js` the update toast becomes a safe automatic reload (it waits for workouts, sheets, Coach requests, voice, media, food drafts and unsaved typing), plus `estimateFoodDraft` local-first estimate, `VIEWS.fuel` dashboard and recent foods. One condition in `public/forged-launch.js` skips the intro after an update reload. Service worker cache unchanged (new shell files).
 - Not touched: Coach parsing/dispatch, Guided, native audio, Watch, native shell. Others' "Settings → Reload app update" messages still work; that button stays as manual recovery.
 - Mocked and browser evidence only. Physical iPhone verification of the automatic reload is open (register lists the steps).
 
