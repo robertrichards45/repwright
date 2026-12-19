@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-38 application functions: 29 supported, 5 partial, 1 missing, 3 excluded on purpose.
+41 application functions: 32 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -15,7 +15,10 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Workout | Finish the workout | yes | yes | yes | — | command | confirm | supported |
 | Workout | Discard the workout in progress | — | — | — | — | ui | excluded | excluded (irreversible; Train screen only) |
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
-| Program | Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day | yes | yes | yes | yes | change | confirm | supported |
+| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change | confirm | supported |
+| Program | Move a planned workout to another day | yes | yes | yes | yes | command | confirm | supported |
+| Program | Skip a planned day this week | yes | yes | yes | yes | command | confirm | supported |
+| Program | Swap two planned days | yes | yes | yes | yes | command | confirm | supported |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | command | confirm | supported |
 | Program | Handle a missed workout (do it today or skip) | yes | yes | — | — | command | confirm | partial (the skip choice is saved but not read back) |

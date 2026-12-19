@@ -267,6 +267,22 @@ no false completion claims).
   to 2 minutes and aim me at 180 g protein" = three reviews in turn). New: daily nutrition targets (reviewed, read back,
   undoable; part of the diary the AI reads) and a fitness-test read. Registry: 38 functions (29 supported), 1 missing (reminder
   changes — waiting on Dot), 5 partial, 3 excluded.
+- 2026-12-18 real-AI dialogue run 3 (all 140 conversations started; 520 requests, ~$1.51, cumulative ~$3.55 of $5): a
+  harness bug (rest added in the middle of the snapshot) ended 83 conversations at their first set or load check, so
+  only 370 turns ran: 312/370 correct (84%), 41/98 instructions executed. Fixed the harness (rest goes last). Real
+  findings for whole-app control: the AI often (a) wrote tool calls in a ```json fence or as a bare JSON line, (b) used
+  the change block for settings, (c) said "your weight is recorded" / "logged" / "starting a timer" without any action,
+  (d) answered diary questions without reading the diary, (e) asked for exact food weights instead of estimating,
+  (f) moved a plan day with today-workout operations, (g) applied a today change for a plan follow-up or a question.
+- B22 (fixes): tool calls are read from any fence or a bare JSON line (never shown raw); settings-scoped change blocks
+  become setting calls; passive and progressive claims trigger one retry that asks for the right block (change or
+  tools); Coach always sees today's and yesterday's diary, targets, body summary and key settings; tool rules (questions
+  never get a block, estimate food portions, schedule moves are commands, plan follow-ups stay in the plan); new command
+  families move / skip / swap a day and start a rest timer; "I missed my workout yesterday" is recognized; the command
+  tool runs as a typed request and counts review sheets; `coach_tool_commands_accept` checks that every command the
+  registry advertises (17) is handled on the device; on-device "couldn't match …" replies hand over to the AI.
+  Food names reach the AI only when the question is about eating (otherwise only daily totals), keeping workout prompts free of diary contents (`mixed_coach_recovery_accept`).
+  Spent ~$3.55 of $5: about $1.45 left for the measurement run.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:

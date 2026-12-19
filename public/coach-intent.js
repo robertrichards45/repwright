@@ -158,7 +158,7 @@
     sm = /^(?:skip|cancel|drop|miss) (?:my |the |this week'?s? )?(?:(leg|legs|lower|lower body|upper|upper body|push|pull|chest|back|arm|arms|cardio|shoulder|shoulders) day|(?:workout|session) on (monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: this week)?$/.exec(t);
     if (sm) return out("skip_day", null, {action:"skip_day", kind:sm[1] || null, day:sm[2] || null});
     // "I missed yesterday's workout, reschedule it" / "make up my missed workout".
-    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)/.test(t))
+    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)|^i (?:missed|skipped) (?:my |the |yesterday(?:'s| is|s)? )?(?:workout|session|training)(?: yesterday| on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?$/.test(t))
       return out("missed", null, {action:"missed"});
     // "Change my split to push pull legs": a new plan, built in the Builder.
     sm = /^(?:change|switch|move|make) (?:my |the )?(?:split|program|plan|training)(?: split)? (?:to|into) (?:an? )?(push pull legs|ppl|upper lower|upper\/lower|full body|bro split|body part split)(?: split)?$/.exec(t);

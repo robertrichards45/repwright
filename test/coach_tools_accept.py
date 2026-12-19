@@ -107,6 +107,23 @@ async def main():
         assert '"dailyTargets":{"protein":180}' in calls[-1]["messages"][-1]["content"].replace(" ", ""), calls[-1]["messages"][-1]["content"][:300]
         print("  ok saved targets are part of the diary the AI reads")
 
+        r = await say("turn on rpe please", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n```')
+        assert "Change Show RPE to On?" in r and "```" not in r and '"tool"' not in r, r
+        await say("no")
+        r = await say("turn off vibration", 'Okay.\n{"tool":"setting","key":"vibrate","value":false}')
+        assert "Change Vibration to Off?" in r and '"tool"' not in r, r
+        await say("no")
+        r = await say("make my default rest 100 seconds", 'Here.\n```beyondrep-change\n{"title":"Rest","scope":"settings","operations":[{"op":"replace","from":"restDefault","to":"restDefault","value":100}]}\n```')
+        assert "Change Default rest to 100 s?" in r, r
+        await say("no")
+        print("  ok tool calls in a json fence, a bare JSON line or a settings-scoped change block are all understood")
+        n0 = len(calls)
+        r = await say("weighed in at 198 this morning", ["Thanks, your weight is recorded as 198 pounds today.",
+                      "Logging it.\n" + TOOLS([{"tool":"command","text":"I weighed 198 pounds today"}])])
+        assert len(calls) == n0 + 2 and "is recorded" not in r and "198" in r and "Save it?" in r, r
+        await say("no")
+        print("  ok a reply that says something was recorded is asked once more for the block, and the app runs it")
+
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
         assert (await state())["rest"] == 120 and "Nothing changed" in r, r
         print("  ok an out-of-range setting is refused by the app")

@@ -21,13 +21,16 @@
     C("workout.log_set", "Workout", "Log a set (reps, weight, effort)", {read:true, write:true, verify:true, undo:true, via:"command", example:"I did 8 reps at 185"}),
     C("workout.correct_set", "Workout", "Correct the set just logged", {read:true, write:true, verify:true, undo:true, via:"command", example:"that last set was actually 7 reps at 175"}),
     C("workout.edit", "Workout", "Swap, add, remove, reorder lifts; sets, reps, weight and rest for today", {read:true, write:true, verify:true, undo:true, via:"change"}),
-    C("workout.rest_timer", "Workout", "Start, skip, pause or extend the rest timer", {read:true, write:true, verify:true, undo:true, via:"command", example:"give me another minute of rest"}),
+    C("workout.rest_timer", "Workout", "Start, skip, pause or extend the rest timer", {read:true, write:true, verify:true, undo:true, via:"command", example:"start a 2 minute rest timer"}),
     C("workout.phases", "Workout", "Warm-up and cool-down: start, skip, done", {read:true, write:true, verify:true, undo:true, via:"command", example:"skip the cool-down"}),
     C("workout.finish", "Workout", "Finish the workout", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"finish my workout"}),
     C("workout.discard", "Workout", "Discard the workout in progress", {via:"ui", risk:"excluded", status:"excluded", note:"irreversible; Train screen only"}),
     // Program and schedule
     C("program.view", "Program", "See the plan, this week and upcoming days", {read:true, via:"context+read:plan"}),
-    C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
+    C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
+    C("program.move_day", "Program", "Move a planned workout to another day", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"move Friday's workout to Saturday"}),
+    C("program.skip_day", "Program", "Skip a planned day this week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"skip Thursday's workout this week"}),
+    C("program.swap_days", "Program", "Swap two planned days", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"swap Friday and Saturday's workouts"}),
     C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
     C("program.add_day", "Program", "Add a training day (repeats a planned workout there)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"add another training day on Saturday"}),
     C("program.missed", "Program", "Handle a missed workout (do it today or skip)", {read:true, write:true, via:"command", risk:"confirm", status:"partial", example:"I missed yesterday's workout", note:"the skip choice is saved but not read back"}),
@@ -87,6 +90,7 @@ Action tools (the app executes them, verifies the saved result and tells the ath
 {"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
 {"tool":"nutrition_target","cal":2400,"protein":180,"carbs":250,"fat":70} saves the daily targets the athlete agreed to (any subset; reviewed first).
 {"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
+Rules for tools: a question gets an answer, never a block. Food: estimate typical portions yourself and log them (the athlete reviews the numbers); ask about the portion only if it's truly unknowable. Never say you saved, logged, recorded, started or turned on anything yourself — only the app does that, after your block. Settings, food, memory, body weight, timers and schedule moves (move/skip/swap a day) go through these tools, not the beyondrep-change block. When the conversation is about the plan or the week, a short follow-up ("make it 5", "add two") is about the plan, not today's workout.
 When the athlete mentions something lasting — an injury, a dislike, a schedule constraint, a goal, a dietary rule — and it isn't in Coach memory yet, offer to remember it; once they agree, send {"tool":"command","text":"remember that ..."} in their words. Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
