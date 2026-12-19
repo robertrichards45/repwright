@@ -164,11 +164,9 @@ export default function App() {
       if (state === 'active') {
         checkIn();
         if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
-      } else {
-        stopGuidedNative();
-        // Lets the web app apply a waiting update while it's out of sight (never during a workout).
-        if (state === 'background' && ready.current) emitGuided('rw-app-background');
-      }
+      } else stopGuidedNative();
+      // Lets the web app apply a waiting update while it's out of sight (never during a workout).
+      if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
     return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); appState.remove(); stopGuidedNative(); };
