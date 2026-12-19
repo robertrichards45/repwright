@@ -21,13 +21,16 @@
     C("workout.log_set", "Workout", "Log a set (reps, weight, effort)", {read:true, write:true, verify:true, undo:true, via:"command", example:"I did 8 reps at 185"}),
     C("workout.correct_set", "Workout", "Correct the set just logged", {read:true, write:true, verify:true, undo:true, via:"command", example:"that last set was actually 7 reps at 175"}),
     C("workout.edit", "Workout", "Swap, add, remove, reorder lifts; sets, reps, weight and rest for today", {read:true, write:true, verify:true, undo:true, via:"change"}),
-    C("workout.rest_timer", "Workout", "Start, skip, pause or extend the rest timer", {read:true, write:true, verify:true, undo:true, via:"command", example:"give me another minute of rest"}),
+    C("workout.rest_timer", "Workout", "Start, skip, pause or extend the rest timer", {read:true, write:true, verify:true, undo:true, via:"command", example:"start a 2 minute rest timer"}),
     C("workout.phases", "Workout", "Warm-up and cool-down: start, skip, done", {read:true, write:true, verify:true, undo:true, via:"command", example:"skip the cool-down"}),
     C("workout.finish", "Workout", "Finish the workout", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"finish my workout"}),
     C("workout.discard", "Workout", "Discard the workout in progress", {via:"ui", risk:"excluded", status:"excluded", note:"irreversible; Train screen only"}),
     // Program and schedule
     C("program.view", "Program", "See the plan, this week and upcoming days", {read:true, via:"context+read:plan"}),
-    C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
+    C("program.edit", "Program", "Swap exercises, prescriptions, days per week, minutes, deload", {read:true, write:true, verify:true, undo:true, via:"change", risk:"confirm"}),
+    C("program.move_day", "Program", "Move a planned workout to another day", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"move Friday's workout to Saturday"}),
+    C("program.skip_day", "Program", "Skip a planned day this week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"skip Thursday's workout this week"}),
+    C("program.swap_days", "Program", "Swap two planned days", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"swap Friday and Saturday's workouts"}),
     C("program.new", "Program", "Build a new plan (Builder, reviewed before saving)", {write:true, verify:true, via:"change", risk:"confirm"}),
     C("program.add_day", "Program", "Add a training day (repeats a planned workout there)", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"add another training day on Saturday"}),
     C("program.rename_day", "Program", "Rename a planned workout in every week", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"rename my Monday workout to Push Day"}),
@@ -42,7 +45,7 @@
     C("nutrition.log", "Nutrition", "Log food from a description (Coach's estimate, reviewed)", {write:true, verify:true, undo:true, via:"tool:food_log", risk:"confirm"}),
     C("nutrition.log_saved", "Nutrition", "Log a previously saved portion again", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I had the same oatmeal for breakfast"}),
     C("nutrition.edit", "Nutrition", "Change, remove or move a diary entry", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"remove the snack I just logged"}),
-    C("nutrition.targets", "Nutrition", "Calorie and macro targets", {via:"none", status:"missing", note:"no stored targets in the app yet"}),
+    C("nutrition.targets", "Nutrition", "Daily calorie and macro targets", {read:true, write:true, verify:true, undo:true, via:"read:nutrition+tool:nutrition_target", risk:"confirm", status:"partial", note:"Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)"}),
     // Body and recovery
     C("body.view", "Body", "Body weight and measurements", {read:true, via:"read:body"}),
     C("body.log", "Body", "Log weight, waist or body fat", {write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I weighed 212 pounds today"}),
@@ -61,7 +64,8 @@
     C("reminders.view", "Reminders", "Workout reminder window and days", {read:true, via:"read:reminders"}),
     C("reminders.edit", "Reminders", "Change workout reminders", {via:"none", status:"missing", note:"Dot owns reminders; needs a shared write API"}),
     C("gym.today", "Equipment", "Equipment available today / at a named gym", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"I only have dumbbells today"}),
-    C("tests.view", "Fitness tests", "Fitness test attempts and scores", {via:"none", status:"missing"}),
+    C("tests.view", "Fitness tests", "Fitness test attempts and readings", {read:true, via:"read:tests"}),
+    C("tests.log", "Fitness tests", "Record a fitness test attempt", {via:"ui", status:"partial", note:"protocol confirmation stays on the Fitness test screen"}),
   ];
   const READ_TOOLS = {
     history:"past workouts: {\"days\":30, \"exercise\":\"optional name\"}",
@@ -72,6 +76,7 @@
     memory:"Coach memory notes: {}",
     settings:"current app settings: {}",
     reminders:"workout reminder settings: {}",
+    tests:"fitness test attempts and readings: {}",
   };
   function prompt() {
     const commands = LIST.filter(c => c.via === "command" && c.status !== "excluded" && c.example).map(c => `${c.label} → "${c.example}"`);
@@ -84,8 +89,10 @@ Read tools (the app sends the data back and asks you to answer; request only wha
 Action tools (the app executes them, verifies the saved result and tells the athlete exactly what happened; never say they're done yourself):
 {"tool":"command","text":"..."} runs one exact on-device command, one action per command, in plain words like these: ${commands.join("; ")}.
 {"tool":"food_log","meal":"breakfast|lunch|dinner|snack","date":"today|yesterday","items":[{"name":"2 large eggs","cal":143,"protein":12.6,"carbs":0.7,"fat":9.5}]} logs food with your best estimate (shown for review first).
+{"tool":"nutrition_target","cal":2400,"protein":180,"carbs":250,"fat":70} saves the daily targets the athlete agreed to (any subset; reviewed first).
 {"tool":"setting","key":"units|restDefault|showRpe|sound|vibrate|voiceCues|intervalCountdown|announceRecords|workoutDayStart|coachAutoApply|nutritionOn|bodyOn","value":...} changes one setting (reviewed first).
-Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
+Rules for tools: a question gets an answer, never a block. Food: estimate a typical serving yourself and log it with calories and macros (the athlete reviews the numbers and you say what you assumed); never ask for brand, weight or portion first. "Kilograms/pounds" means the units setting, "stop changing my workout without asking" means coachAutoApply false, and "remember …" means the memory command — send those tools right away. Never say you saved, logged, recorded, started or turned on anything yourself — only the app does that, after your block. Settings, food, memory, body weight, timers and schedule moves (move/skip/swap a day) go through these tools, not the beyondrep-change block. When the conversation is about the plan or the week, a short follow-up ("make it 5", "add two") is about the plan, not today's workout.
+When the athlete mentions something lasting — an injury, a dislike, a schedule constraint, a goal, a dietary rule — and it isn't in Coach memory yet, offer to remember it; once they agree, send {"tool":"command","text":"remember that ..."} in their words. Several actions can go in one block, in order. Workout and plan changes still use the beyondrep-change block. Not available through Coach (point to the screen instead): ${manual.join("; ")}.`;
   }
   const gaps = () => LIST.filter(c => c.status === "missing" || c.status === "partial");
   const api = {LIST, READ_TOOLS, prompt, gaps, get:id => LIST.find(c => c.id === id) || null};

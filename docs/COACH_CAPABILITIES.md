@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-38 application functions: 29 supported, 3 partial, 3 missing, 3 excluded on purpose.
+42 application functions: 33 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -15,7 +15,10 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Workout | Finish the workout | yes | yes | yes | — | command | confirm | supported |
 | Workout | Discard the workout in progress | — | — | — | — | ui | excluded | excluded (irreversible; Train screen only) |
 | Program | See the plan, this week and upcoming days | yes | — | — | — | context+read:plan | routine | supported |
-| Program | Swap exercises, prescriptions, days per week, minutes, deload, move/skip a day | yes | yes | yes | yes | change | confirm | supported |
+| Program | Swap exercises, prescriptions, days per week, minutes, deload | yes | yes | yes | yes | change | confirm | supported |
+| Program | Move a planned workout to another day | yes | yes | yes | yes | command | confirm | supported |
+| Program | Skip a planned day this week | yes | yes | yes | yes | command | confirm | supported |
+| Program | Swap two planned days | yes | yes | yes | yes | command | confirm | supported |
 | Program | Build a new plan (Builder, reviewed before saving) | — | yes | yes | — | change | confirm | supported |
 | Program | Add a training day (repeats a planned workout there) | yes | yes | yes | yes | command | confirm | supported |
 | Program | Rename a planned workout in every week | yes | yes | yes | yes | command | confirm | supported |
@@ -28,7 +31,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:food_log | confirm | supported |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | command | confirm | supported |
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | command | confirm | supported |
-| Nutrition | Calorie and macro targets | — | — | — | — | none | routine | missing (no stored targets in the app yet) |
+| Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |
 | Body | Body weight and measurements | yes | — | — | — | read:body | routine | supported |
 | Body | Log weight, waist or body fat | — | yes | yes | yes | command | confirm | supported |
 | Recovery | Sleep, soreness and readiness adjustments for today | yes | yes | yes | yes | change | routine | partial (adjusts today; no stored readiness log) |
@@ -43,13 +46,14 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Reminders | Workout reminder window and days | yes | — | — | — | read:reminders | routine | supported |
 | Reminders | Change workout reminders | — | — | — | — | none | routine | missing (Dot owns reminders; needs a shared write API) |
 | Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | command | confirm | supported |
-| Fitness tests | Fitness test attempts and scores | — | — | — | — | none | routine | missing |
+| Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
+| Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
 
 ## Gaps to close
 
 - **Handle a missed workout (do it today or skip)** (partial): the skip choice is saved but not read back
-- **Calorie and macro targets** (missing): no stored targets in the app yet
+- **Daily calorie and macro targets** (partial): Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)
 - **Sleep, soreness and readiness adjustments for today** (partial): adjusts today; no stored readiness log
 - **Coach voice and personality** (partial): chosen with previews in Settings
 - **Change workout reminders** (missing): Dot owns reminders; needs a shared write API
-- **Fitness test attempts and scores** (missing)
+- **Record a fitness test attempt** (partial): protocol confirmation stays on the Fitness test screen

@@ -373,3 +373,23 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Dot · keep dated workout records visible immediately in Progress · 2026-12-18
 
 - Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.
+
+## Claude (Builder) · event preparation available to Coach, read-only · 2026-12-18
+- New in `public/event-prep.js` (`RWEventPrep`): `eventSummary(S.eventGoal, cardioEfforts(), Date.now(), {level})`. It returns the event, days left, week and phase, the week's focus, whether this is a test week, the predicted time, this week's distance target against distance done, the key session format, and warnings. It's pure and changes nothing.
+- Also callable: `planEvent`, `weekTargets`, `weeklyHistory`, `hrZones`, `intervals`, `predictTime`.
+- **For the Coach conversation session:** I did not wire this into Coach prompts, intent routing or the voice pipeline. If Coach should answer "how's my race prep going", call `eventSummary` and phrase the result. Saved state is `S.eventGoal = {event, date, recentKm, recentMin, saved}`. Treat military and agency standards as "check the official current standard"; there are no scoring tables.
+- For Dot: no active-workout or audio changes were made.
+
+## Claude (Builder) · Talk to Coach: on-screen Confirm for proposed changes, and conversation memory · 2026-12-18
+- Owner report: in Talk to Coach, Coach said a plan change was "waiting for your approval", but nothing appeared on screen. Coach also forgot what had just been said, while remembering older chats.
+- Cause, part 1: AI-proposed changes (from the `coachVoiceTurn` cloud fallback and `speechTurn`) sat as cards in the typed chat. `pendingCommand()` only surfaced a few local change types, so the voice sheet's Confirm/Cancel panel stayed hidden.
+- Cause, part 2: that panel's buttons were also disabled for the whole live call.
+- Fix in `app.js`: `pendingCommand()` now returns any pending reviewable change, with its title, up to 3 before→after rows, and "Nothing is saved until you confirm." Scheduled plan reviews keep their own panel.
+- Fix in `public/live-coach.js`: during a call, Confirm and Cancel call `changeTurn("yes"|"no",{confirm:true})`, the same path as the spoken answer. Afterwards the realtime model gets an app note (`conversation.item.create`, no `response.create`), so it knows what was decided.
+- Fix for memory:
+  - The realtime session now requests input transcription (`gpt-4o-mini-transcribe`, overridable via `OPENAI_TRANSCRIBE_MODEL`).
+  - The athlete's words are carried in order: a slot is reserved on `input_audio_buffer.committed` and filled when the transcript arrives.
+  - Recent turns live in memory only, never stored, for 20 minutes across call restarts and a reopened sheet.
+  - "New chat" clears them (`RWLiveCoach.forgetRecent`).
+- Tests: `test/live_coach_plan_confirm_accept.py` (mocked peer and AI: panel shows, nothing saved before Confirm, Confirm saves, Cancel leaves it, model told), lifecycle unit test for ordering, carry and forget, and a server session transcription test. Existing live and voice suites pass. `coach_spoken_rest_accept` fails identically without these changes (pre-existing).
+- For Dot and the Coach session: I didn't touch your uncommitted `COACH_CLAIMED_CHANGE` / `coach_change_accept.py` edits in the shared working tree.

@@ -49,8 +49,9 @@ case "$mode" in
   verify)
     prepare
     workspace_and_scheme
+    # No -sdk override: an embedded watchOS app must build with its own SDK (same as the signed archive).
     if ! xcodebuild -workspace "$IOS_WORKSPACE" -scheme "$IOS_SCHEME" -configuration Release \
-      -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$output/unsigned" \
+      -destination 'generic/platform=iOS' -derivedDataPath "$output/unsigned" \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/beyondrep-unsigned.log" 2>&1; then
       tail -n 65 "$RUNNER_TEMP/beyondrep-unsigned.log"
       exit 1
@@ -61,6 +62,10 @@ case "$mode" in
     [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$expected" ]]
     exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
     xcrun lipo "$app/$exe" -verify_arch arm64
+    if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
+      [[ -d "$app/Watch/BeyondRepWatch.app" ]] || { echo "::error::The Apple Watch app was not embedded."; ls -la "$app"; exit 1; }
+      echo 'Apple Watch app compiled and embedded.'
+    fi
     echo 'Unsigned arm64 iPhone compile verified on GitHub-hosted macOS.'
     ;;
   upload)
@@ -96,6 +101,7 @@ for name, file in {
     "IOS_DISTRIBUTION_P12_BASE64": "distribution.p12",
     "IOS_PROVISIONING_PROFILE_BASE64": "distribution.mobileprovision",
     **({"IOS_WIDGET_PROVISIONING_PROFILE_BASE64": "widget.mobileprovision"} if os.environ.get("BEYONDREP_WIDGET") == "1" else {}),
+    **({"IOS_WATCH_PROVISIONING_PROFILE_BASE64": "watch.mobileprovision"} if os.environ.get("BEYONDREP_WATCH") == "1" else {}),
 }.items():
     try:
         data = base64.b64decode(os.environ[name], validate=True)
@@ -105,7 +111,7 @@ for name, file in {
     except (ValueError, OSError):
         raise SystemExit(f"Invalid or unreadable {name}") from None
 PY
-    unset ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_PROVISIONING_PROFILE_BASE64 IOS_WIDGET_PROVISIONING_PROFILE_BASE64
+    unset ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_PROVISIONING_PROFILE_BASE64 IOS_WIDGET_PROVISIONING_PROFILE_BASE64 IOS_WATCH_PROVISIONING_PROFILE_BASE64
     password=$(openssl rand -hex 24)
     security create-keychain -p "$password" "$keychain" >/dev/null
     security set-keychain-settings -lut 3600 "$keychain"
@@ -117,12 +123,16 @@ PY
     security find-identity -v -p codesigning "$keychain" | grep -Fq 'Apple Distribution'
     security cms -D -i "$signing/distribution.mobileprovision" > "$signing/profile.plist"
     export IOS_PROFILE_UUID
-    widget_args=()
+    widget_plist="-" watch_plist="-"
     if [[ "${BEYONDREP_WIDGET:-}" == "1" ]]; then
       security cms -D -i "$signing/widget.mobileprovision" > "$signing/widget-profile.plist"
-      widget_args=("$signing/widget-profile.plist")
+      widget_plist="$signing/widget-profile.plist"
     fi
-    IOS_PROFILE_UUID=$(python3 "$repo/scripts/testflight-github-profile.py" "$signing/profile.plist" "$signing/export.plist" ${widget_args[@]+"${widget_args[@]}"})
+    if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
+      security cms -D -i "$signing/watch.mobileprovision" > "$signing/watch-profile.plist"
+      watch_plist="$signing/watch-profile.plist"
+    fi
+    IOS_PROFILE_UUID=$(python3 "$repo/scripts/testflight-github-profile.py" "$signing/profile.plist" "$signing/export.plist" "$widget_plist" "$watch_plist")
     export IOS_PROFILE_NAME
     IOS_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$signing/profile.plist")
     profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -134,6 +144,12 @@ PY
       IOS_WIDGET_PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$signing/widget-profile.plist")
       IOS_WIDGET_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$signing/widget-profile.plist")
       cp "$signing/widget.mobileprovision" "$profiles/$IOS_WIDGET_PROFILE_UUID.mobileprovision"
+    fi
+    if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
+      export IOS_WATCH_PROFILE_UUID IOS_WATCH_PROFILE_NAME
+      IOS_WATCH_PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$signing/watch-profile.plist")
+      IOS_WATCH_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$signing/watch-profile.plist")
+      cp "$signing/watch.mobileprovision" "$profiles/$IOS_WATCH_PROFILE_UUID.mobileprovision"
     fi
     fastlane ios internal_testflight
     ;;

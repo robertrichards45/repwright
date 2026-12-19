@@ -114,3 +114,11 @@ test("the phone answers tool calls through the app and asks the model to speak t
   assert.equal(channelClosed,1,"leave Live voice before opening the review");
   assert.deepEqual(openedReviews,["plan-1"]);
 });
+
+// Owner report 2026-12-18: the realtime session transcribes the athlete's words so the app can carry both sides
+// of the conversation across a restarted call.
+test("live sessions request input transcription", async () => {
+  const s = await sessionFor({});
+  assert.equal(typeof s.audio.input.transcription.model, "string");
+  assert.ok(s.audio.input.transcription.model.length > 0);
+});
