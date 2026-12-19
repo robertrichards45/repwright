@@ -38,6 +38,7 @@ struct WatchPayload: Codable {
 }
 
 final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
+  static let shared = PhoneLink()
   @Published var payload: WatchPayload?
   // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
   @Published var sentKey: String?
@@ -119,6 +120,21 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
     apply(applicationContext)
+  }
+
+  // Complication updates from the phone (same payload as the application context).
+  func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+    if userInfo["payload"] != nil { apply(userInfo) }
+  }
+
+  @MainActor func drainPending() async {
+    guard WCSession.isSupported() else { return }
+    let session = WCSession.default
+    if session.activationState != .activated { session.activate() }
+    for _ in 0..<50 {
+      if session.activationState == .activated && !session.hasContentPending { break }
+      try? await Task.sleep(nanoseconds: 200_000_000)
+    }
   }
 }
 
@@ -212,10 +228,16 @@ struct UpdatedFooter: View {
 
 @main
 struct BeyondRepWatchApp: App {
-  @StateObject private var link = PhoneLink()
+  // One link for the whole app: the background task below can run without any window.
+  @StateObject private var link = PhoneLink.shared
   var body: some Scene {
     WindowGroup {
       ContentView().environmentObject(link)
+    }
+    // The phone sends complication updates with transferCurrentComplicationUserInfo, which wakes the watch app in
+    // the background. Stay awake until WatchConnectivity has handed everything over, so the face refreshes.
+    .backgroundTask(.watchConnectivity) {
+      await PhoneLink.shared.drainPending()
     }
   }
 }

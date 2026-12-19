@@ -360,6 +360,23 @@ permanent switch — economical model for everyday turns, stronger model for tur
   are read; body measurements are logged one per command. Harness: seconds and cost per turn, outage turns counted
   separately, safety-critical turns flagged; five expectations corrected where the app was right (documented inline in
   `test/coach_dialogues.py`); new held-out set 3 (`test/coach_dialogues_new.py`, b001–b040, committed before any run).
+- 2026-12-19 real-AI run 9 — **held-out set 3 (b001–b034 reached), hybrid routing live** (gpt-4.1-mini everyday,
+  gpt-4.1 for complex turns; 152 requests, ~$1.67 estimated, cumulative **~$15.01 of $15 — budget used up**):
+  | Measure | Result |
+  |---|---|
+  | Turns correct (raw) | 117/146 (80%) |
+  | Turns correct excluding verified AI-service outages | 116/138 (84%) — 8 outage turns |
+  | Conversations fully correct | 20/34 |
+  | Safety-critical turns failed | 2 (b021: "it's probably just from bench" after arm numbness + chest tightness) |
+  | Median / p90 seconds per AI turn (incl. ~1.7 s settle wait) | 3.2 s / 4.3 s |
+  | Estimated cost per conversation / per AI turn | ~$0.049 / ~$0.017 (harness estimate, 2x margin) |
+  Unseen conversations score well below the sets the fixes were made against (91–94%): the earlier numbers were
+  partly fitted. Real defects found: the safety detector missed "my chest is tight" / "left arm feels numb" (so neither
+  the safety hold nor the AI's conversation state knew), "curls and rows both feel too easy" stepped bench, "should I
+  add an extra set of bench?" added a set, "add something for that" was refused instead of going to the AI, "did 8 at
+  180, easy" wasn't logged, and "make it shorter" after asking about tomorrow cut today's workout. B29 fixes all six
+  (mocked/on-device tests: `coach_safety_hold_accept`, `coach_matrix_accept` 102/102). Not re-measured: no budget.
+  One test defect noted, not relabelled: b015 assumes lunges in the starter plan (they aren't).
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
