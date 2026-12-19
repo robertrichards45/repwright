@@ -136,3 +136,37 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
 .bars{border-bottom:1px solid var(--pv-hair,var(--line))}
 .bars .b .bv{background:linear-gradient(180deg,light-dark(#9aa0a8,#5b616b),light-dark(#c9ced6,#2b2f36))!important;border-radius:6px 6px 2px 2px}
 .bars .b:last-child .bv{background:linear-gradient(180deg,#ff4a60,#8a0618)!important}
+
+/* UI-26 · Settings is 6,000–12,000 px tall (largest text), and its section shortcuts sat only at the top as a grid.
+   They become a sticky, swipeable strip under the header (like the Fitness profile jump bar), so any section is
+   one tap away from anywhere on the page; jumps land below the strip. */
+.settings-page>.settings-shortcuts{position:sticky;top:calc(var(--hdr-h,64px) + 4px);z-index:6;display:flex;gap:8px;overflow-x:auto;
+  overscroll-behavior-x:contain;scrollbar-width:none;padding:6px 2px;margin-inline:-2px;background:linear-gradient(var(--bg) 78%,transparent)}
+.settings-page>.settings-shortcuts::-webkit-scrollbar{display:none}
+.settings-page>.settings-shortcuts .btn{flex:none;white-space:nowrap;min-height:44px;padding-inline:12px}
+.settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:calc(var(--hdr-h,64px) + 72px)}
+@media (orientation:landscape) and (max-height:500px){.settings-page>.settings-shortcuts{top:0}.settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:72px}}
+
+/* UI-27 · Offline: Coach said nothing about the missing connection (green status dot, full-strength Talk button).
+   The dot turns grey, the Today card says "Offline · logging still works", and the Coach page explains what still works. */
+.coach-offline-note{margin:0;padding:10px 12px;border-radius:var(--r-sm,12px);font-size:calc(13.5px * var(--ts,1));line-height:1.45;
+  color:light-dark(#6b4a00,#f2c46d);background:light-dark(rgba(242,179,61,.14),rgba(242,179,61,.1));border:1px solid light-dark(rgba(150,110,0,.35),rgba(242,179,61,.3))}
+
+/* UI-28 · Very short landscape screens (iPhone SE, height ≤ 360 px, no side rail): the labelled tab bar and the dock
+   still covered almost the whole screen. Tabs become a 44 px icon row (names stay as accessible text) and the dock's
+   tool row shares one line with the workout clock. */
+@media (orientation:landscape) and (max-height:360px){
+  nav.tabs{padding-block:2px calc(2px + env(safe-area-inset-bottom))}
+  nav.tabs a{min-height:44px;padding:0;justify-content:center}
+  nav.tabs a span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  nav.tabs a.on::before{top:-2px}
+  .thumbbar{bottom:calc(48px + env(safe-area-inset-bottom))}
+  main{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
+  .thumbbar.train-dock .train-dock-tools{flex-wrap:nowrap}
+  .thumbbar.train-dock .train-dock-tools>.num{flex:0 1 auto;white-space:nowrap}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer){grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr)}
+  .thumbbar.train-dock .train-dock-tools>.row{flex-wrap:nowrap;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none}
+  .thumbbar.train-dock .train-dock-tools .btn{padding-inline:8px;font-size:calc(14px * var(--ts,1))}
+  .thumbbar.train-dock .tb-main .tb-info .small{line-height:1.15}
+  .thumbbar.train-dock #timer button{padding-inline:2px;font-size:calc(15px * var(--ts,1));min-width:0}
+}
