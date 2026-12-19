@@ -36,6 +36,15 @@ has(app, "url?.split('#')[0] !== APP_URL", "native privileged origin guard senti
 has(app, "else stopGuidedNative()", "native background capture stop sentinel");
 has(app, "id: m.id", "correlated dictation result");
 has(app, "request:m.request", "correlated outdoor GPS result");
+// Apple Health delete: never prompts, only removes BeyondRep's own workout by its sync identifier.
+has(app, "authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number) !== 2", "Health delete needs existing write access (no prompt)");
+has(app, "value: 'beyondrep:' + m.id", "Health delete targets BeyondRep's own sync identifier");
+// Watch: complication wake-ups stay inside Apple's daily budget; queued watch taps reach the web app.
+{ const wn = read("mobile/watch-native.ts"), wm = read("mobile/modules/beyondrep-watch/ios/BeyondRepWatchModule.swift");
+  has(wn, "sig !== lastComplication", "complication update only when the face would change");
+  has(wm, "remainingComplicationUserInfoTransfers > 3", "complication budget reserve");
+  has(wm, "didReceiveUserInfo", "phone receives taps queued on the watch");
+  has(app, "deliverWatchQueue();", "queued watch taps delivered once the web app is ready"); }
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
 has(native, "requiresOnDeviceRecognition: true", "require on-device recognition");
 has(native, "continuous: false", "one-shot recognition");

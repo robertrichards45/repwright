@@ -270,3 +270,9 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - One workout across every channel: `test/device_sync_accept.py`.
 - Docs: `docs/RELEASE_READINESS_AUDIT.md` (verdict: not ready for commercial release; requirements review) and `docs/PHYSICAL_DEVICE_ACCEPTANCE.md`.
 - CI verify prints and checks privacy manifests in all four bundles (PR #934).
+
+## Batch 18: complication in the background, Health deletes (2026-12-19)
+- The watch face complication refreshes with the watch app closed. The phone module sends `updateComplication` (`transferCurrentComplicationUserInfo`) once per logged set or idle change, with a reserve of 3 kept. The watch app receives it through `didReceiveUserInfo` and a `.backgroundTask(.watchConnectivity)` scene task.
+- Deleting a finished workout removes it from Apple Health after the Undo window (`deleteWorkout`, flag `healthWorkoutDelete`, kv queue entry `op:"delete"`). Undo cancels it. There's no permission prompt; only BeyondRep's own sync identifier is targeted.
+- CI: the unsigned iPhone and watch compile now runs on any PR touching `mobile/**`. Bridge source checks went from 73 to 79.
+- Tests: `device_recovery_sim_accept` adds the delete and undo scenarios. Simulated and source-checked only.

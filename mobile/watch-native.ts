@@ -3,7 +3,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
-type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown;
+type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown; updateComplication?(json: string): boolean;
   addListener(name: 'onWatchAction' | 'onWatchActionsPending', listener: (event: { action?: unknown; key?: unknown }) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
@@ -34,11 +34,28 @@ export function watchPayload(message: unknown): string | null {
   return json.length <= 4000 ? json : null;
 }
 
+// What the watch face shows: idle week ring, the set gauge, or a rest countdown. Only a change here spends one of
+// the roughly 50 daily complication wake-ups.
+export function complicationSignature(json: string): string {
+  try {
+    const p = JSON.parse(json), l = p.live, t = p.today;
+    // One wake-up per logged set (about 24 in a long workout), not per rest start, to stay inside the budget.
+    return JSON.stringify(l ? [1, l.completed ?? 0, l.total ?? 0]
+      : [0, t?.name ?? '', t?.when ?? '', t?.done ?? 0, t?.planned ?? 0]);
+  } catch { return ''; }
+}
+let lastComplication = '';
 export function sendToWatch(message: unknown): boolean {
   if (!watch) return false;
   const json = watchPayload(message);
   if (!json) return false;
-  try { return watch.update(json); } catch { return false; }
+  let ok = false;
+  try { ok = watch.update(json); } catch { ok = false; }
+  const sig = complicationSignature(json);
+  if (ok && sig && sig !== lastComplication && watch.updateComplication) {
+    try { if (watch.updateComplication(json)) lastComplication = sig; } catch {}
+  }
+  return ok;
 }
 
 // "Log set" taps from the watch, passed to the web app, which checks the key against the workout first.
