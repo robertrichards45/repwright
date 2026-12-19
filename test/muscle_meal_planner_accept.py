@@ -1,6 +1,7 @@
 """Offline muscle-gain meal variety and saved-idea exclusion rechecks."""
 import asyncio
 import os
+import re
 
 from playwright.async_api import async_playwright, expect
 
@@ -36,7 +37,7 @@ async def main():
         await panel.get_by_role("button", name="Build offline").click()
         preview = panel.locator("#mpPreview")
         await expect(preview).to_contain_text("don’t set portions or calorie targets")
-        await expect(preview.get_by_role("heading", level=4)).to_have_count(3)
+        await expect(preview.get_by_role("heading", level=4, name=re.compile(r"^Day \d"))).to_have_count(3)
         text = (await preview.inner_text()).lower()
         for ingredient in ("tahini", "pasta", "eggs", "chicken", "salmon", "greek yogurt", "oats"):
             assert ingredient not in text, (ingredient,text)

@@ -173,6 +173,84 @@ Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_pre
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
+### Nutrition screen redesign, pass 1 (branch claude/nutrition-premium-ui)
+
+Display only: no saved field, data key or action changed.
+- Totals card: when a calorie goal is set, a Goal − Food = Left strip under the ring; macro tiles colour-matched to
+  the split bar (protein amber, carbs blue, fat purple); carbs and fat show their share of calories; goals use
+  thousands separators.
+- Add food moved directly under the totals (was below water, fasting and the week chart). Estimate is the primary
+  button, favorites and recent foods come first, and the five tools are one scrollable row of pills. The AI photo
+  disclosure stays visible before any photo is taken, as a compact note.
+- Food journal: header shows the day's calories; each row is name and macros with calories on the right, and the
+  actions (edit, favorite, ate part, remove) are quiet 44 px icon buttons with their full spoken labels.
+- Water, fasting and the 7/30-day trend now follow the journal.
+
+### Nutrition pass 2: meals, detail, search, copy (same branch)
+
+- Journal by meal: Breakfast, Lunch, Dinner and Snacks with calorie and protein subtotals; today always shows all four
+  with "+ Add". New foods on today go to the meal chosen with "+ Add" (once), otherwise by time of day (4–11 breakfast,
+  11–16 lunch, 16–21 dinner, else snacks). Foods logged before sorting existed show as "Not sorted". Any food can be
+  moved (⇅). Past days are never sorted automatically.
+- Data: sorting lives in its own kv key `foodMeals` ({v:1, days:{day:{entryId:slot}}}, 400 days kept), written in
+  one transaction (RWDB.updateFoodMeals). Food entries are unchanged. `foodMeals` is in the Settings backup
+  (BACKUP_DEVICE_LISTS, data-coverage test) and restores with it.
+- Food detail sheet (tap a food name): every recorded amount, source, macro split, share of calorie and protein goals,
+  servings stepper 0.25–10 that scales all recorded amounts together (existing scaleFoodEntry and exact-match
+  replace), with Undo; unrecorded amounts stay unrecorded. Rows show "1.5× serving" when scaled.
+- Live search in the Add food box: own diary first ("logged before"), then the typical food table ("typical");
+  one tap logs with Undo.
+- Past days: "Copy to today" on each meal copies it into the same meal on today, keeping every recorded value.
+- Tests: unit (meal slots, groupByMeal, data coverage) and test/nutrition_meals_accept.py (added to the acceptance
+  workflow). Not physically verified.
+- Tests: npm test; nutrition_premium, nutrition, nutrition_review and coach_manual_food_sync browser suites, plus 29
+  other food-related suites. Not physically verified.
+### Meal plan: swaps and meal prep (branch claude/meal-swaps-prep)
+
+- Each planned meal lists up to two swaps: meals from the person's own filtered list (diet, allergens, foods to
+  avoid) closest in estimated calories and protein. Meals with no estimate, or far off (combined difference over
+  60%), are never offered.
+- Meals that repeat in the plan get a Meal prep card: cook once for N meals, refrigerate portions 3–4 days or freeze.
+- Tests: unit (mealSwaps, prepPlan) and browser (swap line shown, never names the same meal). Not physically verified.
+## Batch 4 · restaurant nutrition · branch `claude/restaurant-nutrition` (stacked on batch 3)
+
+Owner approved official, public restaurant nutrition with no paid services (2026-12-19).
+
+- `public/restaurants.js`: chains with source URL and read date; rows hold serving, calories, fat, carbs, protein,
+  sodium, fiber and sugar exactly as published, plus a meat/meatless/sharing-size flag taken from the menu
+  description. A unit test checks every row's macros against its calories (within 15%).
+- Chick-fil-A: 76 items (entrées with cheese customizations, salads by protein choice, sides by size,
+  breakfast, sauces, dressings) from chick-fil-a.com/nutrition-allergens, read 2026-12-18.
+- Taco Bell: 30 items (tacos, chalupas, Crunchwraps, Mexican Pizza, burritos, Cantina Chicken bowl, quesadillas,
+  chicken strips, Nachos BellGrande, sides, Cinnamon Twists) from tacobell.com/nutrition/info (table "Last Updated:
+  12/18/2026"), read 2026-12-19 in a browser. Meatless flags only where Taco Bell marks the item (V). Where the table
+  says "<1 g" for fiber or sugar, 0 is recorded. Items without a (V) mark are never offered to vegetarians.
+- Nutrition → Restaurants: pick a chain, search the menu, see published values with source and date, log with Undo.
+  Entries say "Chick-fil-A published nutrition (read 2026-12-18)", which tells them apart from estimates.
+- Coach, on the device: "What can I order at Chick-fil-A?" gives up to three main + side ideas that fit the
+  calories left. Mains are ranked by protein per calorie, or by protein when a lot is still needed. Sharing sizes are
+  never suggested; vegetarians only see items flagged meatless; vegans get none (no verified vegan details); foods to
+  avoid are respected; allergens are always referred to the restaurant. Restaurants not added yet are named as not
+  available, never guessed.
+- Cloud Coach: new `restaurant` read tool in the capability registry (`nutrition.restaurant`) returns the same
+  published rows, so AI answers use verified numbers.
+- Pending chains: McDonald's, Subway, Wendy's, Chipotle, Starbucks, Burger King, Popeyes, Panera Bread,
+  Panda Express, Texas Roadhouse, Olive Garden, Buffalo Wild Wings, Dunkin'.
+
+### Adding the remaining chains (procedure)
+
+Only the chain's own published nutrition counts; third-party sites (fatsecret, fastfoodnutrition, Fitbit, Scribd
+copies) are never used. For each chain: open the official source below, copy the rows into a CSV (format in
+`tools/restaurant_import.py`), run `python3 tools/restaurant_import.py chain.csv` (it refuses any row whose macros
+don't add up to its calories), add a meat/meatless flag from the menu description, run `npm test`, open a small PR.
+
+| Chain | Official source to read | Note |
+| --- | --- | --- |
+| McDonald's | mcdonalds.com/us/en-us/product/<item>.html → Nutrition Summary | JavaScript-rendered; each product page hides values behind its "Nutrition Summary" button (the calculator shows only 4 nutrients). McDonald's says it promotes no US item as vegetarian, so every row is flagged m. Item links: full-menu.html. Big Mac read 2026-12-19: 580 kcal, 34 g fat, 45 g carbs, 25 g protein, 1,060 mg sodium, 3 g fiber, 7 g sugar |
+| Taco Bell | tacobell.com/nutrition/info (Full Nutrition Info table) | done 2026-12-19 (30 items); JavaScript-rendered, read in a browser |
+| Wendy's, Burger King, Popeyes, Subway, Panera, Panda Express, Starbucks, Dunkin', Chipotle | each brand's own nutrition page or PDF | to locate; current official PDFs did not surface in search |
+| Texas Roadhouse, Olive Garden, Buffalo Wild Wings | each brand's own nutrition PDF | to locate |
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
