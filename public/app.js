@@ -22111,6 +22111,11 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   let listChange=C.parseExerciseListChange(q);
+  // "Add 2 sets of lunges on Sunday" when Sunday's workout already has lunges: more sets, not a second lunge.
+  if(listChange?.action==="add"&&!ACTIVE){
+    const relative=C.parseRelativeLoad(q);
+    if(relative?.setDelta&&coachLiftPlannedOn(relative.exercise,relative.dow)&&await coachRelativeLoad(q,relative)!==false)return true;
+  }
   if(listChange?.dayName){
     // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
     const hit=coachPlanDayByName(listChange.dayName);
@@ -24082,6 +24087,14 @@ async function coachOpenLiftTargets(q,request){
   await coachAsk(q,`Should I change ${name} to ${parts.join(", ")} for your next workout only, or in every workout from now on?`,
     {kind:"openLiftTargets",request:{name:request.name,exId,changes:{...c},invalid:false}},[["occurrence","Next workout only"],["program","Every workout from now on"]]);
   return true;
+}
+// Whether the plan's current or later weeks have this one lift, on that weekday when one is given.
+function coachLiftPlannedOn(name,dow){
+  const p=prog(); if(!p)return false;
+  const matches=coachPlanLiftMatches(p,{name});
+  if(matches.size!==1)return false;
+  const [[exId]]=matches;
+  return p.blocks.some(b=>b.weeks.some(w=>w>=curWeek())&&b.days.some(d=>(!Number.isInteger(dow)||d.dow===dow)&&d.items.some(i=>i.exId===exId)));
 }
 // The plan's lifts that a spoken name fits. "Bench" is a short name for the plan's barbell bench press, so a name
 // no plan label ends with is matched against the exercise library among the planned lifts only.
