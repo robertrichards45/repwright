@@ -128,15 +128,32 @@ async def main():
         print("  ok new install: Training load empty state, no zero bars or verdict")
         await ctx.close()
 
+        # Offline: Coach says what still works; Settings keeps its section strip in reach while scrolling.
+        ctx, page, errors = await boot(browser, 390, 844)
+        await ctx.set_offline(True); await page.goto(BASE + "/#coach"); await page.wait_for_timeout(400)
+        await expect(page.locator(".coach-offline-note")).to_contain_text("logging, timers and on-device answers keep working")
+        await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+        await expect(page.locator(".fp-coach-hd .fp-sub")).to_have_text("Offline · logging still works")
+        await ctx.set_offline(False)
+        await page.goto(BASE + "/#settings"); await page.wait_for_timeout(300)
+        await page.evaluate("()=>window.scrollTo(0, document.documentElement.scrollHeight * .6)"); await page.wait_for_timeout(200)
+        strip = await page.evaluate("()=>{const n=document.querySelector('.settings-shortcuts').getBoundingClientRect();return {top:n.top,h:n.height}}")
+        assert 0 <= strip["top"] < 140 and strip["h"] < 70, f"settings section strip should stay in reach {strip}"
+        await page.locator('[data-settings-jump="settingsAI"]').click(); await page.wait_for_timeout(300)
+        gap = await page.evaluate("()=>{const h=document.getElementById('settingsAI').getBoundingClientRect(),n=document.querySelector('.settings-shortcuts').getBoundingClientRect();return h.top-n.bottom}")
+        assert gap >= -1, f"jumped section heading hidden under the strip ({gap})"
+        print("  ok offline Coach messaging; Settings section strip sticky and jumps land below it")
+        await ctx.close()
+
         # Landscape phones: the workout dock leaves room for the set table and keeps every control reachable.
-        for (w, h) in ((844, 390), (667, 375)):
+        for (w, h, share) in ((844, 390, .4), (667, 375, .4), (568, 320, .38)):
             ctx, page, errors = await boot(browser, w, h)
             await start_active(page)
             r = await page.evaluate("""()=>{const d=document.querySelector('.train-dock').getBoundingClientRect();
               const blocked=[...document.querySelectorAll('.train-dock button')].filter(x=>x.getBoundingClientRect().height>0).flatMap(x=>{const q=x.getBoundingClientRect();
-                return q.height<43.5||!x.contains(document.elementFromPoint(q.left+q.width/2,q.top+q.height/2))?[x.textContent.trim()]:[]});
+                return q.height<43.5||q.right>innerWidth+1||!x.contains(document.elementFromPoint(q.left+q.width/2,q.top+q.height/2))?[x.textContent.trim()]:[]});
               return {top:d.top, h:innerHeight, blocked}}""")
-            assert r["top"] >= r["h"] * 0.4 and not r["blocked"], f"landscape {w}x{h}: dock covers the workout {r}"
+            assert r["top"] >= r["h"] * share and not r["blocked"], f"landscape {w}x{h}: dock covers the workout {r}"
             print(f"  ok landscape {w}x{h}: {round(r['top'])} px of workout above the dock, all dock controls reachable")
             await ctx.close()
 
