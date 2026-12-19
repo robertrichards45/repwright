@@ -120,11 +120,26 @@ extended (copy and undo, fiber kept or dropped, water add/undo/settings/reload, 
 Device checks added: water buttons and history bars at large text sizes; a water log moving to a new phone
 through Settings backup.
 
+## Batch 3 · 2026-12-18 · branch `claude/nutrition-batch3` (stacked on batch 2)
+
+- Barcode labels: the server reads fiber, sugar and sodium per 100 g from Open Food Facts (sodium in mg; values
+  that exceed the carbs or physical limits are withheld). The review shows them for the amount eaten and the
+  entry saves them, scaled. Coach scaling ("I only ate half") scales sugar and sodium too.
+- Dashboard: fiber, sugar and sodium totals, each with how many foods record it.
+- Customize: hide or show the rings, fiber/sugar/sodium line, water, last 7 days and recent foods. Saved in
+  settings; totals and the journal always show.
+- Manual entry search: matches foods already in the diary (their recorded values) first, then the typical-values
+  table at its usual portion; one tap fills the fields to review.
+
+Evidence: `npm test` 1,109 pass (new `barcode-label`). `nutrition_premium_accept.py` extended (label extras,
+customize and reload, manual search). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
+pass. No real-AI, deployed or device runs.
+
 ## Outstanding backlog (priority order)
 
-1. Sugar and sodium from barcode labels and AI estimates; dashboard customization (choose which cards show).
+1. Fiber, sugar and sodium from AI meal estimates (labels and the local table are done).
 2. Monthly view and macro-split trends (the 7-day card is done).
-3. Favorites and a food search over the local table plus the diary history.
+3. Favorites (search over the diary and table is done; saved meals already exist).
 4. Nutrition label photo scanning.
 5. Fasting timer with night-shift rollover and safety safeguards; optional hydration reminders.
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
@@ -135,5 +150,5 @@ through Settings backup.
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: backlog item 1 (sugar and sodium from barcode labels and AI estimates, dashboard card
-choice), then favorites and food search.
+Next development: nutrition label photo scanning (backlog item 4) using the existing reviewed AI estimate
+path, labelled as label-read values, then the fasting timer.

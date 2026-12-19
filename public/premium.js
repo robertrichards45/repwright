@@ -2299,6 +2299,7 @@ window.RWPremium = (() => {
             <div class="grid2"><label class="f"><span id="rwBarcodeAmountLabel">Amount eaten (grams)</span><input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
             <label class="f">Amount unit<select id="rwBarcodeUnit"><option value="g">Grams (g)</option><option value="oz">Ounces (oz)</option></select></label></div>
             ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <p class="small mute" id="rwBarcodeExtra" ${product.extra&&typeof product.extra==="object"?"":"hidden"}></p>
             <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
             <p class="small mute">Compare these values with the package. Changing the amount scales your label corrections or the original values from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
             <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
@@ -2310,8 +2311,15 @@ window.RWPremium = (() => {
           const factor=()=>unit==="oz"?gramsPerOunce:1;
           const amountInGrams=()=>Number((Number(amountInput.value)*factor()).toFixed(6));
           const displayAmount=grams=>String(Number((grams/factor()).toFixed(8)));
+          // Fiber, sugar and sodium from the label, per 100 g, scaled to the amount eaten (read-only, saved with the entry).
+          const extraFacts=product.extra&&typeof product.extra==="object"?Object.fromEntries(["fiber","sugar","sodium"]
+            .filter(k=>finite(Number(product.extra[k]),0,k==="sodium"?40000:150)).map(k=>[k,Number(product.extra[k])])):{};
+          const extraFor=amount=>Object.fromEntries(Object.entries(extraFacts).map(([k,v])=>[k,k==="sodium"?Math.round(v*amount/100):Math.round(v*amount/100*10)/10]));
+          const showExtra=amount=>{const el=$("#rwBarcodeExtra",panel);if(!el)return;const x=extraFor(amount);const parts=[x.fiber!=null&&`fiber ${x.fiber} g`,x.sugar!=null&&`sugar ${x.sugar} g`,x.sodium!=null&&`sodium ${x.sodium} mg`].filter(Boolean);
+            el.hidden=!parts.length||!finite(amount,1,5000);el.textContent=parts.length?"Also on the label for this amount: "+parts.join(" · ")+".":"";};
           const setValues=()=>{
             const amount=amountInGrams(),ready=finite(amount,1,5000);
+            showExtra(amount);
             log.disabled=!ready||logging;
             for(const k of nutritionFields){
               const edit=corrected.get(k);
@@ -2367,7 +2375,7 @@ window.RWPremium = (() => {
             }
             logging=amountInput.disabled=unitInput.disabled=log.disabled=true;
             try{
-              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,src:"Open Food Facts (reviewed)"};
+              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,...extraFor(quantity),src:"Open Food Facts (reviewed)"};
               const items=await RWDB.appendFoodEntry(day,item);
               state().FOOD[day]=items;
               if(isCurrent())closeSheet();

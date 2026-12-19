@@ -13721,6 +13721,23 @@ async function undoFoodAdds(day,entries){
     toast(removed?"Removed.":"Those entries changed, so nothing was removed.");
   }catch{toast("Couldn’t undo. Remove the entries from the journal.");}
 }
+/* ---- Nutrition screen cards the person can hide (Settings-free: Customize on the Nutrition screen). ---- */
+const FUEL_CARDS=[["rings","Calorie and protein rings"],["extras","Fiber, sugar and sodium"],["water","Water"],["week","Last 7 days"],["recent","Recent foods"]];
+const fuelCardHidden=key=>Array.isArray(S.settings.fuelHidden)&&S.settings.fuelHidden.includes(key);
+function customizeFuelSheet(){
+  const ui=sheet(`<h3>Customize Nutrition</h3><p class="small mute">Choose what shows on the Nutrition screen. Totals and your food journal always show.</p>
+    <form class="stack">${FUEL_CARDS.map(([key,label])=>`<label class="switch"><input type="checkbox" name="${key}" ${fuelCardHidden(key)?"":"checked"}> ${esc(label)}</label>`).join("")}
+    <div class="row"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div></form>`);
+  const form=ui.querySelector("form");
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const hidden=FUEL_CARDS.map(([key])=>key).filter(key=>!form.elements[key].checked);
+    const before=S.settings.fuelHidden;
+    S.settings.fuelHidden=hidden;
+    try{await saveState(true);closeSheet();render();toast("Nutrition screen updated");}
+    catch{S.settings.fuelHidden=before;toast("Couldn’t save that. Try again.");}
+  };
+}
 /* ---- This week: calories and protein from recorded days, water days, for the 7 days ending on the journal day. ---- */
 function nutritionWeekCard(){
   const NC=window.RWNutrition, H=window.RWHydration;
@@ -13822,8 +13839,12 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
       <circle class="fuel-ring-track" cx="${size/2}" cy="${size/2}" r="${rad}" stroke-width="${stroke}"/>
       <circle class="fuel-ring-fill${r?.over?" over":""}" cx="${size/2}" cy="${size/2}" r="${rad}" stroke-width="${stroke}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" style="--ring-c:${c.toFixed(2)}" transform="rotate(-90 ${size/2} ${size/2})"/></svg>`;
   };
-  const fiberRows=items.filter(f=>typeof f.fiber==="number"&&Number.isFinite(f.fiber)&&f.fiber>=0);
-  const fiberLine=fiberRows.length?`<p class="small fuel-fiber"><b>Fiber ${Math.round(fiberRows.reduce((sum,f)=>sum+f.fiber,0)*10)/10} g</b> <span class="mute">${fiberRows.length===items.length?"from all foods":`recorded for ${fiberRows.length} of ${items.length} foods`}</span></p>`:"";
+  // Fiber, sugar and sodium: totals only from foods that record them, with how many do.
+  const extraTotals=[["fiber","Fiber"," g",10],["sugar","Sugar"," g",10],["sodium","Sodium"," mg",1]].map(([key,label,unit,round])=>{
+    const rows=items.filter(f=>typeof f[key]==="number"&&Number.isFinite(f[key])&&f[key]>=0);
+    return rows.length?`<span><b>${label} ${(Math.round(rows.reduce((sum,f)=>sum+f[key],0)*round)/round).toLocaleString()}${unit}</b> <span class="mute">${rows.length===items.length?"all foods":`${rows.length} of ${items.length} foods`}</span></span>`:"";
+  }).filter(Boolean);
+  const fiberLine=extraTotals.length?`<p class="small fuel-fiber">${extraTotals.join("")}</p>`:"";
   const split=NC?NC.macroSplit({protein:tot.protein.sum,carbs:tot.carbs.sum,fat:tot.fat.sum}):null;
   const ringCenter=!calKnown?`<b>—</b><span>not recorded</span>`:calRing?.hasTarget
     ?(calRing.over?`<b>${calRing.over.toLocaleString()}</b><span>over goal</span>`:`<b>${calRing.remaining.toLocaleString()}</b><span>kcal left</span>`)
@@ -13846,21 +13867,21 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </div></header>
   <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
   <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
-  <div><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button></div>
+  <div class="row"><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button><button class="btn sm ghost" data-act="customizeFuel" type="button">Customize</button></div>
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
-    ${dashboard}
+    ${fuelCardHidden("rings")?"":dashboard}
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
       ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g")}${metric("fat","Fat",null," g")}
     </div>
-    ${fiberLine}
+    ${fuelCardHidden("extras")?"":fiberLine}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
-  ${hydrationCard()}
-  ${nutritionWeekCard()}
+  ${fuelCardHidden("water")?"":hydrationCard()}
+  ${fuelCardHidden("week")?"":nutritionWeekCard()}
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
-  ${recent.length?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
+  ${recent.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
     `<button type="button" class="fuel-chip" data-act="relogFood" data-day="${esc(day)}" data-id="${esc(entry.id||"")}" aria-label="Log ${esc(entry.name)} again, ${Math.round(entry.cal)} calories"><b>${esc(entry.name.length>34?entry.name.slice(0,33)+"…":entry.name)}<small> · ${Math.round(entry.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
@@ -27255,6 +27276,7 @@ document.addEventListener("click", async e => {
         ()=>toast(removed?`Removed ${RWHydration.fmt(removed.ml,waterMetric())}`:"Nothing to undo"));
       break;
     }
+    case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;
     case "waterSettings": if(route()==="fuel"&&window.RWHydration)waterSettingsSheet();break;
     case "relogFood": {
       // One tap logs a recent food again to today, as a new entry with the same recorded values.
@@ -27274,7 +27296,14 @@ document.addEventListener("click", async e => {
       }catch{toast("Couldn’t log that food. Try again.");b.disabled=false;}
       break;
     }
-    case "manualFood": sheet(`<h3>Manual entry</h3><div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); break;
+    case "manualFood": sheet(`<h3>Manual entry</h3>${window.RWNutrition?.searchFoods?`<label class="f">Search your foods and common foods<input type="search" id="mf_search" autocomplete="off" placeholder="e.g. greek yogurt"></label><div id="mf_results" class="fuel-search-results" aria-live="polite"></div>`:""}<div class="grid2">${[["name","Food & amount","text"],["cal","Calories","decimal"],["protein","Protein g","decimal"],["carbs","Carbs g","decimal"],["fat","Fat g","decimal"]].map(([k, l, m]) => `<label class="f">${l}<input type="text" inputmode="${m}" id="mf_${k}"></label>`).join("")}</div><p class="small mute">Common foods:</p><div class="seg" style="flex-wrap:wrap">${RW.FOODS.slice(0, 16).map((f, i) => `<button data-act="pickFood" data-i="${i}">${esc(f[0])}</button>`).join("")}</div><button class="btn pri" style="margin-top:10px" data-act="saveManual">Save</button>`); {const search=$("#mf_search"),results=$("#mf_results");
+      if(search&&results){let found=[];
+        search.oninput=()=>{found=RWNutrition.searchFoods(search.value,FOOD,8);
+          results.innerHTML=found.map((f,n)=>`<button type="button" class="fuel-chip" data-mf-pick="${n}"><b>${esc(f.name)}<small> · ${Math.round(f.cal)} kcal${f.from==="diary"?" · logged before":" · typical"}</small></b></button>`).join("")||(search.value.trim().length>1?'<p class="small mute">No match. Enter the values from the label.</p>':"");};
+        results.onclick=e=>{const pick=e.target.closest("[data-mf-pick]");if(!pick)return;const f=found[+pick.dataset.mfPick];if(!f)return;
+          for(const k of ["name","cal","protein","carbs","fat"])$("#mf_"+k).value=f[k]==null?"":String(f[k]);
+          $("#mf_name").focus();};}}
+      break;
     case "pickFood": { const f = RW.FOODS[+b.dataset.i]; [["name", f[0]], ["cal", f[1]], ["protein", f[2]], ["carbs", f[3]], ["fat", f[4]]].forEach(([k, v]) => $("#mf_" + k).value = v); break; }
     case "saveManual": {
       if(b.disabled)break;

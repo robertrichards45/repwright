@@ -17,6 +17,9 @@ async def offline_context(browser, health):
             outside.append(url); return await r.abort()
         if url.endswith("/api/health"):
             return await r.fulfill(json=health())
+        if "/api/barcode/" in url:
+            return await r.fulfill(json={"name":"Label bar","serving":"40 g","nutrition":{"cal":400,"protein":20,"carbs":50,"fat":12},
+                "extra":{"fiber":8,"sugar":22,"sodium":450}})
         if r.request.method == "POST":
             posts.append(url); return await r.abort()
         await r.continue_()
@@ -89,7 +92,7 @@ async def nutrition(browser):
     await expect(page.get_by_text("Banana (1)", exact=True)).to_be_visible()
     banana = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
     assert banana["cal"] == 90 and "fiber" not in banana, banana
-    await expect(totals.locator(".fuel-fiber")).to_contain_text("recorded for 4 of 6 foods")
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("Fiber 1.6 g 4 of 6 foods")
     ok("edited estimate drops table fiber; dashboard says how many foods record fiber")
 
     # Water: quick add, other amount, undo, custom target and bottles, kept on reload.
@@ -122,6 +125,48 @@ async def nutrition(browser):
     await expect(week).to_contain_text("1 logged day")
     await expect(week.get_by_role("img")).to_have_attribute("aria-label", re.compile(r"not logged"))
     ok("last 7 days shows recorded days only")
+
+    # A barcode label's fiber, sugar and sodium are shown for the amount and saved with the entry.
+    await page.locator("[data-premium=barcode]").click()
+    await page.locator("#rwBarcodeCode").fill("12345678")
+    await page.locator("#rwBarcodeCode").press("Enter")
+    await page.locator("#rwBarcodeLog").wait_for()
+    await expect(page.locator("#rwBarcodeExtra")).to_have_text("Also on the label for this amount: fiber 3.2 g · sugar 8.8 g · sodium 180 mg.")
+    await page.locator("#rwBarcodeLog").click()
+    await expect(page.locator("#rwBarcodeLog")).to_have_count(0)
+    bar = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
+    assert (bar["fiber"], bar["sugar"], bar["sodium"]) == (3.2, 8.8, 180), bar
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("Sodium 180 mg")
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("1 of 7 foods")
+    ok("barcode label fiber, sugar and sodium shown, scaled and saved")
+
+    # Manual entry search: the diary's own values first, then the typical table.
+    await page.locator("[data-act=manualFood]").first.click()
+    await page.locator("#mf_search").fill("bacon")
+    await page.locator("#mf_results").get_by_role("button", name=re.compile(r"Bacon \(3 slices\).*logged before")).click()
+    await expect(page.locator("#mf_cal")).to_have_value("129")
+    await page.locator("#mf_search").fill("greek yog")
+    await page.locator("#mf_results").get_by_role("button", name=re.compile(r"Greek yogurt.*typical")).click()
+    await expect(page.locator("#mf_name")).to_have_value("Greek yogurt, nonfat (3/4 cup)")
+    await page.locator("[data-act=saveManual]").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup)", exact=True)).to_be_visible()
+    ok("manual entry search fills from the diary and the typical table")
+
+    # Customize: hiding water and the week card removes them; turning them back on restores them.
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.locator("#sheet input[name=water]").uncheck()
+    await page.locator("#sheet input[name=week]").uncheck()
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(page.get_by_role("region", name="Water")).to_have_count(0)
+    await expect(page.get_by_role("region", name="Last 7 days")).to_have_count(0)
+    await page.reload()
+    await expect(page.get_by_role("region", name="Water")).to_have_count(0)
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.locator("#sheet input[name=water]").check()
+    await page.locator("#sheet input[name=week]").check()
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(page.get_by_role("region", name="Water")).to_be_visible()
+    ok("Nutrition cards can be hidden and restored, and the choice is saved")
 
     # Coach answers today's totals from the diary on the device, read-only, with no AI.
     before = await page.evaluate("() => RWDB.get('meals','2026-12-18')")

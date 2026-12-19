@@ -577,7 +577,7 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-water-week span.met i{background:light-dark(#1f6fd1,#3a8dff)}
 .fuel-water-week span.today b{color:var(--pv-acc-text)}
 .fuel-water-week b{font-size:calc(11px * var(--ts,1));font-weight:600;color:var(--pv-mute2)}
-.fuel-fiber{margin:0}
+.fuel-fiber{margin:0;display:flex;flex-wrap:wrap;gap:4px 16px}
 
 /* ---------- last 7 days ---------- */
 .fuel-week-bars{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;height:110px;align-items:end;padding-bottom:2px}
@@ -596,3 +596,4 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-week-facts>div{display:grid;gap:2px;padding:10px 12px;border-radius:var(--r-sm);background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.035));border:1px solid var(--pv-hair)}
 .fuel-week-facts strong{font:700 calc(20px * var(--ts,1))/1.1 var(--ft);font-variant-numeric:tabular-nums}
 .fuel-week-facts span{font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
+.fuel-search-results{display:flex;flex-wrap:wrap;gap:6px}.fuel-search-results .fuel-chip b{white-space:normal}

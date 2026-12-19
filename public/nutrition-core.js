@@ -378,6 +378,33 @@
     return {days, loggedDays:logged.length, avgCal:avg, proteinHit, proteinDays:proteinDays.length, waterHit, calInRange, pastDays:past.length};
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, table:T, key};
+  // Search for manual entry: foods already in the diary first (the person's own recorded values), then the
+  // typical-values table at its usual portion. Names match by word start; nothing is invented.
+  function searchFoods(query, food, limit = 8) {
+    const q = key(query).trim();
+    if (q.length < 2) return [];
+    const words = q.split(" ");
+    const hit = name => { const k = " " + key(name); return words.every(w => k.includes(" " + w)); };
+    const out = [], seen = new Set();
+    const days = food && typeof food === "object" ? Object.keys(food).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse() : [];
+    for (const d of days) for (const r of (Array.isArray(food[d]) ? food[d] : []).slice().reverse()) {
+      if (!r || typeof r.name !== "string" || !(typeof r.cal === "number" && Number.isFinite(r.cal)) || !hit(r.name)) continue;
+      const k = r.name.trim().toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+      out.push({name:r.name.trim().slice(0, 120), cal:r.cal, protein:r.protein, carbs:r.carbs, fat:r.fat, from:"diary"});
+      if (out.length >= limit) return out;
+    }
+    for (const f of T) {
+      if (![f.n, ...f.a].some(hit)) continue;
+      const units = f.def, v = f.per.map(x => x * units);
+      const item = {name:`${f.n} (${amountText(f, f.base === "each" ? units : 1, null, units, "")})`.slice(0, 120),
+        cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10, fat:Math.round(v[3] * 10) / 10};
+      const k = item.name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+      out.push({name:item.name, cal:item.cal, protein:item.protein, carbs:item.carbs, fat:item.fat, from:"table"});
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);
