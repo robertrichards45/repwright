@@ -562,6 +562,10 @@ window.RWPremium = (() => {
     function fitnessSetupBanner(){
       const p=pendingFitnessSetup;
       if(!p)return "";
+      if(p.source==="event")return `<section class="card stack" aria-label="Event program setup"><h2>Build around your ${esc(p.label)}?</h2>
+        <p>${esc(p.outcome)}. ${p.days} sessions per week, ${p.minutes} minutes per session${p.weeks?`, ${p.weeks} weeks`:""}.</p>
+        <p class="small mute">This fills the builder from your event and profile. It replaces any unsaved builder draft when you apply it, and nothing is saved until you review and save the plan. Your event's weekly running targets stay on the event page.</p>
+        <div class="row wrap">${btn("applyFitnessSetup","Use event setup")}${btn("discardFitnessSetup","Keep current draft")}</div></section>`;
       return `<section class="card stack" aria-label="Fitness test setup import"><h2>Use the reviewed fitness setup?</h2>
         <p>${esc(p.outcome)}. ${p.days} sessions per week, ${p.minutes} minutes per session.</p>
         ${p.adjusted?'<p class="small mute">The builder uses supported days and rounds session time down so it fits your availability.</p>':''}
@@ -3393,8 +3397,8 @@ window.RWPremium = (() => {
           if(!p||route()!=="build"||routeArg()==="manual")return;
           const cfg=readBuilder();
           const days=String(p.days);
-          builder={...cfg,goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
-            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]]};
+          builder={...cfg,goal:Object.hasOwn(metricLabels,p.goal)?p.goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
+            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]],...(blockWeeks.includes(p.weeks)?{weeks:String(p.weeks)}:{})};
           pendingFitnessSetup=null;planDraft=manualDays=null;draftPhaseValues={};render();return;
         }
         if (action === "reviewActivityGoal") {

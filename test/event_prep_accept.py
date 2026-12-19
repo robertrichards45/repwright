@@ -49,6 +49,16 @@ async def main():
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("baseline test")
         saved = await pg.evaluate("async () => (await window.RWDB.get('kv','state')).eventGoal")
         assert saved["event"] == "half-marathon" and saved["date"] == date, saved
+        await pg.locator("#evBuild").click()
+        banner = pg.locator("[aria-label='Event program setup']")
+        await expect(banner).to_contain_text("Build around your Half marathon?")
+        await banner.locator("[data-premium='applyFitnessSetup']").click()
+        await expect(banner).to_have_count(0)
+        assert await pg.input_value("#rwBuildGoal") == "conditioning"
+        assert await pg.input_value("#rwBuildEvent") == date
+        assert await pg.input_value("#rwBuildWeeks") == "12", await pg.input_value("#rwBuildWeeks")
+        assert "Prepare for Half marathon" in await pg.input_value("#rwBuildOutcome")
+        assert len(await pg.evaluate("async()=>(await RWDB.all('programs'))")) == 0  # nothing saved
         await pg.goto(BASE + "/#progress")
         cw = pg.locator("[aria-label='Weekly cardio distance']")
         await expect(cw).to_contain_text("Running"); await expect(cw).to_contain_text("best week")
@@ -65,5 +75,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown on Today']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide, Builder prefilled from event without saving")
 asyncio.run(main())

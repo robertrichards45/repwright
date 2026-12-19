@@ -11552,6 +11552,7 @@ VIEWS.event = () => {
       <p class="small mute" style="margin:0">From your ${dshow(effort.km)} in ${E.formatTime(effort.seconds)}. If a pace feels much harder than it should, go by effort or heart rate instead.</p></div></details>`; })() : ""}
     <p class="small mute" style="margin:0">${tw.recentKm ? `Based on your last ${tw.loggedWeeks} logged week${tw.loggedWeeks === 1 ? "" : "s"} (about ${dshow(tw.recentKm)} a week), capped at 10% over your best recent week.` : esc(tw.note)}</p></section>` : ""}
   ${plan?.ok && hist.some(h => h.km) ? `<section class="card stack" aria-label="Weekly ${kind} history"><h3 style="margin:0">Your logged ${kind === "ride" ? "riding" : "running"}, last 8 weeks</h3>${hist.map((h, i) => `<p style="margin:0" class="small"><b>${i ? new Date(h.weekStart).toLocaleDateString(undefined, {month:"short", day:"numeric"}) : "This week"}</b>: ${h.km ? `${dshow(h.km)}, ${h.sessions} session${h.sessions === 1 ? "" : "s"}${h.pace ? `, avg ${pshow(h.pace)}` : ""}` : "none"}</p>`).join("")}</section>` : ""}
+  ${premiumBridge?.openFitnessBuilder ? `<div class="row"><button type="button" class="btn" id="evBuild">Build a strength and conditioning program for this event</button></div>` : ""}
   <section class="card stack" aria-label="Program timeline"><h3 style="margin:0">Timeline</h3><div class="list">${plan.plan.map((w, i) => `<div class="li" ${i === weekIdx ? 'aria-current="true" style="border-left:3px solid var(--acc)"' : ""}><span class="grow"><b>Week ${w.week} · ${esc(w.phase)}${w.recovery ? " · recovery" : ""}</b><span class="small mute">${new Date(w.start).toLocaleDateString()} · volume ${Math.round(w.volume * 100)}%${w.checkpoint ? ` · ${w.checkpoint === "baseline" ? "baseline test" : "checkpoint test"}` : ""}</span></span></div>`).join("")}</div></section>` : ""}
   ${plan?.ok && g.event === "strength-milestone" && g.liftId && g.targetLb ? (() => {
     const groups = progressStrengthGroups(g.liftId), grp = groups.slice().sort((a, b) => b.points.length - a.points.length)[0];
@@ -11587,6 +11588,17 @@ VIEWS.event.after = () => {
     await saveState(); render(); toast("Event saved");
   };
   $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
+  $("#evBuild")?.addEventListener("click", () => {
+    const E = window.RWEventPrep, g = S.eventGoal, ev = E.EVENTS[g.event], pr = S.profile || {};
+    const plan = E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:pr.experience});
+    if (!plan.ok) return toast("Choose a future event date first.");
+    const weeks = [4, 6, 8, 12, 16, 24].filter(w => w <= Math.max(4, plan.weeks)).at(-1);
+    const goal = ev.kind === "strength" ? "strength" : ["general", "consistency"].includes(ev.kind) ? (pr.goals?.[0] || "general") : "conditioning";
+    premiumBridge.openFitnessBuilder({source:"event", label:plan.label, goal, weeks,
+      days:Math.max(1, Math.min(6, +pr.daysPerWeek || 3)), minutes:Math.max(10, Math.min(120, Math.floor((+pr.sessionMin || 45) / 5) * 5)),
+      experience:RW.TRAINING_LEVELS[pr.experience] ? pr.experience : "new", gear:[...(pr.equipment || [])], unsupported:[],
+      eventDate:g.date, outcome:`Prepare for ${plan.label} on ${new Date(g.date + "T12:00").toLocaleDateString()}${g.liftId && g.targetLb ? `: ${exOf(g.liftId).n} goal ${g.targetLb} lb` : ""}`, adjusted:false});
+  });
   document.querySelectorAll("[data-ev-idea]").forEach(btn => btn.addEventListener("click", () => {
     $("#evType").value = btn.dataset.evIdea; $("#evDate").value = btn.dataset.evDate;
     $("#evLiftRow").hidden = btn.dataset.evIdea !== "strength-milestone";

@@ -209,4 +209,10 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 
 ### Continuation checkpoint (latest)
 - Branch `main`. Event prep batches 1–10 are pushed, with tests green (npm test about 1,073; event Chromium suites: `event_prep_accept`, `event_today_lighter_accept`, `event_strength_goal_accept`).
-- Remaining: event weeks shown inside the Program Builder itself, so a generated program can align its cardio days to the event plan. This needs care with `RWBuilderQuality` and the Builder scenarios. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+- Batch 11 done: **Build a strength and conditioning program for this event** on the event page. It reuses the existing `openFitnessBuilder` handoff from the fitness-test intake rather than adding a new path. The setup banner has an event variant ("Build around your …?").
+  - Applying it fills the goal: conditioning, or strength for a strength milestone.
+  - It also fills the event date, the outcome ("Prepare for … on …", plus the lift goal) and the block length. Block length is the longest of 4, 6, 8, 12, 16 or 24 weeks that fits before the event.
+  - Days, minutes, gear and experience come from the profile.
+  - Nothing is saved until the athlete reviews and saves.
+  - The fitness-test handoff still passes, and the deterministic Builder is unchanged (19 scenarios and quick build pass).
+- Remaining: placing cardio days in a generated program to match the event's weekly targets would mean changing the deterministic generator and `RWBuilderQuality`. That's deferred to keep the Builder's verified behavior stable; the event page keeps the run targets. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
