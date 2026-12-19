@@ -1312,7 +1312,7 @@ async def apple_music_stays_in_train(browser):
     await ctx.route("**/*",local)
     await ctx.add_init_script("""window.musicRequests=[];window.musicOpenCount=0;window.musicNativeReady=false;window.musicIgnored=0;
       window.open=()=>{musicOpenCount++;return null;};
-      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true,coachWake:true};
+      window.RW_NATIVE={platform:'ios',guidedCoach:true,appleMusic:true,coachWake:true,openSettings:true};
       window.ReactNativeWebView={postMessage:raw=>{
         const message=JSON.parse(raw);
         if(message.type==='guidedReady')musicNativeReady=true;
@@ -1352,7 +1352,11 @@ async def apple_music_stays_in_train(browser):
     auth=await requested(1)
     assert auth["action"]=="authorize"
     await deliver(auth,{"ok":False,"reason":"permission"})
-    await expect(status).to_have_text("Allow Apple Music access in Workout music first.")
+    await expect(status).to_contain_text("iPhone didn’t allow BeyondRep to use Apple Music")
+    await expect(status).to_contain_text("Media & Apple Music")
+    await panel.locator("#rwAppleSettings").click()
+    assert await page.evaluate("()=>musicRequests.filter(m=>m.type==='openSettings').length") == 1
+    # Model the OS policy changing in Settings before the user tries again.
     await expect(panel).to_be_visible()
     await expect(page).to_have_url(BASE+"/#train")
     await panel.get_by_role("button",name="Allow Apple Music access").click()
