@@ -27,6 +27,30 @@ async def restore(page, path):
     await page.locator("#restoreConfirm").click(); await page.wait_for_timeout(700)
     return preview
 
+async def water_backup_validation(browser, errors):
+    page=await phone(browser,errors)
+    try:
+        await page.goto(BASE+"/#settings")
+        await page.wait_for_function("()=>!!document.querySelector('#restore')?.onchange")
+        data={"app":"Repwright","version":1,"programs":[],"sessions":[],
+              "hydration":{"v":1,"days":{"2026-13-01":[{"id":"drink","ml":250,"at":1765195200000}]}}}
+        async def select(name):
+            await page.locator("#restore").set_input_files({"name":name,"mimeType":"application/json",
+                                                            "buffer":json.dumps(data).encode()})
+        await select("damaged-water.json")
+        await expect(page.locator(".toast")).to_contain_text("invalid water log date")
+        assert await page.locator("#restoreConfirm").count()==0
+        assert not await page.evaluate("async()=>await RWDB.get('kv','hydration')")
+        data["hydration"]["days"]["2028-02-29"]=data["hydration"]["days"].pop("2026-13-01")
+        await select("valid-water.json")
+        await page.locator("#restoreConfirm").click()
+        await expect(page.locator(".toast")).to_contain_text("Backup restored")
+        assert await page.evaluate("async()=>RWHydration.total(await RWDB.get('kv','hydration'),'2028-02-29')")==250
+    finally:
+        await page.context.close()
+    print("PASS invalid water log date refuses before preview; valid 250 mL leap-day entry restores exactly")
+
+
 async def most_recent_backup_selection(browser, errors):
     page = await phone(browser, errors)
     try:
@@ -101,6 +125,17 @@ async def reject_invalid_workout_rows(browser, errors):
             await expect(page.get_by_text("Backup contains invalid workout entries. No records changed.",exact=True)).to_be_visible(timeout=2000)
             await expect(page.locator("#restoreConfirm")).to_have_count(0)
             assert await page.evaluate(read) == before, kind
+        readable = {"weeks":[1], "days":[{"dow":0, "items":[{"ex":"Legacy bench"}]}]}
+        for phase in (None, {"days":[]}, {"weeks":[2],"days":[{"items":[None]}]}):
+            data = {"app":"Repwright","version":1,"programs":[
+                        {"id":"readable-plan","blocks":[readable]},
+                        {"id":"damaged-plan","blocks":[readable,phase]}],
+                    "sessions":[valid_session], "meals":{"2026-12-07":[{"id":"meal","cal":90}]}}
+            await page.locator("#restore").set_input_files({"name":"damaged-plan.json",
+                "mimeType":"application/json","buffer":json.dumps(data).encode()})
+            await expect(page.get_by_text("Backup contains invalid plan entries. No records changed.",exact=True)).to_be_visible(timeout=2000)
+            await expect(page.locator("#restoreConfirm")).to_have_count(0)
+            assert await page.evaluate(read) == before
         for exercises in [
             [{"uid":"repeated","name":"First"},{"uid":"repeated","name":"Second"}],
             [{"uid":"single","sets":[{"id":"repeated","r":"5"},{"id":"repeated","r":"8"}]}],
@@ -170,6 +205,7 @@ async def main():
         await reject_invalid_workout_rows(browser, errors)
         await protect_new_device_reminder(browser, errors)
         await most_recent_backup_selection(browser, errors)
+        await water_backup_validation(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")
         await a.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")
@@ -284,14 +320,20 @@ async def main():
         await expect(c.locator("#restoreConfirm")).to_have_count(0)
         assert await c.evaluate(state_snapshot) == before
         # A legacy file with damaged Nutrition rows must not stage a restore.
-        malformed_diary = {**ambiguous, "sessions": [], "meals": {"2026-12-23": [None]}}
-        await c.locator("#restore").set_input_files({
-            "name":"damaged-diary-backup.json","mimeType":"application/json",
-            "buffer":json.dumps(malformed_diary).encode()
-        })
-        await expect(c.get_by_text("Backup contains invalid meal log entries. No records changed.", exact=True)).to_be_visible(timeout=2000)
-        await expect(c.locator("#restoreConfirm")).to_have_count(0)
-        assert await c.evaluate(state_snapshot) == before
+        for case, meals in [
+            ("invalid-entry", {"2026-12-23":[None]}),
+            ("non-calendar-day", {"2026-02-29":[{"id":"orphaned","cal":40}]}),
+            ("wrong-bucket-type", {"2026-12-23":{"id":"not-a-list","cal":40}}),
+            ("ambiguous-entry-ids", {"2026-12-23":[{"id":"same","cal":50},{"id":"same","cal":60}]}),
+        ]:
+            malformed_diary = {**ambiguous, "sessions": [], "meals": meals}
+            await c.locator("#restore").set_input_files({
+                "name":case+".json","mimeType":"application/json",
+                "buffer":json.dumps(malformed_diary).encode()
+            })
+            await expect(c.get_by_text("Backup contains invalid meal log entries. No records changed.", exact=True)).to_be_visible(timeout=2000)
+            await expect(c.locator("#restoreConfirm")).to_have_count(0)
+            assert await c.evaluate(state_snapshot) == before
         preview = await restore(c, path)
         assert "This device’s open workout stays in place." in preview
         assert await c.evaluate(state_snapshot) == before

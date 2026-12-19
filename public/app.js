@@ -944,6 +944,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
   }
+  if(event?.store==="kv")void syncTodayWorkoutReminder();
   // Diary writes in another window refresh the Nutrition journal here right away (workout data reloads below).
   if(event?.store==="meals"&&typeof refreshFuelDay==="function")void refreshFuelDay();
   queueOtherWindowRefresh();
@@ -1445,6 +1446,28 @@ function refreshWorkoutReminder(){
   const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
+// A snooze or skip in another window is device-local, but applies to Today
+// here as well. Do not rebuild Settings or adopt a read that predates a local save.
+let reminderReadRun=0;
+async function syncTodayWorkoutReminder(){
+  const canRead=()=>appLoaded&&route()==="today"&&!document.hidden&&!workoutReminderSaving;
+  if(!canRead())return;
+  const before=workoutReminders,run=++reminderReadRun;
+  let stored;
+  try{stored=await RWDB.get("kv","workoutReminders");}catch{return;}
+  if(run!==reminderReadRun||!canRead()||workoutReminders!==before)return;
+  const next=stored??null;
+  if(!sameJson(next,before)){
+    workoutReminders=next;
+    // Updating the visible card alone leaves previously scheduled iPhone
+    // notifications intact. Reuse the bridge's deduplicated scheduler.
+    syncNativeWorkoutReminders();
+  }
+  refreshWorkoutReminder();
+}
+window.addEventListener("focus",()=>void syncTodayWorkoutReminder());
+window.addEventListener("hashchange",()=>void syncTodayWorkoutReminder());
+document.addEventListener("visibilitychange",()=>void syncTodayWorkoutReminder());
 // Connection/health redraws must not replace the local reminder form before an explicit Save.
 const workoutReminderDraftBaselines=new WeakMap();
 function workoutReminderDraftStamp(form){
@@ -9804,8 +9827,15 @@ function milestonesCard() {
 let progressMachineKey="";
 function machineDistanceSeries(now=Date.now()){
   const grouped=new Map(),cutoff=now-84*864e5;
-  for(const s of SESS){
-    if(s.completionOnly||!s.id||!Number.isFinite(s.start)||s.start<cutoff||s.start>now)continue;
+  const today=trainingDate(new Date(now)),first=new Date(today);
+  first.setDate(first.getDate()-84);
+  const dated=SESS.flatMap(s=>{
+    if(s.completionOnly||!s.id||!Number.isFinite(s.start))return [];
+    const date=progressWorkoutDay(s),dateOnly=s.dateOnly===true;
+    if(!Number.isFinite(date)||(dateOnly?(date<+first||date>+today):(s.start<cutoff||s.start>now)))return [];
+    return [{s,date,time:dateOnly?-Infinity:s.start}];
+  }).sort((a,b)=>b.date-a.date||b.time-a.time||String(a.s.id).localeCompare(String(b.s.id)));
+  for(const {s,date} of dated){
     const machines=s.exercises.filter(e=>e.kind==="cardio"&&e.exId);
     for(const e of machines){
       if(e.skipped||machines.filter(other=>other.exId===e.exId).length!==1)continue;
@@ -9815,7 +9845,7 @@ function machineDistanceSeries(now=Date.now()){
       const key=JSON.stringify([e.exId,total.unit]);
       if(!grouped.has(key)&&grouped.size<20)grouped.set(key,{key,name:e.name||exOf(e.exId).n,unit:total.unit,records:[]});
       const group=grouped.get(key);
-      if(group&&group.records.length<12)group.records.push({id:s.id,start:s.start,value:total.reading});
+      if(group&&group.records.length<12)group.records.push({id:s.id,start:date,value:total.reading});
     }
   }
   return [...grouped.values()];
@@ -9934,17 +9964,20 @@ function workoutCivilDate(session) {
   return new Date(session.start);
 }
 const workoutRecordDay = session => session.dateOnly === true ? ymd(workoutCivilDate(session)) : trainingDay(new Date(session.start));
+const verifiedProgressDateOnlyDay=({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
+  ?historicalDate(recordedDate)?.getTime():NaN;
+// Older records may only carry their original date-only timestamp.
+// Preserve that legacy fallback, but do not mask a supplied invalid day.
+const progressWorkoutDay=session=>session.dateOnly===true && session.recordedDate != null
+  ?verifiedProgressDateOnlyDay(session):+parseYmd(workoutRecordDay(session));
 function progressMilestones(now=Date.now()){
   return RWRecords.milestones(SESS,now,8,sessionStrengthVolumeLb,{
-    calendarDate:+trainingDate(new Date(now)),
-    sessionDay:session=>+parseYmd(workoutRecordDay(session))
+    calendarDate:+trainingDate(new Date(now)),sessionDay:progressWorkoutDay
   });
 }
 function progressStrengthGroups(id) {
   return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,
-    day:session=>+parseYmd(workoutRecordDay(session)),
-    dateOnlyDay:({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
-      ?historicalDate(recordedDate)?.getTime():NaN});
+    day:session=>+parseYmd(workoutRecordDay(session)),dateOnlyDay:verifiedProgressDateOnlyDay});
 }
 function progressEstimatedBests(ids) {
   const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
@@ -10062,12 +10095,16 @@ VIEWS.history.after = () => {
   const field = $("#historySearch");
   if (!field) return;
   const status = $("#historyMatches"), results = $("#historyResults"), more = $("#historyMore");
+  // Page by the date shown in History, not an import's placeholder clock.
+  // The stable sort preserves the existing session order within that day.
+  const ordered = SESS.map(session=>({session,day:workoutRecordDay(session)}))
+    .sort((a,b)=>b.day.localeCompare(a.day)).map(row=>row.session);
   let index;
   const renderResults = () => {
     const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    let matches = SESS;
+    let matches = ordered;
     if (terms.length) {
-      index ??= SESS.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
+      index ??= ordered.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
       matches = index.filter(row=>terms.every(term=>row.text.includes(term))).map(row=>row.session);
     }
     status.hidden = !terms.length;

@@ -36,6 +36,12 @@
     }
   }
   const recordRow=row=>!!row&&typeof row==="object"&&!Array.isArray(row);
+  function hasUnreadablePlanRows(plan){
+    return Array.isArray(plan?.blocks)&&plan.blocks.some(phase=>
+      !recordRow(phase)||!Array.isArray(phase.weeks)||!Array.isArray(phase.days)||
+      phase.days.some(day=>!recordRow(day)||!Array.isArray(day.items)||
+        day.items.some(item=>!recordRow(item))));
+  }
   function hasUnreadableWorkoutRows(workout){
     return Array.isArray(workout?.exercises)&&workout.exercises.some(exercise=>
       !recordRow(exercise)||(exercise.sets!=null&&
@@ -56,6 +62,10 @@
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Plan, Today and Progress traverse these rows directly. A damaged
+    // phase must not be written alongside otherwise valid records.
+    if(Array.isArray(payload.programs)&&payload.programs.some(hasUnreadablePlanRows))
+      throw Error("Backup contains invalid plan entries. No records changed.");
     // Do not import sparse or damaged workout rows that Train or History
     // cannot render. Keep optional sets and unfamiliar older fields intact.
     if(hasUnreadableWorkoutRows(payload.active)||
@@ -66,10 +76,21 @@
     if(hasRepeatedIdentity(active,"uid")||
        Array.isArray(active)&&active.some(row=>hasRepeatedIdentity(row.sets,"id")))
       throw Error("Backup contains ambiguous active workout entries. No records changed.");
-    // Restore only imports dated meal arrays. Keep older entry fields intact,
-    // but never stage a row that the Nutrition diary cannot read as a record.
+    // Water logs store only civil-day keys. An impossible date can
+    // crash the journal if copied wholesale onto a previously empty device.
+    const waterDays=payload.hydration?.days;
+    if(recordRow(waterDays)&&Object.keys(waterDays).some(day=>{
+      const date=new Date(day+"T00:00:00.000Z");
+      return !/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(date.getTime())||
+        date.toISOString().slice(0,10)!==day;
+    })) throw Error("Backup contains an invalid water log date. No records changed.");
+    // A dated meal bucket must be a real calendar day and an unambiguous
+    // list. Legacy entries without IDs and non-day metadata stay supported.
     for(const [day,rows] of Object.entries(payload.meals||{})){
-      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Array.isArray(rows)&&rows.some(row=>!recordRow(row)))
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day))continue;
+      const date=new Date(day+"T00:00:00.000Z");
+      if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day||
+         !Array.isArray(rows)||rows.some(row=>!recordRow(row))||hasRepeatedIdentity(rows,"id"))
         throw Error("Backup contains invalid meal log entries. No records changed.");
     }
   }
