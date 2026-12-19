@@ -843,7 +843,9 @@ function fpHeaderWatch() {
   fpObs = new IntersectionObserver(([e]) => top.classList.toggle("fp-expanded", e.isIntersecting), {rootMargin: `-${top.offsetHeight}px 0px 0px 0px`, threshold: 0.35});
   fpObs.observe(hero);
 }
-const TABS = [["today","Today"],["train","Train"],["progress","Progress"],["library","Library"],["more","More"]];
+const BASE_TABS = [["today","Today"],["train","Train"],["progress","Progress"],["library","Library"],["more","More"]];
+// Nutrition gets its own tab (after Train) whenever it is turned on; otherwise the bar keeps its five tabs.
+const tabList = () => S?.settings?.nutritionOn ? [...BASE_TABS.slice(0,2),["fuel","Nutrition"],...BASE_TABS.slice(2)] : BASE_TABS;
 let toastT = null;
 function toast(t, undoFn, durationMs=undoFn?5000:2600) {
   $$(".toast").forEach(x => x.remove()); clearTimeout(toastT);
@@ -1344,7 +1346,9 @@ function render() {
   }
   if (appLoaded && !ACTIVE) guide.pruneSetFeedbackDrafts?.();
   const r = route(); const tabMap = {fitnesstests:"train",body:"progress", pause:"more", owner:"more", share:"more", train:"train", history:"progress", session:"progress", checkin:"progress", verdict:"progress", photos:"progress", review:"progress", plan:"train", planstudio:"train", planimport:"train", build:"train", balance:"train", edit:"train", camera:"train", tools:"train"};
+  const TABS = tabList();
   const active = TABS.some(t => t[0] === r) ? r : tabMap[r] || "more";
+  $("#tabs").style?.setProperty?.("--tab-count", String(TABS.length));
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${active === k ? "on" : ""}" ${active === k ? 'aria-current="page"' : ""}>${ic(k)}<span>${l}</span></a>`).join("");
   const p = prog(); $("#weekChip").textContent = p ? `Week ${curWeek()} of ${p.weeksTotal}` : "No program";
   // The notice follows the reported connection state, not the last server answer, so a dropped connection
@@ -14531,10 +14535,18 @@ async function openMealCamera(action) {
   const picker={primary:"#mealPhoto",retake:"#mealPhotoReplacement",append:"#mealPhotoMorePicker"}[action];
   if(!picker)return;
   const lease = foodPickerLease(action);
-  const dialog = sheet(`<h3>Meal camera</h3>
-    <video class="fuel-camera" aria-label="Live meal camera" playsinline autoplay muted></video>
-    <p class="small mute" id="fuelCameraStatus" role="status">Opening camera…</p>
-    <div class="row"><button type="button" class="btn pri" id="fuelCameraCapture" disabled>Capture photo</button><button type="button" class="btn" id="fuelCameraChoose">Choose existing photo</button><button type="button" class="btn" data-act="close">Cancel</button></div>`);
+  const dialog = sheet(`<div class="cam-ui">
+    <header class="cam-top"><button type="button" class="cam-x" data-act="close"><span aria-hidden="true">✕</span><span class="cam-x-label">Cancel</span></button>
+      <div class="cam-title"><h3>Meal camera</h3><span>${action==="append"?"Adds a photo to this meal":action==="retake"?"Replaces the current photo":"Food log · "+esc(fuelDate===ymd()?"Today":fuelDate)}</span></div><span class="cam-top-end" aria-hidden="true"></span></header>
+    <div class="cam-stage"><video class="fuel-camera" aria-label="Live meal camera" playsinline autoplay muted></video>
+      <div class="cam-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <p class="cam-hint" aria-hidden="true">Whole plate in frame · shoot from above · good light</p></div>
+    <p class="cam-status" id="fuelCameraStatus" role="status">Opening camera…</p>
+    <div class="cam-controls"><button type="button" class="cam-side" id="fuelCameraChoose">${ic("image",22)}<span>Choose existing photo</span></button>
+      <button type="button" class="cam-shutter" id="fuelCameraCapture" disabled><span class="cam-shutter-ring" aria-hidden="true"></span><span class="cam-shutter-label">Capture photo</span></button>
+      <span class="cam-side cam-side-empty" aria-hidden="true"></span></div>
+    </div>`,{focusFirst:false});
+  dialog.firstElementChild.classList.add("cam-sheet");
   const video = $("video",dialog), capture = $("#fuelCameraCapture",dialog), status = $("#fuelCameraStatus",dialog);
   let stream, closed = false;
   const current = () => !closed && dialog.isConnected && !document.hidden && ownsFoodPicker(lease,action);
@@ -14654,6 +14666,7 @@ function canChangeFoodPhotoViews(draft){
   return currentFoodDraft(draft)&&!draft.saving&&draft.source==="photo"&&
     ["photo","error"].includes(draft.stage)&&foodPhotoViews(draft).length>0;
 }
+const foodDraftShown=new WeakMap();
 function renderFoodDraft(){
   const out=$("#foodAI");if(!out)return;
   const draft=foodDraft;
@@ -14666,22 +14679,20 @@ function renderFoodDraft(){
   if(draft.stage==="photo"||draft.stage==="error"){
     const views=foodPhotoViews(draft);
     if(views.length){
-      const thumbnails=views.map((view,index)=>`<div class="stack"><img src="${esc(view.url)}" alt="${index===0?"Selected meal photo preview":`Meal photo view ${index+1}`}" style="display:block;max-height:220px;max-width:100%;object-fit:contain;border-radius:10px">
-        ${views.length>1?`<div><button type="button" class="btn sm ghost" data-remove-meal-photo="${esc(view.id)}">Remove meal photo view ${index+1}</button></div>`:""}</div>`).join("");
-      body+=`<div class="${views.length===1?"stack":"grid2"}">${thumbnails}</div>
-        <p class="small mute">${views.length} of ${maxMealPhotoViews} views of the same meal selected.</p>
-        <p class="small mute">${draft.attempted?"Retry sends one image again to":"Continue to send one image to"} ${providerLabel()} for an estimate.${views.length>1?" The selected views are combined into one image of this same meal.":""}</p>`;
+      const thumbnails=views.map((view,index)=>`<figure class="fp-photo"><img src="${esc(view.url)}" alt="${index===0?"Selected meal photo preview":`Meal photo view ${index+1}`}">
+        ${views.length>1?`<button type="button" class="fp-photo-x" data-remove-meal-photo="${esc(view.id)}" aria-label="Remove meal photo view ${index+1}"><span aria-hidden="true">✕</span></button>`:""}</figure>`).join("");
+      body+=`<div class="fp-photo-hero${views.length>1?" multi":""}">${thumbnails}<span class="fp-photo-count" aria-hidden="true">${views.length}/${maxMealPhotoViews}</span></div>
+        <p class="small mute fp-photo-views">${views.length} of ${maxMealPhotoViews} views of the same meal selected.</p>`;
     }
-    if(draft.error)body+=`<p role="status">${esc(draft.error)}</p>`;
+    if(draft.error)body+=`<p role="status" class="fp-photo-error">${esc(draft.error)}</p>`;
     if(draft.source==="photo"){
-      body+=`<p class="small mute">For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p><button type="button" class="btn" data-act="retakeFoodPhoto">${views.length>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`;
-      if(views.length&&views.length<maxMealPhotoViews&&RWNutritionReview.composeMealPhotoViews)
-        body+='<div class="row"><button type="button" class="btn sm" data-add-meal-photo="camera">Take another meal photo</button><button type="button" class="btn sm" data-add-meal-photo="picker">Choose another meal photo</button></div>';
-      else if(views.length===maxMealPhotoViews)
-        body+='<p class="small mute">Up to three views of one meal. Remove a view to replace it.</p>';
-      if(draft.photo)body+=`<label class="f">Portion or ingredients (optional)<input type="text" id="mealPhotoDetails" maxlength="180" value="${esc(draft.details||"")}" placeholder="Half the sandwich; dressing on the side"></label><p class="small mute">If you request an estimate, this note goes with the photo. It won’t be saved as a separate log entry.</p>`;
+      const more=views.length&&views.length<maxMealPhotoViews&&RWNutritionReview.composeMealPhotoViews;
+      body+=`<div class="fp-photo-tiles${more?"":" two"}"><button type="button" class="fp-tile" data-act="retakeFoodPhoto">${ic("camera",22)}<span>${views.length>1?"Replace all meal views":"Retake meal photo"}</span></button><button type="button" class="fp-tile" data-act="replaceFoodPhoto">${ic("image",22)}<span>Choose replacement photo</span></button>${more?`<button type="button" class="fp-tile" data-add-meal-photo="camera">${ic("camera",22)}<span>Take another meal photo</span></button><button type="button" class="fp-tile" data-add-meal-photo="picker">${ic("image",22)}<span>Choose another meal photo</span></button>`:""}</div>`;
+      if(views.length===maxMealPhotoViews)body+='<p class="small mute">Up to three views of one meal. Remove a view to replace it.</p>';
+      if(draft.photo)body+=`<label class="f fp-photo-note">Portion or ingredients (optional)<input type="text" id="mealPhotoDetails" maxlength="180" value="${esc(draft.details||"")}" placeholder="Half the sandwich; dressing on the side"></label><p class="small mute">If you request an estimate, this note goes with the photo. It won’t be saved as a separate log entry.</p>`;
     }
-    if(draft.photo||draft.text)body+=`<button type="button" class="btn pri" data-act="estimateFoodDraft">${draft.photo?(views.length>1?"Estimate these meal views":"Estimate this photo"):"Retry estimate"}</button>`;
+    if(draft.photo||draft.text)body+=`<button type="button" class="btn pri fp-estimate" data-act="estimateFoodDraft">${draft.photo?(views.length>1?"Estimate these meal views":"Estimate this photo"):"Retry estimate"}</button>`;
+    if(views.length)body+=`<p class="small mute fp-photo-disclosure">${draft.attempted?"Retry sends one image again to":"Continue to send one image to"} ${providerLabel()} for an estimate.${views.length>1?" The selected views are combined into one image of this same meal.":""} For a clearer estimate, include the whole plate in good light. ${views.length>1?"Replacing all views starts a new preview.":"You can retake the photo before sending."}</p>`;
     if(draft.stage==="error")body+='<button type="button" class="btn" data-act="manualFood">Enter it manually</button>';
   }
   if(draft.stage==="review"){
@@ -14698,7 +14709,13 @@ function renderFoodDraft(){
       ${draft.source==="photo"?`<p class="small mute">A replacement photo starts a new preview. Nothing is sent until you ask for another estimate.</p>
       <button type="button" class="btn" data-act="retakeFoodPhoto" ${draft.saving?"disabled":""}>${draft.estimatedViewCount>1?"Replace all meal views":"Retake meal photo"}</button><button type="button" class="btn" data-act="replaceFoodPhoto">Choose replacement photo</button>`:""}`;
   }
-  out.innerHTML=`<section class="card stack" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div>${discard}</div></section>`;
+  out.innerHTML=`<section class="card stack fp-estimate-card" aria-label="Food estimate"><h3>${draft.stage==="review"?"Review before saving":"Meal estimate"}</h3>${body}<div class="fp-discard">${discard}</div></section>`;
+  // Bring the review into view when it first appears (after the camera or picker closes) and when results arrive.
+  const shownKey=`${draft.stage}:${foodPhotoViews(draft).length}`;
+  if(foodDraftShown.get(draft)!==shownKey&&["photo","review","error"].includes(draft.stage)){
+    foodDraftShown.set(draft,shownKey);
+    requestAnimationFrame(()=>out.isConnected&&out.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}));
+  }
   const details=$("#mealPhotoDetails",out);
   if(details)details.oninput=()=>{if(currentFoodDraft(draft)&&!draft.saving)draft.details=details.value.slice(0,180);};
   for(const button of $$("[data-add-meal-photo]",out))button.onclick=()=>{
