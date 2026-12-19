@@ -29,12 +29,17 @@ struct WatchLive: Codable {
   var next: String?
   var completed: Int?
   var total: Int?
+  var workoutId: String?
 }
 
 struct WatchPayload: Codable {
   var today: WatchToday?
   var live: WatchLive?
   var updated: Double?
+  // The person saves finished workouts to Apple Health: a watch workout session then saves the workout itself.
+  var healthSave: Bool?
+  // Today has a planned workout that can be started from the watch.
+  var canStart: Bool?
 }
 
 final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
@@ -79,6 +84,52 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         self.queuedKey = nil
         if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
       }
+      if next.live != nil && self.notice?.hasPrefix("Starting") == true { self.notice = nil }
+    }
+    // Keep the watch workout session in step with the phone's workout.
+    Task { @MainActor in
+      let tracker = WorkoutTracker.shared
+      if let id = next.live?.workoutId { tracker.adopt(id) }
+      else if tracker.running && tracker.workoutId != nil { await tracker.end(save: next.healthSave == true) }
+      if tracker.waitingTooLong { await tracker.end(save: false) }
+    }
+  }
+
+  // Live heart rate to the phone, best effort: a missed sample is fine.
+  func sendHeartRate(_ bpm: Int, workoutId: String?) {
+    guard WCSession.default.activationState == .activated, WCSession.default.isReachable else { return }
+    WCSession.default.sendMessage(["action": "hr", "bpm": bpm, "workoutId": workoutId ?? ""], replyHandler: nil, errorHandler: nil)
+  }
+
+  // Whether the watch saved the workout to Apple Health; guaranteed delivery so the phone knows to skip (or make)
+  // its own save.
+  func sendWorkoutEnded(id: String, saved: Bool) {
+    guard WCSession.default.activationState == .activated else { return }
+    WCSession.default.transferUserInfo(["action": "workoutEnded", "key": id, "saved": saved, "at": Date().timeIntervalSince1970 * 1000])
+  }
+
+  // Start today's planned workout from the watch. Heart rate starts here at once; the phone starts the workout
+  // as soon as BeyondRep is open (straight away if it's in front).
+  func startWorkout() {
+    WKInterfaceDevice.current().play(.start)
+    if WorkoutTracker.enabled { Task { await WorkoutTracker.shared.start(workoutId: nil) } }
+    let message: [String: Any] = ["action": "startWorkout", "key": "today"]
+    notice = "Starting on your iPhone…"
+    guard WCSession.default.activationState == .activated else { notice = "Open BeyondRep on your iPhone to start."; return }
+    if WCSession.default.isReachable {
+      WCSession.default.sendMessage(message, replyHandler: { _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+          if self.payload?.live == nil { self.notice = "Open BeyondRep on your iPhone to start. Heart rate is already recording." }
+        }
+      }) { _ in
+        DispatchQueue.main.async {
+          WCSession.default.transferUserInfo(message.merging(["at": Date().timeIntervalSince1970 * 1000]) { a, _ in a })
+          self.notice = "Open BeyondRep on your iPhone to start."
+        }
+      }
+    } else {
+      WCSession.default.transferUserInfo(message.merging(["at": Date().timeIntervalSince1970 * 1000]) { a, _ in a })
+      notice = "Open BeyondRep on your iPhone to start."
     }
   }
 
@@ -242,9 +293,11 @@ struct UpdatedFooter: View {
 struct BeyondRepWatchApp: App {
   // One link for the whole app: the background task below can run without any window.
   @StateObject private var link = PhoneLink.shared
+  @StateObject private var tracker = WorkoutTracker.shared
+  @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var appDelegate
   var body: some Scene {
     WindowGroup {
-      ContentView().environmentObject(link)
+      ContentView().environmentObject(link).environmentObject(tracker)
     }
     // The phone sends complication updates with transferCurrentComplicationUserInfo, which wakes the watch app in
     // the background. Stay awake until WatchConnectivity has handed everything over, so the face refreshes.
@@ -296,8 +349,10 @@ struct EmptyStateView: View {
 }
 
 struct TodayView: View {
+  @EnvironmentObject var link: PhoneLink
   let today: WatchToday
   let updated: Double?
+  var canStart: Bool { link.payload?.canStart == true }
 
   var body: some View {
     let done = today.done ?? 0, planned = today.planned ?? 0
@@ -326,10 +381,18 @@ struct TodayView: View {
             if let count = today.exercises, count > 0 { Chip(icon: "dumbbell.fill", text: "\(count) exercises") }
           }
         }
-        Text("Start your workout on your iPhone. Your sets and rest show up here.")
-          .font(.system(size: 12, design: .rounded))
-          .foregroundStyle(Color.brMuted)
-          .fixedSize(horizontal: false, vertical: true)
+        if canStart {
+          StartWorkoutButton().padding(.top, 2)
+        } else {
+          Text("Start your workout on your iPhone. Your sets and rest show up here.")
+            .font(.system(size: 12, design: .rounded))
+            .foregroundStyle(Color.brMuted)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if let notice = link.notice {
+          Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
+        }
+        HeartRateLabel()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -442,10 +505,42 @@ struct LiveNowView: View {
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
+        HeartRateLabel()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+}
+
+// Live heart rate from the watch's workout session (only while one is running).
+struct HeartRateLabel: View {
+  @EnvironmentObject var tracker: WorkoutTracker
+  var body: some View {
+    if let bpm = tracker.heartRate {
+      HStack(spacing: 4) {
+        Image(systemName: "heart.fill").foregroundStyle(Color.brCrimson)
+        Text("\(bpm)").font(.system(size: 16, weight: .heavy, design: .rounded)).monospacedDigit()
+        Text("BPM").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Heart rate \(bpm) beats per minute")
+    }
+  }
+}
+
+struct StartWorkoutButton: View {
+  @EnvironmentObject var link: PhoneLink
+  var body: some View {
+    Button { link.startWorkout() } label: {
+      HStack(spacing: 6) {
+        Image(systemName: "play.fill")
+        Text("Start workout").font(.system(.body, design: .rounded).weight(.bold))
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .tint(Color.brCrimson)
+    .accessibilityHint("Starts today's planned workout on your iPhone and records heart rate here")
   }
 }
 

@@ -87,6 +87,7 @@ jobs:
           BEYONDREP_WIDGET: '1'
           BEYONDREP_WATCH: '1'
           BEYONDREP_COMPLICATION: '1'
+          BEYONDREP_WATCH_HEALTH: '1'
         run: bash scripts/testflight-github-build.sh verify
 
   upload:
@@ -111,6 +112,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
+      - name: Detect Apple Health in the watch signing profile
+        # The watch's workout sessions (live heart rate, start from the watch) need the HealthKit entitlement,
+        # which the watch profile must include. Turn them on only when it does, so uploads keep working until the
+        # owner adds HealthKit to the watch App ID. Prints nothing from the profile.
+        env:
+          IOS_WATCH_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_WATCH_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${IOS_WATCH_PROVISIONING_PROFILE_BASE64:-}" ] && printf '%s' "$IOS_WATCH_PROVISIONING_PROFILE_BASE64" | base64 --decode 2>/dev/null | grep -aq 'com.apple.developer.healthkit'; then
+            echo "BEYONDREP_WATCH_HEALTH=1" >> "$GITHUB_ENV"; echo "Watch profile includes HealthKit: workout sessions on."
+          else echo "Watch profile has no HealthKit: workout sessions stay off in this build."; fi
       - name: Prepare native dependencies without credentials
         env:
           BUILD_BASE: ${{ vars.BEYONDREP_TESTFLIGHT_BUILD_BASE }}

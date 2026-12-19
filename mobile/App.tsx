@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
@@ -30,6 +30,8 @@ const APP_GROUP = 'group.com.robert.repwright';
 // The Apple Watch app is part of builds with BEYONDREP_WATCH=1; the phone module must also be present.
 const WATCH_BUILD: boolean = (Constants.expoConfig?.extra as any)?.watch === true;
 const WATCH: boolean = WATCH_BUILD && nativeWatchAvailable;
+// The watch app runs Health workout sessions (live heart rate, start from the watch) only when its profile has HealthKit.
+const WATCH_HEALTH: boolean = WATCH && (Constants.expoConfig?.extra as any)?.watchHealth === true;
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
 Notifications.setNotificationHandler({
@@ -112,7 +114,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, healthWorkoutImport: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -134,7 +136,8 @@ export default function App() {
   const deliverWatchQueue = useCallback(() => {
     if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
     for (const a of takePendingWatchActions()) {
-      emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000 });
+      emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
+        ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}) });
     }
   }, [emitGuided]);
   const checkIn = useCallback(() => {
@@ -165,6 +168,8 @@ export default function App() {
     const stopWatch = WATCH ? onWatchAction(() => deliverWatchQueue()) : () => {};
     // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
     const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
+    // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
+    const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -179,7 +184,7 @@ export default function App() {
       if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -413,6 +418,12 @@ export default function App() {
         case 'restCancel': await cancelRest(); break;
         case 'workoutReminders':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
+          break;
+        case 'watchStartWorkout':
+          if (WATCH_HEALTH && e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const ok = await startWatchWorkout();
+            emitGuided('rw-native-result', { op: 'watch.start', ok, ...(ok ? {} : { cause: 'watch-start-failed' }) });
+          }
           break;
         case 'liveActivity':
           if (LIVE_ACTIVITY && e.nativeEvent.url?.split('#')[0] === APP_URL) {

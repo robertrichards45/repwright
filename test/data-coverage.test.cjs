@@ -18,6 +18,7 @@ const DEVICE_ONLY = {
   nativeUpdateSeen: "which iPhone-build update notice this device dismissed; a new device should see it again",
   healthImportSeen: "Apple Health workouts already imported or deleted on this phone; imported workouts themselves are sessions and are in the backup",
   healthImportState: "when this phone last read workouts from Apple Health",
+  watchHr: "heart rate from the watch for the workout in progress; added to that workout at the finish",
   healthSaveQueue: "Apple Health saves waiting to retry on this phone; Health on a new phone gets workouts from that phone's saves",
 };
 const STORES_IN_BACKUP = new Set(["kv", "programs", "sessions", "meals"]);
