@@ -10769,7 +10769,8 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArtAny(x); if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
+  const art = exerciseArtAny(x);
+  if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
