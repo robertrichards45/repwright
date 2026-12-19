@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -418,6 +418,18 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put the lunges back")
+
+        # "Drop my leg day every week" finds the Lower day by what it trains and makes it a rest day in every week
+        card = await say("drop my leg day every week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the leg-day review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        days = await page.evaluate(DAYS)
+        check(not any(4 in d[0] and d[1] == (today + 1) % 7 for d in days) and any(4 in d[0] and d[1] == today for d in days), f"later weeks have no Lower A day and keep Upper A {days}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put the leg day back")
 
         # "Rename Upper A to Push Day" renames the planned day, not a food in the diary
         NAMES = "async () => (await RWDB.get('programs','pa')).blocks.flatMap(b => b.days.map(d => d.name))"

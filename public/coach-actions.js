@@ -3028,7 +3028,18 @@
           (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
-          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) return null;
+          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
+      // "Skip leg day this week", "drop my upper body workout", "make leg day a rest day": a planned day named by
+      // what it trains. The caller finds its weekday in the plan.
+      const K = `(${DAY_KIND_WORDS})(?: day| workout| session| training)`;
+      const named = (m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}${K}${where}$`).exec(body)) ||
+        (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+        (m = new RegExp(`^(?:take|have) ${own}${K} off$`).exec(body)) ||
+        (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
+      if (!named) return null;
+      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : null;
+      return {fromName:m[1] || m[2], remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
+    }
     const d = listDayRef(m[1]);
     if (!d || typeof d.dow !== "number") return null;
     const every = d.scope === "program" || /s$/.test(m[1]) && !/'s$/.test(m[1]), dated = d.scope === "date";
