@@ -47,6 +47,15 @@ How to record:
 - [ ] The widget shows the next planned workout and this week's count. During a workout it shows that workout as "Now"; after finishing, the week count goes up and the next workout appears.
 - [ ] Owner checks: the Home Screen widget row shows Pass.
 
+## 5b. Lock Screen and Dynamic Island (Live Activity)
+- [ ] Start a workout and lock the phone: the Lock Screen shows the workout, exercise, "Set x of y · weight × reps", sets done, and what's next.
+- [ ] Log a set, then lock: a rest countdown runs on the Lock Screen and counts down on its own.
+- [ ] iPhone with a Dynamic Island: the island shows a dumbbell and the set count or rest time; long-press shows the exercise and set.
+- [ ] Tap the card: BeyondRep opens.
+- [ ] Finish the workout: the card disappears. Settings → turn off "Show the active workout on the Lock Screen…" mid-workout: it disappears and stays off.
+- [ ] Known limit: while the phone stays locked, the card doesn't move on by itself when you log a set from the watch; it catches up when BeyondRep is opened. The rest countdown always runs.
+- [ ] iPhone Settings → BeyondRep → turn off Live Activities: owner checks show the Lock Screen card row as Fail with the fix.
+
 ## 6. Notifications and reminders
 - [ ] Owner checks → **Send test notification**, then lock the phone: it arrives within about 5 seconds.
 - [ ] Settings → Workout reminders on, with a window starting a few minutes from now: the reminder arrives, and tapping it opens Today.
