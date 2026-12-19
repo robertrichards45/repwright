@@ -11,6 +11,11 @@ Use this log to reserve overlapping changes and hand off verified work. Keep it 
 
 Before editing, fetch current `main`, check open PRs and this log, and record your scope and files. If scopes overlap, use one implementation owner or agree boundaries before editing. Do not reset or overwrite someone else's work. Link tests and handoffs to the exact candidate. Distinguish mocked/browser verification, deployed verification, and physical-device verification. Do not run paid AI tests without approval.
 
+## Claude · OpenAI model shutdown switch · 2026-12-19
+
+- Release blocker: production runs gpt-4.1-mini (shuts down Jan 14, 2027) and the Coach voice uses gpt-4o-mini-tts (Jan 6). Owner approved preparing the switch. Branch `claude/model-shutdown-switch`. Details and owner actions: [MODEL_SHUTDOWN_SWITCH.md](MODEL_SHUTDOWN_SWITCH.md).
+- Scope: new `model-lifecycle.js`; defaults in `ai-provider.js` (text) and `coach-voice.js` (`speechModel`); per-request swap in `requestCompletion`/`modelFor`; `OPENAI_REALTIME_MODEL` lookups in `live-coach.js` and `server.js`; `/api/health` gains `modelRetirements`; Model check keeps comparing outgoing vs replacement. No Coach parsing, Guided or client changes. Mocked tests only; no paid calls.
+
 ## Claude · nutrition experience and automatic updates · 2026-12-18
 
 - Owner directive: premium nutrition and automatic app updates. Claude takes nutrition-specific components and the automatic web-update path. Register: [Nutrition and updates register](NUTRITION_AND_UPDATES_REGISTER.md).

@@ -1,4 +1,5 @@
 const { ProviderError } = require("./ai-provider");
+const { liveModel } = require("./model-lifecycle");
 
 const { voiceFor, coachingRule } = require("./coach-voice");
 const P = require("./public/coach-personalities");
@@ -73,7 +74,7 @@ async function startCoachCall(provider, {sdp, context, style, voice, greet, inte
   form.set("sdp", sdp);
   form.set("session", JSON.stringify({
     type:"realtime",
-    model:process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+    model:liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
     output_modalities:["audio"],
     max_output_tokens:500,
     instructions:[

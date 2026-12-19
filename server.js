@@ -4,6 +4,11 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
+const { liveModel, retirement } = require("./model-lifecycle");
+function retiringModels(env = process.env) {
+  const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
+  return [...new Set(names)].map(k => ({k, r:retirement(String(env[k] || "").trim())})).filter(x => x.r).map(({k, r}) => ({variable:k, ...r}));
+}
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
@@ -274,7 +279,9 @@ const server = http.createServer(async (req, res) => {
       const protectedAI=!!(PASS||DEVICE_ACCESS.enabled);
       return send(res, 200, {
         ok:true, ai:!!(PROVIDER && protectedAI && !requestGate.paused), aiPaused:requestGate.paused,
-        passcode:protectedAI&&!device?.authorized, model:protectedAI ? PROVIDER?.model || null : null,
+        passcode:protectedAI&&!device?.authorized, model:protectedAI ? (PROVIDER ? liveModel(PROVIDER.model) : null) : null,
+        // Models named in Railway variables that OpenAI is retiring (swapped automatically on the shutdown day).
+        ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
@@ -444,7 +451,7 @@ const server = http.createServer(async (req, res) => {
           }
         }
         if (p === "/api/live-coach") {
-          const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+          const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
             () => startCoachCall(PROVIDER,body));
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
