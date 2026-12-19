@@ -48,6 +48,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
   @Published var sentKey: String?
   @Published var notice: String?
+  @Published private(set) var phoneReachable = false
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
   private var receivedKey: String?
@@ -62,6 +63,17 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       let session = WCSession.default
       session.delegate = self
       session.activate()
+      phoneReachable = session.isReachable
+    }
+  }
+
+  var connectionLabel: String {
+    guard WCSession.isSupported() else { return "WatchConnectivity unavailable" }
+    switch WCSession.default.activationState {
+    case .activated: return phoneReachable ? "iPhone connected" : "iPhone not in range"
+    case .inactive: return "Connecting to iPhone…"
+    case .notActivated: return "Open BeyondRep on iPhone"
+    @unknown default: return "Checking iPhone connection…"
     }
   }
 
@@ -163,6 +175,23 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
+  /// Sends a verified workout control to the phone. The phone remains the
+  /// source of truth and applies the action only if the workout is still active.
+  func sendWorkoutControl(_ action: String, workoutId: String) {
+    guard ["skipRest", "finishWorkout"].contains(action), !workoutId.isEmpty,
+          WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+    let message: [String: Any] = ["action": action, "key": workoutId, "at": Date().timeIntervalSince1970 * 1000]
+    if WCSession.default.isReachable {
+      WCSession.default.sendMessage(message, replyHandler: nil) { _ in
+        WCSession.default.transferUserInfo(message)
+      }
+    } else {
+      WCSession.default.transferUserInfo(message)
+    }
+    notice = action == "skipRest" ? "Skipping rest on your iPhone…" : "Finishing on your iPhone…"
+    WKInterfaceDevice.current().play(action == "skipRest" ? .click : .start)
+  }
+
   // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
   // the watch app closes. The phone only logs it if that set is still the current one.
   private func queue(_ setKey: String) {
@@ -178,7 +207,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+    DispatchQueue.main.async { self.phoneReachable = session.isReachable }
     if activationState == .activated && !session.receivedApplicationContext.isEmpty { apply(session.receivedApplicationContext) }
+  }
+
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    DispatchQueue.main.async { self.phoneReachable = session.isReachable }
   }
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
@@ -284,6 +318,22 @@ struct UpdatedFooter: View {
       .font(.system(size: 10, design: .rounded))
       .foregroundStyle(Color.brMuted)
     }
+  }
+}
+
+struct PhoneConnectionBadge: View {
+  @EnvironmentObject var link: PhoneLink
+  var body: some View {
+    HStack(spacing: 4) {
+      Circle()
+        .fill(link.phoneReachable ? Color.green : Color.orange)
+        .frame(width: 6, height: 6)
+      Text(link.connectionLabel)
+    }
+    .font(.system(size: 10, design: .rounded))
+    .foregroundStyle(Color.brMuted)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(link.connectionLabel)
   }
 }
 
@@ -398,6 +448,7 @@ struct TodayView: View {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
         HeartRateLabel()
+        PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -461,6 +512,7 @@ struct LiveNowView: View {
   let updated: Double?
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
   @StateObject private var repMotion = RepMotionCapture()
+  @State private var confirmingFinish = false
 
   var body: some View {
     let now = Date().timeIntervalSince1970
@@ -490,6 +542,11 @@ struct LiveNowView: View {
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
+          Button("Skip rest") {
+            if let id = live.workoutId { link.sendWorkoutControl("skipRest", workoutId: id) }
+          }
+          .tint(Color.brCrimson)
+          .buttonStyle(.borderedProminent)
         } else {
           if let set = live.set, let sets = live.sets {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -522,10 +579,16 @@ struct LiveNowView: View {
             LogSetButton(setKey: setKey).padding(.top, 2)
           }
         }
+        if let id = live.workoutId, !id.isEmpty {
+          Button("Finish workout", role: .destructive) { confirmingFinish = true }
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .frame(maxWidth: .infinity)
+        }
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
         HeartRateLabel()
+        PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -547,6 +610,13 @@ struct LiveNowView: View {
       }
     }
     .onDisappear { repMotion.stop() }
+    .confirmationDialog("Finish workout?", isPresented: $confirmingFinish) {
+      Button("Finish workout", role: .destructive) {
+        if let id = live.workoutId { link.sendWorkoutControl("finishWorkout", workoutId: id) }
+      }
+    } message: {
+      Text("The phone will save the sets you have logged so far.")
+    }
   }
 }
 

@@ -1284,6 +1284,18 @@ async function handleWatchAction(detail) {
     if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
     return detail.action === "startWorkout" ? startWorkoutFromWatch(detail) : watchWorkoutEnded(detail);
   }
+  if (detail.action === "skipRest" || detail.action === "finishWorkout") {
+    if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
+    if (!ACTIVE || String(ACTIVE.id) !== detail.key) return;
+    if (detail.action === "skipRest") {
+      if (!restEnd || restEnd <= Date.now()) return;
+      await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      return;
+    }
+    if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) return;
+    await finishWorkout(guidedWorkoutKey(ACTIVE));
+    return;
+  }
   if (detail.action !== "logSet") return;
   if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
   const queued = detail.queued === true;
@@ -10757,7 +10769,8 @@ function libTile(x, size = "") {
 }
 const exerciseArtSimilar = x => (x && window.RW_EXERCISE_ART?.similar?.[x.n]) || "";
 function exerciseArtFigure(x) {
-  const art = exerciseArtAny(x); if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
+  const art = exerciseArtAny(x);
+  if (!art) return `<p class="small mute ex-art-none" role="note">No verified demonstration for this exercise yet. Follow the written steps below; a picture of a different variation would mislead.</p>`;
   const similar = exerciseArtSimilar(x);
   return `<figure class="ex-art${similar ? " ex-art-similar" : ""}" data-art="${esc(art)}">
     ${similar ? `<p class="small ex-art-note"><b>Similar movement shown:</b> ${esc(similar)}. Follow the steps for ${esc(x.n)}.</p>` : ""}
