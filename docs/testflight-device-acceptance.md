@@ -135,3 +135,7 @@ Automated Chromium and Playwright WebKit checks cover layout geometry, contrast 
 | U10 | Exercise details with and without a picture | Pictures animate and pause; a close match says "Similar movement shown"; exercises without a picture say so |
 | U11 | Smallest supported iPhone (SE) | Five tab labels readable; set number, weight and reps fields don't overlap |
 | U12 | iPad, if TestFlight allows install (`supportsTablet` is false, so it runs in compatibility mode) | Centred column, nothing stretched edge to edge |
+| U13 | iPhone Duo closed (outer display), active workout | Current exercise, set table and Log set all visible; dock buttons easy to hit |
+| U14 | iPhone Duo opened mid-rest | Workout panel moves to a right-hand column, the exercise uses the full height, and the rest timer keeps counting; typed weight and reps stay |
+| U15 | iPhone Duo folded and unfolded several times mid-workout | No lost set, no reset scroll position, no duplicate timers; the side rail appears open and the bottom tab bar closed |
+| U16 | iPhone Duo open, held upright (taller than wide) | Bottom dock and bottom tab bar; nothing clipped |
