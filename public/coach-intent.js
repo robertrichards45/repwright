@@ -163,7 +163,8 @@
     // "Change my split to push pull legs": a new plan, built in the Builder.
     sm = /^(?:change|switch|move|make) (?:my |the )?(?:split|program|plan|training)(?: split)? (?:to|into) (?:an? )?(push pull legs|ppl|upper lower|upper\/lower|full body|bro split|body part split)(?: split)?$/.exec(t);
     if (sm) return out("new_split", null, {action:"new_split", split:sm[1]});
-    // A finished set: reps with or without weight.
+    // A finished set: reps with or without weight. A short feeling at the end ("did 8 at 180, easy") isn't part of it.
+    if (effortRir == null) setText = setText.replace(/,? (?:easy|easily|super easy|pretty easy|hard|tough|smooth|solid|felt (?:easy|good|great|hard|heavy|light|fine))$/, "");
     const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(setText)
       || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(setText));
     if (repsWeight) {
@@ -198,7 +199,9 @@
     // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.
     // So is a feeling with its own number ("too light, 105") or one that continues talk about another lift ("still too
     // light" right after changing curls): the AI trainer resolves those from the conversation.
-    const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current
+    // Any other lift named anywhere in the sentence ("curls and rows both feel too easy") makes it not about this set.
+    const namedHere = exerciseIn(t, ctx), otherNamed = t.split(/\band\b|,|\bboth\b/).some(p => { const x = exerciseIn(p.trim(), ctx); return !!x && x !== ctx.current; });
+    const elsewhere = otherNamed || !!namedHere && namedHere !== ctx.current
       || /\b\d{2,4}\b/.test(t) || (!namedHere && !!ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t));
     // A feeling about another named lift ("these curls are too light"), or "still too light" right after changing one,
     // steps that lift's unfinished sets — unless a number is given (the AI resolves those).
@@ -250,7 +253,7 @@
       return out("rest_target", null, {action:"rest_target", delta:30, all:true});
     // Adding a lift today: "add lateral raises", "add face pulls at the end" (names checked against the library).
     cm = /^(?:let us |can you |please |also |i want to |could you )?(?:add|throw in|put in|include|tack on)(?: some| a few sets of| a couple sets of| an?)? (.+?)(?: at the end| to the end| after| too| as well| to (?:today|this workout|the workout)| today| please)*$/.exec(t);
-    if (cm && ctx.active && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !/^(?:more|extra|additional|some more)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
+    if (cm && ctx.active && !/\b(?:something|anything|stuff|that|this|it|them|one|those)\b/.test(cm[1]) && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !/^(?:more|extra|additional|some more)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
       return out("add_exercise", null, {action:"add_exercise", name:cm[1]});
     if (ctx.active && /^(?:remove|drop|skip|cut|delete|take out|lose) (?:the )?(?:last|final) (?:exercise|lift|movement|one)(?: today)?$/.test(t))
       return out("skip_last", null, {action:"skip_last"});

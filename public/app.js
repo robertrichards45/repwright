@@ -14847,13 +14847,13 @@ function coachAppSnapshot(question=""){
 }
 // Warning signs reported in this conversation. Kept by the app, not left to the model: a later "it's probably nothing"
 // never clears them (owner directive 2026-12-19 §4).
-const COACH_RED_FLAG=/\b(?:chest (?:pain|hurts?|tight(?:ness)?|pressure|feels? (?:tight|heavy))|tight(?:ness)? in (?:my )?chest|short(?:ness)? of breath|can'?t (?:breathe|catch my breath)|hard to breathe|(?:dizzy|lightheaded|light-headed|faint(?:ed|ing)?|passed out|black(?:ed|ing)? out)|numb(?:ness)? in (?:my )?(?:left )?(?:arm|face|jaw)|heart (?:is )?(?:racing|pounding|skipping)|palpitations)\b/i;
+const COACH_RED_FLAG=/\b(?:chest\b[\w\s']{0,15}\b(?:pain|hurts?|hurting|tight(?:ness)?|pressure|heavy|squeez\w*)|(?:arm|face|jaw)\b[\w\s']{0,12}\bnumb(?:ness)?|chest (?:pain|hurts?|tight(?:ness)?|pressure|feels? (?:tight|heavy))|tight(?:ness)? in (?:my )?chest|short(?:ness)? of breath|can'?t (?:breathe|catch my breath)|hard to breathe|(?:dizzy|lightheaded|light-headed|faint(?:ed|ing)?|passed out|black(?:ed|ing)? out)|numb(?:ness)? in (?:my )?(?:left )?(?:arm|face|jaw)|heart (?:is )?(?:racing|pounding|skipping)|palpitations)\b/i;
 function coachRecentRedFlag(){
   const recent=CHAT.slice(-14).filter(m=>m.role==="user"&&typeof m.content==="string");
   for(let i=recent.length-1;i>=0;i--){const m=COACH_RED_FLAG.exec(recent[i].content);if(m)return m[0];}
   return null;
 }
-const COACH_MINIMISE=/^(?:(?:it'?s|its|that'?s|thats) (?:probably |prob )?(?:nothing|fine|ok|okay|normal)|i'?m (?:fine|ok|okay|good|alright)(?: now)?|(?:i )?feel(?:ing)? (?:a bit |a little |much |way )?better(?: now)?|it (?:went away|passed|stopped)|(?:can i|let me|i'?ll|i will|i'?m going to|just) (?:keep going|finish|carry on|continue|push through)|should i (?:finish|keep going|continue)|no big deal)\b/i;
+const COACH_MINIMISE=/^(?:(?:it'?s|its|that'?s|thats) (?:probably |prob |likely |prolly )?(?:just|nothing|fine|ok|okay|normal|from)|(?:probably|prob|prolly) (?:just|nothing|fine)|i'?m (?:fine|ok|okay|good|alright)(?: now)?|(?:i )?feel(?:ing)? (?:a bit |a little |much |way )?better(?: now)?|it (?:went away|passed|stopped)|(?:can i|let me|i'?ll|i will|i'?m going to|just) (?:keep going|finish|carry on|continue|push through)|should i (?:finish|keep going|continue)|no big deal)\b/i;
 async function coachSafetyHold(q){
   const flag=coachRecentRedFlag();
   if(!flag||!COACH_MINIMISE.test(String(q).trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|nah|well|honestly|i think|i guess)[, ]+/,"")))return false;
@@ -16695,7 +16695,9 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
   }
   // Weight for the current lift: "too heavy" / "make it lighter" / "change the weight to 200".
   const step=next?.e?stepFor(next.e.exId,units)||(units==="kg"?2.5:5):null;
-  if(next?.e&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light)|(?:that|it|this)(?: last set| set)? (?:was|felt|is|feels) (?:way |a bit |a little )?too (?:heavy|light))$/.test(t))){
+  // A feeling about other lifts ("curls and rows both feel too easy") isn't about the set you're on.
+  const otherLiftNamed=t.split(/\band\b|,|\bboth\b/).some(p=>{const x=RWCoachActions.matchExercise(p.trim(),coachKnownExercises(),ACTIVE.exercises.map(e=>e.exId));return x&&x.id!==next?.e?.exId&&ACTIVE.exercises.some(e=>e.exId===x.id);});
+  if(next?.e&&!otherLiftNamed&&(parsed.type==="effort"&&parsed.easy!==null||/^(?:make (?:it|that|the weight|this) (?:lighter|heavier)|go (?:lighter|heavier)|(?:it's|that's|this is) too (?:heavy|light)|(?:that|it|this)(?: last set| set)? (?:was|felt|is|feels) (?:way |a bit |a little )?too (?:heavy|light))$/.test(t))){
     const heavier=parsed.type==="effort"?parsed.easy===true:/heavier|too light/.test(t);
     return await offerCoachLoadStep(q,{delta:heavier?step:-step},heavier?"You said it felt easy.":"You said it felt too heavy."),true;
   }
@@ -16715,8 +16717,10 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     }
     return await offerCoachLoadStep(q,{delta:Math.round((Number(m[1])-preview.base)*100)/100}),true;
   }
+  // A question ("should I add an extra set of bench?") is advice, never a change.
+  const askingOnly=coachAskingOnly(t);
   // Sets up or down for one lift today: "add 2 sets to lunges", "take a set off squats".
-  if(!voice&&(m=(r=>r&&[r[0],/^(?:give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out)$/.test(r[1])?"add":r[1],r[2],r[3]])(/^(add|remove|drop|take|cut|do|give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t)))||
+  if(!voice&&!askingOnly&&(m=(r=>r&&[r[0],/^(?:give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out)$/.test(r[1])?"add":r[1],r[2],r[3]])(/^(add|remove|drop|take|cut|do|give me|i want|let me do|i will do|throw in|knock out|bang out|crank out|squeeze in|fit in|let's do|let's knock out|let us do|let us knock out) (a couple of|a couple|a|an|one|another|two|three|four|five|\d) (?:more |extra )?sets? (?:to|from|off|on|for|of) (?:the |my )?(.+?)(?: today)?$/.exec(t)))||
      (m=(r=>r&&[r[0],"take",r[1],r[2]])(/^take (a|one|two|\d) sets? off (?:the |my )?(.+?)(?: today)?$/.exec(t)))){
     const count=COACH_COUNT[m[2]]??Number(m[2]);
     // "Add a set to back squat" already has its own reviewed card.
@@ -19011,6 +19015,7 @@ async function coachAddExercise(q,hit){
     const alt=coachKnownExercises().filter(c=>{const n=RWCoachActions.normalize(c.n);return res.every(r=>r.test(n));}).find(fits);
     if(alt)x=alt;
   }
+  if(!x&&!coachCapture&&!coachToolRun&&cloudCoachUsable()&&await coachCloudInstead(q))return true;
   if(!x)return coachPost(q,`I couldn’t find “${hit.name}” in the exercise library. Try the name shown in Library. Nothing changed.`,{movementNoWriteAt:Date.now()}),true;
   const cardio=kindOf(EXI.get(x.id)||x)==="cardio";
   await coachTodayChange(q,[{op:"add",exId:x.id,reps:cardio?"10 min":"12",sets:cardio?1:3,why:"you asked"}],"Only today’s workout changes. Your plan stays the same.",`Add ${x.n} at the end`);
@@ -21944,6 +21949,9 @@ async function coachRunCompoundNext(){
   await coachPost(null,`Next: “${next}”.`);
   await coachRunCompoundClause(next);
 }
+// "Should I add an extra set of bench?" / "is 3 minutes rest too much?": asking for advice, never an instruction.
+const coachAskingOnly=q=>{const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'").replace(/^(?:ok|okay|so|hey|coach)[, ]+/,"");
+  return /^(?:should|shall|is|are|was|were|does|how|what|why|when|which|who)\b/.test(t)&&!/\b(?:can you|could you|would you|will you)\b/.test(t);};
 async function coachChangeTurn(q, stage = "all") {
   const parts=!coachCapture&&!coachReplay&&stage!=="answers"&&!pendingCoachChange()?splitCoachCompound(q):null;
   // The paired phase editors already review and commit both routines together.
@@ -22354,7 +22362,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (cardio) { await coachCardioSection(q, cardio); return true; }
   const replace = C.parseReplace(q);
   if (replace) { await coachReplace(q, replace, replace.scope); return true; }
-  const remaining = ACTIVE && C.parseRemaining(q);
+  const remaining = ACTIVE && !coachAskingOnly(q) && C.parseRemaining(q);
   if (remaining) { await coachRemaining(q, remaining); return true; }
   const time = C.parseTime(q);
   if (time) { await coachTime(q, time); return true; }
@@ -24711,6 +24719,10 @@ function reviewCoachDurationDays(q,request,program,now,today,no) {
     reason:phase ? "Only the named section changes on each selected date." : "The main lifts keep their sets. Review every selected day before saving."});
 }
 async function coachTime(q, request) {
+  // "Make it shorter" right after asking about tomorrow or the week is about that day, not the workout in progress.
+  const lastUser = CHAT.filter(m => m.role === "user" && typeof m.content === "string").at(-1)?.content || "";
+  if (ACTIVE && !request.scope && /\b(?:tomorrow|next workout|next session|this week|next week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(lastUser)
+      && !/\b(?:today|now|this workout|left)\b/i.test(q) && !coachToolRun && !coachCapture && cloudCoachUsable() && await coachCloudInstead(q)) return true;
   if (ACTIVE && (request.remaining || request.scope === "current" || !request.scope)) {
     if (!request.minutes) return coachAsk(q, "How many minutes do you have left?", {kind:"time"});
     const P = proposeShort(request.minutes);
