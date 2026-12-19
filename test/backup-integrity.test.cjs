@@ -208,3 +208,29 @@ test('restore rejects unreadable or ambiguous custom exercises without changing 
     assert.equal(JSON.stringify(input),snapshot);
   }
 });
+
+test('backup refuses an explicitly invalid recorded workout day but preserves legacy logs and leap days',async()=>{
+  for(const day of ['2026-02-29','2026-11-31','',42,'2026-11-11T12:30:00Z']){
+    const data=record();
+    data.sessions[0].dateOnly=true;
+    data.sessions[0].recordedDate=day;
+    await assert.rejects(verify(data,digest),/invalid recorded workout date/);
+  }
+  for(const day of [null,undefined,'2024-02-29']){
+    const data=record();
+    data.sessions[0].dateOnly=true;
+    if(day!==undefined)data.sessions[0].recordedDate=day;
+    assert.equal(await verify(data,digest),'legacy');
+  }
+});
+
+test('restore refuses finite workout timestamps outside the supported calendar range',async()=>{
+  for(const start of [8640000000000001,-8640000000000001]){
+    const data=record();
+    data.sessions[0].start=start;
+    await assert.rejects(verify(data,digest),/invalid workout timestamp/);
+  }
+  const data=record();
+  data.sessions[0].start=Date.UTC(2026,11,7,13);
+  assert.equal(await verify(data,digest),'legacy');
+});

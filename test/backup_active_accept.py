@@ -153,6 +153,20 @@ async def reject_invalid_workout_rows(browser, errors):
             await expect(page.get_by_text("Backup contains invalid workout entries. No records changed.",exact=True)).to_be_visible(timeout=2000)
             await expect(page.locator("#restoreConfirm")).to_have_count(0)
             assert await page.evaluate(read) == before, kind
+        date_only = {**valid_session,"id":"date-only-workout","dateOnly":True,"recordedDate":"2026-02-30"}
+        data = {"app":"Repwright","version":1,"programs":[],"sessions":[valid_session,date_only],
+                "meals":{"2026-12-07":[{"id":"date-fixture-meal","name":"Fixture oats","cal":90}]}}
+        await page.locator("#restore").set_input_files({"name":"damaged-recorded-date.json",
+            "mimeType":"application/json","buffer":json.dumps(data).encode()})
+        await expect(page.get_by_text("Backup contains an invalid recorded workout date. No records changed.",exact=True)).to_be_visible()
+        await expect(page.locator("#restoreConfirm")).to_have_count(0)
+        assert await page.evaluate(read) == before
+        data["sessions"]=[valid_session,{**valid_session,"id":"broken-workout-time","start":8640000000000001}]
+        await page.locator("#restore").set_input_files({"name":"damaged-workout-time.json",
+            "mimeType":"application/json","buffer":json.dumps(data).encode()})
+        await expect(page.get_by_text("Backup contains an invalid workout timestamp. No records changed.",exact=True)).to_be_visible()
+        await expect(page.locator("#restoreConfirm")).to_have_count(0)
+        assert await page.evaluate(read) == before
         readable = {"weeks":[1], "days":[{"dow":0, "items":[{"ex":"Legacy bench"}]}]}
         for phase in (None, {"days":[]}, {"weeks":[2],"days":[{"items":[None]}]}):
             data = {"app":"Repwright","version":1,"programs":[
