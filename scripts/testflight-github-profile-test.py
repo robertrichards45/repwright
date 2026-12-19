@@ -24,10 +24,10 @@ class GithubSigningPolicy(unittest.TestCase):
             },
         }
 
-    def test_only_internal_export_with_manual_team_and_profile(self):
+    def test_external_compatible_export_with_manual_team_and_profile(self):
         policy = module.export_policy(self.profile, self.team, self.now)
         self.assertEqual(policy["method"], "app-store-connect")
-        self.assertTrue(policy["testFlightInternalTestingOnly"])
+        self.assertFalse(policy["testFlightInternalTestingOnly"])
         self.assertFalse(policy["manageAppVersionAndBuildNumber"])
         self.assertEqual(policy["provisioningProfiles"][module.BUNDLE], self.profile["UUID"])
 
