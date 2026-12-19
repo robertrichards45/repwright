@@ -25,7 +25,7 @@ ENT = {"application-identifier": "TESTTEAM01." + v.BUNDLE, "com.apple.developer.
        "get-task-allow": False, "com.apple.developer.healthkit": True}
 NOW = dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc)
 PROFILE = {"ExpirationDate": NOW + dt.timedelta(days=2), "TeamIdentifier": ["TESTTEAM01"], "Entitlements": ENT}
-EXPORT = {"testFlightInternalTestingOnly": True, "manageAppVersionAndBuildNumber": False, "method": "app-store-connect"}
+EXPORT = {"testFlightInternalTestingOnly": False, "manageAppVersionAndBuildNumber": False, "method": "app-store-connect"}
 
 
 class TestIPA(unittest.TestCase):
@@ -157,7 +157,7 @@ class TestIPA(unittest.TestCase):
         manifest = json.loads(out.read_text())
         self.assertEqual(manifest["ipaSha256"], hashlib.sha256(ipa.read_bytes()).hexdigest())
         self.assertEqual(manifest["sourceCommit"], "a" * 40)
-        self.assertEqual(manifest["distribution"], "internal-testflight-only")
+        self.assertEqual(manifest["distribution"], "testflight-external-compatible")
         with self.assertRaises(ValueError):
             v.write_manifest(ipa, v.inspect_ipa(ipa, CONFIG), "invalid", out)
 
@@ -179,7 +179,7 @@ class TestSigning(unittest.TestCase):
                 v.verify_signing(PROFILE, {**ENT, key: value}, EXPORT, NOW)
 
     def test_wrong_export(self):
-        for key, value in (("testFlightInternalTestingOnly", False),
+        for key, value in (("testFlightInternalTestingOnly", True),
                            ("manageAppVersionAndBuildNumber", True), ("method", "development")):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 v.verify_signing(PROFILE, ENT, {**EXPORT, key: value}, NOW)
