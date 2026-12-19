@@ -16617,7 +16617,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     await offerCoachChange(q,{title:"Finish today’s workout",scopeLabel:"This workout",
       rows:[{label:"Working sets logged",before:"",after:`${done} of ${total}`}],reason:"Unfinished sets aren’t saved. You’ll see the workout summary next.",
       confirm:`Finish the workout now? ${done} of ${total} working sets are logged.`},
-      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>document.querySelector('[data-act="finishW"]')?.click(),60);}}
+      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>{const f=document.querySelector('[data-act="finishW"]');if(!f)return;f.dataset.confirmed="1";f.click();delete f.dataset.confirmed;},60);}}
         :{ok:false,stale:true,message:"The workout changed. Ask again."});
     return true;
   }
