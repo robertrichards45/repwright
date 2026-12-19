@@ -14587,7 +14587,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       "Coach questions",{interactive:false,signal});
     if(!current())throw new Error("Conversation closed or changed.");
     const offered=typeof response.text==="string"?coachCloudChange(response.text):{content:""};
-    const reply=offered.content.trim()+(offered.change?" It’s on screen now: say yes or tap Confirm to save it, or no to leave your plan as it is.":"");
+    const reply=offered.content.trim()+(offered.change?" It’s on screen now. Say yes or tap Confirm to save it, or no to leave your plan as it is.":"");
     if(!reply)throw new Error("The coach didn’t return a reply. Tap to speak again.");
     const next=[...pending,{role:"assistant",content:offered.content,mid:coachChangeId(),
       ...(offered.change?{local:true,change:offered.change}:{})}].slice(-200);
@@ -20329,6 +20329,12 @@ async function coachFoodLogEdit(q, request) {
   }, `I found ${name} in ${dayWord} diary (${cal(entry)}). I’ll move it to ${toWord} diary. Is that right?`);
   return true;
 }
+const coachMealReportForAI=text=>{
+  const t=String(text||"").normalize("NFKC").trim();
+  return t.length<=300&&!/[?\r\n]/.test(t)&&!/\bsaved portions?\b/i.test(t)&&
+    /^i (?:just )?(?:ate|had|drank|consumed) (?!(?:no|nothing|none|not|neither|never)\b)/i.test(t)&&
+    /\b(?:for|at|with) (?:my |a |an )?(?:breakfast|brunch|lunch|dinner|supper|snack)\b/i.test(t);
+};
 async function coachSavedPortionIntake(question, request) {
   const noWrite=content=>coachPost(question,content,{foodIntakeNoWriteAt:Date.now()});
   // A new intake statement supersedes any earlier portion waiting for
@@ -20341,9 +20347,12 @@ async function coachSavedPortionIntake(question, request) {
     }
   }
   const {review,message}=await prepareReviewedFoodPortion(request);
-  // Food the device can't match to a saved portion goes to the AI trainer, which can estimate it and log it with a
-  // review (food_log tool). Without AI, or inside an app tool run, the on-device answer stands.
-  if(!review&&!coachCapture&&!coachToolRun&&S.settings.nutritionOn&&cloudCoachUsable()&&await coachCloudInstead(question))return true;
+  // Food the device can't match goes to the AI trainer, which can estimate it and log it with a review (food_log tool):
+  // a report of a meal in other words ("I had a big mac and fries for lunch"). The saved-portion wording itself, a plan,
+  // question or negation ("I might eat…") and a report with no meal ("I ate a wrap") keep the on-device answer, with no
+  // AI request, as do no AI and an app tool run.
+  const forAI=request.unsupported&&coachMealReportForAI(question);
+  if(!review&&forAI&&!coachCapture&&!coachToolRun&&S.settings.nutritionOn&&cloudCoachUsable()&&await coachCloudInstead(question))return true;
   if(!review)return noWrite(message);
   const {item,meal,portion,dateLabel,facts,reason}=review;
   return offerCoachChange(question,{title:"Log a saved food portion",foodIntake:true,scopeLabel:`${meal} · ${dateLabel}`,
@@ -20504,7 +20513,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
       if (reply) {
         const sheetOpen = !!window.__rwProposal;
         const waiting = reply.change?.status === "pending";
-        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " It’s on screen now: say yes or tap Confirm to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
+        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " It’s on screen now. Say yes or tap Confirm to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
         return {text, saved:false, pending:waiting};
       }
     }
