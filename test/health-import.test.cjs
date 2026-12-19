@@ -57,3 +57,12 @@ test("the first read covers 90 days; later reads start 3 days before the last on
 test("text from Health can't inject markup", () => {
   assert.equal(H.toSession(run({app:"<img src=x onerror=1>Evil"}), {}).imported.app, "img src=x onerror=1Evil");
 });
+
+test("imported workouts survive a sealed backup and the restore checks", async () => {
+  const {createHash} = require("node:crypto");
+  const {add, verify} = require("../public/backup-integrity");
+  const digest = async s => createHash("sha256").update(s).digest("hex");
+  const sessions = [H.toSession(run(), {units:"lb"}), H.toSession(run({uuid:"E0000000-0000-0000-0000-000000000004", type:50, km:null, app:"Strong"}), {units:"kg"})];
+  const saved = await add({app:"Repwright", version:1, state:{settings:{units:"lb"}}, programs:[], sessions}, digest);
+  assert.equal(await verify(JSON.parse(JSON.stringify(saved)), digest), "checked");
+});
