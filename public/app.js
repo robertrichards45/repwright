@@ -14476,7 +14476,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       "Coach questions",{interactive:false,signal});
     if(!current())throw new Error("Conversation closed or changed.");
     const offered=typeof response.text==="string"?coachCloudChange(response.text):{content:""};
-    const reply=offered.content.trim()+(offered.change?" It’s on screen now: say yes or tap Confirm to save it, or no to leave your plan as it is.":"");
+    const reply=offered.content.trim()+(offered.change?" It’s on screen now. Say yes or tap Confirm to save it, or no to leave your plan as it is.":"");
     if(!reply)throw new Error("The coach didn’t return a reply. Tap to speak again.");
     const next=[...pending,{role:"assistant",content:offered.content,mid:coachChangeId(),
       ...(offered.change?{local:true,change:offered.change}:{})}].slice(-200);
@@ -20392,7 +20392,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
       if (reply) {
         const sheetOpen = !!window.__rwProposal;
         const waiting = reply.change?.status === "pending";
-        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " It’s on screen now: say yes or tap Confirm to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
+        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " It’s on screen now. Say yes or tap Confirm to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
         return {text, saved:false, pending:waiting};
       }
     }
