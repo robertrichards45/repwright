@@ -19849,7 +19849,7 @@ function coachIntakeVoiceReply(text){
   return null;
 }
 async function prepareReviewedFoodPortion(request) {
-  const fail=(message,reason)=>({message,...(reason?{reason}:{})});
+  const fail=message=>({message});
   if(request.unsupported) return fail("Nothing was logged. For one exact food already in Nutrition, type ‘I ate 1 saved portion of Turkey wrap for lunch today.’ For anything else, use Nutrition → Manual entry.");
   if(!S.settings.nutritionOn)return fail("Nutrition is hidden. Turn it on in Settings before logging a saved portion. Nothing was logged.");
   if(!RWDB.appendReviewedFoodEntry)return fail("Reload BeyondRep before reviewing a saved meal entry. Nothing was logged.");
@@ -19864,7 +19864,7 @@ async function prepareReviewedFoodPortion(request) {
     rows.filter(row=>row&&!row.coachIntake&&key(row.name)===key(request.foodName)).map(row=>({sourceDay,row})):[]);
   if(matches.length!==1) return fail(matches.length?
     "More than one diary portion has that exact name. I can’t tell which to reuse. Nothing was logged. Open Nutrition to enter the correct portion.":
-    "I couldn’t find an exact previously saved diary portion with that name. Nothing was logged. Open Nutrition to enter it manually.","notFound");
+    "I couldn’t find an exact previously saved diary portion with that name. Nothing was logged. Open Nutrition to enter it manually.");
   const {sourceDay,row}=matches[0];
   if(typeof row.id!=="string"||!row.id||days.find(([d])=>d===sourceDay)[1].filter(f=>f?.id===row.id).length!==1)
     return fail("That portion doesn’t have a unique saved record. Nothing was logged. Use Manual entry in Nutrition.");
@@ -20225,12 +20225,12 @@ async function coachSavedPortionIntake(question, request) {
       coachChangeHandlers.delete(change.id);
     }
   }
-  const {review,message,reason:missed}=await prepareReviewedFoodPortion(request);
-  // Food the device can't match to a saved portion goes to the AI trainer, which can estimate it and log it with a
-  // review (food_log tool): a saved portion name it can't find, or a report of a meal ("I had a big mac and fries for
-  // lunch"). A plan, question or negation ("I might eat…"), a report with no meal ("I ate a wrap") and a saved portion
-  // it found but can't reuse safely keep the on-device answer, as do no AI and an app tool run.
-  const forAI=missed==="notFound"||request.unsupported&&coachMealReportForAI(question);
+  const {review,message}=await prepareReviewedFoodPortion(request);
+  // Food the device can't match goes to the AI trainer, which can estimate it and log it with a review (food_log tool):
+  // a report of a meal in other words ("I had a big mac and fries for lunch"). The saved-portion wording itself, a plan,
+  // question or negation ("I might eat…") and a report with no meal ("I ate a wrap") keep the on-device answer, with no
+  // AI request, as do no AI and an app tool run.
+  const forAI=request.unsupported&&coachMealReportForAI(question);
   if(!review&&forAI&&!coachCapture&&!coachToolRun&&S.settings.nutritionOn&&cloudCoachUsable()&&await coachCloudInstead(question))return true;
   if(!review)return noWrite(message);
   const {item,meal,portion,dateLabel,facts,reason}=review;
