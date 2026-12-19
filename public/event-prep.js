@@ -227,6 +227,31 @@
     return {...planResult, plan, adjustments:note};
   }
 
+  // Strength-milestone forecast from estimated-1RM points ({date, estimate} in lb). Uses each week's best
+  // estimate over the last 12 weeks and a least-squares trend. It is an outlook from the athlete's own
+  // logs, not a promise: gains slow as lifters get closer to their limit, so the trend is discounted.
+  function strengthForecast(points, targetLb, eventDate, now = Date.now()) {
+    const weeksLeft = (eventDate - now) / (7 * DAY);
+    if (!(targetLb > 0) || !(weeksLeft > 0)) return {status:"invalid"};
+    const byWeek = new Map();
+    for (const p of points || []) {
+      if (!(p?.estimate > 0) || !(p.date <= now) || p.date < now - 84 * DAY) continue;
+      const k = Math.floor((now - p.date) / (7 * DAY));
+      if (!byWeek.has(k) || p.estimate > byWeek.get(k)) byWeek.set(k, p.estimate);
+    }
+    const rows = [...byWeek].map(([k, v]) => ({x:-k, y:v})).sort((a, b) => a.x - b.x);
+    if (rows.length < 4 || rows.at(-1).x - rows[0].x < 3) return {status:"insufficient", weeksLogged:rows.length};
+    const n = rows.length, mx = rows.reduce((a, r) => a + r.x, 0) / n, my = rows.reduce((a, r) => a + r.y, 0) / n;
+    const slope = rows.reduce((a, r) => a + (r.x - mx) * (r.y - my), 0) / rows.reduce((a, r) => a + (r.x - mx) ** 2, 0);
+    const current = Math.max(...rows.slice(-3).map(r => r.y));
+    if (targetLb <= current) return {status:"reached", current:round(current, 1), target:targetLb, slope:round(slope, 2)};
+    const rate = Math.max(0, slope) * .75; // discount: progress slows as the target nears
+    const projected = round(current + rate * weeksLeft, 1);
+    const needed = (targetLb - current) / weeksLeft;
+    const status = rate >= needed ? "on-track" : rate * 1.5 >= needed || needed <= current * .005 ? "stretch" : "unlikely";
+    return {status, current:round(current, 1), target:targetLb, projected, weeksLeft:round(weeksLeft, 1), slope:round(slope, 2), neededPerWeek:round(needed, 2), weeksLogged:n};
+  }
+
   // One read-only summary for Coach and other agents: what the athlete is training for, where they are,
   // and this week's targets. Pure; the caller passes the saved goal and normalized efforts.
   function eventSummary(goal, efforts, now = Date.now(), opts = {}) {
@@ -243,7 +268,7 @@
       warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
   }
 
-  const api = Object.freeze({eventSummary, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({eventSummary, strengthForecast, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

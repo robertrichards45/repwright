@@ -11491,6 +11491,10 @@ VIEWS.event = () => {
   const tw = plan?.ok ? E.weekTargets(plan, hist, weekIdx, {level:S.profile?.experience}) : null;
   return `<div class="stack"><h1>Train for an event</h1>
   <form id="eventForm" class="card stack"><label class="f">Event<select id="evType"><option value="">Choose an event</option>${opts}</select></label>
+    ${(() => { const lifts = [...new Set(SESS.filter(x => !x.completionOnly).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))];
+      const unit = S.settings.units === "kg" ? "kg" : "lb";
+      return `<div id="evLiftRow" class="grid2" ${g.event === "strength-milestone" ? "" : "hidden"}><label class="f">Lift<select id="evLift"><option value="">Choose a lift you've logged</option>${lifts.map(id => `<option value="${esc(id)}" ${g.liftId === id ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select></label>
+      <label class="f">Goal one-rep max (${unit})<input type="number" step="any" min="0" id="evTarget" data-unit="${unit}" value="${g.targetLb ? Math.round((unit === "kg" ? g.targetLb * KG : g.targetLb) * 10) / 10 : ""}"></label></div>`; })()}
     <label class="f">Event date<input type="date" id="evDate" value="${esc(g.date || "")}" min="${ymd()}"></label>
     <div class="grid2"><label class="f">Recent run distance (${du}, optional)<input type="number" step="any" min="0" id="evKm" data-unit="${du}" value="${goalKm ? Math.round((miles ? goalKm / 1.609344 : goalKm) * 100) / 100 : ""}"></label>
     <label class="f">Its time (minutes)<input type="number" step="any" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
@@ -11512,6 +11516,18 @@ VIEWS.event = () => {
     <p class="small mute" style="margin:0">${tw.recentKm ? `Based on your last ${tw.loggedWeeks} logged week${tw.loggedWeeks === 1 ? "" : "s"} (about ${dshow(tw.recentKm)} a week), capped at 10% over your best recent week.` : esc(tw.note)}</p></section>` : ""}
   ${plan?.ok && hist.some(h => h.km) ? `<section class="card stack" aria-label="Weekly ${kind} history"><h3 style="margin:0">Your logged ${kind === "ride" ? "riding" : "running"}, last 8 weeks</h3>${hist.map((h, i) => `<p style="margin:0" class="small"><b>${i ? new Date(h.weekStart).toLocaleDateString(undefined, {month:"short", day:"numeric"}) : "This week"}</b>: ${h.km ? `${dshow(h.km)}, ${h.sessions} session${h.sessions === 1 ? "" : "s"}${h.pace ? `, avg ${pshow(h.pace)}` : ""}` : "none"}</p>`).join("")}</section>` : ""}
   <section class="card stack" aria-label="Program timeline"><h3 style="margin:0">Timeline</h3><div class="list">${plan.plan.map((w, i) => `<div class="li" ${i === weekIdx ? 'aria-current="true" style="border-left:3px solid var(--acc)"' : ""}><span class="grow"><b>Week ${w.week} · ${esc(w.phase)}${w.recovery ? " · recovery" : ""}</b><span class="small mute">${new Date(w.start).toLocaleDateString()} · volume ${Math.round(w.volume * 100)}%${w.checkpoint ? ` · ${w.checkpoint === "baseline" ? "baseline test" : "checkpoint test"}` : ""}</span></span></div>`).join("")}</div></section>` : ""}
+  ${plan?.ok && g.event === "strength-milestone" && g.liftId && g.targetLb ? (() => {
+    const groups = progressStrengthGroups(g.liftId), grp = groups.slice().sort((a, b) => b.points.length - a.points.length)[0];
+    const f = E.strengthForecast(grp?.points || [], g.targetLb, plan.eventDate);
+    const kg = S.settings.units === "kg", w = lb => `${Math.round((kg ? lb * KG : lb) * 10) / 10} ${kg ? "kg" : "lb"}`;
+    const text = {"on-track":`On track. At your recent rate you'd reach about ${w(f.projected)} by the event.`,
+      stretch:`A stretch. You need about ${w(f.neededPerWeek)} a week, a little more than your recent trend. Consistent, well-recovered training gives you a chance.`,
+      unlikely:`Unlikely by this date. You'd need about ${w(f.neededPerWeek)} a week; your trend projects about ${w(f.projected)}. Consider a later date or a nearer goal.`,
+      reached:`Your recent estimate (${w(f.current)}) already meets this goal. Consider setting a higher one.`,
+      insufficient:"Log this lift in at least four different weeks (spanning three or more) to see a forecast.", invalid:"Choose a future date and a goal weight."}[f.status];
+    return `<section class="card stack" aria-label="Strength goal forecast"><h3 style="margin:0">${esc(exOf(g.liftId).n)}: goal ${w(g.targetLb)}</h3>
+      ${f.current ? `<p style="margin:0">Current estimate: <b>${w(f.current)}</b>${grp?.basis === "each" ? " per dumbbell" : ""}</p>` : ""}
+      <p style="margin:0">${esc(text)}</p><p class="small mute" style="margin:0">Estimated from your completed working sets, not a tested max. Progress usually slows close to a limit, so the trend is discounted.</p></section>`; })() : ""}
   ${zones ? `<section class="card stack" aria-label="Heart-rate zones"><h3 style="margin:0">Your heart-rate zones</h3><p class="small mute" style="margin:0">Max ${zones.max} bpm (${esc(zones.maxSource)}), ${esc(zones.method)}.</p>
     ${zones.zones.map(z => `<p style="margin:0"><b>${z.zone}</b> ${esc(z.name)}: ${z.low}–${z.high} bpm</p>`).join("")}</section>` : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
   <p class="small mute">This is a training outline from BeyondRep rules, not a medical or professional assessment.</p></div>`;
@@ -11522,9 +11538,12 @@ VIEWS.event.after = () => {
     const event = $("#evType").value, date = $("#evDate").value;
     if (!event || !date) return toast("Choose an event and a date.");
     const d = Number($("#evKm").value), km = d > 0 ? Math.round(($("#evKm").dataset.unit === "mi" ? d * 1.609344 : d) * 1000) / 1000 : "";
-    S.eventGoal = {event, date, recentKm:km, recentMin:$("#evMin").value, saved:Date.now()};
+    const tv = Number($("#evTarget")?.value), targetLb = tv > 0 ? Math.round(($("#evTarget").dataset.unit === "kg" ? tv / KG : tv) * 10) / 10 : null;
+    if (event === "strength-milestone" && (!$("#evLift").value || !targetLb)) return toast("Choose the lift and your goal weight.");
+    S.eventGoal = {event, date, recentKm:km, recentMin:$("#evMin").value, saved:Date.now(), ...(event === "strength-milestone" ? {liftId:$("#evLift").value, targetLb} : {})};
     await saveState(); render(); toast("Event saved");
   };
+  $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
   $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
   $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
 };

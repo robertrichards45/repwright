@@ -139,3 +139,21 @@ test('event summary gives Coach a compact read-only view', () => {
   assert.equal(E.eventSummary(null, [], now), null);
   const before = JSON.stringify(goal); E.eventSummary(goal, efforts, now); assert.equal(JSON.stringify(goal), before);
 });
+
+test('strength forecast reads the athlete trend and is honest about uncertainty', () => {
+  const now = start + 100 * DAY, wk = 7 * DAY;
+  const climbing = Array.from({length:8}, (_, i) => ({date:now - (7 - i) * wk, estimate:250 + i * 2.5}));
+  const ev = now + 10 * wk;
+  const ok = E.strengthForecast(climbing, 280, ev, now);
+  assert.equal(ok.status, 'on-track'); assert.equal(ok.current, 267.5); assert.ok(ok.projected >= 280);
+  assert.equal(E.strengthForecast(climbing, 330, ev, now).status, 'unlikely');
+  assert.equal(E.strengthForecast(climbing, 260, ev, now).status, 'reached');
+  const flat = climbing.map(p => ({...p, estimate:300}));
+  assert.equal(E.strengthForecast(flat, 301, ev, now).status, 'stretch'); // within 0.5% a week
+  assert.equal(E.strengthForecast(flat, 340, ev, now).status, 'unlikely');
+  assert.equal(E.strengthForecast(climbing.slice(-2), 280, ev, now).status, 'insufficient');
+  assert.equal(E.strengthForecast(climbing, 280, now - DAY, now).status, 'invalid');
+  // two logs in one week count once, as that week's best
+  const dup = [...climbing, {date:now - 1000, estimate:200}];
+  assert.equal(E.strengthForecast(dup, 280, ev, now).current, 267.5);
+});
