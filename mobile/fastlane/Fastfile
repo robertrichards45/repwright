@@ -66,12 +66,25 @@ platform :ios do
         profile_name: ENV.fetch("IOS_WATCH_PROFILE_NAME")
       )
     end
-    # Embedded targets (widget, watch app) must carry the app's version and build number; the target
+    # The optional watch face complication (BEYONDREP_COMPLICATION=1), inside the watch app.
+    if ENV["IOS_COMPLICATION_PROFILE_UUID"].to_s != ""
+      update_code_signing_settings(
+        path: File.join(mobile, ENV.fetch("IOS_PROJECT")),
+        use_automatic_signing: false,
+        targets: ["BeyondRepComplication"],
+        build_configurations: ["Release"],
+        team_id: ENV.fetch("APPLE_TEAM_ID"),
+        code_sign_identity: "Apple Distribution",
+        profile_uuid: ENV.fetch("IOS_COMPLICATION_PROFILE_UUID"),
+        profile_name: ENV.fetch("IOS_COMPLICATION_PROFILE_NAME")
+      )
+    end
+    # Embedded targets (widget, watch app, complication) must carry the app's version and build number; the target
     # generator defaults them to 1.0, which App Store Connect rejects for a watch app.
     require "xcodeproj"
     project = Xcodeproj::Project.open(File.join(mobile, ENV.fetch("IOS_PROJECT")))
     project.targets.each do |target|
-      next if target.name == scheme || !["BeyondRepWidget", "BeyondRepWatch"].include?(target.name)
+      next if target.name == scheme || !["BeyondRepWidget", "BeyondRepWatch", "BeyondRepComplication"].include?(target.name)
       target.build_configurations.each do |configuration|
         configuration.build_settings["MARKETING_VERSION"] = config.fetch("version")
         configuration.build_settings["CURRENT_PROJECT_VERSION"] = build

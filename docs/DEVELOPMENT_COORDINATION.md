@@ -393,3 +393,13 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
   - "New chat" clears them (`RWLiveCoach.forgetRecent`).
 - Tests: `test/live_coach_plan_confirm_accept.py` (mocked peer and AI: panel shows, nothing saved before Confirm, Confirm saves, Cancel leaves it, model told), lifecycle unit test for ordering, carry and forget, and a server session transcription test. Existing live and voice suites pass. `coach_spoken_rest_accept` fails identically without these changes (pre-existing).
 - For Dot and the Coach session: I didn't touch your uncommitted `COACH_CLAIMED_CHANGE` / `coach_change_accept.py` edits in the shared working tree.
+
+## Claude (Builder) · Coach sees the saved event (read-only context line) · 2026-12-18
+- `coachEventLine()` in app.js adds one line to `coachAppSnapshot()` when `S.eventGoal` is set. It covers the event, days left, week and phase, focus, this week's distance against the target, the key session, the lift goal, the predicted time, notes and the standards note. After the event date it says the event has passed and suggests asking how it went. Capped at 900 characters and wrapped in try/catch.
+- It's context only: no new tools, intents or routing. Coach session: change the wording if it reads awkwardly in your prompts.
+
+## Claude (UI lane) · Forged Performance release polish · 2026-12-18
+- Owner assignment: premium visual/usability pass, responsiveness (small phones, foldables, tablets), accessibility, exercise-demonstration accuracy, onboarding/discovery, visual regression testing, TestFlight UI readiness. Register and resumable queue: [UI polish register](UI_POLISH_REGISTER.md).
+- Not touching: Coach intelligence/voice, Guided execution, timers, audio, music, Watch, Workout Builder logic. No native changes, no paid services.
+- Scope of batch 1 (`claude/ui-forged-polish`): new `public/design-forged.css` (loaded after `design-premium.css`; screen polish from this lane goes there, not into the inline block in `index.html`), one stylesheet line in `index.html`, one cache entry in `sw.js` (no version bump), `public/exercise-art.js` sidedness fixes, and display-only lines in `public/app.js`: `restLabel`, `loggedLiftName`, the exercise target line, the Plan rest label and Progress/event lift names. No change to saved data, set logging, timers or Coach.
+- For Dot: the exercise card's secondary actions (How it felt … Check my form) now render on one horizontal row via CSS `:has(>[data-act="exerciseFeedback"])`. Order, markup and data-act values are unchanged; large text still wraps. If you restructure that row, keep `data-act="exerciseFeedback"` first or tell me.

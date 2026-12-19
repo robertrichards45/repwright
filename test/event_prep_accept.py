@@ -37,6 +37,9 @@ async def main():
         assert await pg.locator("[aria-label='Program timeline'] .li").count() == 12
         tw = pg.locator("[aria-label=\"This week's targets\"]")
         await expect(tw).to_contain_text("Based on your last")
+        sched = pg.locator("[aria-label=\"This week's schedule\"] .li")
+        assert await sched.count() == 7
+        await expect(pg.locator("[aria-label=\"This week's schedule\"]")).to_contain_text("Long")
         await expect(tw).to_contain_text("sessions")
         await tw.locator("summary", has_text="Your paces").click()
         await expect(tw).to_contain_text("Easy runs:"); await expect(tw).to_contain_text("Threshold intervals:")
@@ -48,6 +51,8 @@ async def main():
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("taper")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("baseline test")
         saved = await pg.evaluate("async () => (await window.RWDB.get('kv','state')).eventGoal")
+        ctx_line = await pg.evaluate("()=>coachSystem('how is my race prep going?')")
+        assert "Event goal: Half marathon" in ctx_line and "days away" in ctx_line and "week 1 of 12" in ctx_line, ctx_line[-1200:]
         assert saved["event"] == "half-marathon" and saved["date"] == date, saved
         await pg.locator("#evBuild").click()
         banner = pg.locator("[aria-label='Event program setup']")
@@ -65,6 +70,7 @@ async def main():
         await pg.goto(BASE + "/#today")
         today = pg.locator("[aria-label='Event countdown on Today']")
         await expect(today).to_contain_text("Half marathon"); await expect(today).to_contain_text("days to go"); await expect(today).to_contain_text("this week")
+        assert ("Run today" in await today.inner_text()) or ("No run planned today" in await today.inner_text())
         await pg.goto(BASE + "/#event")
         await pg.reload(); await expect(pg.locator("[aria-label='Event countdown'] h2")).to_have_text("Half marathon")
         await pg.select_option("#evType", "usmc-pft"); await pg.locator("#eventForm button.btn.pri").click()
@@ -75,5 +81,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown on Today']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide, Builder prefilled from event without saving")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide, Builder prefilled from event without saving, Coach sees the event, weekly run schedule and today run line")
 asyncio.run(main())

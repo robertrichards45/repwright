@@ -48,6 +48,12 @@ const EXN = new Map(EX.map(x => [x.n.toLowerCase(), x]));
 function registerEx(x) { if (!EXI.has(x.id)) { EX.push(x); EXI.set(x.id, x); EXN.set(x.n.toLowerCase(), x); } }
 const byName = n => EXN.get(String(n).toLowerCase());
 const exOf = (idOrName) => EXI.get(idOrName) || byName(idOrName) || {id:slug(idOrName), n:String(idOrName), m:"", s:"", e:"", p:"", r:null, f:"", custom:true};
+// Rest periods read naturally: "45 s" under a minute, "1.5 min" / "2 min" above (UI audit 2026-12-18).
+const restLabel = sec => { const s = Math.round(Number(sec) || 0); return s < 60 ? `${s} s` : `${Math.round(s / 6) / 10} min`; };
+// Display name for a logged exercise: the catalog name, else the name the workout recorded, never a raw id.
+const loggedLiftName = id => { const known = EXI.get(id) || byName(id); if (known) return known.n;
+  for (let i = SESS.length - 1; i >= 0; i--) { const hit = SESS[i]?.exercises?.find?.(e => e?.exId === id && e.name); if (hit) return String(hit.name); }
+  return exOf(id).n; };
 const hasEquip = (expr, eq) => !expr || expr.split("|").some(alt => alt.split("+").every(k => k === "bw" || eq.includes(k)));
 const difficulty = x => x.reference ? (x.level === "expert" ? "advanced" : x.level || "beginner") : /olympic|plyo/.test(x.p) ? "advanced" : (/bb|tb/.test(x.e) && x.r >= 2) ? "intermediate" : "beginner";
 const guideOf = x => RW.GUIDES[x.n] || null;
@@ -1075,6 +1081,8 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
+const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
+  return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
 function watchSummary() {
   const p = prog(), nx = p ? nextPlanned(p) : null, day = nx?.day;
   const wkStart = mondayOf(new Date()).getTime();
@@ -1085,6 +1093,9 @@ function watchSummary() {
         minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
     : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
   let live = null;
+  // Rest is timed from the last logged set (see the rest timer), so the watch can draw how much is left.
+  const lastAt = list => { const at = Math.max(0, ...list.flatMap(e => (e.sets || []).filter(z => z.done && Number.isFinite(z.at)).map(z => z.at)));
+    return at && at < restEnd && restEnd - at <= 2 * 3600e3 ? at : null; };
   if (ACTIVE) {
     const list = ACTIVE.exercises.filter(e => !e.skipped), work = e => (e.sets || []).filter(z => z.t !== "w");
     const at = list.findIndex(e => work(e).some(z => !z.done));
@@ -1093,14 +1104,39 @@ function watchSummary() {
       const e = list[at], sets = work(e), si = sets.findIndex(z => !z.done), z = sets[si];
       const unit = S.settings.units === "kg" ? "kg" : "lb";
       const weight = e.kind === "strength" && z?.w !== "" && z?.w != null ? `${fmtW(z.w, z.u)} ${unit}` : "";
-      const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (z?.r || e.target?.reps || "");
+      // What a watch "Log set" records: entered reps, else the bottom of the planned range (never overstated).
+      const planReps = watchPlanReps(e, z);
+      const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (planReps || e.target?.reps || "");
+      // A strength set can be logged from the watch as planned; the key names this exact set.
+      const loggable = e.kind === "strength" && !e.timed && !e.assisted && !ACTIVE.interval && !!e.uid && !!z?.id && !!planReps;
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
+        key:loggable ? `${e.uid}:${z.id}` : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
-        restEnd:restEnd > Date.now() ? restEnd : null, next:list[at + 1]?.name || "", completed, total};
+        restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
+        next:list[at + 1]?.name || "", completed, total};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone"};
   }
   return {today, live};
 }
+// "Log set" from the watch: logs exactly the set the watch was showing, with its planned values, through the
+// same path as tapping the set's check mark (rest timer, records, guide). Anything changed means nothing logged.
+let watchLogBusy = false;
+async function handleWatchAction(detail) {
+  if (!window.RW_NATIVE?.watch || !ACTIVE || detail?.action !== "logSet" || typeof detail.key !== "string" || watchLogBusy) return;
+  const shown = watchSummary().live;
+  if (!shown?.canLog || shown.key !== detail.key) { lastWatchSummary = ""; pushWatchSummary(); return; }
+  const [euid, sid] = detail.key.split(":");
+  const ei = ACTIVE.exercises.findIndex(x => x.uid === euid), si = ei >= 0 ? ACTIVE.exercises[ei].sets.findIndex(z => z.id === sid) : -1;
+  if (si < 0 || ACTIVE.exercises[ei].sets[si].done) return;
+  watchLogBusy = true;
+  try {
+    const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
+    if (!r) return;
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    if (ok) toast("Set logged from your watch.");
+  } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
+}
+window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   try {
@@ -1113,6 +1149,7 @@ function pushWatchSummary() {
 function render() {
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
+  if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;
@@ -1184,6 +1221,36 @@ function workoutReminderDue(now=new Date()){
     starts:SESS.filter(s=>s?.dateOnly!==true).map(s=>s?.start),
     completedDates:SESS.filter(s=>s?.dateOnly===true).map(s=>s.recordedDate)});
 }
+// Phone notifications for workout reminders: the iPhone app schedules the next two weeks of reminder
+// times so they arrive even when BeyondRep is closed. Re-sent only when the schedule changes.
+let lastNativeReminders = "";
+function nativeWorkoutReminders(now = new Date()) {
+  if (typeof RWWorkoutReminders === "undefined" || !workoutReminders?.settings?.enabled) return [];
+  const list = RWWorkoutReminders.upcoming(workoutReminders, now, {days:14, paused:!!S.pause,
+    isRest:d => S.dayOverrides?.[d]?.type === "rest", isPlanned:plannedReminderDate,
+    starts:SESS.filter(s => s?.dateOnly !== true).map(s => s?.start),
+    completedDates:SESS.filter(s => s?.dateOnly === true).map(s => s.recordedDate)});
+  const body = (RWWorkoutReminders.message?.(workoutReminders.settings.tone, S.voiceStyle) || "Your workout window is open.") + " A rest day is okay too.";
+  const p = prog();
+  return list.map(x => {
+    let name = "";
+    try {
+      const d = new Date(x.at), override = S.dayOverrides?.[x.date];
+      const day = p && (override?.type === "moved" ? dayFor(p, override.wk, override.dow) : dayFor(p, programWeekAt(d), d.getDay()));
+      name = day?.name || "";
+    } catch {}
+    return {id:"workout-reminder-" + x.date, at:x.at, title:name ? `Workout time: ${name}` : "Workout time", body};
+  });
+}
+function syncNativeWorkoutReminders() {
+  if (!window.RW_NATIVE?.workoutReminders || !appLoaded) return;
+  try {
+    const items = nativeWorkoutReminders(), text = JSON.stringify(items);
+    if (text === lastNativeReminders) return;
+    lastNativeReminders = text;
+    native({type:"workoutReminders", items});
+  } catch {}
+}
 function workoutReminderCard(due){
   if(!due)return "";
   const message=RWWorkoutReminders.message?.(workoutReminders?.settings?.tone,S.voiceStyle)||"Train when it fits.";
@@ -1216,7 +1283,9 @@ function workoutReminderSettings(){
   try{if(workoutReminders?.settings)c=RWWorkoutReminders.normalize(workoutReminders.settings);}catch{}
   const opt=(v,n,sel)=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(n)}</option>`;
   return `<section id="workoutReminderSettings" class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
-    <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
+    <p class="small mute">${window.RW_NATIVE?.workoutReminders
+      ? "On this iPhone, reminders arrive as notifications at the start of your window, even when BeyondRep is closed, plus a card on Today. Nothing is sent once you've trained that day or skipped the window. Open BeyondRep at least every two weeks to keep them scheduled."
+      : "Optional card on Today only. It never sends background alerts or makes up missed workouts."} Use local time; a cutoff earlier than the start runs into the next morning.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
     ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
     <p class="small mute" id="workoutReminderTonePreview" aria-live="polite">${esc(RWWorkoutReminders.message(c.tone,S.voiceStyle))}</p>` : ""}
@@ -1776,7 +1845,7 @@ VIEWS.plan = () => {
         ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
-          const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
           return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
@@ -4361,7 +4430,7 @@ function exCard(e, ei) {
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
-    <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
+    <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
@@ -9561,7 +9630,7 @@ function progressEstimatedBests(ids) {
   })).sort((a,b)=>b.best.date-a.best.date||b.best.start-a.best.start).slice(0,12);
   return `<div class="card"><h3>Best estimated lifts</h3><p class="small mute">From completed working sets, shown separately by weight convention. These aren’t tested maxes.</p><div class="list">${rows.map(({id,basis,best})=>{
     const suffix={each:" per dumbbell",total:" total","":""}[basis], amount=Math.round(best.loadLb*factor*10)/10;
-    return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(id).n)}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
+    return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(loggedLiftName(id))}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
 // Calendar and History retain completion markers, but they are not logged workouts.
@@ -9586,7 +9655,7 @@ VIEWS.progress = () => {
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Logged workouts per week, last 12 weeks. Days only marked done don’t count.</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
-  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${cardioWeeklyTrendCard()}
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   ${progressEstimatedBests(lifted)}
@@ -9797,9 +9866,9 @@ VIEWS.checkin = () => {
     const target=x.s.exercises.find(e => e.exId === x.id)?.target;
     return RWProgression.weeklyEvidence(SESS.filter(s=>s.start<W.we),x.id,target,p.id,Math.min(W.we,Date.now()));
   });
-  if(hit) sug.push({t:`${exOf(hit.id).n}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
+  if(hit) sug.push({t:`${loggedLiftName(hit.id)}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
   const miss = comps.find(x => { const ex = x.s.exercises.find(e => e.exId === x.id); const tgt = ex && ex.target ? firstNum(ex.target.reps) : null; const work = ex ? ex.sets.filter(z => z.t !== "w") : []; return tgt && work.filter(z => +z.r < tgt).length >= 2; });
-  if (miss && sug.length < 2) sug.push({t:`${exOf(miss.id).n}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
+  if (miss && sug.length < 2) sug.push({t:`${loggedLiftName(miss.id)}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
   if (!sug.length) {
     const next = p ? "No sessions logged this week. Start with your next planned session." : "No sessions logged this week. Choose a plan or add a workout you already completed.";
     sug.push({t:W.done.length ? "Keep loads steady while you collect more comparable sessions." : next, link:null});
@@ -9837,7 +9906,7 @@ VIEWS.verdict = () => {
     effort_unknown:"Same load, not enough effort data", modified:"Recent session was interrupted or adjusted",
     setup:"Recent sessions didn't match", insufficient:"Not enough comparable evidence"
   };
-  const compared = lifts.slice(0,30).map(id=>({name:exOf(id).n,trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id),id}));
+  const compared = lifts.slice(0,30).map(id=>({name:loggedLiftName(id),trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id),id}));
   const stallReasons={
     insufficient:"A stall review needs six distinct logged sessions for this lift.",
     same_day:"More than one entry was logged on the same day. Review those entries before comparing.",
@@ -11511,6 +11580,22 @@ function cardioEfforts(now = Date.now()) {
   }
   return out;
 }
+// This week's runs/rides placed around this week's lifting days, with each day's logged distance.
+function eventWeekSchedule(tw, efforts) {
+  const E = window.RWEventPrep, p = prog();
+  if (!E?.weekSchedule || !tw) return null;
+  let lifts = [];
+  try { lifts = p ? blockFor(p, curWeek()).days.filter(isLift).map(d => d.dow) : []; } catch {}
+  const sched = E.weekSchedule(tw, lifts);
+  if (!sched) return null;
+  const monday = mondayOf(trainingDate()).getTime();
+  return sched.map(d => {
+    const date = new Date(monday + ((d.dow + 6) % 7) * 864e5), key = ymd(date);
+    const doneKm = efforts.filter(x => x.kind === tw.kind && ymd(new Date(x.date)) === key).reduce((a, x) => a + x.km, 0);
+    return {...d, date:key, doneKm:Math.round(doneKm * 10) / 10};
+  });
+}
+const EVENT_SESSION_LABEL = {long:"Long", key:"Key session", easy:"Easy"};
 // Compact event countdown for Today: shown only when an event is saved and still ahead.
 function eventTodayCard() {
   const E = window.RWEventPrep, g = S.eventGoal;
@@ -11523,8 +11608,14 @@ function eventTodayCard() {
   const hist = E.weeklyHistory(cardioEfforts(), kind, Date.now(), 8), tw = E.weekTargets(plan, hist, i, {level:S.profile?.experience});
   const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
   const pctDone = tw ? Math.min(100, Math.round(hist[0].km / tw.km * 100)) : 0;
+  const todayKey = ymd(trainingDate()), plannedToday = tw ? eventWeekSchedule(tw, cardioEfforts())?.find(x => x.date === todayKey) : null;
+  const verb = kind === "ride" ? "Ride" : "Run";
+  const todayLine = plannedToday?.kind ? (plannedToday.doneKm > 0 ? `${verb} today done: ${d(plannedToday.doneKm)}.`
+    : `${verb} today: ${EVENT_SESSION_LABEL[plannedToday.kind]}${plannedToday.km ? ` ${d(plannedToday.km)}` : ""}${plannedToday.minutes ? `, about ${plannedToday.minutes} min` : ""}${plannedToday.afterLifting ? " (after lifting)" : ""}.`)
+    : tw ? `No ${kind === "ride" ? "ride" : "run"} planned today.` : "";
   return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
     <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
+    ${todayLine ? `<p class="fp-sub" style="margin:4px 0"><b>${esc(todayLine)}</b></p>` : ""}
     ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}
     ${next && (next.recovery || next.phase === "taper") && prog() ? `<p class="fp-sub" style="margin-top:8px">Next week is a ${next.recovery ? "recovery" : "taper"} week for your event. Lighter lifting helps you arrive fresh.</p><div class="fp-row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button></div>` : ""}</section>`;
 }
@@ -11550,7 +11641,7 @@ VIEWS.event = () => {
   <form id="eventForm" class="card stack"><label class="f">Event<select id="evType"><option value="">Choose an event</option>${opts}</select></label>
     ${(() => { const lifts = [...new Set(SESS.filter(x => !x.completionOnly).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))];
       const unit = S.settings.units === "kg" ? "kg" : "lb";
-      return `<div id="evLiftRow" class="grid2" ${g.event === "strength-milestone" ? "" : "hidden"}><label class="f">Lift<select id="evLift"><option value="">Choose a lift you've logged</option>${lifts.map(id => `<option value="${esc(id)}" ${g.liftId === id ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select></label>
+      return `<div id="evLiftRow" class="grid2" ${g.event === "strength-milestone" ? "" : "hidden"}><label class="f">Lift<select id="evLift"><option value="">Choose a lift you've logged</option>${lifts.map(id => `<option value="${esc(id)}" ${g.liftId === id ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select></label>
       <label class="f">Goal one-rep max (${unit})<input type="number" step="any" min="0" id="evTarget" data-unit="${unit}" value="${g.targetLb ? Math.round((unit === "kg" ? g.targetLb * KG : g.targetLb) * 10) / 10 : ""}"></label></div>`; })()}
     <label class="f">Event date<input type="date" id="evDate" value="${esc(g.date || "")}" min="${ymd()}"></label>
     <div class="grid2"><label class="f">Recent run distance (${du}, optional)<input type="number" step="any" min="0" id="evKm" data-unit="${du}" value="${goalKm ? Math.round((miles ? goalKm / 1.609344 : goalKm) * 100) / 100 : ""}"></label>
@@ -11561,7 +11652,7 @@ VIEWS.event = () => {
     let topLift = null;
     for (const id of [...new Set(SESS.filter(x => !x.completionOnly && x.start > Date.now() - 84 * 864e5).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))]) {
       const grp = progressStrengthGroups(id).filter(x => x.basis !== "each").sort((a, b) => b.points.length - a.points.length)[0];
-      if (grp && grp.points.length >= 4 && (!topLift || grp.points.length > topLift.n)) topLift = {id, name:exOf(id).n, n:grp.points.length, current:Math.max(...grp.points.slice(-3).map(p => p.estimate))};
+      if (grp && grp.points.length >= 4 && (!topLift || grp.points.length > topLift.n)) topLift = {id, name:loggedLiftName(id), n:grp.points.length, current:Math.max(...grp.points.slice(-3).map(p => p.estimate))};
     }
     const ideas = E.suggestEvents({goals:S.profile?.goals || [], efforts, topLift, level:S.profile?.experience});
     const kg = S.settings.units === "kg";
@@ -11583,6 +11674,10 @@ VIEWS.event = () => {
   ${tw ? `<section class="card stack" aria-label="This week's targets"><h3 style="margin:0">This week's ${kind === "ride" ? "riding" : "running"}</h3>
     <p style="margin:0"><b>${dshow(tw.km)}</b> over ${tw.sessions} sessions · longest ${dshow(tw.longKm)}</p>
     ${tw.keySession ? `<p style="margin:0">Key session: <b>${esc({sprint:"Sprints", pyramid:"Pyramid intervals", threshold:"Threshold intervals", aerobic:"Long easy aerobic", tabata:"Tabata", variable:"Variable intervals"}[tw.keySession.format] || tw.keySession.format)}</b>, about ${Math.round(tw.keySession.totalSeconds / 60)} min (${tw.keySession.rounds} work ${tw.keySession.rounds === 1 ? "block" : "rounds"}). Keep the other sessions easy.</p>` : `<p style="margin:0">Recovery week: all sessions easy, no hard intervals.</p>`}
+    ${(() => { const wk = eventWeekSchedule(tw, efforts); if (!wk) return "";
+      return `<div class="list" aria-label="This week's schedule">${wk.map(x => `<div class="li"><span class="grow"><b>${DOWL[x.dow]}</b><span class="small mute">${x.kind
+        ? `${EVENT_SESSION_LABEL[x.kind]}${x.km ? ` · ${dshow(x.km)}` : ""}${x.minutes ? ` · about ${x.minutes} min` : ""}${x.afterLifting ? " · after lifting" : ""}`
+        : x.lift ? "Lifting" : "Rest"}</span></span>${x.kind && x.doneKm > 0 ? `<span class="tag">✓ ${dshow(x.doneKm)}</span>` : ""}</div>`).join("")}</div>`; })()}
     ${tw.reachWarning ? `<p class="small" style="margin:0;color:var(--warn)">${esc(tw.reachWarning)}</p>` : ""}
     ${kind === "run" && effort ? (() => { const pg = E.paceGuide(effort), rng = ([a, b]) => `${pshow(a).split(" per")[0]}–${pshow(b)}`;
       return `<details><summary>Your paces</summary><div class="stack" style="gap:4px;margin-top:6px">
@@ -13974,7 +14069,10 @@ function coachWorkoutContext(p) {
       completed:e.sets.filter(z => z.done).map(z => ({reps:z.r, load:z.w, unit:z.u, effort:z.rpe, minutes:z.min, averageBpm:z.hr,
         distance:e.kind === "cardio" ? cardioDistance(e,z) : undefined, feedback:coachProjectedFeedback(z.feedback)})),
       remaining:e.sets.filter(z => !z.done).length,
+      // The weights already set on the unfinished sets: "what weight is it now" is answered from these.
+      remainingLoads:e.kind==="strength"?e.sets.filter(z => !z.done && z.t !== "w").map(z => z.w ? `${z.w} ${z.u||S.settings.units}` : "not set"):undefined,
     })),
+    currentLift:nextOpenSet()?.e?.name||undefined,
   };
   if (workout) return "Workout in progress: " + JSON.stringify(workout);
   const today = trainingDay();
@@ -14051,8 +14149,8 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
-const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:remember|note|log|record|save)\b|\bnoted (?:your|that|it)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bi\s+am\s+(?:now\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\bi\s+(?:put|moved|made|set)\s+(?:the\s+|your\s+)?[A-Z]?[a-z]|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|swapping|switching|removing|moving|replacing|reducing|restoring|putting)\s+[A-Za-z]+|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
+const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|i am going to|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:remember|note|log|record|save)\b|\bnoted (?:your|that|it)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
   // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
@@ -14070,13 +14168,24 @@ function coachChangeProtocol(question) {
 \`\`\`beyondrep-change
 {"title":"short title","reason":"one sentence","scope":"program|phase|week|tomorrow|today","operations":[{"op":"replace","from":"exercise","to":"exercise"},{"op":"prescribe","exercise":"name","sets":4,"reps":"5","load":"185 lb","rest":180,"note":"optional"},{"op":"add","day":"day name","exercise":"name","sets":3,"reps":"10","rest":90},{"op":"remove","exercise":"name","day":"day name"},{"op":"days","days":4},{"op":"minutes","minutes":45}]}
 For the workout in progress use scope "today" (a change with no time named during a running workout is for today). Today also accepts {"op":"add","exercise":"name","sets":3,"reps":"10"} (cardio: "minutes":10), {"op":"order","exercise":"name","before":"other name"}, {"op":"move","exercise":"name","position":"next|last"}, and prescribe with any of sets, reps, load ("185 lb") and rest (seconds). Small changes to today are applied at once by the app when the athlete allows it, and the app reports exactly what changed, so say what you're changing and why, never that it's done. "Do that for tomorrow too" means the same operations with scope "tomorrow"; "go back to what we had" means they want the last change undone — tell them to say "undo that".
-During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise.
+During a workout, when the athlete tells you to change something (even casually: "make it 3", "rows to 110", "2 min rest on press", "put it back first"), include the block in that same reply. Never ask them to confirm, never write "I propose" or "confirm to apply" without the block, and never say you can't change rest, order or sets: the app applies or reviews it. Short follow-ups refer to the conversation: "make it 5 not 10" corrects your last change (send the corrected values), "the other one" / "it" / "those" mean the lifts just discussed. A change already listed as made in the recent changes is done: if they say "ok", "keep it" or "thanks", don't send it again. If they ask to undo or restore something you changed, send the operations that restore the earlier values or exercise. Talk about the week or the plan (days per week, sessions, schedule, "add cardio to my plan", "make it 5" after talking about days) is a plan change (scope program/week), even while a workout is open; only changes to the lifts in front of them are "today". "Lighter" or "heavier" about a lift means its load (prescribe load), not its sets. "Add a set to X" means prescribe X's sets as one more than now; "put X back" after removing it means add X again. Reply to a question with an answer; don't send a change unless they asked for one. If the athlete reported warning signs earlier in this conversation (chest pain or tightness, shortness of breath, dizziness, fainting), keep telling them to stop and get checked even if they later say it's nothing or they feel better.
 For a brand-new plan (new goals, new split, starting over), use one operation instead: {"op":"new_plan","goal":"one goal id","days":4,"minutes":60,"split":"auto","outcome":"their goals in their words"}. The app builds it with their equipment and limits and shows it for review.
 \`\`\`
 Act like a real coach: if something important is unclear, ask one short question; once you know what they want, propose it with the block. Never tell them to rephrase, use exact names or make the change themselves; you have the names below and the app does the saving after they confirm. Goal ids: ${Object.keys(RW.FITNESS_GOALS).join(", ")}. Splits: auto, full, upperLower, ppl, upperLowerFull, pplul, arnold, bodypart, torsoLimbs. Use only those operations. Exercise names must be copied exactly from the lists below (the app matches them by name and rejects anything else); use at most 12 operations. Don't copy a load to a different exercise. For a change to today's workout (open or not), use "scope":"today"; with no workout open it changes only today's planned workout. Changes to the plan never need a workout open. For the workout in progress, use "scope":"today" with replace, remove, add, order, move or prescribe (sets, reps, load, rest) operations, naming exercises exactly as in today's workout. For corrections to past workouts or equipment limits, tell them to say it to Coach in one sentence (for example "yesterday my second bench set was 225 for 8, not 205"), which the app handles on the device. If pain or warning symptoms are mentioned, give safety guidance and don't add load.${names}` : "You can propose plan changes when the athlete asks for them; the app asks them to confirm before anything is saved.";
 }
 // A small, always-present picture of the rest of the app, so everyday questions don't need a read tool.
 // Food names go out only when the question is about eating; otherwise only the day's totals do.
+function coachEventLine(now=Date.now()){
+  const E=window.RWEventPrep, g=S.eventGoal;
+  if(!E?.eventSummary||!g?.event||!g.date)return "";
+  const sm=E.eventSummary(g,cardioEfforts(now),now,{level:S.profile?.experience});
+  if(!sm)return "";
+  if(sm.status!=="active")return `Event goal: ${E.EVENTS[g.event]?.label||g.event} on ${g.date} has passed; ask how it went and offer to set the next goal (Train for an event page).`;
+  const miles=S.settings.units!=="kg", d=km=>`${Math.round((miles?km/1.609344:km)*10)/10} ${miles?"mi":"km"}`;
+  const wk=sm.thisWeek?` This week's ${sm.thisWeek.kind==="ride"?"riding":"running"}: ${d(sm.thisWeek.doneKm)} of ${d(sm.thisWeek.targetKm)} target, ${sm.thisWeek.sessions} sessions, longest ${d(sm.thisWeek.longKm)}${sm.thisWeek.keySession?`, key session ${sm.thisWeek.keySession}`:""}.`:"";
+  const lift=g.liftId&&g.targetLb?` Goal: ${exOf(g.liftId)?.n||g.liftId} ${g.targetLb} lb one-rep max.`:"";
+  return `Event goal: ${sm.label} on ${g.date}, ${sm.daysLeft} days away, week ${sm.week} of ${sm.weeks} (${sm.phase}${sm.recovery?", recovery week":""}${sm.checkpoint?", test week":""}). Focus: ${sm.focus}${wk}${lift}${sm.predictedSeconds?` Predicted finish from their result: ${E.formatTime(sm.predictedSeconds)} (estimate).`:""}${sm.warnings?.length?` Notes: ${sm.warnings.join(" ")}`:""}${sm.standardNote?` ${sm.standardNote}`:""} The full plan is on the Train for an event page.`.slice(0,900);
+}
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
   if(S.settings.nutritionOn){
@@ -14086,6 +14195,8 @@ function coachAppSnapshot(question=""){
   }else lines.push("Nutrition is turned off in Settings.");
   const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
+  // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
+  try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
   lines.push(`Settings: units ${S.settings.units}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
   return lines.join("\n");
 }
@@ -17848,7 +17959,7 @@ async function askCloudCoach(q) {
     CHAT = result.saved ? next : result.current;
     if (!result.saved) toast("Your newer Coach chat was kept. The earlier reply wasn’t saved.");
     // The AI's routine change to today: applied and verified by the app, which then says exactly what changed.
-    if (aiToday && result.saved) { coachBusy = false; await offerActiveP(null, aiToday, `${aiToday.title}.`); }
+    if (aiToday && result.saved) { coachBusy = false; await offerActiveP(null, aiToday, `${aiToday.title}.`); if (aiToday.focus) setCoachFocus(aiToday.focus, null); }
     // The AI's app actions (commands, food, settings): run and verified by the app, which reports each result.
     if (toolActs.length && result.saved) { coachBusy = false; await coachRunToolActions(toolActs); }
   };
@@ -18336,6 +18447,16 @@ async function coachIntentTyped(q){
     const fmt=s=>s%60===0?`${s/60} min`:`${s} s`;
     await coachTodayChange(q,[{op:"add",exId,sets:hit.rounds,reps:`${hit.work} s hard`,rest:hit.recovery,load:"Hard (8/10)",why:"you asked"}],
       "Only today’s workout changes. Each round is a timed work block followed by easy recovery.",`Add ${hit.rounds} × ${fmt(hit.work)} hard / ${fmt(hit.recovery)} easy at the end`);
+    return true;
+  }
+  if(hit.action==="weight_step"&&ACTIVE){
+    const e=ACTIVE.exercises.find(x=>!x.skipped&&x.name===hit.exercise), open=e?.sets.filter(z=>!z.done&&z.t!=="w")||[], u=S.settings.units;
+    const w=Number(open.find(z=>Number(z.w)>0)?.w);
+    if(!e||!open.length){await coachPost(q,e?`${e.name} has no unfinished sets. Nothing changed.`:"That lift isn’t in this workout. Nothing changed.",{movementNoWriteAt:Date.now()});return true;}
+    if(!(w>0)){await coachPost(q,`What weight are you using for ${e.name}? Tell me and I’ll set it.`,{movementNoWriteAt:Date.now()});return true;}
+    const step=stepFor(e.exId,u)||(u==="kg"?2.5:5), after=Math.max(step,Math.round((w+(hit.heavier?step:-step))*100)/100);
+    await coachTodayChange(q,[{op:"weight",exercise:e.name,weight:after,unit:u,why:hit.heavier?"you said it’s too light":"you said it’s too heavy"}],
+      "Only today’s unfinished sets change.",`${e.name}: ${w} → ${after} ${u}`);
     return true;
   }
   if(hit.action==="correct_last"&&ACTIVE)return coachCorrectLastSet(q,hit);
@@ -20478,7 +20599,9 @@ function coachCloudChange(text) {
     if (S.settings.coachAutoApply !== false && !coachCapture && !big && !coachIsQuestion(coachAskingQ) && changes.every(c => c.op !== "?")) {
       const P = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
       if (P.diff.length && !P.fallback) {
-        coachAiTodayPending = {...P, expectedWorkout:JSON.stringify(ACTIVE)};
+        // The lift this change is about becomes the conversation's lift ("get rid of them", "make it 2").
+        const about = [...new Set(changes.map(c => c.op === "swap" ? c.to : c.exercise || (c.exId && EXI.get(c.exId)?.n)).filter(Boolean))];
+        coachAiTodayPending = {...P, expectedWorkout:JSON.stringify(ACTIVE), focus:about.length === 1 ? about[0] : null};
         return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim()};
       }
       return {content:content.replace(COACH_CLAIMED_CHANGE_SENTENCES, "").trim() + `\n\nI couldn’t apply that to today’s workout${P.rejected?.length ? `: ${P.rejected.slice(0, 3).join("; ")}` : ""}. Nothing changed.`};
@@ -22334,7 +22457,8 @@ async function coachActiveRemove(q,request){
   }
   if(hits.length>1){await coachPost(q,`More than one exercise matches: ${hits.map(e=>e.name).join(", ")}. Which one should come out? Nothing changed.`);return true;}
   const e=hits[0];
-  if(started(e)){await coachPost(q,`${e.name} already has logged sets, so I kept it in this workout. You can leave its remaining sets unticked. Nothing changed.`);return true;}
+  // A lift already underway can't come out of the workout, so "skip it" / "drop bench" finishes it here instead.
+  if(started(e)){coachSaid={original:q,canonical:`I'm done with ${e.name}`};coachIntentDepth++;try{await askUnwatched(coachSaid.canonical);}finally{coachIntentDepth--;coachSaid=null;}return true;}
   if(S.settings.coachAutoApply!==false&&!coachCapture){await coachTodayChange(q,[{op:"remove",exercise:e.name,why:"you asked to take it out",explicit:true}],`${e.name} comes out of this workout only. Your plan stays the same.`,`Remove ${e.name} from today`);return true;}
   await coachPost(q,`Here’s ${P0.name||"your workout"} without ${e.name}. Tap Accept to take it out of this workout; your plan stays the same.`,{movementNoWriteAt:Date.now()});
   if(route()==="coach"||coachCapture)showTodayChanges(P0,[{op:"remove",exercise:e.name,why:"you asked to take it out",explicit:true}],`${e.name} comes out of this workout only.`,null,`Remove ${e.name} from this workout`);
@@ -24345,9 +24469,18 @@ async function ask(q,options={}) {
 }
 // Intents that older, narrower handlers would misread during a workout ("that set was 6 reps not 8" is today's set,
 // not a History correction; "what's my target weight" is the next set, not a profile goal) run first.
-const COACH_EARLY_INTENTS=new Set(["correct_last","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
+const COACH_EARLY_INTENTS=new Set(["correct_last","weight_step","rest_target","finish_workout","volume_today","phase","redesign","add_focus","harder"]);
 async function askUnwatched(q,{typedHere=false}={}) {
   if (coachBusy) return;
+  // "Hm no, I'll stick with upper" / "nah, leave it as it is": a no with more words still declines the waiting review
+  // (it would otherwise be applied by the next "ok").
+  const waiting=!coachToolRun&&pendingCoachChange();
+  if(waiting&&/^(?:no|nope|nah|hm+,? no|actually,? no|wait,? no)\b[ ,.!]+\S/i.test(String(q).trim())&&
+     /\b(?:stick with|keep (?:it|the|my)|leave it|forget it|never ?mind|don'?t|do not|as (?:it )?is|the way it was|original|not that)\b/i.test(q)){
+    waiting.status="cancelled";coachChangeHandlers.delete(waiting.id);coachCompound=null;coachToolQueue=null;
+    await coachPost(q,"OK, I left that as it was. Nothing changed.");
+    return;
+  }
   // A new request (not a yes/no) drops any of the AI's actions still waiting their turn.
   if(!coachToolRun&&coachToolQueue&&!coachApprovalDirection(RWCoachActions.normalize(q),RWGuided.parse(q)))coachToolQueue=null;
   if(route()==="coach"&&!coachIntentDepth&&!pendingCoachChange()){
@@ -25460,6 +25593,16 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     // A new block for today only (Coach "add 10 minutes on the bike"): library, equipment and avoidance rules apply.
     if (c.op === "add") {
       const x = EXI.get(c.exId);
+      // Adding a lift that's already here: one that was taken out comes back ("put rows back"); one still in the
+      // workout gets the extra sets ("add a set to overhead press").
+      const here = x && exs.find(e => e.exId === x.id);
+      if (here?.skipped && !started(here)) { delete here.skipped; diff.push(`Put ${here.name} back in — ${c.why || "you asked"}`); continue; }
+      if (here && !here.skipped && here.kind !== "cardio") {
+        const n = Math.min(10, here.sets.length + Math.max(1, Math.min(5, Number(c.sets) || 1))), lastWork = [...here.sets].reverse().find(z => z.t === "n");
+        while (here.sets.length < n) here.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false});
+        if (here.target) here.target.sets = here.sets.length;
+        diff.push(`${here.name}: ${here.sets.length} sets — ${c.why || "you asked"}`); continue;
+      }
       const bad = !x ? "that exercise isn't in the library" : !hasEquip(x.e, eq) ? `${x.n} needs equipment you don't have here`
         : !allowed(x, {...trainingProfile(), equipment:eq}) ? `${x.n} conflicts with your activity choices or avoidance rules`
         : exs.some(e => e.exId === x.id && !e.skipped) ? `${x.n} is already in today's session` : null;
@@ -25474,7 +25617,7 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     }
     const named = RWCoachActions.matchExercise(String(c.exercise||""), coachKnownExercises(), exs.map(x => x.exId));
     const e = exs.find(x => x.name === c.exercise) || (named && exs.find(x => x.exId === named.id && !x.skipped)); if (!e) { rejected.push(`"${c.exercise}" isn't in today's session`); continue; }
-    if (started(e) && c.op !== "sets" && c.op !== "reps" && c.op !== "rest" && c.op !== "weight") { rejected.push(`${e.name} already has logged sets`); continue; }
+    if (started(e) && !["sets","reps","rest","weight","move_next","move_last","order"].includes(c.op)) { rejected.push(`${e.name} already has logged sets`); continue; }
     if (c.op === "remove") { if (e.role === "main" && !c.explicit) { rejected.push(`won't remove the main lift ${e.name}`); continue; } e.skipped = "time"; diff.push(`Skip ${e.name} — ${c.why || ""}`); }
     else if (c.op === "swap") { const x = byName(c.to) || RWCoachActions.matchExercise(String(c.to||""), coachKnownExercises(), []); const bad = x ? validateSwap(x.id, eq, exs, e.uid,trainingProfile(),e) : "not in the exercise library"; if (bad) { rejected.push(`${c.to}: ${bad}`); continue; } diff.push(`${e.name} → ${x.n} — ${c.why || ""}`); applySwap(e, x); }
     else if (c.op === "sets") { const n = Math.max(1, Math.min(6, +c.sets || 0)); const doneN = e.sets.filter(z => recordedSet(e,z)).length; if (n < doneN) { rejected.push(`${e.name}: can't go below sets already done`); continue; } if (e.sets.length === n) continue; if (e.sets.length > n) withOpenSets(e,n-doneN); const lastWork = [...e.sets].reverse().find(z => z.t === "n"); while (e.sets.length < n) e.sets.push({id:uid(), t:"n", w:lastWork?.w ?? "", u:lastWork?.u || S.settings.units, r:"", rpe:"", min:"", dist:"", done:false}); if (e.target) e.target.sets = e.sets.length; diff.push(`${e.name}: ${n} sets — ${c.why || ""}`); }
@@ -25499,7 +25642,6 @@ function buildTodayChanges(P0, changes, explain, mins = null, title = "Coach sug
     else if (c.op === "order") {
       const o = exs.find(x => x.name === c.other && !x.skipped);
       if (!o) { rejected.push(`"${c.other}" isn't in today's session`); continue; }
-      if (started(o)) { rejected.push(`${o.name} already has logged sets`); continue; }
       const ie = exs.indexOf(e), io = exs.indexOf(o);
       if (c.before) { if (ie < io) { rejected.push(`${e.name} is already before ${o.name}`); continue; } exs.splice(ie, 1); exs.splice(io, 0, e); diff.push(`Do ${e.name} before ${o.name} — ${c.why || ""}`); }
       else { exs[ie] = o; exs[io] = e; diff.push(`Swap the order of ${e.name} and ${o.name} — ${c.why || ""}`); }
