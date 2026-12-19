@@ -85,6 +85,27 @@ async def main():
         await expect(guide.get_by_role("heading", name="Breathing and tempo")).to_have_count(1)
         await expect(guide.get_by_role("heading", name="Safety")).to_have_count(1)
         await guide.get_by_role("button", name="Close", exact=True).click()
+        # A date-only import counts on its entered day, not its placeholder
+        # timestamp. An invalid supplied day and a calendar marker do not count.
+        expected = await page.evaluate("""async()=>{
+          const day=new Date(), stamp=+day-60*864e5, entered=ymd(day);
+          const rows=[['lib-date-only',entered,210,false],['lib-bad-date','2026-02-30',990,false],['lib-marker',entered,880,true]];
+          for(const [id,recordedDate,weight,completionOnly] of rows)
+            await RWDB.put('sessions',id,{id,name:id,start:stamp,end:stamp+1800000,dateOnly:true,recordedDate,completionOnly,
+              exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
+                sets:[{id:'a',t:'n',w:String(weight),u:'lb',r:'5',done:true}]}],prs:[]});
+          return fmtDate(+parseYmd(entered));
+        }""")
+        await page.reload()
+        await page.wait_for_function("()=>window.__brLaunch?.isReady?.()!==false&&typeof exDetail==='function'")
+        await page.evaluate("()=>exDetail('barbell-bench-press')")
+        newest=guide.locator(".ex-history-list li").first
+        await expect(newest).to_contain_text(expected)
+        await expect(newest).to_contain_text("210 × 5")
+        await expect(guide.locator(".ex-history-stats > div").first.locator("b")).to_have_text("5")
+        await expect(guide.locator(".ex-history")).not_to_contain_text("990")
+        await expect(guide.locator(".ex-history")).not_to_contain_text("880")
+        await guide.get_by_role("button", name="Close", exact=True).click()
         await page.evaluate("()=>exDetail('dumbbell-lateral-raise')")
         await expect(page.locator("#sheet")).to_contain_text("You haven't logged this exercise yet")
         await browser.close()

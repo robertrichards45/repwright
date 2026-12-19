@@ -10763,15 +10763,20 @@ const PATTERN_NOTES = {
 // The athlete's own record on one exercise: how often, how recently, and the top set of recent sessions.
 function exerciseHistory(exId) {
   const rows = [];
-  for (const s of SESS) for (const e of s.exercises || []) {
-    if (e.exId !== exId) continue;
-    const done = (e.sets || []).filter(z => z.done && z.t !== "w");
-    if (!done.length) continue;
-    let top = null;
-    for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
-    rows.push({start: s.start, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+  for (const s of SESS) {
+    if (s.completionOnly || !Number.isFinite(s.start)) continue;
+    const day = progressWorkoutDay(s);
+    if (!Number.isFinite(day)) continue;
+    for (const e of s.exercises || []) {
+      if (e.exId !== exId) continue;
+      const done = (e.sets || []).filter(z => z.done && z.t !== "w");
+      if (!done.length) continue;
+      let top = null;
+      for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
+      rows.push({start: s.start, day, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+    }
   }
-  rows.sort((a, b) => b.start - a.start);
+  rows.sort((a, b) => b.day - a.day || b.start - a.start);
   return rows;
 }
 function exerciseHistorySection(x) {
@@ -10783,9 +10788,9 @@ function exerciseHistorySection(x) {
   const barH = v => !v ? 8 : max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
   const best = rows.reduce((a, b) => (b.e1 > a.e1 ? b : a), rows[0]);
   return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
-    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].start).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
-    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.start))}.</p>` : ""}
-    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.start))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
+    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].day).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
+    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.day))}.</p>` : ""}
+    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
 }
 const guideWorkoutContext=new WeakMap();
 function activeWrittenGuideContext(button){
