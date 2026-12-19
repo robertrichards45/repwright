@@ -1879,6 +1879,14 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.planBulkLoad(program, {delta:-10, percent:true, kind:"main", scope:"week", currentWeek:1, week:1}).rows[0].after, "165 lb");
     assert.equal(C.planBulkLoad(program, {delta:-500, unit:"lb", kind:"main", scope:"program", currentWeek:1}).reason, "zero");
   });
+  test("a swap said with every week or a weekday plural changes the plan, and the tail isn't part of the new exercise", () => {
+    assert.deepEqual(C.parseReplace("swap bench for incline bench every week"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.deepEqual(C.parseReplace("replace squats with leg press on Fridays"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("replace squats with leg press every Friday"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("swap bench for incline bench from now on"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.equal(C.parseReplace("replace squats with leg press on friday").scope, "date");
+    assert.equal(C.parseReplace("swap bench for incline bench today").scope, "current");
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
