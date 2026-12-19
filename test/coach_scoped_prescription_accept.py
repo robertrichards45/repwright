@@ -1,6 +1,6 @@
 """Universal editing: asking Coach to change one exercise's sets, reps, weight or rest for one day or week ("make
 lateral raises 4x10 on tomorrow's workout", "change the rest on lateral raises to 90 seconds this week") changes only
-those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
+those workouts, asks which weeks for a bare weekday (and next workout or every one when no day is said, also for "increase bench by 5 lb", "add 2 reps to bench", "add 2 sets to bench" and "my squat should be 3x5 at 235"; "add another training day on Saturday" asks which workout to repeat; "increase all my weights by 5 lb" asks which weeks; "make lateral raises the first exercise every week" reorders; "drop my leg day every week" finds the Lower day; "replace lunges with goblet squats on Fridays" swaps that weekday in every week; "rename Upper A to Push Day" renames the planned day; "do 4 sets of 8 on bench every week" goes straight to review), saves only through the review card, and can be undone. Synthetic
 plan, no AI consent, all non-loopback traffic blocked."""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright, expect
@@ -404,6 +404,18 @@ async def main():
         r = await say("undo that")
         await expect(r).to_contain_text("Undone.")
         await restored(); check(True, "undo put every weight back")
+
+        # "Make lateral raises the first exercise every week" reorders every day that has them
+        card = await say("make lateral raises the first exercise every week")
+        await expect(card.locator('[data-act="coachChangeConfirm"]')).to_be_visible()
+        check(await page.evaluate(BLOCKS) == original, "the first-exercise review saves nothing")
+        await card.locator('[data-act="coachChangeConfirm"]').click()
+        await expect(answers.last).to_contain_text("Saved to your plan")
+        days = await page.evaluate(DAYS)
+        check(all(d[2][0] == "dumbbell-lateral-raise" for d in days if 4 in d[0] and "dumbbell-lateral-raise" in d[2]), f"later weeks start with lateral raises {days}")
+        r = await say("undo that")
+        await expect(r).to_contain_text("Undone.")
+        await restored(); check(True, "undo put the order back")
 
         # "Replace lunges with goblet squats on Fridays" swaps that lift on that weekday in every week, with no question
         card = await say(f"replace lunges with goblet squats on {squat_day}s")
