@@ -1352,7 +1352,7 @@ async def apple_music_stays_in_train(browser):
     auth=await requested(1)
     assert auth["action"]=="authorize"
     await deliver(auth,{"ok":False,"reason":"permission"})
-    await expect(status).to_have_text("Allow Apple Music access in Workout music first.")
+    await expect(status).to_have_text("iPhone didn’t allow BeyondRep to use Apple Music, and it won’t ask again from here. Open iPhone Settings → Apps → BeyondRep and turn on Media & Apple Music, then come back and tap Play music.")
     await expect(panel).to_be_visible()
     await expect(page).to_have_url(BASE+"/#train")
     await panel.get_by_role("button",name="Allow Apple Music access").click()
