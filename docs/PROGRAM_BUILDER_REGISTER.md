@@ -231,3 +231,17 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
   - Easy sessions fill the remaining days without lifting first, with at least 3 km running or 10 km riding. Sessions placed on lifting days are marked "after lifting".
 - Lifting days come from the active program's current week. The event page shows a Monday–Sunday list with a ✓ and the logged distance on days already done. The Today event card shows today's session, or that none is planned today, or that it's done.
 - This doesn't touch the program generator. Tests: unit tests, the stress matrix (every event, history and lifting pattern), and `event_prep_accept`.
+
+### Session checkpoint (2026-12-18, ~23:50 ET)
+- Branch `main`; the latest of my commits are listed in `git log`. All pushed; npm test (1,078) and the event, watch and reminder Chromium suites are green.
+- Shipped tonight, beyond event prep:
+  - Talk to Coach shows Confirm and Cancel for proposed changes, and they work during a call; both sides of the live conversation carry over for 20 minutes.
+  - Workout reminders arrive as iPhone notifications.
+  - Apple Watch app with the redesign and Log set.
+  - Watch face complication.
+  - Coach can see the saved event.
+  - Weekly run and ride schedule around lifting days.
+  - Details are in the project doc `claude/widget-watch-health-plan.md` and in DEVELOPMENT_COORDINATION.md.
+- Still needs checking on the device: the widget content, the Health save, reminders arriving, Log set from the watch, the complication.
+- Known pre-existing failure: `coach_spoken_rest_accept` scenario `peer-unrelated-held-read`. It's in Dot's audio area, fails the same way without these changes, and is noted for Dot.
+- Deferred: making the Builder's program generator event-aware, i.e. placing cardio days by the weekly targets. Today the event page and the Today card hold the schedule.
