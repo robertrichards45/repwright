@@ -108,9 +108,8 @@ How it works:
   goal, days within 10% of the calorie goal and days at the water target. Days with nothing logged are shown as
   not logged, never zero; today is excluded from averages while it is still counting (`RWNutrition.weekTrend`).
 
-Also on #927: the pre-existing `nutrition_accept.py` failure is fixed. "I might eat…" stays local, a superseded
-portion is saved before the AI-trainer path (that path refused with "changed in another tab"), and only an
-unknown food goes to the AI trainer. The test now covers that fallback and passes end to end.
+Also on #927: main's #926 now owns which food messages go to the AI trainer. This branch adds only the fix that
+saves a superseded pending portion before that path (it refused with "Your Coach chat changed in another tab").
 
 Evidence: `npm test` 1,106 pass (new `hydration`, more `nutrition-core`). Browser: `nutrition_premium_accept.py`
 extended (copy and undo, fiber kept or dropped, water add/undo/settings/reload, Coach answers without writes);
