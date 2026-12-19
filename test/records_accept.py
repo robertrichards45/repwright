@@ -235,9 +235,17 @@ async def progress_milestones_show_verified_dates(browser):
              make('timed','Timed record',9,null,'3.5'),make('invalid','Unverified date',11,'2026-12-99','6'),
              make('future','Future date',6,'2026-12-18','7'),make('aged','Outside range',5,'2026-08-21','8')])
             await RWDB.put('sessions',s.id,s.id==='aged'?{...s,prs:[]}:s);
+          const legacy=Date.UTC(2026,7,20,12);
+          await RWDB.put('sessions','legacy-date-only',{id:'legacy-date-only',name:'Legacy date only',start:legacy,
+            dateOnly:true,exercises:[],prs:[]});
           return RWDB.all('sessions');
         }""")
         await page.reload()
+        totals=page.get_by_role("region",name="Training totals").locator(".fp-tile")
+        await expect(totals.filter(has_text="All workouts")).to_have_text(re.compile(r"5\s*All workouts"))
+        await expect(totals.filter(has_text="This month")).to_have_text(re.compile(r"3\s*This month"))
+        await expect(totals.filter(has_text="Records set")).to_have_text(re.compile(r"3\s*Records set"))
+        await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 3 workouts$"))
         milestones=page.get_by_role("region",name="Milestones")
         await expect(milestones.locator(".li b")).to_have_text(["Latest record","Timed record","Earlier record"])
         for name,date in [("Latest record","Dec 10"),("Timed record","Dec 9"),("Earlier record","Dec 7")]:
