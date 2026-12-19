@@ -95,6 +95,13 @@ async def main():
         assert await st() == before, "a question that starts with 'ok' never confirms a waiting change"
         print("  ok 'ok, which is better…?' is a question, not a yes")
 
+        await fresh()
+        before = await st()
+        await say("what's my best row ever?", "Your best row is 100 lb. You could push it today.\n" + BLOCK([{"op":"prescribe","exercise":"Seated cable row","load":"110 lb"}]))
+        assert await st() == before, "a question never changes the workout on its own"
+        if await page.locator("#sheet").count(): await page.locator("#sheet [data-act=close]").first.click()
+        print("  ok a question's change block is reviewed, never applied on its own")
+
         n0 = len(calls)
         r = await say("can you change my plan?")
         assert len(calls) == n0 and "What should change" in r, r

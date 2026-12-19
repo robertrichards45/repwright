@@ -14012,8 +14012,8 @@ function coachChangeHistory(){
 }
 let coachForceChangeProtocol=false;
 // "I've updated your plan", "changes have been made", "I swapped …": a claim that something was saved.
-const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
-const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
+const COACH_CLAIMED_CHANGE=/\b(?:i(?:'|’)ll|i will)\s+(?:ensure|make sure)\b|\b(?:i(?:'|’)ve|i have|i)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted|switched|moved|increased|decreased|lowered|raised)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|(?:^|[.!\n]\s*)(?:adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s+(?:\d+\s+|the\s+|your\s+|an?\s+|one\s+|two\s+|three\s+)|\b(?:changes?|updates?|adjustments?)\s+(?:have been|has been|were|was|are)\s+(?:made|saved|applied|done|updated)\b|\b(?:your|the)\s+(?:plan|program|workout|routine)\s+(?:has been|is now|was)\s+(?:updated|changed|adjusted)\b|\bdoing (?:it|that) now\b|\b(?:i(?:'|’)ll|i will|i(?:'|’)m going to)\s+(?:now\s+)?(?:remember|note|keep that in mind|log|track|record|save|forget|disregard|stop)\b|\bnoted (?:your|that|it)\b|\bi(?:'|’)ve noted\b|\bi won(?:'|’)t (?:consider|use|change|adjust)\b|\bi will no longer\b|(?:^|[.!,]\s*)logging\s+\w+|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|switched|updated|set to)\b|\b(?:now\s+)?(?:logged|recorded|saved) (?:for|as|to) (?:today|you|your)\b|(?:^|[.!,]\s*)(?:starting|extending|enabling|disabling|logging|recording|saving|turning)\s+(?:a\s+|the\s+|your\s+|it\b|rpe\b|off\b|on\b)|\bi(?:'|’)?m\s+(?:now\s+|also\s+)?(?:changing|removing|adding|increasing|reducing|lowering|raising|switching|swapping|moving|setting|updating|adjusting|restoring|putting|dropping|cutting|bumping)\b|\b(?:i\s+)?propos(?:e|ing)\s+(?:to\s+|that\s+|we\s+|changing|moving|adding|removing|restoring|putting|setting|increasing|reducing|swapping|replacing|the\s+)|\bconfirm to apply\b|\bapplying (?:this|that|the) change\b|(?:^|[.!,]\s*)(?:switching|increasing|reducing|restoring|lowering|raising)\s+(?:to\s+|the\s+|your\s+|rest\b|it\b)/i;
+const COACH_CLAIMED_CHANGE_SENTENCES=/[^.!?\n]*(?:\b(?:i(?:'|’)ve|i have)\s+(?:now\s+)?(?:updated|changed|made|swapped|replaced|added|removed|adjusted|modified|saved|applied|logged|recorded|noted|scheduled|set|turned|deleted)\b|\b(?:i(?:'|’)ll|i will|let me)\s+(?:now\s+|also\s+|just\s+|go ahead and\s+)?(?:add|set|make|propose|bump|knock|swap|switch|move|remove|drop|reduce|lower|raise|increase|decrease|change|update|adjust|replace|lighten|cut|shorten|extend|flip|reorder|put)\b|\b(?:i(?:'|’)ll|i will)\s+(?:now\s+)?(?:remember|note|log|record|save)\b|\bnoted (?:your|that|it)\b|\b(?:is|are|has been|have been|was|were)\s+(?:now\s+)?(?:recorded|logged|saved|stored|turned (?:on|off)|enabled|disabled|updated)\b|^\s*(?:starting|extending|enabling|disabling|logging|recording|saving|turning|adding|updating|setting|changing|adjusting|bumping|swapping|switching|removing|moving|replacing|reducing|lowering|raising|increasing|flipping|reordering|dropping|cutting)\s|\b(?:changes?|updates?)\s+(?:have been|were)\s+(?:made|saved|applied)\b)[^.!?\n]*[.!?]?/gi;
 function coachChangeProtocol(question) {
   const followUp = coachForceChangeProtocol || COACH_APPLY_FOLLOWUP.test(question) && coachRecentPlanTalk();
   // Coach can always make changes, like a real coach: the protocol goes with every question once they have a plan
@@ -17544,10 +17544,14 @@ const COACH_TOOL_NAMES=new Set(["read","command","food_log","setting","nutrition
 // app's tools is read the same way (and never shown to the athlete as raw JSON).
 function coachExtractTools(text){
   let rest=String(text||""), calls=[];
-  const take=raw=>{try{const j=JSON.parse(raw.trim());const list=(Array.isArray(j)?j:Array.isArray(j?.calls)?j.calls:[j]).filter(c=>c&&typeof c==="object"&&COACH_TOOL_NAMES.has(c.tool));
-    if(list.length){calls.push(...list);return true;}}catch{}return false;};
+  const one=raw=>{try{const j=JSON.parse(raw.trim());return (Array.isArray(j)?j:Array.isArray(j?.calls)?j.calls:[j]).filter(c=>c&&typeof c==="object"&&COACH_TOOL_NAMES.has(c.tool));}catch{return null;}};
+  // One JSON value, or several objects one per line in the same fence.
+  const take=raw=>{let list=one(raw);
+    if(!list){const lines=String(raw).split(/\n+/).map(l=>l.trim()).filter(Boolean);const parts=lines.map(one);if(lines.length&&parts.every(Boolean))list=parts.flat();}
+    if(list?.length){calls.push(...list);return true;}return false;};
   rest=rest.replace(/```(?:beyondrep-tools|json|javascript)?\s*([\s\S]*?)```/gi,(all,body)=>/beyondrep-change/i.test(all)?all:take(body)?"":all);
   rest=rest.replace(/^[ \t]*(\{[^\n]*"tool"\s*:[^\n]*\}|\[[^\n]*"tool"\s*:[^\n]*\])[ \t]*$/gm,(all,body)=>take(body)?"":all);
+  rest=rest.replace(/```(?:json|javascript|beyondrep-tools)?\s*```/gi,"");
   return {text:rest.replace(/\n{3,}/g,"\n\n").trim(),calls:calls.slice(0,6)};
 }
 // A change block aimed at something that isn't the workout or plan (settings, food, memory, body) is turned into the
@@ -17557,7 +17561,8 @@ function coachToolsFromChangeBlock(text){
   if(!m)return null;
   let j;try{j=JSON.parse(m[1].trim());}catch{return null;}
   const scope=String(j?.scope||"").toLowerCase(), ops=Array.isArray(j?.operations)?j.operations:[];
-  if(!/^(?:settings?|app|preferences?|nutrition|food|diet|memory|body|profile)$/.test(scope))return null;
+  const settingOps=ops.filter(o=>[o?.key,o?.setting,o?.from,o?.to].some(k=>k==="setting"||Object.hasOwn(COACH_SETTING_KEYS,String(k||""))));
+  if(!/^(?:settings?|app|preferences?|nutrition|food|diet|memory|body|profile)$/.test(scope)&&!(ops.length&&settingOps.length===ops.length))return null;
   const calls=[];
   for(const o of ops){
     const key=o?.key||o?.setting||(o?.from&&COACH_SETTING_KEYS[o.from]?o.from:null)||(o?.to&&COACH_SETTING_KEYS[o.to]?o.to:null);
@@ -17633,9 +17638,10 @@ async function coachReadTools(calls){
 async function coachRunCommand(text){
   const said=String(text||"").replace(/\s+/g," ").trim().slice(0,200);
   if(!said)return {ok:false};
-  const before=CHAT.length, prevReplay=coachReplay;
-  coachToolRun={cloud:false};coachReplay=true;
-  try{await askUnwatched(said,{typedHere:true});}catch{}finally{coachReplay=prevReplay;}
+  const before=CHAT.length, prevReplay=coachReplay, prevBusy=coachBusy;
+  // A queued command can run from inside a confirmation (busy); it's this same turn's work, so it runs now.
+  coachToolRun={cloud:false};coachReplay=true;coachBusy=false;
+  try{await askUnwatched(said,{typedHere:true});}catch{}finally{coachReplay=prevReplay;coachBusy=prevBusy;}
   const run=coachToolRun;coachToolRun=null;
   // Some on-device actions open a short review sheet and finish a moment later (auto-confirmed when allowed).
   await new Promise(r=>setTimeout(r,500));
@@ -17647,7 +17653,11 @@ async function coachToolFoodLog(call){
   const day=coachToolDay(call.date);
   const meal=["breakfast","lunch","dinner","snack"].includes(String(call.meal).toLowerCase())?String(call.meal).toLowerCase():"snack";
   const num=(v,max)=>{const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=max?Math.round(n*10)/10:undefined;};
-  const items=(Array.isArray(call.items)?call.items:[]).slice(0,12).map(x=>({id:uid(),name:String(x?.name||"").replace(/[<>`{}]/g,"").trim().slice(0,120),
+  // "Same breakfast as yesterday": an item named without numbers takes them from the latest diary entry of that name.
+  const recent=name=>{const n=String(name||"").trim().toLowerCase();if(!n)return null;
+    for(let i=0;i<14;i++){const hit=(FOOD[ymd(addDays(new Date(),-i))]||[]).findLast?.(f=>String(f?.name||"").trim().toLowerCase()===n);if(hit&&Number.isFinite(Number(hit.cal)))return hit;}return null;};
+  const filled=(Array.isArray(call.items)?call.items:[]).map(x=>x&&x.cal==null&&recent(x.name)?{...recent(x.name),...Object.fromEntries(Object.entries(x).filter(([,v])=>v!=null)),name:x.name}:x);
+  const items=filled.slice(0,12).map(x=>({id:uid(),name:String(x?.name||"").replace(/[<>`{}]/g,"").trim().slice(0,120),
     cal:num(x?.cal,5000),protein:num(x?.protein,500),carbs:num(x?.carbs,1000),fat:num(x?.fat,500),src:"Coach estimate (confirmed)",coachMeal:meal}))
     .filter(x=>x.name&&x.cal!==undefined).map(x=>Object.fromEntries(Object.entries(x).filter(([,v])=>v!==undefined)));
   if(!day||!items.length)return coachPost(null,"I couldn’t turn that into diary entries with calories, so nothing was logged.");
@@ -17669,6 +17679,9 @@ async function coachToolSetting(call){
   const key=String(call.key||""), check=COACH_SETTING_KEYS[key];
   let value=call.value;
   if(key==="restDefault")value=Math.round(Number(value));
+  if(key==="workoutDayStart"&&typeof value==="string"){const m=/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/i.exec(value.trim());
+    if(m){let h=Number(m[1]);const mi=Number(m[2]||0);if(m[3])h=h%12+(/^p/i.test(m[3])?12:0);if(h<24&&mi<60)value=String(h).padStart(2,"0")+":"+String(mi).padStart(2,"0");}}
+  if(key==="units"&&typeof value==="string")value=/^k/i.test(value)?"kg":/^(?:lb|pound)/i.test(value)?"lb":value;
   if(typeof value==="string"&&/^(?:true|false|on|off)$/i.test(value)&&key!=="units"&&key!=="workoutDayStart")value=/^(?:true|on)$/i.test(value);
   if(!check||!check(value))return coachPost(null,`I can’t set ${COACH_SETTING_LABELS[key]||"that setting"} to that from Coach. Nothing changed.`);
   const expected=coachSettingValue(key);
@@ -17751,7 +17764,7 @@ async function askCloudCoach(q) {
     const box = document.createElement("div"); box.className = "msg a"; box.innerHTML = '<span class="spin"></span>';
     $("#chat")?.appendChild(box);
     const outgoing = window.RWMemory?.outboundChat?.(pending) ?? [{role:"user",content:q}];
-    coachAiTodayPending = null;
+    coachAiTodayPending = null; coachAskingQ = q;
     let r = await aiCall({task:"coach",system:coachSystem(q),messages:outgoing},"the AI coach");
     if (CHAT !== pending) return; // This tab started a new chat while the request was in flight.
     // App tools: reads are answered from this device and the AI replies again with the data (one extra round at most).
@@ -20379,6 +20392,12 @@ function coachTodayOpsFromAi(ops){
   }
   return out;
 }
+let coachAskingQ="";
+function coachIsQuestion(q){
+  const t=String(q||"").trim().toLowerCase().replace(/[’]/g,"'");
+  if(!t||/^(?:can|could|would|will) you\b|^please\b/.test(t))return false;
+  return /\?$/.test(t)||/^(?:what|what's|how|how's|why|when|which|who|is|are|am|do|does|did|should|would|could i|can i|will i|was|were)\b/.test(t);
+}
 function coachCloudChange(text) {
   let {text:content, proposal, error} = RWCoachActions.extractProposal(text);
   const p = prog();
@@ -20407,7 +20426,8 @@ function coachCloudChange(text) {
     // Clear, small changes to today apply at once (with Undo) when the athlete allows it, exactly like typed ones;
     // the app saves, verifies and reports them. Anything that replaces several lifts is still reviewed.
     const big = changes.filter(c => c.op === "remove" || c.op === "swap").length > 2 || changes.length > 5;
-    if (S.settings.coachAutoApply !== false && !coachCapture && !big && changes.every(c => c.op !== "?")) {
+    // A question ("what's my best bench now?") never changes the workout on its own; the AI's idea is reviewed instead.
+    if (S.settings.coachAutoApply !== false && !coachCapture && !big && !coachIsQuestion(coachAskingQ) && changes.every(c => c.op !== "?")) {
       const P = buildTodayChanges(ACTIVE, changes, proposal.reason || "", null, proposal.title || "Coach’s change for today");
       if (P.diff.length && !P.fallback) {
         coachAiTodayPending = {...P, expectedWorkout:JSON.stringify(ACTIVE)};

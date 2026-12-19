@@ -283,6 +283,19 @@ no false completion claims).
   registry advertises (17) is handled on the device; on-device "couldn't match …" replies hand over to the AI.
   Food names reach the AI only when the question is about eating (otherwise only daily totals), keeping workout prompts free of diary contents (`mixed_coach_recovery_accept`).
   Spent ~$3.55 of $5: about $1.45 left for the measurement run.
+- 2026-12-19 real-AI dialogue run 4 (after B22; a001–a040 + d001–d030; 385 requests, ~$1.29, cumulative **~$4.84 of
+  $5 — budget used up**): 288/339 turns correct (85%); workout conversations 143/167 (86%), whole-app conversations
+  145/172 (84%); app-state checks after a yes 10/21. Remaining failure patterns: the AI still says "I'll remember",
+  "noted your weight", "logging a banana" without the block (the block arrives one turn late), puts several tool lines
+  in one ```json fence, asks for food portions/brands, treats "switch everything to kilograms" as converting loads,
+  sends a workout change in answer to a question; a queued command after a confirmation was skipped (busy).
+- B23 (fixes, mocked-AI tests only — no budget left to re-measure): several tool lines in one fence; queued commands
+  run after a confirmation; more claim phrasings trigger the retry; food named without numbers takes them from the
+  latest diary entry of that name; workout-day times like "4 am" and "kilograms" are normalized; a question's change
+  block is always reviewed, never auto-applied; prompt rules for units, auto-apply and memory requests.
+  **Status: 98% not reached (85% of turns in the last real-AI run). More real-AI budget is needed to measure B23.**
+- 2026-12-19 01:27 UTC: one more dispatch spent the last ~$0.16 (48 requests, d001–d009, before B23 was deployed);
+  the ledger now reads ~$5.00 of $5 and the harness refuses further paid runs until the owner raises the budget.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:

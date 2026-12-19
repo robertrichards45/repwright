@@ -29,7 +29,9 @@ async def main():
         await page.evaluate(SEED, True)
         today = await page.evaluate("()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}")
         await page.evaluate("""async(day)=>{const s=await RWDB.get('kv','state');Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',nutritionOn:true,restDefault:90});
-          s.coachMemory=[];await RWDB.put('kv','state',s);await RWDB.put('meals',day,[{id:'f1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);}""", today)
+          s.coachMemory=[];await RWDB.put('kv','state',s);await RWDB.put('meals',day,[{id:'f1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);
+          const y=new Date(Date.now()-864e5),yd=y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');
+          await RWDB.put('meals',yd,[{id:'o1',name:'Oatmeal',cal:300,protein:10,carbs:54,fat:5}]);}""", today)
         await page.goto(BASE+"/#today"); await page.reload(); await page.wait_for_function(READY)
         await page.goto(BASE+"/#coach"); await page.locator("#coachIn").wait_for()
         async def say(words, ai_text=None):
@@ -123,6 +125,23 @@ async def main():
         assert len(calls) == n0 + 2 and "is recorded" not in r and "198" in r and "Save it?" in r, r
         await say("no")
         print("  ok a reply that says something was recorded is asked once more for the block, and the app runs it")
+
+        r = await say("noted, also remember I train mornings and turn on rpe", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n{"tool":"command","text":"remember that I train mornings"}\n```')
+        assert "Change Show RPE to On?" in r and "```" not in r, r
+        r = await say("yes")
+        assert "Save “I train mornings” to Coach memory?" in r, ("a queued command runs after a confirmation", r)
+        await say("yes")
+        assert any("mornings" in m for m in (await state())["memory"]), await state()
+        print("  ok several calls in one json fence are queued; a queued command runs after the previous yes")
+        r = await say("put yesterday's oatmeal in for today", 'Here.\n' + TOOLS([{"tool":"food_log","meal":"breakfast","items":[{"name":"Oatmeal"}]}]))
+        assert "about 300 kcal" in r, ("an item named without numbers takes them from the diary", r)
+        await say("no")
+        print("  ok food named without numbers takes them from the latest diary entry of that name")
+        n0 = len(calls)
+        r = await say("weighed 199 today", ["Noted your weight at 199 pounds.", "Logging.\n" + TOOLS([{"tool":"command","text":"I weighed 199 pounds today"}])])
+        assert len(calls) == n0 + 2 and "Save it?" in r, r
+        await say("no")
+        print("  ok 'noted your weight' without a block is asked once more for it")
 
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
         assert (await state())["rest"] == 120 and "Nothing changed" in r, r
