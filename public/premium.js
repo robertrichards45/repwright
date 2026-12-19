@@ -1114,6 +1114,16 @@ window.RWPremium = (() => {
       const midpoint=Math.floor(weeks/2);
       return [{weeks:range(1,midpoint-1),mode:"base"},{weeks:[midpoint],mode:"recovery"},{weeks:range(midpoint+1,weeks),mode:"review"}];
     }
+    // Event taper: when the event falls in or within a week after the program's last week, that last week
+    // becomes a lighter taper (the recovery prescription: half the sets, easy effort) so the athlete arrives fresh.
+    function withEventTaper(specs,weeks,cfg,today=Date.now()) {
+      if(!cfg.eventDate||weeks<4||!/^\d{4}-\d{2}-\d{2}$/.test(cfg.eventDate))return specs;
+      const daysToEvent=(Date.parse(cfg.eventDate+"T12:00")-today)/864e5;
+      if(!(daysToEvent>=(weeks-1)*7&&daysToEvent<=(weeks+1)*7))return specs;
+      const last=specs.at(-1);
+      if(last.mode==="recovery"||last.weeks.length<2)return specs;
+      return [...specs.slice(0,-1),{...last,weeks:last.weeks.slice(0,-1)},{weeks:[last.weeks.at(-1)],mode:"taper"}];
+    }
     function recoveryPrescription(item) {
       if (item.kind==="strength") return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy effort; leave at least 4 reps in reserve"};
       if (item.kind==="cardio") {
@@ -1619,7 +1629,7 @@ window.RWPremium = (() => {
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
       const preferenceSummary = [names.length ? `${cfg.onlyActivities ? "Activity choices" : "Activities prioritized"}: ${names.join(", ")}.` : "", cfg.noWeights ? "Weights and strength machines are excluded." : ""].filter(Boolean).join(" ");
-      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
+      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:withEventTaper(offlinePhaseSpecs(weeks,cfg),weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
       let blocks, research, phaseDefaults = null;
       if (useAI) {
         const groups = candidates.filter(x=>!balanceDrillIds.has(x.id)).reduce((out,x)=>((out[x.p] ||= []).push(x),out),{});
@@ -1666,9 +1676,9 @@ window.RWPremium = (() => {
             }
           }
           const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
-          return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
-          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
-          days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
+          return offlineSpecs.map(spec=>({name:spec.mode==="taper"?"Event taper":spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
+          note:spec.mode==="taper"?`Lighter week before your event on ${new Date(cfg.eventDate+"T12:00").toLocaleDateString()}: same exercises, fewer sets, easy effort so you arrive fresh.`:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
+          days:baseDays.map(day=>({...day,items:day.items.map(item=>(spec.mode==="recovery"||spec.mode==="taper")?recoveryPrescription(item):{...item})}))}));
         };
         const first = offlineVariation; offlineVariation += 3;
         let best = null, lastError = null;
