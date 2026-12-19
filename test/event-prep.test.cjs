@@ -157,3 +157,19 @@ test('strength forecast reads the athlete trend and is honest about uncertainty'
   const dup = [...climbing, {date:now - 1000, estimate:200}];
   assert.equal(E.strengthForecast(dup, 280, ev, now).current, 267.5);
 });
+
+test('zone minutes by set average and intensity balance', () => {
+  const z = E.hrZones({age:40, restingHr:60}); // Z1 120-132, Z2 132-144, Z3 144-156, Z4 156-168, Z5 168-180
+  const zm = E.zoneMinutes([{bpm:110, minutes:10}, {bpm:138, minutes:40}, {bpm:150, minutes:10}, {bpm:165, minutes:5}, {bpm:190, minutes:2}, {bpm:0, minutes:30}, {bpm:140}], z);
+  assert.equal(zm.total, 67); assert.equal(zm.belowZone1, 10);
+  assert.deepEqual(zm.zones.map(x => x.minutes), [0, 40, 10, 5, 2]);
+  assert.equal(zm.easyShare, .75);
+  assert.equal(E.intensityBalance(zm, 'build').status, 'ok');
+  assert.equal(E.intensityBalance(zm, 'base').status, 'ok');
+  const hard = E.zoneMinutes([{bpm:160, minutes:50}, {bpm:138, minutes:20}], z);
+  assert.equal(E.intensityBalance(hard, 'base').status, 'too-hard');
+  const easy = E.zoneMinutes([{bpm:135, minutes:90}], z);
+  assert.equal(E.intensityBalance(easy, 'build').status, 'no-intensity'); assert.equal(E.intensityBalance(easy, 'base').status, 'ok');
+  assert.equal(E.intensityBalance(E.zoneMinutes([{bpm:135, minutes:30}], z), 'base'), null);
+  assert.equal(E.zoneMinutes([], null), null);
+});

@@ -11549,8 +11549,14 @@ VIEWS.event = () => {
     return `<section class="card stack" aria-label="Strength goal forecast"><h3 style="margin:0">${esc(exOf(g.liftId).n)}: goal ${w(g.targetLb)}</h3>
       ${f.current ? `<p style="margin:0">Current estimate: <b>${w(f.current)}</b>${grp?.basis === "each" ? " per dumbbell" : ""}</p>` : ""}
       <p style="margin:0">${esc(text)}</p><p class="small mute" style="margin:0">Estimated from your completed working sets, not a tested max. Progress usually slows close to a limit, so the trend is discounted.</p></section>`; })() : ""}
-  ${zones ? `<section class="card stack" aria-label="Heart-rate zones"><h3 style="margin:0">Your heart-rate zones</h3><p class="small mute" style="margin:0">Max ${zones.max} bpm (${esc(zones.maxSource)}), ${esc(zones.method)}.</p>
-    ${zones.zones.map(z => `<p style="margin:0"><b>${z.zone}</b> ${esc(z.name)}: ${z.low}–${z.high} bpm</p>`).join("")}</section>` : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
+  ${zones ? (() => {
+    const since = Date.now() - 7 * 864e5, entries = [];
+    for (const x of SESS) if (!x.completionOnly && x.start >= since) for (const e of x.exercises || []) if (e.kind === "cardio" && !e.skipped) for (const z of e.sets || []) if (recordedSet(e, z) && Number(z.hr) > 0 && Number(z.min) > 0) entries.push({bpm:Number(z.hr), minutes:Number(z.min)});
+    const zm = E.zoneMinutes(entries, zones), bal = plan?.ok ? E.intensityBalance(zm, plan.plan[weekIdx].phase) : null;
+    return `<section class="card stack" aria-label="Heart-rate zones"><h3 style="margin:0">Your heart-rate zones</h3><p class="small mute" style="margin:0">Max ${zones.max} bpm (${esc(zones.maxSource)}), ${esc(zones.method)}.</p>
+    ${zones.zones.map((z, i) => `<p style="margin:0"><b>${z.zone}</b> ${esc(z.name)}: ${z.low}–${z.high} bpm${zm?.total ? ` <span class="small mute">· ${zm.zones[i].minutes} min this week</span>` : ""}</p>`).join("")}
+    ${zm?.total ? `<p class="small mute" style="margin:0">Last 7 days, ${zm.total} min with heart rate logged${zm.belowZone1 ? `, ${zm.belowZone1} min below Zone 1` : ""}. Each set counts in the zone of its average heart rate, so this is an estimate.</p>` : `<p class="small mute" style="margin:0">Log heart rate on cardio sets (or connect Apple Health) to see time in each zone.</p>`}
+    ${bal ? `<p class="small" style="margin:0;${bal.status === "ok" ? "" : "color:var(--warn)"}">${esc(bal.message)}</p>` : ""}</section>`; })() : `<p class="small mute">Add your age in your fitness profile to see heart-rate zones.</p>`}
   <p class="small mute">This is a training outline from BeyondRep rules, not a medical or professional assessment.</p></div>`;
 };
 VIEWS.event.after = () => {

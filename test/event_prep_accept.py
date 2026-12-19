@@ -10,7 +10,7 @@ async def main():
         pg = await ctx.new_page(); pg.set_default_timeout(10000); errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(BASE + "/#event")
-        await pg.wait_for_function("window.RWDB && window.RWEventPrep")
+        await pg.wait_for_function("window.RWDB && window.RWEventPrep && window.__rw?.state.S")
         await pg.evaluate("""async () => {
           const day = 864e5, now = Date.now();
           for (let i = 1; i <= 4; i++) {
@@ -18,6 +18,10 @@ async def main():
             await RWDB.put('sessions', 'run' + i, {id:'run' + i, name:'Run', start:t, end:t + 30 * 60e3, setCount:1, volumeLb:0, source:'repwright',
               exercises:[{exId:'outdoor-run', name:'Outdoor run', kind:'cardio', sets:[{t:'n', min:'27', dist:'5 km', done:true}]}]});
           }
+          const t = now - 2 * day;
+          await RWDB.put('sessions', 'hard', {id:'hard', name:'Tempo', start:t, end:t + 70 * 60e3, setCount:1, volumeLb:0, source:'repwright',
+            exercises:[{exId:'outdoor-run', name:'Tempo run', kind:'cardio', sets:[{t:'n', min:'70', hr:'160', dist:'12 km', done:true}]}]});
+          const s = window.__rw.state.S; await RWDB.put('kv', 'state', {...s, profile:{...s.profile, age:40}});
         }""")
         await pg.reload()
         await expect(pg.locator("h1")).to_have_text("Train for an event")
@@ -36,6 +40,8 @@ async def main():
         await expect(tw).to_contain_text("sessions")
         await expect(pg.locator("[aria-label='Weekly run history']")).to_contain_text("1 session")
         await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("Record a test result")
+        hz = pg.locator("[aria-label='Heart-rate zones']")
+        await expect(hz).to_contain_text("70 min with heart rate logged"); await expect(hz).to_contain_text("Only 0% of your timed cardio was easy")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("taper")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("baseline test")
         saved = await pg.evaluate("async () => (await window.RWDB.get('kv','state')).eventGoal")
@@ -56,5 +62,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown on Today']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning")
 asyncio.run(main())

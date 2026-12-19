@@ -143,6 +143,31 @@
       zones:bands.map(([zone, name, lo, hi]) => ({zone, name, low:at(lo), high:at(hi)}))};
   }
 
+  // Minutes per zone from entries {bpm, minutes}. The app stores each cardio set's average heart rate, so
+  // this assigns a whole set to the zone of its average: an estimate, not second-by-second zone time.
+  function zoneMinutes(entries, zones) {
+    if (!zones?.zones) return null;
+    const out = zones.zones.map(z => ({zone:z.zone, name:z.name, minutes:0}));
+    let below = 0, total = 0;
+    for (const e of entries || []) {
+      const bpm = Number(e.bpm), min = Number(e.minutes);
+      if (!(bpm > 30 && bpm < 250 && min > 0)) continue;
+      total += min;
+      const i = zones.zones.findIndex((z, k) => bpm < z.high || k === zones.zones.length - 1);
+      if (bpm < zones.zones[0].low) below += min; else out[i].minutes += min;
+    }
+    const easy = below + out[0].minutes + out[1].minutes;
+    return {zones:out.map(z => ({...z, minutes:round(z.minutes)})), belowZone1:round(below), total:round(total), easyShare:total ? round(easy / total, 2) : null};
+  }
+  // For endurance blocks most time should be easy (about 75-80% in Zone 2 or below). Flags only with enough data.
+  function intensityBalance(zm, phase) {
+    if (!zm || zm.total < 60) return null;
+    const target = phase === "base" ? .8 : phase === "taper" ? .7 : .75;
+    if (zm.easyShare < target - .15) return {status:"too-hard", target, message:`Only ${Math.round(zm.easyShare * 100)}% of your timed cardio was easy (Zone 2 or below). For this phase aim for about ${Math.round(target * 100)}%: slow most sessions down and keep the hard work for the key session.`};
+    if (zm.easyShare > .97 && phase !== "base" && phase !== "taper") return {status:"no-intensity", target, message:"Almost all your cardio was easy. In this phase, include the week's key session at the planned effort."};
+    return {status:"ok", target, message:`${Math.round(zm.easyShare * 100)}% of your timed cardio was easy, in line with this phase.`};
+  }
+
   // ---- Interval formats ----
   // Each returns explicit work/recovery steps so cardio is never squeezed into strength sets.
   const step = (type, seconds, effort, extra = {}) => ({type, seconds:round(seconds), effort, ...extra});
@@ -268,7 +293,7 @@
       warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
   }
 
-  const api = Object.freeze({eventSummary, strengthForecast, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);
