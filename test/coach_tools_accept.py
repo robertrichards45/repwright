@@ -143,6 +143,19 @@ async def main():
         await say("no")
         print("  ok 'noted your weight' without a block is asked once more for it")
 
+        r = await say("honestly I think in kilos, can we use those", "Switching to kilograms.\n```beyondrep-setting\n{\"key\":\"units\",\"value\":\"kg\"}\n```")
+        assert "Change Units to kg?" in r and "beyondrep-setting" not in r, r
+        await say("yes")
+        u = await page.evaluate("async()=>(await RWDB.get('kv','state')).settings.units"); assert u == "kg", u
+        await say("undo that")
+        r = await say("my day should start at 4 am", "Sure.\n" + TOOLS([{"tool":"setting","key":"workoutDayStart","value":"4:00 AM local time"}]))
+        assert "Change Workout day starts to 4:00 AM" in r, r
+        await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(500)
+        r = await say("stop buzzing my phone", ["I will disable vibration for you.", "Vibration off.\n" + TOOLS([{"tool":"setting","key":"vibrate","value":False}])])
+        assert "Change Vibration to Off?" in r, r
+        await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(500)
+        print("  ok invented tool fences, loose time formats and 'I will enable…' promises still end in the right reviewed setting")
+
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
         assert (await state())["rest"] == 120 and "Nothing changed" in r, r
         print("  ok an out-of-range setting is refused by the app")

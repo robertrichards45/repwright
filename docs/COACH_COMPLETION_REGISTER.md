@@ -315,6 +315,13 @@ no false completion claims).
   * more claim phrasings ("I am updating", "I put bench back first", "Adding X with 2 sets") trigger the retry;
   * prompt rules: week/plan talk is a plan change even mid-workout; "lighter" means load; "add a set" means sets;
     answer questions without changes; keep safety advice after warning signs even if the athlete minimises them.
+- 2026-12-19 real-AI run 6 (after B25; whole-app conversations a001–a040 only; 194 requests, ~$0.67, cumulative
+  ~$7.78 of $10): **157/172 turns correct (91%)**, up from 84% for these conversations; 31/40 conversations fully correct.
+  Remaining: the AI invented a "beyondrep-setting" fence; a workout-day time in an unexpected format was refused;
+  "I will enable RPE" / "I'll wait for your requests" promises had no block; it offered to log food or measurements
+  instead of logging them. B26: any `beyondrep-<tool>` fence is read as that tool; times like "4:00 AM local time" or
+  4 are accepted; those promises trigger the retry; prompt rules to log food and body measurements right away and to
+  treat "stop changing my workout without asking" as the auto-apply setting.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
