@@ -41,6 +41,19 @@
     const previous=describe(comparable.at(-1)),baseline=describe(comparable[0]);
     return {unit,latest,previous,baseline,change:previous?rounded(latest.value-previous.value):null,baselineChange:baseline?rounded(latest.value-baseline.value):null,points:points.map(describe),uncertainty:'Readings can vary with measurement conditions. Changes do not establish fat or muscle change.'};
   }
+  // The Body dashboard ignores future readings and cannot choose between
+  // two recorded values for the same field on the same day.
+  function dashboardTrend(records,key,unit,today){
+    const counts=new Map();
+    const eligible=records.filter(row=>{
+      if(!validDate(row?.date)||!own(row,key)||row[key]==null)return false;
+      counts.set(row.date,(counts.get(row.date)||0)+1);
+      return true;
+    });
+    const asOf=validDate(today)?today:null;
+    const trusted=eligible.filter(row=>asOf&&row.date<=asOf&&counts.get(row.date)===1);
+    return {...trend(trusted,key,unit),excluded:eligible.length-trusted.length};
+  }
   // Import body data independently of preferences; local fields win explicit conflicts.
   function mergeBackup(local,incoming) {
     if(!Array.isArray(local)||!(incoming===undefined||Array.isArray(incoming))) throw Error('Invalid body measurement backup');
@@ -97,14 +110,15 @@
     const weightMethods=[['unspecified','Not specified'],['scale','Scale'],['clinical','Clinical measurement'],['estimate','Personal estimate']];
     const fatMethods=[['unspecified','Not specified'],['bia','Body composition scale (BIA)'],['caliper','Calipers'],['clinical','Clinical measurement'],['estimate','Personal estimate']];
     const trendCard=key=>{
-      const unit=displayUnit(key,settings),t=trend(records,key,unit);
+      const unit=displayUnit(key,settings),t=dashboardTrend(records,key,unit,today);
       const measure=r=>r?`${fmt(r.value)} ${unit} · ${escape(r.date)} (${escape(r.method)})`:'—';
       const signed=v=>`${v>0?'+':''}${fmt(v)} ${key==='bodyFatPct'?'percentage points':unit}`;
       const delta=t.change===null?'No comparable previous reading':`${signed(t.change)} since previous matching-method reading`;
       const baseline=t.baseline&&t.previous&&t.baseline.date!==t.previous.date?`<br>${escape(signed(t.baselineChange))} since baseline`:'';
       const reported=primaryTrends.includes(key)&&t.latest?.method==='unspecified'&&t.points.filter(p=>p.method==='unspecified').length>1;
+      const excluded=t.excluded?'<p class="small mute">Future or duplicate readings aren’t used for this trend. They’re still in History.</p>':'';
       const chart=(t.previous||reported)?`<div class="fig" id="bodyChart_${key}"></div>`:'';
-      return `<section class="card" aria-label="${escape(fields[key][0])}"><h3>${escape(fields[key][0])}</h3><p class="small">Latest: ${measure(t.latest)}<br>Previous: ${measure(t.previous)}<br>Baseline: ${measure(t.baseline)}</p><p class="small mute">${escape(delta)}${baseline}</p>${chart}</section>`;
+      return `<section class="card" aria-label="${escape(fields[key][0])}"><h3>${escape(fields[key][0])}</h3><p class="small">Latest: ${measure(t.latest)}<br>Previous: ${measure(t.previous)}<br>Baseline: ${measure(t.baseline)}</p><p class="small mute">${escape(delta)}${baseline}</p>${excluded}${chart}</section>`;
     };
     const extraTrends=trendKeys(records).slice(primaryTrends.length);
     const extraHtml=extraTrends.length?`<details class="card"><summary>More measurement trends</summary><div class="stack">${extraTrends.map(trendCard).join('')}</div></details>`:'';
@@ -195,6 +209,6 @@
       if(draft.quickFocus.every(Number.isInteger))quick.setSelectionRange?.(...draft.quickFocus);
     }
   }
-  const api={fields,normalize,mergeDay,trend,trendKeys,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
+  const api={fields,normalize,mergeDay,trend,dashboardTrend,trendKeys,mergeBackup,render,readForm,displayUnit,captureDraft,restoreDraft,reminderChange,reminderState,renderReminderSettings,renderReminderCard,parseQuickEntry};
   if(typeof module==='object'&&module.exports) module.exports=api; else root.RWBody=api;
 })(typeof window==='undefined'?globalThis:window);

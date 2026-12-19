@@ -9992,8 +9992,16 @@ function progressEstimatedBests(ids) {
     return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(loggedLiftName(id))}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
-// Calendar and History retain completion markers, but they are not logged workouts.
-const progressLoggedSessions=()=>SESS.filter(session=>!session.completionOnly);
+// Calendar and History keep saved rows for review. Training totals only
+// use completed logs with a valid day that has actually happened.
+function progressLoggedSessions(now=Date.now()){
+  const today=+trainingDate(new Date(now));
+  return SESS.filter(session=>{
+    if(!session||session.completionOnly||!Number.isFinite(session.start))return false;
+    const day=progressWorkoutDay(session);
+    return Number.isFinite(day)&&day<=today&&(session.dateOnly===true||session.start<=now);
+  });
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -13123,7 +13131,7 @@ VIEWS.body.after = () => {
   for (const key of RWBody.trendKeys(S.body)) {
     const graph=$("#bodyChart_"+key);
     if(!graph) continue;
-    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.trend(S.body,key,unit);
+    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.dashboardTrend(S.body,key,unit,ymd());
     const points=t.points.filter(p=>p.method===t.latest.method);
     const compare=t.latest.method!=="unspecified";
     lineChart(graph,points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(compare?"":" reported; method unknown"),connect:compare});
