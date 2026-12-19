@@ -1787,13 +1787,32 @@ window.RWPremium = (() => {
       Array.isArray(value)&&validMealTime(value[i])?value[i]:"");
     const savedMealTimes=state=>window.RWNutritionReview?.savedMealTimes?.(state)??Array(6).fill("");
     function mealOutline(schedule,times=[],allowed=null) {
-      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
+      const dayTotal=day=>{const all=day.map(id=>mealById.get(id)).filter(e=>e&&(!allowed||allowed.has(e[0]))).map(e=>window.RWNutrition?.mealEstimate?.(e[2]));
+        return all.length&&all.every(Boolean)?all.reduce((a,e)=>({cal:a.cal+e.cal,protein:a.protein+e.protein}),{cal:0,protein:0}):null;};
+      const target=Number(state().S.profile?.foodPreferences?.calories)||0;
+      const scaleLine=day=>{const sc=window.RWNutrition?.scaleDay?.(dayTotal(day),target);if(!sc)return "";
+        return `<p class="small meal-scale">${sc.factor===1?`Close to your ${target.toLocaleString()} kcal target at typical portions.`:
+          `For your ${target.toLocaleString()} kcal target: portions × ${sc.factor} (about ${sc.cal.toLocaleString()} kcal, ${sc.protein} g protein).`}${sc.fits?"":sc.direction==="add"?" Still short: add a meal or snack.":" Still over: drop a meal or snack."}</p>`;};
+      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}${dayTotal(day)?` <span class="small mute">· about ${dayTotal(day).cal.toLocaleString()} kcal, ${dayTotal(day).protein} g protein</span>`:""}</h4>${scaleLine(day)}<ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
         const entry = mealById.get(id);
         if (!entry || allowed&&!allowed.has(id)) return "";
         const [,name,ingredients]=entry;
         const time=times[slot];
-        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
-      }).join("")}</ol></div>`).join("");
+        const est=window.RWNutrition?.mealEstimate?.(ingredients);
+        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p>${est?`<p class="small meal-estimate">About ${est.cal} kcal · ${est.protein} g protein · ${est.carbs} g carbs · ${est.fat} g fat</p>`:""}</li>`;
+      }).join("")}</ol></div>`).join("")+(window.RWNutrition?.mealEstimate?'<p class="small mute">Calories and macros are typical-portion estimates from each recipe’s ingredients. Adjust portions to your targets.</p>':"")+groceryHtml(schedule,allowed);
+    }
+    // Grocery list for the outline: each ingredient once, grouped by aisle, with how many meals use it.
+    function groceryHtml(schedule,allowed){
+      const N=window.RWNutrition;
+      if(!N?.groceryList)return "";
+      const lists=schedule.flat().map(id=>mealById.get(id)).filter(entry=>entry&&(!allowed||allowed.has(entry[0]))).map(entry=>entry[2]);
+      const groups=N.groceryList(lists);
+      if(!groups.length)return "";
+      return `<details class="meal-grocery"><summary>Grocery list</summary><div class="stack" data-grocery-text="${esc(N.groceryText(groups))}">
+        ${groups.map(g=>`<fieldset class="stack"><legend>${esc(g.aisle)}</legend>${g.items.map(i=>`<label class="switch"><input type="checkbox"> ${esc(i.item)}${i.count>1?` <span class="small mute">· ${i.count} meals</span>`:""}</label>`).join("")}</fieldset>`).join("")}
+        <p class="small mute">Amounts depend on your portions. Check labels for allergens.</p>
+        <button type="button" class="btn" data-act="copyGrocery">Copy list</button></div></details>`;
     }
     function mealCandidates(diet,checked,avoid){
       const exclusions=new Set([...checked,...avoid.filter(x=>mealAllergens.includes(x))]);
@@ -2299,6 +2318,7 @@ window.RWPremium = (() => {
             <div class="grid2"><label class="f"><span id="rwBarcodeAmountLabel">Amount eaten (grams)</span><input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
             <label class="f">Amount unit<select id="rwBarcodeUnit"><option value="g">Grams (g)</option><option value="oz">Ounces (oz)</option></select></label></div>
             ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <p class="small mute" id="rwBarcodeExtra" ${product.extra&&typeof product.extra==="object"?"":"hidden"}></p>
             <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
             <p class="small mute">Compare these values with the package. Changing the amount scales your label corrections or the original values from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
             <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
@@ -2310,8 +2330,15 @@ window.RWPremium = (() => {
           const factor=()=>unit==="oz"?gramsPerOunce:1;
           const amountInGrams=()=>Number((Number(amountInput.value)*factor()).toFixed(6));
           const displayAmount=grams=>String(Number((grams/factor()).toFixed(8)));
+          // Fiber, sugar and sodium from the label, per 100 g, scaled to the amount eaten (read-only, saved with the entry).
+          const extraFacts=product.extra&&typeof product.extra==="object"?Object.fromEntries(["fiber","sugar","sodium"]
+            .filter(k=>finite(Number(product.extra[k]),0,k==="sodium"?40000:150)).map(k=>[k,Number(product.extra[k])])):{};
+          const extraFor=amount=>Object.fromEntries(Object.entries(extraFacts).map(([k,v])=>[k,k==="sodium"?Math.round(v*amount/100):Math.round(v*amount/100*10)/10]));
+          const showExtra=amount=>{const el=$("#rwBarcodeExtra",panel);if(!el)return;const x=extraFor(amount);const parts=[x.fiber!=null&&`fiber ${x.fiber} g`,x.sugar!=null&&`sugar ${x.sugar} g`,x.sodium!=null&&`sodium ${x.sodium} mg`].filter(Boolean);
+            el.hidden=!parts.length||!finite(amount,1,5000);el.textContent=parts.length?"Also on the label for this amount: "+parts.join(" · ")+".":"";};
           const setValues=()=>{
             const amount=amountInGrams(),ready=finite(amount,1,5000);
+            showExtra(amount);
             log.disabled=!ready||logging;
             for(const k of nutritionFields){
               const edit=corrected.get(k);
@@ -2367,7 +2394,7 @@ window.RWPremium = (() => {
             }
             logging=amountInput.disabled=unitInput.disabled=log.disabled=true;
             try{
-              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,src:"Open Food Facts (reviewed)"};
+              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,...extraFor(quantity),src:"Open Food Facts (reviewed)"};
               const items=await RWDB.appendFoodEntry(day,item);
               state().FOOD[day]=items;
               if(isCurrent())closeSheet();

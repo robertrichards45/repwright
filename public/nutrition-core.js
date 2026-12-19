@@ -39,7 +39,7 @@
     // proteins (per ounce, cooked)
     {n:"Chicken breast, cooked", a:["chicken breast","grilled chicken","chicken","baked chicken","chicken breasts"], base:"oz", g:28.35, per:[47,8.8,0,1,0], def:6, alt:{each:6}},
     {n:"Chicken thigh, cooked", a:["chicken thigh"], base:"oz", g:28.35, per:[59,7.4,0,3,0], def:3, alt:{each:3}},
-    {n:"Ground beef 90/10, cooked", a:["lean ground beef","ground beef 90/10","90/10 ground beef"], base:"oz", g:28.35, per:[58,6.5,0,3.3,0], def:4},
+    {n:"Ground beef 90/10, cooked", a:["lean ground beef","ground beef 90/10","90/10 ground beef","lean beef"], base:"oz", g:28.35, per:[58,6.5,0,3.3,0], def:4},
     {n:"Ground beef 80/20, cooked", a:["ground beef","hamburger meat","ground beef 80/20"], base:"oz", g:28.35, per:[72,6.8,0,4.8,0], def:4},
     {n:"Ground turkey, cooked", a:["ground turkey"], base:"oz", g:28.35, per:[57,7.3,0,3,0], def:4},
     {n:"Steak (sirloin), cooked", a:["steak","sirloin","sirloin steak","ribeye","beef steak"], base:"oz", g:28.35, per:[55,8,0,2.3,0], def:6, v:false},
@@ -51,6 +51,23 @@
     {n:"Turkey breast, deli", a:["turkey","deli turkey","turkey breast","sliced turkey"], base:"oz", g:28.35, per:[30,6,.6,.3,0], def:3},
     {n:"Tofu, firm", a:["tofu"], base:"oz", g:28.35, per:[22,2.5,.6,1.3,.3], def:4},
     {n:"Black beans, cooked", a:["black beans","beans","pinto beans","kidney beans"], base:"cup", g:172, per:[227,15,41,.9,15], def:.5},
+    // legumes, produce and seasonings used by the meal planner's recipes
+    {n:"Lentils, cooked", a:["lentils","lentil"], base:"cup", g:198, per:[230,18,40,.8,15.6], def:.75},
+    {n:"Chickpeas, cooked", a:["chickpeas","garbanzo beans"], base:"cup", g:164, per:[269,14.5,45,4.2,12.5], def:.75},
+    {n:"White beans, cooked", a:["white beans","cannellini beans","navy beans"], base:"cup", g:179, per:[249,17,45,.6,11], def:.75},
+    {n:"Tomato", a:["tomato","tomatoes"], base:"each", g:123, per:[22,1.1,4.8,.2,1.5], def:1, size:true},
+    {n:"Cucumber", a:["cucumber"], base:"cup", g:119, per:[16,.7,3.8,.1,.5], def:1},
+    {n:"Lemon", a:["lemon","lemon juice"], base:"each", g:58, per:[17,.6,5.4,.2,1.6], def:.5},
+    {n:"Lime", a:["lime","lime juice"], base:"each", g:67, per:[20,.5,7,.1,1.9], def:.5},
+    {n:"Corn", a:["corn","sweet corn"], base:"cup", g:145, per:[132,5,29,1.8,4], def:.5},
+    {n:"Bell pepper", a:["bell pepper","bell peppers","red pepper","green pepper"], base:"each", g:119, per:[31,1,7,.3,2.5], def:1, size:true},
+    {n:"Onion", a:["onion","onions"], base:"each", g:110, per:[44,1.2,10,.1,1.9], def:.5, size:true},
+    {n:"Scallions", a:["scallions","scallion","green onions","green onion"], base:"each", g:15, per:[5,.3,1.1,0,.4], def:2},
+    {n:"Ginger", a:["ginger","fresh ginger"], base:"tbsp", g:6, per:[5,.1,1.1,0,.1], def:1},
+    {n:"Cinnamon", a:["cinnamon"], base:"tsp", g:2.6, per:[6,.1,2,0,1.4], def:.5},
+    {n:"Pumpkin seeds", a:["pumpkin seeds","pepitas"], base:"oz", g:28.35, per:[158,8.6,3,13.9,1.7], def:1},
+    {n:"Tahini", a:["tahini"], base:"tbsp", g:15, per:[89,2.6,3.2,8,1.4], def:1},
+    {n:"Whole-wheat pasta, cooked", a:["whole-wheat pasta","whole wheat pasta","wholewheat pasta"], base:"cup", g:140, per:[174,7.5,37,.8,6.3], def:1},
     // dairy
     {n:"Milk, 2%", a:["milk","2% milk","2 percent milk","reduced fat milk"], base:"cup", g:244, per:[122,8.1,11.7,4.8,0], def:1},
     {n:"Whole milk", a:["whole milk"], base:"cup", g:244, per:[149,7.7,11.7,7.9,0], def:1},
@@ -270,7 +287,9 @@
     }
     const food = hit.food;
     const stated = qty !== null;
-    if (!stated) qty = 1;
+    // No amount with a plural name ("eggs", "tomatoes") means more than one: use the usual portion, at least 2.
+    const plural = !stated && food.base === "each" && !unit && rest[hit.to - 1] !== sing(rest[hit.to - 1]);
+    if (!stated) qty = plural ? Math.max(2, food.def) : 1;
     const base = toBase(food, qty, unit);
     if (base === null || !Number.isFinite(base) || base <= 0) return {unresolved:segment, reason:"unit"};
     if (base > food.def * 40) return {unresolved:segment, reason:"amount"};   // "200 eggs" is a typo, not a meal
@@ -279,6 +298,7 @@
     const assumptions = [];
     const portionAssumed = !unit && food.base !== "each";
     if (portionAssumed) assumptions.push(`assumed ${amountText(food, qty, null, sized, sizeWord)}`);
+    else if (plural) assumptions.push(`assumed ${amountText(food, qty, null, sized, sizeWord)}`);
     else if (!stated && food.base === "each" && food.def !== 1) assumptions.push(`assumed 1${food.unitWord && food.unitWord !== "large" ? " " + food.unitWord : ""}`);
     if (vague) assumptions.push("amount was approximate");
     if (prep.some(p => FAT_TOKEN.has(p))) assumptions.push("cooking butter or oil not included");
@@ -288,7 +308,7 @@
     const prepWord = PREP_LABEL[prepToken] || prepToken;
     const label = prepWord ? prepWord[0].toUpperCase() + prepWord.slice(1) + " " + food.n.charAt(0).toLowerCase() + food.n.slice(1) : food.n;
     const name = `${label} (${amountText(food, qty, unit, sized, sizeWord)})`.slice(0, 120);
-    const confidence = food.v || vague || portionAssumed ? "medium" : "high";
+    const confidence = food.v || vague || portionAssumed || plural ? "medium" : "high";
     return {item:{name, food:food.n, cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10,
       fat:Math.round(v[3] * 10) / 10, fiber:Math.round(v[4] * 10) / 10, confidence, assumptions}};
   }
@@ -359,9 +379,9 @@
 
   // The last 7 days ending yesterday plus today, from recorded amounts only. A day with nothing logged is "not
   // logged", never zero eaten. Averages use logged days; target hits count only days with that nutrient recorded.
-  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0) {
-    const days = [];
-    for (let i = 6; i >= 0; i--) {
+  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0, span = 7) {
+    const days = [], n = span === 30 ? 30 : 7;
+    for (let i = n - 1; i >= 0; i--) {
       const day = new Date(Date.parse(today + "T00:00:00Z") - i * 86400e3).toISOString().slice(0, 10);
       const rows = Array.isArray(food?.[day]) ? food[day].filter(r => r && typeof r === "object") : [];
       const sum = k => { const known = rows.filter(r => typeof r[k] === "number" && Number.isFinite(r[k]) && r[k] >= 0); return known.length ? known.reduce((t, r) => t + r[k], 0) : null; };
@@ -378,6 +398,177 @@
     return {days, loggedDays:logged.length, avgCal:avg, proteinHit, proteinDays:proteinDays.length, waterHit, calInRange, pastDays:past.length};
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, table:T, key};
+  // Search for manual entry: foods already in the diary first (the person's own recorded values), then the
+  // typical-values table at its usual portion. Names match by word start; nothing is invented.
+  function searchFoods(query, food, limit = 8) {
+    const q = key(query).trim();
+    if (q.length < 2) return [];
+    const words = q.split(" ");
+    const hit = name => { const k = " " + key(name); return words.every(w => k.includes(" " + w)); };
+    const out = [], seen = new Set();
+    const days = food && typeof food === "object" ? Object.keys(food).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse() : [];
+    for (const d of days) for (const r of (Array.isArray(food[d]) ? food[d] : []).slice().reverse()) {
+      if (!r || typeof r.name !== "string" || !(typeof r.cal === "number" && Number.isFinite(r.cal)) || !hit(r.name)) continue;
+      const k = r.name.trim().toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+      out.push({name:r.name.trim().slice(0, 120), cal:r.cal, protein:r.protein, carbs:r.carbs, fat:r.fat, from:"diary"});
+      if (out.length >= limit) return out;
+    }
+    for (const f of T) {
+      if (![f.n, ...f.a].some(hit)) continue;
+      const units = f.def, v = f.per.map(x => x * units);
+      const item = {name:`${f.n} (${amountText(f, f.base === "each" ? units : 1, null, units, "")})`.slice(0, 120),
+        cal:Math.round(v[0]), protein:Math.round(v[1] * 10) / 10, carbs:Math.round(v[2] * 10) / 10, fat:Math.round(v[3] * 10) / 10};
+      const k = item.name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+      out.push({name:item.name, cal:item.cal, protein:item.protein, carbs:item.carbs, fat:item.fat, from:"table"});
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  // Nutrition label photo: the AI reads the printed panel; this keeps only values that are printed and possible.
+  // Per serving as printed. Anything missing stays missing; the person reviews every number before saving.
+  const LABEL_FIELDS = [["cal","calories",3000],["protein","protein_g",300],["carbs","carbs_g",500],["fat","fat_g",300],
+    ["fiber","fiber_g",150],["sugar","sugar_g",500],["sodium","sodium_mg",20000]];
+  function labelFromAi(json) {
+    if (!json || typeof json !== "object") return null;
+    const per = {};
+    for (const [k, field, max] of LABEL_FIELDS) {
+      const v = typeof json[field] === "number" ? json[field] : typeof json[field] === "string" && /^\d+(?:\.\d+)?$/.test(json[field].trim()) ? Number(json[field]) : NaN;
+      if (Number.isFinite(v) && v >= 0 && v <= max) per[k] = Math.round(v * 10) / 10;
+    }
+    if (per.cal == null) return null;                                   // no calories read: not a usable label
+    if (per.sugar != null && per.carbs != null && per.sugar > per.carbs + 1) delete per.sugar;
+    if (per.fiber != null && per.carbs != null && per.fiber > per.carbs + 1) delete per.fiber;
+    const text = v => typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, 80) : "";
+    const macroCal = (per.protein || 0) * 4 + (per.carbs || 0) * 4 + (per.fat || 0) * 9;
+    const mismatch = per.protein != null && per.carbs != null && per.fat != null && per.cal > 20 && Math.abs(macroCal - per.cal) > Math.max(40, per.cal * .25);
+    return {name:text(json.name), serving:text(json.serving), per, mismatch};
+  }
+  function scaleLabel(per, servings) {
+    if (!Number.isFinite(servings) || servings <= 0 || servings > 20) return null;
+    return Object.fromEntries(Object.entries(per).map(([k, v]) => [k, k === "sodium" || k === "cal" ? Math.round(v * servings) : Math.round(v * servings * 10) / 10]));
+  }
+
+  // Grocery list from a meal outline: each ingredient once, how many meals use it, grouped by store aisle.
+  // Amounts aren't invented: the outline has none, so the list says how often each item is used.
+  const AISLES = [["Produce",/spinach|tomato|cucumber|lemon|lime|bell pepper|pepper|broccoli|onion|garlic|ginger|avocado|banana|berr|apple|lettuce|greens|kale|carrot|corn|sweet potato|potato|zucchini|mushroom|herb|cilantro|parsley|basil|fruit|vegetable|salad|celery|cabbage|squash|asparagus|orange|grape|mango/],
+    ["Meat, fish and eggs",/chicken|turkey|beef|steak|pork|fish|salmon|tuna|shrimp|cod|egg|bacon|sausage|ham/],
+    ["Dairy and alternatives",/milk|yogurt|cheese|cottage|butter|cream|kefir|tofu|tempeh/],
+    ["Grains and bread",/rice|quinoa|oat|pasta|bread|tortilla|wrap|bagel|noodle|couscous|barley|cereal|granola/],
+    ["Beans, nuts and seeds",/lentil|bean|chickpea|hummus|almond|peanut|walnut|cashew|seed|nut/],
+    ["Pantry",/./]];
+  function groceryList(ingredientLists) {
+    const counts = new Map();
+    for (const list of ingredientLists || []) {
+      const items = (Array.isArray(list) ? list : String(list || "").split(",")).map(x => String(x).trim().toLowerCase()).filter(Boolean);
+      for (const item of new Set(items)) counts.set(item, (counts.get(item) || 0) + 1);
+    }
+    const groups = new Map(AISLES.map(([a]) => [a, []]));
+    for (const [item, count] of [...counts].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const aisle = AISLES.find(([, re]) => re.test(item))[0];
+      groups.get(aisle).push({item, count});
+    }
+    return [...groups].filter(([, items]) => items.length).map(([aisle, items]) => ({aisle, items}));
+  }
+  const groceryText = groups => groups.map(g => `${g.aisle}\n${g.items.map(i => `- ${i.item}${i.count > 1 ? ` (${i.count} meals)` : ""}`).join("\n")}`).join("\n\n");
+
+  // Meal ideas around training, built from the typical-values table so every number is computed, not guessed.
+  // Each idea lists what it contains, so diets and exclusions from the fitness profile can rule it out.
+  const IDEAS = {
+    post:[
+      ["Chicken and rice", [["Chicken breast, cooked",5],["White rice, cooked",1]], ["meat"]],
+      ["Greek yogurt and banana", [["Greek yogurt, nonfat",1],["Banana",1]], ["milk"]],
+      ["Protein shake and a bagel", [["Protein shake (ready to drink)",1],["Bagel",1]], ["milk","wheat","gluten"]],
+      ["Tuna on toast", [["Tuna, canned in water",1],["Whole wheat toast",2]], ["fish","wheat","gluten"]],
+      ["Eggs and toast", [["Egg",3],["Whole wheat toast",2]], ["eggs","wheat","gluten"]],
+      ["Tofu rice bowl with broccoli", [["Tofu, firm",6],["White rice, cooked",1],["Broccoli, cooked",1]], ["soy"]],
+      ["Black beans and rice", [["Black beans, cooked",1],["Brown rice, cooked",1]], []],
+      ["Salmon and sweet potato", [["Salmon, cooked",5],["Sweet potato",1]], ["fish"]],
+      ["Cottage cheese and blueberries", [["Cottage cheese, 2%",1],["Blueberries",1]], ["milk"]],
+    ],
+    pre:[
+      ["Banana with peanut butter", [["Banana",1],["Peanut butter",1]], ["peanuts"]],
+      ["Oatmeal and banana", [["Oatmeal, cooked",1],["Banana",1]], ["oats"]],
+      ["Bagel with jam", [["Bagel",1],["Jam or jelly",1]], ["wheat","gluten"]],
+      ["Toast with honey", [["Whole wheat toast",2],["Honey",1]], ["wheat","gluten"]],
+      ["Greek yogurt and blueberries", [["Greek yogurt, nonfat",.75],["Blueberries",1]], ["milk"]],
+      ["A banana", [["Banana",1]], []],
+      ["Rice with a little chicken", [["White rice, cooked",1],["Chicken breast, cooked",3]], ["meat"]],
+    ]};
+  const ANIMAL = ["meat","fish","shellfish","milk","eggs"];
+  function ideaAllowed(idea, prefs) {
+    const [name, parts, tags] = idea, diet = prefs?.diet || "any";
+    if (diet === "vegan" && tags.some(t => ANIMAL.includes(t)) ) return false;
+    if (diet === "vegetarian" && tags.some(t => t === "meat" || t === "fish" || t === "shellfish")) return false;
+    if (diet === "pescatarian" && tags.includes("meat")) return false;
+    const excluded = (Array.isArray(prefs?.exclusions) ? prefs.exclusions : []).map(x => String(x).toLowerCase());
+    if (tags.some(t => excluded.includes(t) || (t === "peanuts" && excluded.includes("peanuts")))) return false;
+    if (excluded.includes("gluten") && tags.includes("oats")) return false;    // oats are often cross-contaminated
+    const words = String(prefs?.avoid || "").toLowerCase().split(/[,;\n]+|\band\b/).map(w => w.trim()).filter(w => w.length > 2);
+    const text = (name + " " + parts.map(p => p[0]).join(" ")).toLowerCase();
+    return !words.some(w => text.includes(w) || text.includes(w.replace(/s$/, "")));
+  }
+  function ideaTotals(parts) {
+    const t = [0, 0, 0, 0];
+    for (const [n, units] of parts) { const f = T.find(x => x.n === n); if (!f) return null; f.per.slice(0, 4).forEach((v, i) => { t[i] += v * units; }); }
+    return {cal:Math.round(t[0]), protein:Math.round(t[1]), carbs:Math.round(t[2]), fat:Math.round(t[3])};
+  }
+  function mealIdeas(when, remaining = {}, prefs = {}, limit = 3) {
+    const list = (IDEAS[when] || IDEAS.post).filter(i => ideaAllowed(i, prefs)).map(([name, parts]) => ({name, ...ideaTotals(parts)})).filter(i => Number.isFinite(i.cal));
+    const room = Number.isFinite(remaining.cal) && remaining.cal > 0 ? remaining.cal + 100 : null;
+    const fits = room == null ? list : list.filter(i => i.cal <= room);
+    const pool = fits.length ? fits : list.slice().sort((a, b) => a.cal - b.cal);
+    const score = when === "pre" ? i => i.carbs - i.fat * 2 - i.cal / 15 : i => i.protein * 2 + i.carbs / 4 - i.fat;
+    return {ideas:pool.slice().sort((a, b) => score(b) - score(a)).slice(0, limit), overBudget:room != null && !fits.length};
+  }
+  function parseMealTimingQuestion(text) {
+    const q = String(text || "").toLowerCase().replace(/[’']/g, "").replace(/[?.!]+/g, " ").replace(/\s+/g, " ").trim();
+    if (q.length > 90) return null;
+    let m = /^(?:hey coach )?what (?:should|can|could|do) i (?:eat|have)(?: to eat)? (after|before)(?: (?:this|my|a|the|todays|tonights))? (?:workout|training|lift|lifting|session|run|ride|practice|gym|leg day|game)(?: today| tonight)?$/.exec(q);
+    if (m) return {when:m[1] === "before" ? "pre" : "post"};
+    m = /^(?:give me |any |some )?(post|pre)[ -]?workout (?:meal|snack|food)s?(?: ideas?)?$/.exec(q);
+    if (m) return {when:m[1]};
+    return null;
+  }
+
+  // Favorite foods: a copy of the recorded values, one per name (newest wins), at most 30.
+  const FAV_FIELDS = ["cal","protein","carbs","fat","fiber","sugar","sodium"];
+  function cleanFavorites(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    return list.filter(f => f && typeof f.name === "string" && f.name.trim() && typeof f.cal === "number" && Number.isFinite(f.cal) && f.cal >= 0)
+      .filter(f => { const k = f.name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 30);
+  }
+  function toggleFavorite(list, entry, id) {
+    const current = cleanFavorites(list), k = String(entry?.name || "").trim().toLowerCase();
+    if (!k) return current;
+    if (current.some(f => f.name.trim().toLowerCase() === k)) return current.filter(f => f.name.trim().toLowerCase() !== k);
+    const fav = {id:String(id), name:entry.name.trim().slice(0, 120)};
+    for (const f of FAV_FIELDS) if (typeof entry[f] === "number" && Number.isFinite(entry[f]) && entry[f] >= 0) fav[f] = entry[f];
+    if (fav.cal == null) return current;
+    return cleanFavorites([fav, ...current]);
+  }
+  const isFavorite = (list, name) => cleanFavorites(list).some(f => f.name.trim().toLowerCase() === String(name || "").trim().toLowerCase());
+
+  // A recipe's typical total from its ingredient list at the table's usual portions. Only when every ingredient is
+  // known; otherwise null, so a partial number is never shown as the meal's total.
+  function mealEstimate(ingredients) {
+    const r = parseMeal(Array.isArray(ingredients) ? ingredients.join(", ") : String(ingredients || ""));
+    if (!r.complete) return null;
+    const t = r.items.reduce((a, i) => ({cal:a.cal + i.cal, protein:a.protein + i.protein, carbs:a.carbs + i.carbs, fat:a.fat + i.fat}), {cal:0, protein:0, carbs:0, fat:0});
+    return {cal:Math.round(t.cal), protein:Math.round(t.protein), carbs:Math.round(t.carbs), fat:Math.round(t.fat)};
+  }
+
+  // Scale a planned day toward a calorie target: one factor for every portion, kept between 0.6 and 1.6 so the
+  // plan stays recognisable; outside that range the day needs another meal, not bigger or smaller plates.
+  function scaleDay(total, targetCal) {
+    if (!total || !(total.cal > 0) || !(targetCal > 0)) return null;
+    const raw = targetCal / total.cal;
+    const factor = Math.round(Math.min(1.6, Math.max(.6, raw)) * 20) / 20;
+    return {factor, cal:Math.round(total.cal * factor), protein:Math.round(total.protein * factor),
+      fits:raw >= .6 && raw <= 1.6, direction:raw > 1.6 ? "add" : raw < .6 ? "remove" : null};
+  }
+
+  const api = {scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);
