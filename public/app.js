@@ -10365,8 +10365,11 @@ function savedTrainingFeedbackRows(sessions) {
   const describe = f => [Object.hasOwn(EFFORTS,f?.effort) ? EFFORTS[f.effort] : "",
     f?.stoppedEarly === true ? "yes" : "", Object.hasOwn(ENJOYMENT,f?.enjoyment)?ENJOYMENT[f.enjoyment]:"",
     typeof f?.note==="string"?f.note:""];
-  for(const workout of sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises)).sort((a,b)=>a.start-b.start)){
-    const base=[ymd(new Date(workout.start)),workout.name||"Workout"];
+  const datedWorkouts=sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises))
+    .map(workout=>({workout,date:workoutCivilDate(workout)}))
+    .sort((a,b)=>a.date.getTime()-b.date.getTime());
+  for(const {workout,date} of datedWorkouts){
+    const base=[ymd(date),workout.name||"Workout"];
     if(typeof workout.workoutNote==="string"&&workout.workoutNote.trim())
       rows.push([...base,"workout","","","","","",workout.workoutNote]);
     for(const exercise of workout.exercises){
