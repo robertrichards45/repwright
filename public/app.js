@@ -20634,13 +20634,18 @@ async function coachSavedPortionIntake(question, request) {
   const noWrite=content=>coachPost(question,content,{foodIntakeNoWriteAt:Date.now()});
   // A new intake statement supersedes any earlier portion waiting for
   // approval, even if the new statement is unsupported or ambiguous.
+  let superseded=false;
   for(const message of CHAT){
     const change=message.change;
     if(change?.foodIntake&&change.status==="pending"){
       change.status="cancelled";
       coachChangeHandlers.delete(change.id);
+      superseded=true;
     }
   }
+  // Save the cancellation before anything else reads the stored chat: otherwise the AI path sees the in-memory
+  // chat differ from the saved one and refuses with "Your Coach chat changed in another tab".
+  if(superseded)await persistCoachChat();
   const {review,message}=await prepareReviewedFoodPortion(request);
   // Food the device can't match goes to the AI trainer, which can estimate it and log it with a review (food_log tool):
   // a report of a meal in other words ("I had a big mac and fries for lunch"). The saved-portion wording itself, a plan,
