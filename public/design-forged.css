@@ -170,3 +170,14 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
   .thumbbar.train-dock .tb-main .tb-info .small{line-height:1.15}
   .thumbbar.train-dock #timer button{padding-inline:2px;font-size:calc(15px * var(--ts,1));min-width:0}
 }
+
+/* UI-29 · Quick check-in (readiness before a workout): each question label sat flush against the chips above it, so
+   the four groups read as one block. Groups get breathing room and their labels the app's small-caps kicker style. */
+.sheet .stack:has(>b.small+.chips){margin-top:14px;gap:8px!important}
+.sheet .stack:has(>b.small+.chips)>b.small{font:700 calc(12px * var(--ts,1))/1.2 "Barlow Condensed","Inter",sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.sheet .stack:has(>b.small+.chips)~label.f{margin-top:8px}
+
+/* UI-30 · Workout recap: two short numbers (sets, volume) each took a full-width tile, pushing records and feedback
+   below the fold. Number tiles sit side by side whenever they fit; at large text they stack as before. */
+.sheet .grid2:has(>.kpi){grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+:root[data-ts-large] .sheet .grid2:has(>.kpi){grid-template-columns:1fr}

@@ -118,6 +118,15 @@ Reported to Dot (not changed; workout execution belongs to that lane): tapping *
 | UI-27 | Offline | Coach kept a green status dot and gave no hint that voice and AI need a connection | Grey dot; Today card says "Offline · logging still works"; Coach page explains what still works | ui_polish_accept, outage_accept, ai_disclosure_accept |
 | UI-28 | iPhone SE landscape (568 × 320) | Labelled tab bar plus dock covered all but about 60 px | 44 px icon-only tabs (names kept as accessible text) and a single-line dock tool row, with the timer and tools columns rebalanced | 155 px of workout above the dock, no clipped controls (ui_polish_accept) |
 
+## Batch 6 · 2026-12-19 · branch `claude/ui-phase2-b6`
+
+Remaining screens reviewed: exercise details (library sheet), plan preview, readiness check-in, workout recap with personal records, plus a regression pass over main after the Nutrition session's premium batch (#927). No regressions found.
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-29 | Readiness check-in | The four question groups ran together; labels sat flush against the chips above | 14 px between groups; labels use the app's small-caps style | ui_polish_accept |
+| UI-30 | Workout recap | Sets and volume each took a full-width tile, pushing records and feedback down | Number tiles side by side when they fit; stacked at large text | ui_polish_accept |
+
 ## Performance proposal for the Coach, Guided and catalog owners (not implemented in this lane)
 
 Startup parses about 1.1 MB of compressed JavaScript (`tools/perf_probe.py`, 4× CPU, cold load: first paint about 0.4 s, ready about 0.7 s on loopback). Real networks add transfer time on first launch; the service worker caches afterwards. The biggest scripts:
