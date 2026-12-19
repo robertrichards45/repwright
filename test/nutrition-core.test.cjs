@@ -126,3 +126,10 @@ test("recipe estimates need every ingredient known; plural names without an amou
   assert.deepEqual(N.parseMeal("eggs").items[0].assumptions,["assumed 2"]);
   assert.equal(N.parseMeal("egg").items[0].cal,72);
 });
+
+test("scaling a day toward the calorie target stays within 0.6 to 1.6 and says when that isn't enough",()=>{
+  assert.deepEqual(N.scaleDay({cal:1600,protein:100},2000),{factor:1.25,cal:2000,protein:125,fits:true,direction:null});
+  const short=N.scaleDay({cal:800,protein:50},2400);assert.equal(short.factor,1.6);assert.equal(short.fits,false);assert.equal(short.direction,"add");
+  assert.equal(N.scaleDay({cal:3000,protein:150},1500).direction,"remove");
+  assert.equal(N.scaleDay(null,2000),null);assert.equal(N.scaleDay({cal:1500,protein:1},0),null);
+});

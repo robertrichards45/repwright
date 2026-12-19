@@ -1789,7 +1789,11 @@ window.RWPremium = (() => {
     function mealOutline(schedule,times=[],allowed=null) {
       const dayTotal=day=>{const all=day.map(id=>mealById.get(id)).filter(e=>e&&(!allowed||allowed.has(e[0]))).map(e=>window.RWNutrition?.mealEstimate?.(e[2]));
         return all.length&&all.every(Boolean)?all.reduce((a,e)=>({cal:a.cal+e.cal,protein:a.protein+e.protein}),{cal:0,protein:0}):null;};
-      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}${dayTotal(day)?` <span class="small mute">· about ${dayTotal(day).cal.toLocaleString()} kcal, ${dayTotal(day).protein} g protein</span>`:""}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
+      const target=Number(state().S.profile?.foodPreferences?.calories)||0;
+      const scaleLine=day=>{const sc=window.RWNutrition?.scaleDay?.(dayTotal(day),target);if(!sc)return "";
+        return `<p class="small meal-scale">${sc.factor===1?`Close to your ${target.toLocaleString()} kcal target at typical portions.`:
+          `For your ${target.toLocaleString()} kcal target: portions × ${sc.factor} (about ${sc.cal.toLocaleString()} kcal, ${sc.protein} g protein).`}${sc.fits?"":sc.direction==="add"?" Still short: add a meal or snack.":" Still over: drop a meal or snack."}</p>`;};
+      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}${dayTotal(day)?` <span class="small mute">· about ${dayTotal(day).cal.toLocaleString()} kcal, ${dayTotal(day).protein} g protein</span>`:""}</h4>${scaleLine(day)}<ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
         const entry = mealById.get(id);
         if (!entry || allowed&&!allowed.has(id)) return "";
         const [,name,ingredients]=entry;

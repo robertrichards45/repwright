@@ -559,6 +559,16 @@
     return {cal:Math.round(t.cal), protein:Math.round(t.protein), carbs:Math.round(t.carbs), fat:Math.round(t.fat)};
   }
 
-  const api = {mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  // Scale a planned day toward a calorie target: one factor for every portion, kept between 0.6 and 1.6 so the
+  // plan stays recognisable; outside that range the day needs another meal, not bigger or smaller plates.
+  function scaleDay(total, targetCal) {
+    if (!total || !(total.cal > 0) || !(targetCal > 0)) return null;
+    const raw = targetCal / total.cal;
+    const factor = Math.round(Math.min(1.6, Math.max(.6, raw)) * 20) / 20;
+    return {factor, cal:Math.round(total.cal * factor), protein:Math.round(total.protein * factor),
+      fits:raw >= .6 && raw <= 1.6, direction:raw > 1.6 ? "add" : raw < .6 ? "remove" : null};
+  }
+
+  const api = {scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

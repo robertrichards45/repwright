@@ -159,11 +159,13 @@ async def nutrition(browser):
     ok("manual entry search fills from the diary and the typical table")
 
     # Meal planner: the outline comes with a grouped grocery list that can be copied.
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...(S.profile.foodPreferences||{}), calories:2200}; }")
     await page.locator("[data-fuel-view=planning]").click()
     await page.locator("[data-premium=mealPlanner]").click()
     await page.locator("#mpOffline").click()
     await expect(page.locator("#sheet .meal-estimate").first).to_contain_text(re.compile(r"About \d+ kcal · \d+ g protein"))
     await expect(page.locator("#sheet h4").first).to_contain_text(re.compile(r"Day 1 · about [\d,]+ kcal"))
+    await expect(page.locator("#sheet .meal-scale").first).to_contain_text("2,200 kcal target")
     grocery = page.locator("#sheet .meal-grocery")
     await grocery.locator("summary").click()
     await expect(grocery.locator("legend").first).to_be_visible()
