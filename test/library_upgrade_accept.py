@@ -88,16 +88,17 @@ async def main():
         # A date-only import counts on its entered day, not its placeholder
         # timestamp. An invalid supplied day and a calendar marker do not count.
         expected = await page.evaluate("""async()=>{
-          const day=new Date(), stamp=+day-60*864e5, entered=ymd(day);
+          const day=new Date(), stamp=+day-60*864e5;
+          const entered=[day.getFullYear(),day.getMonth()+1,day.getDate()].map((v,i)=>String(v).padStart(i ? 2 : 4,'0')).join('-');
           const rows=[['lib-date-only',entered,210,false],['lib-bad-date','2026-02-30',990,false],['lib-marker',entered,880,true]];
           for(const [id,recordedDate,weight,completionOnly] of rows)
             await RWDB.put('sessions',id,{id,name:id,start:stamp,end:stamp+1800000,dateOnly:true,recordedDate,completionOnly,
               exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',
                 sets:[{id:'a',t:'n',w:String(weight),u:'lb',r:'5',done:true}]}],prs:[]});
-          return fmtDate(+parseYmd(entered));
+          return day.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
         }""")
         await page.reload()
-        await page.wait_for_function("()=>window.__brLaunch?.isReady?.()!==false&&typeof exDetail==='function'")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady?.()===true&&typeof exDetail==='function'")
         await page.evaluate("()=>exDetail('barbell-bench-press')")
         newest=guide.locator(".ex-history-list li").first
         await expect(newest).to_contain_text(expected)
