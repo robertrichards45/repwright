@@ -26,6 +26,7 @@ How to record:
 - [ ] Swap the current exercise or change its weight on the iPhone, then tap Log set on the watch before it updates: nothing is logged against the new exercise or weight.
 - [ ] Airplane mode on the iPhone (or walk out of range), then tap Log set on the watch: it shows **Queued**. Turn airplane mode off and open BeyondRep: the set logs once, with a message.
 - [ ] Queue a tap, then log that set on the iPhone yourself: when the queued tap arrives, nothing extra is logged.
+- [ ] Lock the iPhone (keep it nearby) and tap Log set on the watch: within about 8 seconds the watch says "Saved on your iPhone. It logs when you open BeyondRep." Unlock and open BeyondRep: the set logs once.
 - [ ] The rest ring counts down after a logged set.
 - [ ] Force-quit BeyondRep mid-workout and reopen it: the workout is intact and the watch returns to the right set.
 - [ ] Owner checks: the Apple Watch connection, watch updates and Log set rows show Pass.
@@ -42,6 +43,16 @@ How to record:
 - [ ] Turn the permission back on and reopen BeyondRep: the waiting workout appears in Health once, not twice.
 - [ ] Delete a finished workout in BeyondRep (History → workout → Delete) and wait 10 seconds: it disappears from Health → Workouts. Delete another and tap Undo: it stays in both.
 - [ ] Heart rate import (if you use it): it's labelled as measured, not typed in.
+
+## 4b. Workouts from other apps (Apple Health import)
+- [ ] Settings → turn on "Add workouts from other apps…". Health asks to read Workouts and Heart Rate; allow both.
+- [ ] Workouts from the last 90 days recorded by other apps (Apple Workout, Strava…) appear in History as "Run · Strava" and so on, with time, distance and heart rate.
+- [ ] A workout you recorded on the watch with Apple Workout *during* a BeyondRep workout does not appear twice.
+- [ ] Workouts BeyondRep saved to Health itself don't come back as imports.
+- [ ] Record a short walk with Apple Workout, open BeyondRep (or tap Import now): it appears once.
+- [ ] Delete an imported workout: it doesn't come back on the next import, and it stays in the Health app.
+- [ ] Ask Coach "how was my training this week?": it mentions the imported workouts.
+- [ ] A walk from another app on a planned lifting day doesn't silence that day's workout reminder.
 
 ## 5. Home Screen and Lock Screen widget
 - [ ] The widget shows the next planned workout and this week's count. During a workout it shows that workout as "Now"; after finishing, the week count goes up and the next workout appears.

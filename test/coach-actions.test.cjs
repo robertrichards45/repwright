@@ -1879,6 +1879,14 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(C.planBulkLoad(program, {delta:-10, percent:true, kind:"main", scope:"week", currentWeek:1, week:1}).rows[0].after, "165 lb");
     assert.equal(C.planBulkLoad(program, {delta:-500, unit:"lb", kind:"main", scope:"program", currentWeek:1}).reason, "zero");
   });
+  test("a swap said with every week or a weekday plural changes the plan, and the tail isn't part of the new exercise", () => {
+    assert.deepEqual(C.parseReplace("swap bench for incline bench every week"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.deepEqual(C.parseReplace("replace squats with leg press on Fridays"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("replace squats with leg press every Friday"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("swap bench for incline bench from now on"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.equal(C.parseReplace("replace squats with leg press on friday").scope, "date");
+    assert.equal(C.parseReplace("swap bench for incline bench today").scope, "current");
+  });
   test("a planned day named by what it trains can be made a rest day", () => {
     assert.deepEqual(C.parseDayRemove("skip leg day this week"), {fromName:"leg", remove:true, scope:"week"});
     assert.deepEqual(C.parseDayRemove("skip legs this week"), {fromName:"legs", remove:true, scope:"week"});
@@ -1886,6 +1894,12 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseDayRemove("make leg day a rest day"), {fromName:"leg", remove:true, scope:null});
     assert.deepEqual(C.parseDayRemove("drop push day every week"), {fromName:"push", remove:true, scope:"program"});
     for (const q of ["skip leg day", "remove chest from my plan", "drop chest"]) assert.equal(C.parseDayRemove(q), null, q);
+  });
+  test("an exercise's place said as the first or last exercise, or the start or end of a day's workout, reorders it", () => {
+    assert.deepEqual(C.parseExerciseOrder("make bench the first exercise on Monday"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move bench to the start of my Monday workout"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
   });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});

@@ -2,6 +2,15 @@
 sessions, no resurrected workouts, and typing is never clobbered. Synthetic data."""
 import asyncio, os
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 STORED = "async () => { const a = await RWDB.get('kv','active'); return a ? a.exercises.flatMap(e => e.sets.filter(s => s.done).map(s => [e.name, s.w, s.r])) : null; }"
@@ -62,7 +71,7 @@ async def main():
 
         # A finishes; B sees it and cannot resurrect the workout or create a duplicate session.
         await a.goto(BASE + "/#train"); await a.wait_for_timeout(200)
-        await a.locator("[data-act=finishW]").first.click(); await a.wait_for_timeout(900)
+        await _finish_tap(a, a.locator("[data-act=finishW]").first); await a.wait_for_timeout(900)
         await a.evaluate("() => document.getElementById('sheet')?.remove()")
         await b.wait_for_timeout(600)
         assert await b.evaluate("() => window.__rw.state.ACTIVE") is None, "B still shows a finished workout"
@@ -94,7 +103,7 @@ async def main():
         await b.wait_for_timeout(500); await b.goto(BASE + "/#train"); await b.wait_for_timeout(300)
         field = b.locator('input[data-ei="0"][data-si="1"][data-in="r"]')
         await field.click(); await field.type("9")
-        await a.locator("[data-act=finishW]").first.click(); await a.wait_for_timeout(900)
+        await _finish_tap(a, a.locator("[data-act=finishW]").first); await a.wait_for_timeout(900)
         await a.evaluate("() => document.getElementById('sheet')?.remove()")
         await field.blur(); await b.wait_for_timeout(600)
         unfinished=await a.evaluate("()=>RWDB.get('kv','active')")
@@ -104,7 +113,7 @@ async def main():
             assert not await a.evaluate("id=>RWDB.get('sessions',id)",unfinished["id"])
             assert unfinished["exercises"][0]["sets"][1]["r"]=="9"
             await a.reload()
-            await a.locator("[data-act=finishW]").first.click()
+            await _finish_tap(a, a.locator("[data-act=finishW]").first)
             await a.wait_for_function("async()=>!(await RWDB.get('kv','active'))")
             await a.evaluate("() => document.getElementById('sheet')?.remove()")
             await b.wait_for_timeout(600)
@@ -160,13 +169,13 @@ async def main():
           return current.id;
         }""")
         assert await a.evaluate("()=>window.__rw.state.ACTIVE.workoutNote")=="Note saved elsewhere"
-        await a.locator("[data-act=finishW]").first.click()
+        await _finish_tap(a, a.locator("[data-act=finishW]").first)
         await a.wait_for_timeout(500)
         unchanged=await a.evaluate("()=>RWDB.get('kv','active')")
         assert unchanged and unchanged["id"]==saved_id and unchanged["workoutNote"]=="Newer note from the stored workout"
         assert not await a.evaluate("id=>RWDB.get('sessions',id)",saved_id)
         await a.reload()
-        await a.locator("[data-act=finishW]").first.click()
+        await _finish_tap(a, a.locator("[data-act=finishW]").first)
         await a.wait_for_function("async id=>!!(await RWDB.get('sessions',id))",arg=saved_id)
         result=await a.evaluate("id=>RWDB.get('sessions',id)",saved_id)
         assert result["workoutNote"]=="Newer note from the stored workout"

@@ -67,17 +67,27 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
   // "Log set" from the watch. Only a known action and a short set key are passed on; the web app checks the
   // key against the workout before logging anything.
+  // A live tap from the watch. It can arrive while the phone is locked, when the web app inside can't run yet, so
+  // it's saved to disk first (same queue as taps delivered later) and handed over once the app is in front.
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+    _ = keepTap(message, via: "message")
+  }
+  // Newer watch builds ask for a receipt, so they can say the tap is safe on the phone.
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+    replyHandler(["received": keepTap(message, via: "message")])
+  }
+  private func keepTap(_ message: [String: Any], via: String) -> Bool {
     guard let action = message["action"] as? String, action == "logSet",
-          let key = message["key"] as? String, key.count <= 130 else { return }
-    DispatchQueue.main.async { self.module?.sendEvent("onWatchAction", ["action": action, "key": key]) }
+          let key = message["key"] as? String, key.count <= 130 else { return false }
+    enqueue(["action": action, "key": key, "at": Date().timeIntervalSince1970 * 1000, "via": via])
+    return true
   }
   // A tap the watch queued while the phone was out of reach.
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
     guard let action = userInfo["action"] as? String, action == "logSet",
           let key = userInfo["key"] as? String, key.count <= 130 else { return }
     let at = userInfo["at"] as? Double ?? Date().timeIntervalSince1970 * 1000
-    enqueue(["action": action, "key": key, "at": at])
+    enqueue(["action": action, "key": key, "at": at, "via": "transfer"])
   }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
