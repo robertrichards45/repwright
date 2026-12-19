@@ -205,3 +205,31 @@ test('pace guide orders paces from fast to slow and uses the athlete effort', ()
   assert.equal(g.easy[0], 375);
   assert.equal(E.paceGuide(null), null); assert.equal(E.paceGuide({km:.5, seconds:200}), null);
 });
+
+test('week schedule places runs around lifting days: long on the weekend, key mid-week, easy fills, totals match', () => {
+  const r = E.planEvent({event:'half-marathon', eventDate:start + 16 * 7 * DAY, startDate:start, daysPerWeek:5});
+  const hist = [{km:0}, {km:30}, {km:32}, {km:28}, {km:30}];
+  const build = r.plan.findIndex(w => w.phase === 'build' && !w.recovery);
+  const t = E.weekTargets(r, hist, build);
+  assert.ok(t.keySession);
+  const week = E.weekSchedule(t, [1, 3, 5]);
+  assert.equal(week.length, 7); assert.deepEqual(week.map(d => d.dow), [1, 2, 3, 4, 5, 6, 0]);
+  const long = week.find(d => d.kind === 'long'), key = week.find(d => d.kind === 'key');
+  assert.ok([6, 0].includes(long.dow) && !long.lift);
+  assert.ok([2, 3, 4, 1].includes(key.dow) && key.minutes > 0);
+  const adj = (a, b) => Math.abs([1,2,3,4,5,6,0].indexOf(a) - [1,2,3,4,5,6,0].indexOf(b)) === 1;
+  assert.ok(!adj(key.dow, long.dow), 'hard session not next to the long run');
+  const runs = week.filter(d => d.kind);
+  assert.ok(runs.length <= t.sessions);
+  if (runs.some(d => d.lift)) assert.ok(week.filter(d => !d.lift).every(d => d.kind), 'lifting days only once every free day has a run');
+  assert.ok(runs.filter(d => d.lift).every(d => d.afterLifting));
+  const total = runs.reduce((a, d) => a + (d.km || 0), 0);
+  assert.ok(Math.abs(total - t.km) < 0.6, `${total} vs ${t.km}`);
+  assert.ok(week.filter(d => d.kind === 'easy').every(d => d.km >= 3));
+  const busy = E.weekSchedule(t, [1, 2, 3, 4, 5, 6]);
+  assert.equal(busy.find(d => d.kind === 'long').dow, 0);
+  assert.ok(busy.filter(d => d.kind && d.kind !== 'long').every(d => d.afterLifting));
+  const rec = E.weekSchedule(E.weekTargets(r, hist, r.plan.findIndex(w => w.recovery)), [1, 3, 5]);
+  assert.equal(rec.filter(d => d.kind === 'key').length, 0);
+  assert.equal(E.weekSchedule(null, []), null);
+});

@@ -223,3 +223,11 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
   - Equipment and limits still filter these.
   - Before this, a 10K program got an interval circuit, a brisk walk and jump rope; it now includes running.
 - Remaining: placing cardio days in the program to match weekly run targets is still deferred; the event page holds those targets. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+
+### Batch 14: weekly run and ride schedule around lifting days (2026-12-18)
+- `RWEventPrep.weekSchedule(targets, liftDays)` places this week's sessions:
+  - The long session goes on Saturday or Sunday (Friday as a fallback), preferring a day without lifting.
+  - The key session goes Tuesday to Thursday (or Monday), never the day before or after the long one. Its distance is estimated from its length (about 7 minutes per km running, 2.4 minutes per km riding). A week too small for that shows it by time only.
+  - Easy sessions fill the remaining days without lifting first, with at least 3 km running or 10 km riding. Sessions placed on lifting days are marked "after lifting".
+- Lifting days come from the active program's current week. The event page shows a Monday–Sunday list with a ✓ and the logged distance on days already done. The Today event card shows today's session, or that none is planned today, or that it's done.
+- This doesn't touch the program generator. Tests: unit tests, the stress matrix (every event, history and lifting pattern), and `event_prep_accept`.

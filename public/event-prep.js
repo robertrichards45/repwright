@@ -265,6 +265,48 @@
     return {...planResult, plan, adjustments:note};
   }
 
+  // This week's runs (or rides) placed around the athlete's lifting days. dow: 0 Sunday .. 6 Saturday.
+  // Long session on the weekend, the key session mid-week and never the day before or after the long one,
+  // easy sessions in between; days without lifting are used first. Returns 7 days in Monday-first order.
+  function weekSchedule(targets, liftDays = [], opts = {}) {
+    if (!targets?.km) return null;
+    const lift = new Set((liftDays || []).filter(d => Number.isInteger(d) && d >= 0 && d <= 6));
+    const order = [1, 2, 3, 4, 5, 6, 0];
+    const days = order.map(dow => ({dow, lift:lift.has(dow), kind:null, km:null, minutes:null}));
+    const at = dow => days.find(d => d.dow === dow);
+    const adjacent = (a, b) => Math.abs(order.indexOf(a) - order.indexOf(b)) === 1 || (a === 0 && b === 1) || (a === 1 && b === 0);
+    const n = Math.max(2, Math.min(targets.sessions || 3, 6));
+    const free = d => !d.kind;
+    const pick = (candidates) => candidates.map(at).filter(free).sort((x, y) => x.lift - y.lift)[0];
+    const long = pick([6, 0, 5]) || pick(order);
+    long.kind = "long"; long.km = targets.longKm;
+    let remaining = Math.max(0, targets.km - targets.longKm), sessions = n - 1;
+    if (targets.keySession && sessions > 0) {
+      const key = [2, 3, 4, 1].map(at).filter(d => free(d) && !adjacent(d.dow, long.dow)).sort((x, y) => x.lift - y.lift)[0];
+      if (key) {
+        key.kind = "key"; key.format = targets.keySession.format; key.minutes = Math.round(targets.keySession.totalSeconds / 60);
+        // Distance from its length (warm-up, work and recovery average about 7 min per km); a week too small
+        // to hold that shows the key session by time only rather than an unrealistic distance.
+        const est = targets.kind === "ride" ? key.minutes / 2.4 : key.minutes / 7;
+        const minKey = targets.kind === "ride" ? 8 : 2.5;
+        key.km = remaining >= minKey ? Math.round(Math.min(remaining, est) * 10) / 10 : null;
+        remaining -= key.km || 0; sessions--;
+      }
+    }
+    const minEasy = targets.kind === "ride" ? 10 : 3;
+    sessions = Math.min(sessions, Math.floor(remaining / minEasy));
+    // Spread easy sessions: prefer non-lifting days, then days not next to the long session.
+    for (let i = 0; i < sessions; i++) {
+      const d = days.filter(free).sort((x, y) => (x.lift - y.lift) || (adjacent(x.dow, long.dow) - adjacent(y.dow, long.dow)))[0];
+      if (!d) break;
+      d.kind = "easy";
+    }
+    const easy = days.filter(d => d.kind === "easy");
+    easy.forEach(d => { d.km = Math.round(remaining / easy.length * 10) / 10; });
+    if (!easy.length && remaining > 0) long.km = Math.round((long.km + remaining) * 10) / 10;
+    return days.map(d => ({...d, afterLifting:d.lift && !!d.kind}));
+  }
+
   // Strength-milestone forecast from estimated-1RM points ({date, estimate} in lb). Uses each week's best
   // estimate over the last 12 weeks and a least-squares trend. It is an outlook from the athlete's own
   // logs, not a promise: gains slow as lifters get closer to their limit, so the trend is discounted.
@@ -327,7 +369,7 @@
       warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
   }
 
-  const api = Object.freeze({paceGuide, normLevel, suggestEvents, eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({weekSchedule, paceGuide, normLevel, suggestEvents, eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

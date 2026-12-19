@@ -171,11 +171,40 @@
     const used=Number.isInteger(action?.used)&&action.used>=0?action.used:0;
     return {scheduled,canSnooze:used<c.maxSnoozes,snoozeMinutes:c.snoozeMinutes,used};
   }
+  // The next reminder times for phone notifications (delivered even when BeyondRep is closed). One per
+  // reminder day, at the window's start (or when quiet hours end, if that is still inside the window), a
+  // snooze for today if one is set, and nothing for today once a workout is logged or the window is skipped.
+  function upcoming(state,now,{days=14,paused=false,isPlanned=()=>false,isRest=()=>false,starts=[],completedDates=[]}={}){
+    if(!(now instanceof Date)||!Number.isFinite(now.getTime())||paused||!state?.settings?.enabled)return [];
+    let c;try{c=normalize(state.settings);}catch{return [];}
+    const start=minutes(c.start),end=minutes(c.end),out=[];
+    const trained=new Set([...completedDates.filter(d=>typeof d==='string'),
+      ...starts.filter(t=>Number.isFinite(t)&&t<=now.getTime()).map(t=>key(new Date(t)))]);
+    for(let i=0;i<days&&out.length<days;i++){
+      const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+i), date=key(d);
+      const configured=c.mode==='rotation'?rotatesOn(c.rotation,date):c.mode==='program'?isPlanned(d):c.days.includes(d.getDay());
+      if(!configured||isRest(date)||c.pauseThrough&&date<=c.pauseThrough||trained.has(date))continue;
+      const action=state.action?.date===date?state.action:null;
+      if(action?.skipped===true)continue;
+      let at=minutes(c.start);
+      if(c.quietFrom&&within(at,minutes(c.quietFrom),minutes(c.quietUntil))){
+        const q=minutes(c.quietUntil);
+        if(!within(q,start,end)||q===end)continue; // quiet hours cover the whole window
+        at=q;
+      }
+      let when=new Date(d.getFullYear(),d.getMonth(),d.getDate(),Math.floor(at/60),at%60).getTime();
+      if(Number.isFinite(action?.until)&&action.until>now.getTime())when=Math.max(when,action.until);
+      const close=new Date(d.getFullYear(),d.getMonth(),d.getDate()+(start>end?1:0),Math.floor(end/60),end%60).getTime();
+      if(when<=now.getTime()||when>=close)continue;
+      out.push({date,at:when});
+    }
+    return out;
+  }
   function act(state,due,now,skip){
     if(!due)throw Error('No workout reminder is due.');
     if(!skip&&!due.canSnooze)throw Error('The snooze limit has been reached for this window.');
     return {settings:state.settings,action:{date:due.scheduled,used:due.used+(skip?0:1),skipped:skip===true,until:skip?null:now.getTime()+due.snoozeMinutes*60000}};
   }
-  const api={defaults,toneOptions,message,normalize,updateSettings,presets,presetReadback,findPreset,savePreset,replacePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
+  const api={defaults,toneOptions,message,normalize,upcoming,updateSettings,presets,presetReadback,findPreset,savePreset,replacePreset,removePreset,mergePresetBackup,decide,act,scheduleDate,maxRotationInput:MAX_ROTATION_INPUT,maxRotationDays:MAX_ROTATION_DAYS};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.RWWorkoutReminders=api;
 })(typeof window==='undefined'?globalThis:window);

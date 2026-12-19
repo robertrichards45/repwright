@@ -65,6 +65,10 @@ case "$mode" in
     if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
       [[ -d "$app/Watch/BeyondRepWatch.app" ]] || { echo "::error::The Apple Watch app was not embedded."; ls -la "$app"; exit 1; }
       echo 'Apple Watch app compiled and embedded.'
+      if [[ "${BEYONDREP_COMPLICATION:-}" == "1" ]]; then
+        [[ -d "$app/Watch/BeyondRepWatch.app/PlugIns/BeyondRepComplication.appex" ]] || { echo "::error::The complication was not embedded in the watch app."; ls -la "$app/Watch/BeyondRepWatch.app"; exit 1; }
+        echo 'Watch face complication compiled and embedded in the watch app.'
+      fi
     fi
     echo 'Unsigned arm64 iPhone compile verified on GitHub-hosted macOS.'
     ;;
@@ -102,6 +106,7 @@ for name, file in {
     "IOS_PROVISIONING_PROFILE_BASE64": "distribution.mobileprovision",
     **({"IOS_WIDGET_PROVISIONING_PROFILE_BASE64": "widget.mobileprovision"} if os.environ.get("BEYONDREP_WIDGET") == "1" else {}),
     **({"IOS_WATCH_PROVISIONING_PROFILE_BASE64": "watch.mobileprovision"} if os.environ.get("BEYONDREP_WATCH") == "1" else {}),
+    **({"IOS_COMPLICATION_PROVISIONING_PROFILE_BASE64": "complication.mobileprovision"} if os.environ.get("BEYONDREP_COMPLICATION") == "1" and os.environ.get("BEYONDREP_WATCH") == "1" else {}),
 }.items():
     try:
         data = base64.b64decode(os.environ[name], validate=True)
@@ -111,7 +116,7 @@ for name, file in {
     except (ValueError, OSError):
         raise SystemExit(f"Invalid or unreadable {name}") from None
 PY
-    unset ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_PROVISIONING_PROFILE_BASE64 IOS_WIDGET_PROVISIONING_PROFILE_BASE64 IOS_WATCH_PROVISIONING_PROFILE_BASE64
+    unset ASC_PRIVATE_KEY_BASE64 IOS_DISTRIBUTION_P12_BASE64 IOS_PROVISIONING_PROFILE_BASE64 IOS_WIDGET_PROVISIONING_PROFILE_BASE64 IOS_WATCH_PROVISIONING_PROFILE_BASE64 IOS_COMPLICATION_PROVISIONING_PROFILE_BASE64
     password=$(openssl rand -hex 24)
     security create-keychain -p "$password" "$keychain" >/dev/null
     security set-keychain-settings -lut 3600 "$keychain"
@@ -123,7 +128,7 @@ PY
     security find-identity -v -p codesigning "$keychain" | grep -Fq 'Apple Distribution'
     security cms -D -i "$signing/distribution.mobileprovision" > "$signing/profile.plist"
     export IOS_PROFILE_UUID
-    widget_plist="-" watch_plist="-"
+    widget_plist="-" watch_plist="-" complication_plist="-"
     if [[ "${BEYONDREP_WIDGET:-}" == "1" ]]; then
       security cms -D -i "$signing/widget.mobileprovision" > "$signing/widget-profile.plist"
       widget_plist="$signing/widget-profile.plist"
@@ -132,7 +137,11 @@ PY
       security cms -D -i "$signing/watch.mobileprovision" > "$signing/watch-profile.plist"
       watch_plist="$signing/watch-profile.plist"
     fi
-    IOS_PROFILE_UUID=$(python3 "$repo/scripts/testflight-github-profile.py" "$signing/profile.plist" "$signing/export.plist" "$widget_plist" "$watch_plist")
+    if [[ "${BEYONDREP_WATCH:-}" == "1" && "${BEYONDREP_COMPLICATION:-}" == "1" ]]; then
+      security cms -D -i "$signing/complication.mobileprovision" > "$signing/complication-profile.plist"
+      complication_plist="$signing/complication-profile.plist"
+    fi
+    IOS_PROFILE_UUID=$(python3 "$repo/scripts/testflight-github-profile.py" "$signing/profile.plist" "$signing/export.plist" "$widget_plist" "$watch_plist" "$complication_plist")
     export IOS_PROFILE_NAME
     IOS_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$signing/profile.plist")
     profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -150,6 +159,12 @@ PY
       IOS_WATCH_PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$signing/watch-profile.plist")
       IOS_WATCH_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$signing/watch-profile.plist")
       cp "$signing/watch.mobileprovision" "$profiles/$IOS_WATCH_PROFILE_UUID.mobileprovision"
+    fi
+    if [[ "$complication_plist" != "-" ]]; then
+      export IOS_COMPLICATION_PROFILE_UUID IOS_COMPLICATION_PROFILE_NAME
+      IOS_COMPLICATION_PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$complication_plist")
+      IOS_COMPLICATION_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$complication_plist")
+      cp "$signing/complication.mobileprovision" "$profiles/$IOS_COMPLICATION_PROFILE_UUID.mobileprovision"
     fi
     fastlane ios internal_testflight
     ;;
