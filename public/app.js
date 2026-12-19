@@ -13034,10 +13034,23 @@ async function saveBodyForm() {
     });
   }
 }
-async function deleteBodyDay(index) {
-  if (bodySavePending || !S.settings.bodyOn || route() !== "body" || !Number.isInteger(index) || index < 0 || index >= S.body.length) return;
-  const previous = S.body, next = previous.filter((_,i)=>i!==index);
-  if (await commitBodyChange(previous,next)) toast("Measurement day deleted",async () => { if (await commitBodyChange(next,previous)) toast("Measurement day restored"); });
+function reviewBodyDayDeletion(button) {
+  const index=Number(button.dataset.i), day=button.dataset.day;
+  if (!button.isConnected || bodySavePending || !S.settings.bodyOn || route()!=="body" ||
+      !Number.isInteger(index) || index<0 || typeof day!=="string" || S.body[index]?.date!==day) return;
+  const previous=S.body, expected=JSON.stringify(previous);
+  const next=previous.filter((_,i)=>i!==index);
+  const dialog=sheet(`<h3>Delete measurements for ${esc(day)}?</h3>
+    <p>This removes that entry from Body History. Other days and your profile stay unchanged.</p>
+    <div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn pri" id="deleteBodyDayConfirm">Delete this entry</button></div>`);
+  $("#deleteBodyDayConfirm",dialog).onclick=async()=>{
+    if(!dialog.isConnected || bodySavePending || route()!=="body" || !S.settings.bodyOn)return;
+    closeSheet();
+    if(JSON.stringify(S.body)!==expected){toast("Measurements changed. Review the entry before deleting.");return;}
+    if(await commitBodyChange(previous,next))toast("Measurement day deleted",async()=>{
+      if(await commitBodyChange(next,previous))toast("Measurement day restored");
+    });
+  };
 }
 let bodyGuidedController;
 function mountBodyGuided() {
@@ -28084,7 +28097,7 @@ document.addEventListener("click", async e => {
     case "saveBodyReminder": await changeBodyReminder(false); break;
     case "skipBodyReminder": await changeBodyReminder(true); break;
     case "logBody": await saveBodyForm(); break;
-    case "delBody": await deleteBodyDay(Number(b.dataset.i)); break;
+    case "delBody": reviewBodyDayDeletion(b); break;
   }
 });
 document.addEventListener("input", e => {
