@@ -26,7 +26,15 @@ async def main():
         await pg.evaluate("""async date=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,eventGoal:{event:'5k',date,saved:Date.now()}});}""", far)
         await pg.reload(); await expect(card).to_contain_text("Week 1 of 12")
         await expect(card.locator("[data-act='lighterWeek']")).to_have_count(0)
+        past = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+        await pg.evaluate("""async date=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,eventGoal:{event:'5k',date,saved:Date.now()-30*864e5}});}""", past)
+        await pg.reload(); await expect(card).to_have_count(0)
+        await pg.goto(BASE + "/#event")
+        done = pg.locator("[aria-label='Event finished']")
+        await expect(done).to_contain_text("How did your 5K run go?")
+        await expect(done.locator("a[href='#fitnesstests']")).to_be_visible()
+        await done.locator("#evNext").click(); assert await pg.input_value("#evDate") == ""
         assert not errors, errors
         await b.close()
-    print("PASS Today event card: taper-week lighter-week offer appears only with a program and only before recovery or taper weeks")
+    print("PASS Today event card: taper-week lighter-week offer appears only with a program and only before recovery or taper weeks; finished event hides from Today and offers result and next goal")
 asyncio.run(main())

@@ -11518,7 +11518,10 @@ VIEWS.event = () => {
     <label class="f">Its time (minutes)<input type="number" step="any" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
     ${effort && !g.recentKm ? `<p class="small mute" style="margin:0">Your best logged run in 90 days: ${dshow(effort.km)} in ${E.formatTime(effort.seconds)}. <button type="button" class="btn sm" id="evUseLog">Use it</button></p>` : ""}
     <div class="row"><button class="btn pri">Save event</button>${g.event ? `<button type="button" class="btn ghost" id="evClear">Remove event</button>` : ""}</div></form>
-  ${plan && !plan.ok ? `<p class="card">${plan.reason === "date-passed" ? "That date has passed. Choose a future date." : "Choose an event."}</p>` : ""}
+  ${plan && !plan.ok ? (plan.reason === "date-passed" && g.saved ? `<section class="card stack" aria-label="Event finished"><h2 style="margin:0">How did your ${esc(E.EVENTS[g.event]?.label || "event")} go?</h2>
+    <p style="margin:0">Record your result so your next plan starts from it, then pick your next goal. An easy week before hard training again helps you recover.</p>
+    <div class="row"><a class="btn" href="#fitnesstests">Record my result</a><button type="button" class="btn ghost" id="evNext">Set my next event</button></div></section>`
+    : `<p class="card">${plan.reason === "date-passed" ? "That date has passed. Choose a future date." : "Choose an event."}</p>`) : ""}
   ${plan?.ok ? `<section class="card stack" aria-label="Event countdown"><div class="row between"><h2 style="margin:0">${esc(plan.label)}</h2><span class="tag">${days} day${days === 1 ? "" : "s"}</span></div>
     <p style="margin:0"><b>Week ${weekIdx + 1} of ${plan.weeks}</b> · ${esc(plan.plan[weekIdx].phase[0].toUpperCase() + plan.plan[weekIdx].phase.slice(1))}${plan.plan[weekIdx].recovery ? " (recovery)" : ""}</p>
     <p style="margin:0">${esc(plan.plan[weekIdx].focus)}</p>
@@ -11562,6 +11565,7 @@ VIEWS.event.after = () => {
     await saveState(); render(); toast("Event saved");
   };
   $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
+  $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; $("#evDate").focus(); toast("Choose your next event and date."); });
   $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
   $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });
 };
