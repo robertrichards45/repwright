@@ -1436,7 +1436,7 @@ VIEWS.today = () => {
     <div class="today-primary">${imp}<section class="fp-coach today-first-coach today-photo-surface"${photo("recovery")}>
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button>
       <span class="small mute">${micTxt}</span>
-    </section></div>
+    </section>${eventTodayCard()}</div>
     <div class="today-secondary">
       <div id="workoutReminderHost">${workoutReminderCard(workoutReminderDue())}</div>
       ${S.settings.bodyOn ? RWBody.renderReminderCard(bodyReminder,ymd(),S.body) : ""}
@@ -11461,14 +11461,15 @@ function eventTodayCard() {
   const plan = E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience});
   if (!plan.ok) return "";
   const days = Math.ceil((plan.eventDate - Date.now()) / 864e5);
-  const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((Date.now() - plan.plan[0].start) / (7 * 864e5)))), w = plan.plan[i];
+  const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((Date.now() - plan.plan[0].start) / (7 * 864e5)))), w = plan.plan[i], next = plan.plan[i + 1];
   const kind = E.EVENTS[plan.event].kind === "ride" ? "ride" : "run";
   const hist = E.weeklyHistory(cardioEfforts(), kind, Date.now(), 8), tw = E.weekTargets(plan, hist, i, {level:S.profile?.experience});
   const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
   const pctDone = tw ? Math.min(100, Math.round(hist[0].km / tw.km * 100)) : 0;
   return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
     <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
-    ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}</section>`;
+    ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}
+    ${next && (next.recovery || next.phase === "taper") && prog() ? `<p class="fp-sub" style="margin-top:8px">Next week is a ${next.recovery ? "recovery" : "taper"} week for your event. Lighter lifting helps you arrive fresh.</p><div class="fp-row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button></div>` : ""}</section>`;
 }
 VIEWS.event = () => {
   const E = window.RWEventPrep, g = S.eventGoal || {};
