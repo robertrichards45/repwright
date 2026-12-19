@@ -14000,7 +14000,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}">Ate part</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
     <details class="card stack fuel-files"><summary>Food log files</summary><p class="small mute">Import a CSV with Date and Calories columns or download a copy of your food log.</p>
       <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
     </details>
@@ -27440,6 +27440,40 @@ document.addEventListener("click", async e => {
       if(!text)break;
       try{await navigator.clipboard.writeText(text);toast("Grocery list copied");}
       catch{shareTextSheet("Grocery list",text);}
+      break;
+    }
+    case "ateFoodPart": {
+      // Record what was actually eaten: scale one entry's recorded amounts, after the person picks how much.
+      if(route()!=="fuel"||!window.RWCoachActions?.scaleFoodEntry)break;
+      const day=b.dataset.day, id=b.dataset.id, entry=(FOOD[day]||[]).find(e=>e?.id===id);
+      if(!entry){toast("That food entry changed. Check your journal.");break;}
+      const expected=JSON.stringify(entry);
+      const ui=sheet(`<h3>How much did you eat?</h3><p class="small mute">${esc(entry.name)} · ${Math.round(foodNum(entry.cal))} kcal as logged. Every recorded amount scales together.</p>
+        <div class="fuel-water-add" role="group" aria-label="Portion eaten">${[[.25,"A quarter"],[.5,"Half"],[.75,"Three quarters"]].map(([f,l])=>`<button type="button" class="btn" data-part="${f}">${l}</button>`).join("")}</div>
+        <form class="row" novalidate><label class="f">Or percent eaten<input name="pct" type="text" inputmode="numeric" placeholder="e.g. 60"></label><button class="btn" type="submit">Apply</button></form>
+        <p class="small" role="status"></p><button class="btn ghost" type="button" data-act="close">Cancel</button>`);
+      const status=$('[role=status]',ui);
+      const apply=async factor=>{
+        if(!(factor>0&&factor<1)){status.textContent="Choose a part from 1% to 99%.";return;}
+        const next=RWCoachActions.scaleFoodEntry(entry,factor);
+        if(!next){status.textContent="That entry’s values can’t be scaled. Edit or re-log it.";return;}
+        const pct=Math.round(factor*100), prior=/ \((\d+)% eaten\)$/.exec(String(entry.name));
+        const total=prior?Math.max(1,Math.round(Number(prior[1])*factor)):pct;
+        next.name=`${String(entry.name).replace(/ \(\d+% eaten\)$/,"").slice(0,105)} (${total}% eaten)`;
+        try{
+          const result=await RWDB.replaceFoodEntry(day,id,expected,next);
+          FOOD[day]=result.meals;
+          if(!result.saved){status.textContent="That entry changed. Close this and try again.";if(route()==="fuel")render();return;}
+          closeSheet();render();
+          toast(`Logged ${pct}% of ${entry.name}`,async()=>{
+            const undo=await RWDB.replaceFoodEntry(day,id,JSON.stringify(next),entry).catch(()=>null);
+            if(undo?.meals)FOOD[day]=undo.meals;if(route()==="fuel")render();
+            toast(undo?.saved?"Restored.":"That entry changed, so it wasn’t restored.");
+          });
+        }catch{status.textContent="Couldn’t save. Try again.";}
+      };
+      for(const button of $$("[data-part]",ui))button.onclick=()=>void apply(Number(button.dataset.part));
+      $("form",ui).onsubmit=e=>{e.preventDefault();void apply(Number($("form",ui).elements.pct.value.trim())/100);};
       break;
     }
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;

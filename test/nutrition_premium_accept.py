@@ -169,6 +169,22 @@ async def nutrition(browser):
     await page.locator("[data-fuel-view=daily]").click()
     ok("meal plan includes a grouped grocery list that copies")
 
+    # Ate part: half of the yogurt scales every recorded amount, twice compounds, and undo restores.
+    yog = page.locator(".fuel-journal .li").filter(has_text="Greek yogurt, nonfat (3/4 cup)")
+    await yog.get_by_role("button", name=re.compile("Ate only part")).click()
+    await page.locator("#sheet").get_by_role("button", name="Half", exact=True).click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup) (50% eaten)", exact=True)).to_be_visible()
+    row = [x for x in await page.evaluate("() => RWDB.get('meals','2026-12-18')") if "Greek yogurt" in x["name"]][0]
+    assert row["cal"] == 50 and row["protein"] == 8.65, row
+    await page.locator(".toast .tbtn").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup)", exact=True)).to_be_visible()
+    yog = page.locator(".fuel-journal .li").filter(has_text="Greek yogurt, nonfat (3/4 cup)")
+    await yog.get_by_role("button", name=re.compile("Ate only part")).click()
+    await page.locator("#sheet input[name=pct]").fill("60")
+    await page.locator("#sheet form button[type=submit]").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup) (60% eaten)", exact=True)).to_be_visible()
+    ok("ate part scales one entry, keeps the name honest, and undoes")
+
     # Customize: hiding water and the week card removes them; turning them back on restores them.
     await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=water]").uncheck()
