@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-45 application functions: 36 supported, 5 partial, 1 missing, 3 excluded on purpose.
+46 application functions: 37 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -51,6 +51,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Equipment | Equipment available today / at a named gym | yes | yes | yes | yes | command | confirm | supported |
 | Fitness tests | Fitness test attempts and readings | yes | — | — | — | read:tests | routine | supported |
 | Fitness tests | Record a fitness test attempt | — | — | — | — | ui | routine | partial (protocol confirmation stays on the Fitness test screen) |
+| App help | Explain how to use a BeyondRep feature and link to its screen (verified Learning Center guides) | yes | — | — | — | read:help | routine | supported (typed "how do I…" questions are answered on the device; Live voice doesn't read the guides yet) |
 
 ## Gaps to close
 
