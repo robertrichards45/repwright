@@ -1793,7 +1793,19 @@ window.RWPremium = (() => {
         const [,name,ingredients]=entry;
         const time=times[slot];
         return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
-      }).join("")}</ol></div>`).join("");
+      }).join("")}</ol></div>`).join("")+groceryHtml(schedule,allowed);
+    }
+    // Grocery list for the outline: each ingredient once, grouped by aisle, with how many meals use it.
+    function groceryHtml(schedule,allowed){
+      const N=window.RWNutrition;
+      if(!N?.groceryList)return "";
+      const lists=schedule.flat().map(id=>mealById.get(id)).filter(entry=>entry&&(!allowed||allowed.has(entry[0]))).map(entry=>entry[2]);
+      const groups=N.groceryList(lists);
+      if(!groups.length)return "";
+      return `<details class="meal-grocery"><summary>Grocery list</summary><div class="stack" data-grocery-text="${esc(N.groceryText(groups))}">
+        ${groups.map(g=>`<fieldset class="stack"><legend>${esc(g.aisle)}</legend>${g.items.map(i=>`<label class="switch"><input type="checkbox"> ${esc(i.item)}${i.count>1?` <span class="small mute">· ${i.count} meals</span>`:""}</label>`).join("")}</fieldset>`).join("")}
+        <p class="small mute">Amounts depend on your portions. Check labels for allergens.</p>
+        <button type="button" class="btn" data-act="copyGrocery">Copy list</button></div></details>`;
     }
     function mealCandidates(diet,checked,avoid){
       const exclusions=new Set([...checked,...avoid.filter(x=>mealAllergens.includes(x))]);

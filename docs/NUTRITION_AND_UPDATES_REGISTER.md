@@ -140,24 +140,28 @@ through Settings backup.
   time; End fast always available; timestamps, so midnight and night shifts work. It shows the eating window since
   the last fast and the last three fasts, plus a short safety note. Included in backups.
 
-Evidence: `npm test` 1,113 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+- AI meal estimates now ask for fiber, sugar and sodium too. Possible values are shown under each item and saved
+  only if the person doesn't change that item's numbers (sugar or fiber above carbs dropped).
+- Meal planner: every outline (new or saved) includes a grocery list, with each ingredient once, grouped by
+  aisle, how many meals use it, check-off boxes and Copy list. No amounts are invented.
+
+Evidence: `npm test` 1,114 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
 ## Outstanding backlog (priority order)
 
-1. Fiber, sugar and sodium from AI meal estimates (labels and the local table are done).
 2. Monthly view and macro-split trends (the 7-day card is done).
 3. Favorites (search over the diary and table is done; saved meals already exist).
 4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
 5. Before-and-after meal photos for actual amount eaten.
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
-8. Meal planning upgrades: grocery list, substitutions, pantry recipes.
+8. Meal planning: portions and macros per meal, ingredient substitutions (grocery list and pantry ideas exist).
 9. Coach: "what should I eat after this workout" and "log the same breakfast as yesterday" grounded in the diary,
    targets and today's workout, with the Coach owners.
 
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: fiber, sugar and sodium from AI meal estimates (backlog item 1), then meal-planning upgrades
-(grocery list from the meal plan) and the Coach "what should I eat after this workout" grounding with its owners.
+Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then the Coach "what should
+I eat after this workout" answer grounded in remaining targets and today's workout, with the Coach owners.

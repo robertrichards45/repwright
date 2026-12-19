@@ -597,3 +597,4 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-week-facts strong{font:700 calc(20px * var(--ts,1))/1.1 var(--ft);font-variant-numeric:tabular-nums}
 .fuel-week-facts span{font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
 .fuel-search-results{display:flex;flex-wrap:wrap;gap:6px}.fuel-search-results .fuel-chip b{white-space:normal}
+.meal-grocery{border:1px solid var(--pv-hair);border-radius:var(--r-sm);padding:10px 12px}.meal-grocery summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}.meal-grocery fieldset{border:0;padding:0;margin:0}.meal-grocery legend{font-weight:600;font-size:calc(13px * var(--ts,1));color:var(--pv-mute2);padding:0}

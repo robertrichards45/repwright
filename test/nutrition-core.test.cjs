@@ -81,3 +81,10 @@ test("label reader keeps printed, possible values only and flags a panel that do
   assert.deepEqual(N.scaleLabel({cal:230,protein:20,sodium:180},1.5),{cal:345,protein:30,sodium:270});
   assert.equal(N.scaleLabel({cal:1},0),null);
 });
+
+test("grocery list: each ingredient once per meal, counted across meals, grouped by aisle, no invented amounts",()=>{
+  const g=N.groceryList(["lentils, quinoa, spinach, olive oil","tofu, rice, spinach, olive oil, spinach"]);
+  const flat=Object.fromEntries(g.flatMap(x=>x.items.map(i=>[i.item,[x.aisle,i.count]])));
+  assert.deepEqual(flat.spinach,["Produce",2]);assert.deepEqual(flat["olive oil"],["Pantry",2]);assert.deepEqual(flat.lentils,["Beans, nuts and seeds",1]);
+  assert.match(N.groceryText(g),/- spinach \(2 meals\)/);assert.deepEqual(N.groceryList([]),[]);
+});

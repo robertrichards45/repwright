@@ -429,6 +429,29 @@
     return Object.fromEntries(Object.entries(per).map(([k, v]) => [k, k === "sodium" || k === "cal" ? Math.round(v * servings) : Math.round(v * servings * 10) / 10]));
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, table:T, key};
+  // Grocery list from a meal outline: each ingredient once, how many meals use it, grouped by store aisle.
+  // Amounts aren't invented: the outline has none, so the list says how often each item is used.
+  const AISLES = [["Produce",/spinach|tomato|cucumber|lemon|lime|bell pepper|pepper|broccoli|onion|garlic|ginger|avocado|banana|berr|apple|lettuce|greens|kale|carrot|corn|sweet potato|potato|zucchini|mushroom|herb|cilantro|parsley|basil|fruit|vegetable|salad|celery|cabbage|squash|asparagus|orange|grape|mango/],
+    ["Meat, fish and eggs",/chicken|turkey|beef|steak|pork|fish|salmon|tuna|shrimp|cod|egg|bacon|sausage|ham/],
+    ["Dairy and alternatives",/milk|yogurt|cheese|cottage|butter|cream|kefir|tofu|tempeh/],
+    ["Grains and bread",/rice|quinoa|oat|pasta|bread|tortilla|wrap|bagel|noodle|couscous|barley|cereal|granola/],
+    ["Beans, nuts and seeds",/lentil|bean|chickpea|hummus|almond|peanut|walnut|cashew|seed|nut/],
+    ["Pantry",/./]];
+  function groceryList(ingredientLists) {
+    const counts = new Map();
+    for (const list of ingredientLists || []) {
+      const items = (Array.isArray(list) ? list : String(list || "").split(",")).map(x => String(x).trim().toLowerCase()).filter(Boolean);
+      for (const item of new Set(items)) counts.set(item, (counts.get(item) || 0) + 1);
+    }
+    const groups = new Map(AISLES.map(([a]) => [a, []]));
+    for (const [item, count] of [...counts].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const aisle = AISLES.find(([, re]) => re.test(item))[0];
+      groups.get(aisle).push({item, count});
+    }
+    return [...groups].filter(([, items]) => items.length).map(([aisle, items]) => ({aisle, items}));
+  }
+  const groceryText = groups => groups.map(g => `${g.aisle}\n${g.items.map(i => `- ${i.item}${i.count > 1 ? ` (${i.count} meals)` : ""}`).join("\n")}`).join("\n\n");
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);
