@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchConnectivity
+import WatchKit
 
 // MARK: - Data from the phone
 // Application context, key "payload", a JSON string. Read-only on the watch:
@@ -22,6 +23,8 @@ struct WatchLive: Codable {
   var target: String?
   var restEnd: Double?
   var restStart: Double?
+  var key: String?
+  var canLog: Bool?
   var next: String?
   var completed: Int?
   var total: Int?
@@ -35,6 +38,9 @@ struct WatchPayload: Codable {
 
 final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published var payload: WatchPayload?
+  // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
+  @Published var sentKey: String?
+  @Published var notice: String?
   private let key = "beyondrep.payload"
 
   override init() {
@@ -53,7 +59,40 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     guard let text = context["payload"] as? String, text.count <= 4000, let data = text.data(using: .utf8),
           let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
     UserDefaults.standard.set(data, forKey: key)
-    DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.3)) { self.payload = next } }
+    DispatchQueue.main.async {
+      withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
+      if self.sentKey != nil && next.live?.key != self.sentKey {
+        self.sentKey = nil
+        self.notice = nil
+        WKInterfaceDevice.current().play(.success)
+      }
+    }
+  }
+
+  // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
+  func logSet(_ setKey: String) {
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+    guard WCSession.default.isReachable else {
+      notice = "Open BeyondRep on your iPhone to log from your watch."
+      WKInterfaceDevice.current().play(.failure)
+      return
+    }
+    sentKey = setKey
+    notice = nil
+    WKInterfaceDevice.current().play(.click)
+    WCSession.default.sendMessage(["action": "logSet", "key": setKey], replyHandler: nil) { _ in
+      DispatchQueue.main.async {
+        if self.sentKey == setKey {
+          self.sentKey = nil
+          self.notice = "Couldn't reach your iPhone. Log it there."
+          WKInterfaceDevice.current().play(.failure)
+        }
+      }
+    }
+    // If the phone doesn't confirm within a few seconds, let the athlete try again.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+      if self.sentKey == setKey { self.sentKey = nil; self.notice = "No answer from your iPhone yet. Check it there." }
+    }
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -272,7 +311,30 @@ struct RestCountdown: View {
   }
 }
 
+struct LogSetButton: View {
+  @EnvironmentObject var link: PhoneLink
+  let setKey: String
+  var body: some View {
+    let sending = link.sentKey == setKey
+    Button {
+      link.logSet(setKey)
+    } label: {
+      HStack(spacing: 6) {
+        if sending { ProgressView().tint(.white).frame(width: 16, height: 16) } else { Image(systemName: "checkmark") }
+        Text(sending ? "Logging…" : "Log set").font(.system(.body, design: .rounded).weight(.bold))
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .tint(Color.brCrimson)
+    .buttonStyle(.borderedProminent)
+    .buttonBorderShape(.capsule)
+    .disabled(sending)
+    .accessibilityHint("Logs this set on your iPhone with the planned weight and reps")
+  }
+}
+
 struct LiveNowView: View {
+  @EnvironmentObject var link: PhoneLink
   let live: WatchLive
   let updated: Double?
 
@@ -320,6 +382,12 @@ struct LiveNowView: View {
               .lineLimit(1)
               .minimumScaleFactor(0.6)
           }
+          if live.canLog == true, let setKey = live.key {
+            LogSetButton(setKey: setKey).padding(.top, 2)
+          }
+        }
+        if let notice = link.notice {
+          Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
         UpdatedFooter(updated: updated)
       }

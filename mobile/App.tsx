@@ -13,7 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
-import { nativeWatchAvailable, sendToWatch } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
@@ -121,6 +121,8 @@ export default function App() {
       checkIn();
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
+    // "Log set" from the Apple Watch goes to the web app, which logs it only if it is still the set the watch showed.
+    const stopWatch = WATCH ? onWatchAction(action => { if (ready.current) emitGuided('rw-watch-action', action); }) : () => {};
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -133,7 +135,7 @@ export default function App() {
       } else stopGuidedNative();
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {

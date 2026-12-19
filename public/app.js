@@ -1075,6 +1075,8 @@ function pushWidgetSummary() {
 // Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
 // Display only; the watch never logs anything. Sent only when something changed.
 let lastWatchSummary = "";
+const watchPlanReps = (e, z) => { const n = parseInt(String(z?.r || "").trim() || (String(e?.target?.reps || "").match(/\d+/) || [""])[0], 10);
+  return Number.isInteger(n) && n > 0 && n <= 100 ? String(n) : ""; };
 function watchSummary() {
   const p = prog(), nx = p ? nextPlanned(p) : null, day = nx?.day;
   const wkStart = mondayOf(new Date()).getTime();
@@ -1096,8 +1098,13 @@ function watchSummary() {
       const e = list[at], sets = work(e), si = sets.findIndex(z => !z.done), z = sets[si];
       const unit = S.settings.units === "kg" ? "kg" : "lb";
       const weight = e.kind === "strength" && z?.w !== "" && z?.w != null ? `${fmtW(z.w, z.u)} ${unit}` : "";
-      const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (z?.r || e.target?.reps || "");
+      // What a watch "Log set" records: entered reps, else the bottom of the planned range (never overstated).
+      const planReps = watchPlanReps(e, z);
+      const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (planReps || e.target?.reps || "");
+      // A strength set can be logged from the watch as planned; the key names this exact set.
+      const loggable = e.kind === "strength" && !e.timed && !e.assisted && !ACTIVE.interval && !!e.uid && !!z?.id && !!planReps;
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
+        key:loggable ? `${e.uid}:${z.id}` : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
         next:list[at + 1]?.name || "", completed, total};
@@ -1105,6 +1112,25 @@ function watchSummary() {
   }
   return {today, live};
 }
+// "Log set" from the watch: logs exactly the set the watch was showing, with its planned values, through the
+// same path as tapping the set's check mark (rest timer, records, guide). Anything changed means nothing logged.
+let watchLogBusy = false;
+async function handleWatchAction(detail) {
+  if (!window.RW_NATIVE?.watch || !ACTIVE || detail?.action !== "logSet" || typeof detail.key !== "string" || watchLogBusy) return;
+  const shown = watchSummary().live;
+  if (!shown?.canLog || shown.key !== detail.key) { lastWatchSummary = ""; pushWatchSummary(); return; }
+  const [euid, sid] = detail.key.split(":");
+  const ei = ACTIVE.exercises.findIndex(x => x.uid === euid), si = ei >= 0 ? ACTIVE.exercises[ei].sets.findIndex(z => z.id === sid) : -1;
+  if (si < 0 || ACTIVE.exercises[ei].sets[si].done) return;
+  watchLogBusy = true;
+  try {
+    const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
+    if (!r) return;
+    const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
+    if (ok) toast("Set logged from your watch.");
+  } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
+}
+window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   try {

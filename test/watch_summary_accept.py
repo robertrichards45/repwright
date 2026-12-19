@@ -40,6 +40,21 @@ async def main():
             assert live["target"] == "185 lb × 8" and live["next"] == "Seated cable row" and live["completed"] == 1 and live["total"] == 5, live
             assert (await msgs())[-1]["today"]["when"] == "Now"
             assert live["restEnd"] is None and live["restStart"] is None, live
+            assert live["key"] == "b:b2" and live["canLog"] is True, live
+            # A stale key (not the set the watch shows) logs nothing.
+            await pg.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{action:'logSet',key:'b:b3'}}))")
+            await pg.wait_for_timeout(800)
+            assert await pg.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets.filter(z=>z.done).length") == 1
+            # The shown key logs that set as planned, and the watch moves to the next set.
+            await pg.evaluate("()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{detail:{action:'logSet',key:'b:b2'}}))")
+            await pg.wait_for_function("async()=>(await RWDB.get('kv','active')).exercises[0].sets[1].done===true", timeout=8000)
+            logged = await pg.evaluate("async()=>(await RWDB.get('kv','active')).exercises[0].sets[1]")
+            assert logged["w"] == "185" and str(logged["r"]) == "8", logged
+            await pg.wait_for_timeout(800)
+            moved = (await msgs())[-1]["live"]
+            assert moved["set"] == 3 and moved["key"] == "b:b3", moved
+            await pg.evaluate("async()=>{const a=await RWDB.get('kv','active');a.exercises[0].sets[1]={...a.exercises[0].sets[1],done:false,r:''};a.restEnd=0;await RWDB.put('kv','active',a);}")
+            await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.ACTIVE"); await pg.wait_for_timeout(800)
             rest_at = await pg.evaluate("""async()=>{const a=await RWDB.get('kv','active');const at=Date.now()-20000;a.exercises[0].sets[0].at=at;a.restEnd=at+90000;a.restFor='Barbell bench press';
               await RWDB.put('kv','active',a);return at;}""")
             await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.ACTIVE"); await pg.wait_for_timeout(800)
@@ -51,5 +66,5 @@ async def main():
             assert not errors, errors
             await ctx.close()
         await b.close()
-    print("PASS watch summary: today's plan when idle, live exercise/set/target/next/progress in a workout, rest start and end for the countdown ring, deduplicated, nothing without the watch flag")
+    print("PASS watch summary: today's plan when idle, live exercise/set/target/next/progress in a workout, rest start and end for the countdown ring, Log set from the watch (exact set only, planned values), deduplicated, nothing without the watch flag")
 asyncio.run(main())
