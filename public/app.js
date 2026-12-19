@@ -1284,6 +1284,18 @@ async function handleWatchAction(detail) {
     if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
     return detail.action === "startWorkout" ? startWorkoutFromWatch(detail) : watchWorkoutEnded(detail);
   }
+  if (detail.action === "skipRest" || detail.action === "finishWorkout") {
+    if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
+    if (!ACTIVE || String(ACTIVE.id) !== detail.key) return;
+    if (detail.action === "skipRest") {
+      if (!restEnd || restEnd <= Date.now()) return;
+      await changeRestTimer(ACTIVE, restEnd, "skip", guidedWorkoutKey(ACTIVE));
+      return;
+    }
+    if (finishingWorkout || !hasFinishableWorkoutLog(ACTIVE)) return;
+    await finishWorkout(guidedWorkoutKey(ACTIVE));
+    return;
+  }
   if (detail.action !== "logSet") return;
   if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
   const queued = detail.queued === true;

@@ -74,7 +74,7 @@ export function onWatchAction(listener: (action: { action: 'logSet'; key: string
 }
 
 const KEY = WATCH_KEY;
-export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean };
+export type QueuedWatchAction = { action: 'logSet' | 'startWorkout' | 'workoutEnded' | 'skipRest' | 'finishWorkout'; key: string; at: number; via: 'message' | 'transfer'; saved?: boolean };
 // Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
 export function takePendingWatchActions(): QueuedWatchAction[] {
   if (!watch?.takePending) return [];
@@ -84,7 +84,7 @@ export function takePendingWatchActions(): QueuedWatchAction[] {
   return raw.flatMap((x: any): QueuedWatchAction[] => {
     if (typeof x?.key !== 'string') return [];
     const ok = x.action === 'logSet' ? KEY.test(x.key) : x.action === 'startWorkout' ? x.key === 'today'
-      : x.action === 'workoutEnded' ? WORKOUT_ID.test(x.key) : false;
+      : ['workoutEnded', 'skipRest', 'finishWorkout'].includes(x.action) ? WORKOUT_ID.test(x.key) : false;
     if (!ok) return [];
     return [{ action: x.action, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now(),
       via: x.via === 'message' ? 'message' : 'transfer', ...(x.action === 'workoutEnded' ? { saved: x.saved === true } : {}) }];

@@ -86,7 +86,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
       DispatchQueue.main.async { self.module?.sendEvent("onWatchHeartRate", ["bpm": bpm, "workoutId": id, "at": Date().timeIntervalSince1970 * 1000]) }
       return true
     }
-    guard ["logSet", "startWorkout", "workoutEnded"].contains(action),
+    guard ["logSet", "startWorkout", "workoutEnded", "skipRest", "finishWorkout"].contains(action),
           let key = message["key"] as? String, key.count <= 130 else { return false }
     var item: [String: Any] = ["action": action, "key": key, "at": (message["at"] as? Double) ?? Date().timeIntervalSince1970 * 1000, "via": via]
     if action == "workoutEnded" { item["saved"] = (message["saved"] as? Bool) == true }

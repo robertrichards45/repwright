@@ -163,6 +163,23 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
+  /// Sends a verified workout control to the phone. The phone remains the
+  /// source of truth and applies the action only if the workout is still active.
+  func sendWorkoutControl(_ action: String, workoutId: String) {
+    guard ["skipRest", "finishWorkout"].contains(action), !workoutId.isEmpty,
+          WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+    let message: [String: Any] = ["action": action, "key": workoutId, "at": Date().timeIntervalSince1970 * 1000]
+    if WCSession.default.isReachable {
+      WCSession.default.sendMessage(message, replyHandler: nil) { _ in
+        WCSession.default.transferUserInfo(message)
+      }
+    } else {
+      WCSession.default.transferUserInfo(message)
+    }
+    notice = action == "skipRest" ? "Skipping rest on your iPhone…" : "Finishing on your iPhone…"
+    WKInterfaceDevice.current().play(action == "skipRest" ? .click : .start)
+  }
+
   // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
   // the watch app closes. The phone only logs it if that set is still the current one.
   private func queue(_ setKey: String) {
@@ -461,6 +478,7 @@ struct LiveNowView: View {
   let updated: Double?
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
   @StateObject private var repMotion = RepMotionCapture()
+  @State private var confirmingFinish = false
 
   var body: some View {
     let now = Date().timeIntervalSince1970
@@ -490,6 +508,11 @@ struct LiveNowView: View {
               .foregroundStyle(Color.brMuted)
               .lineLimit(2)
           }
+          Button("Skip rest") {
+            if let id = live.workoutId { link.sendWorkoutControl("skipRest", workoutId: id) }
+          }
+          .tint(Color.brCrimson)
+          .buttonStyle(.borderedProminent)
         } else {
           if let set = live.set, let sets = live.sets {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -522,6 +545,11 @@ struct LiveNowView: View {
             LogSetButton(setKey: setKey).padding(.top, 2)
           }
         }
+        if let id = live.workoutId, !id.isEmpty {
+          Button("Finish workout", role: .destructive) { confirmingFinish = true }
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .frame(maxWidth: .infinity)
+        }
         if let notice = link.notice {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
@@ -547,6 +575,13 @@ struct LiveNowView: View {
       }
     }
     .onDisappear { repMotion.stop() }
+    .confirmationDialog("Finish workout?", isPresented: $confirmingFinish) {
+      Button("Finish workout", role: .destructive) {
+        if let id = live.workoutId { link.sendWorkoutControl("finishWorkout", workoutId: id) }
+      }
+    } message: {
+      Text("The phone will save the sets you have logged so far.")
+    }
   }
 }
 
