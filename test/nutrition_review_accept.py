@@ -753,6 +753,8 @@ async def main():
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');st.profile.age=16;await RWDB.put('kv','state',st)}""")
         await page.reload()
         await expect(page.get_by_text("Adult personalized measurement and food-target review is unavailable",exact=False)).to_be_visible()
+        # This part covers barcode photos: a device with no camera, so the scanner's automatic live start falls back quietly.
+        await page.evaluate("()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('No camera','NotFoundError');}}")
         await page.get_by_role("button",name="Scan barcode").click()
         dialog=page.get_by_role("dialog",name="Scan a food barcode")
         code=dialog.get_by_label("Barcode number")
@@ -1107,10 +1109,9 @@ async def main():
         await cp.goto(BASE+"/#fuel")
         await cp.get_by_role("button",name="Scan barcode",exact=True).click()
         scanner=cp.get_by_role("dialog",name="Scan a food barcode")
-        await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_visible()
-        assert not await cp.evaluate("()=>scanFixture.asks.length")
-        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        # Opening the scanner starts the live camera by itself (owner request): no extra tap.
         await expect(scanner.locator("#rwBarcodeCode")).to_have_value("9876543210128")
+        await expect(scanner.get_by_role("button",name="Look up product",exact=True)).to_have_class(re.compile(r"\bpri\b"))
         await expect(scanner.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert not camera_calls
         first=await cp.evaluate("()=>({stops:scanFixture.stops,asks:scanFixture.asks,decodes:scanFixture.decodes,stream:document.getElementById('rwBarcodeView').srcObject})")
