@@ -144,7 +144,7 @@ Proposal: load `coach-actions.js` and `guided-session.js` on first use behind a 
 ## Owner decisions · 2026-12-19
 
 - Exercise pictures: the 49 catalog exercises without an accurate free picture **stay marked "no verified demonstration"**. No paid artwork. Add a picture only when an accurate, properly licensed source turns up, and record it in the review lock.
-- Finish with unlogged sets: **ask for confirmation first**. Requested from Dot in [#942](https://github.com/robertrichards45/repwright/issues/942) (workout execution lane).
+- Finish with unlogged sets: **ask for confirmation first**. [#942](https://github.com/robertrichards45/repwright/issues/942): the owner then asked the UI lane to build it. Done in `case "finishW"`; covered by `ui_polish_accept` and the 26 updated Finish suites.
 - Startup speed: **coordinate first-use loading** of the Coach and Guided modules. Proposal and measurements in [#943](https://github.com/robertrichards45/repwright/issues/943), waiting on the module owners.
 - Physical iPhone check (Gate U): the owner will run it and report findings.
 

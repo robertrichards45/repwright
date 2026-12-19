@@ -4,6 +4,15 @@ import os
 import re
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -549,7 +558,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
             if interrupted:
                 # Finish recognizes recognized text even before the save
                 # attempt settles. Reload abandons the attempt, not the answer.
-                await page.locator('[data-act=finishW]').first.click()
+                await _finish_tap(page, page.locator('[data-act=finishW]').first)
                 await expect(page.locator(".toast")).to_contain_text("Finish the current save first.")
             else:
                 await expect(banner).to_be_visible()
@@ -623,7 +632,7 @@ async def anchored_automatic_effort(browser, assisted_only=False, recovery_only=
                 assert not await page.evaluate("phrase=>effortSpoken.some(text=>text.includes(phrase))",phrase)
                 assert await page.evaluate("()=>effortMic.filter(m=>m.type==='guidedListen').length")==4
                 continue
-            await page.locator('[data-act=finishW]').first.click()
+            await _finish_tap(page, page.locator('[data-act=finishW]').first)
             editor=page.locator("#exerciseFeedbackForm")
             await expect(editor).to_be_visible()
             original_draft=editor.locator("textarea")
@@ -724,7 +733,7 @@ async def manual_early_cardio_preserves_measured_time(browser):
     active=await read_active()
     assert active["exercises"][0]["sets"][0]==actual,active["exercises"][0]["sets"][0]
     assert active["exercises"][0]["feedback"]["note"]=="I stopped four minutes early"
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await page.get_by_role("link",name="View session",exact=True).click()
     session_id=page.url.split("/")[-1]
     read_saved=lambda:page.evaluate("id=>RWDB.get('sessions',id)",session_id)
@@ -1014,7 +1023,7 @@ async def main():
         note = section.locator('textarea[name="note"]')
         save_overall = section.get_by_role("button",name="Save workout feedback",exact=True)
         await completed_active(manual_id,"Manually completed feedback fixture")
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
         await expect(section).to_be_visible()
         await rating.select_option("7")

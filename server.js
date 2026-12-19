@@ -16,7 +16,7 @@ const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
-const { webBuildFingerprint, minNativeVersion } = require("./web-build");
+const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = require("./web-build");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
@@ -69,6 +69,12 @@ function testBudgetLeft(now = new Date()) {
 const PUB = path.join(__dirname, "public");
 // Automatic updates: computed once per process (a deploy starts a new process with the new files).
 const WEB_BUILD = webBuildFingerprint(PUB), MIN_NATIVE = minNativeVersion();
+const SW_STAMPED = (() => {
+  try {
+    const body = Buffer.from(stampServiceWorker(fs.readFileSync(path.join(PUB, "sw.js"), "utf8"), WEB_BUILD, appFiles(PUB)), "utf8");
+    return {body, etag:`"sw-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
+  } catch { return null; }
+})();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
 function sameDeviceOrigin(req){
@@ -515,6 +521,14 @@ const server = http.createServer(async (req, res) => {
       return serveFile(res, f, "public, max-age=2592000");
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, {error:"Method not allowed."}, "application/json", {Allow:"GET, HEAD"});
+    // The service worker is stamped with the web build: cache name and precache list follow the deployed files.
+    if (p === "/sw.js" && SW_STAMPED) {
+      const match = String(req.headers["if-none-match"] || "");
+      const headers = {"Content-Type":"text/javascript; charset=utf-8", "Cache-Control":"no-cache", ETag:SW_STAMPED.etag};
+      if (match.split(/\s*,\s*/).some(tag => tag === SW_STAMPED.etag || tag === `W/${SW_STAMPED.etag}`)) { res.writeHead(304, headersWith(headers)); return res.end(); }
+      res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
+      return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
+    }
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");

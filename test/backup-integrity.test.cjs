@@ -141,3 +141,96 @@ test('meal overlap keeps local entries and adds only distinct precise IDs',()=>{
     assert.equal(mergeMealDay(ambiguous,incoming),null);
   }
 });
+
+test('restore refuses invalid dated meal buckets and duplicate meal identities before preview',async()=>{
+  for(const meals of [
+    {'2026-02-29':[{id:'a'}]},
+    {'2026-12-32':[]},
+    {'2026-12-07':{id:'not-a-list'}},
+    {'2026-12-07':[{id:'duplicate',cal:50},{id:'duplicate',cal:60}]},
+  ]){
+    const source={...record(),meals};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid meal log entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const compatible={...record(),meals:{'2028-02-29':[{id:'same'},{name:'Older'}],
+    '2028-03-01':[{id:'same'},{name:'Another older row'}],olderMetadata:'ignored'}};
+  assert.equal(await verify(compatible,digest),'legacy');
+  assert.equal(await verify(await add(compatible,digest),digest),'checked');
+});
+
+test('restore rejects unreadable saved plan phases before offering a write',async()=>{
+  const valid={weeks:[1],days:[{dow:0,items:[{ex:'Legacy exercise'}]},{dow:2,items:[]}]};
+  for(const phase of [null,[],{days:[]},{weeks:[1],days:null},
+      {weeks:[1],days:[null]},{weeks:[1],days:[{items:'not rows'}]},
+      {weeks:[1],days:[{items:[null]}]}]){
+    const source={...record(),programs:[{id:'readable',blocks:[valid]},{id:'damaged',blocks:[valid,phase]}]};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid plan entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const older={...record(),programs:[{id:'legacy',blocks:[valid,{weeks:[2],days:[]}]}]};
+  assert.equal(await verify(older,digest),'legacy');
+  assert.equal(await verify(await add(older,digest),digest),'checked');
+});
+
+test('unreadable imported water dates fail before restore, while exact valid dates remain usable',async()=>{
+  const fixture={id:'drink',ml:250,at:1765195200000};
+  for(const day of ['2026-13-01','2026-02-30','not-a-date']){
+    const backup={...record(),hydration:{v:1,days:{[day]:[fixture]}}};
+    await assert.rejects(verify(backup,digest),/invalid water log date/);
+  }
+  const valid={...record(),hydration:{v:1,days:{'2028-02-29':[fixture]}}};
+  assert.equal(await verify(valid,digest),'legacy');
+});
+
+test('restore rejects unreadable or ambiguous custom exercises without changing a backup',async()=>{
+  const valid={id:'custom-step',n:'Fixture step-up',custom:true};
+  for(const customEx of [{row:valid},[null],[{id:'custom-missing-name'}],[{n:'Missing ID'}],
+    [{id:'custom-blank',n:'  '}],[valid,{...valid,n:'Different name'}]]){
+    const input=record();
+    input.state.customEx=customEx;
+    const before=JSON.stringify(input);
+    for(const backup of [input,await add(input,digest)])
+      await assert.rejects(verify(backup,digest),/invalid custom exercises.+No records changed/);
+    assert.equal(JSON.stringify(input),before);
+  }
+  for(const customEx of [null,[],[valid,{id:'old-exercise',n:'Échauffement',unknown:{legacy:true}}]]){
+    const input=record();
+    input.state.customEx=customEx;
+    const snapshot=JSON.stringify(input);
+    assert.equal(await verify(input,digest),'legacy');
+    assert.equal(JSON.stringify(input),snapshot);
+  }
+});
+
+test('backup refuses an explicitly invalid recorded workout day but preserves legacy logs and leap days',async()=>{
+  for(const day of ['2026-02-29','2026-11-31','',42,'2026-11-11T12:30:00Z']){
+    const data=record();
+    data.sessions[0].dateOnly=true;
+    data.sessions[0].recordedDate=day;
+    await assert.rejects(verify(data,digest),/invalid recorded workout date/);
+  }
+  for(const day of [null,undefined,'2024-02-29']){
+    const data=record();
+    data.sessions[0].dateOnly=true;
+    if(day!==undefined)data.sessions[0].recordedDate=day;
+    assert.equal(await verify(data,digest),'legacy');
+  }
+});
+
+test('restore refuses finite workout timestamps outside the supported calendar range',async()=>{
+  for(const start of [8640000000000001,-8640000000000001]){
+    const data=record();
+    data.sessions[0].start=start;
+    await assert.rejects(verify(data,digest),/invalid workout timestamp/);
+  }
+  const data=record();
+  data.sessions[0].start=Date.UTC(2026,11,7,13);
+  assert.equal(await verify(data,digest),'legacy');
+});

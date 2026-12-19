@@ -2,6 +2,15 @@
 import asyncio, os
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
 async def main():
@@ -117,7 +126,7 @@ async def main():
             }""",session_id)
             await page.goto(BASE+"/#train")
             await page.reload()
-            await page.locator('[data-act="finishW"]').first.click()
+            await _finish_tap(page, page.locator('[data-act="finishW"]').first)
             await expect(page.get_by_role("heading",name="Workout complete")).to_be_visible()
             await page.locator('#sheet [data-swap]').first.check()
         await finish_with_swap("swap-stale")
