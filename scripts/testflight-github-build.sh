@@ -70,8 +70,9 @@ case "$mode" in
     # UserDefaults or other required-reason APIs).
     for bundle in "$app" "$app"/PlugIns/*.appex "$app"/Watch/*.app "$app"/Watch/*.app/PlugIns/*.appex; do
       [[ -d "$bundle" ]] || continue
-      if [[ -f "$bundle/PrivacyInfo.xcprivacy" ]]; then echo "Privacy manifest present: ${bundle#$app/}"
-      else echo "::warning::No privacy manifest in ${bundle#$app/}"; fi
+      label=${bundle#$app/}; [[ "$bundle" == "$app" ]] && label="$IOS_SCHEME.app"
+      if [[ -f "$bundle/PrivacyInfo.xcprivacy" ]]; then echo "Privacy manifest present: $label"
+      else echo "::warning::No privacy manifest in $label"; fi
     done
     if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
       [[ -d "$app/Watch/BeyondRepWatch.app" ]] || { echo "::error::The Apple Watch app was not embedded."; ls -la "$app"; exit 1; }
