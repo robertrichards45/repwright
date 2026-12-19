@@ -36,7 +36,7 @@ backend items stay with their owners and are listed only where a device check to
 | Error reporting | Diagnostics codes added | Automated | Web | New codes: `health.save_failed`, `health.save_denied`, `watch.update_failed`, `watch.command_rejected`, `watch.command_duplicate`, `notifications.denied`, `notifications.schedule_failed`, `widget.update_failed`. Each records the operation, the cause and a recovery outcome. No health values, workout IDs or credentials. |
 | Feedback | Exists | Automated | Web | Quick feedback and diagnostics pipeline (`docs/LIVE_SANDBOX_DIAGNOSTICS.md`). |
 | Account management | Local data only | — | — | No accounts. Settings → Your data has backup, restore and **Delete all data**. If accounts are added later, Apple requires in-app account deletion. |
-| Privacy disclosures | Usage strings present; manifests added | Automated (config) | Native | Camera, microphone, Health read and Health write strings are in `app.json`. This batch adds a UserDefaults privacy manifest (reasons CA92.1 and 1C8F.1) for the app, and `PrivacyInfo.xcprivacy` for the watch, complication and widget targets. App Store Connect's privacy "nutrition label" still has to be filled in by the owner. |
+| Privacy disclosures | Usage strings present; manifests added | Automated (config) | Native | Camera, microphone, Health read and Health write strings are in `app.json`. This batch adds a UserDefaults privacy manifest (reasons CA92.1 and 1C8F.1) for the app, and `PrivacyInfo.xcprivacy` for the complication and widget targets. The watch app's own manifest broke the archive ("multiple commands produce PrivacyInfo.xcprivacy", run 50447100774) and was removed; it still needs a working way in before App Store review. App Store Connect's privacy "nutrition label" still has to be filled in by the owner. |
 | Device compatibility | iPhone only | — | — | `supportsTablet: false`. The watch app needs a paired Apple Watch and is otherwise skipped. |
 
 ## Owner Device Testing Center
@@ -61,7 +61,7 @@ Rules:
 
 - `mobile/App.tsx`: result reporting (`rw-native-result`), the `nativeStatus` report, test notification, Health failure causes, and the `deviceChecks` flag.
 - `mobile/watch-native.ts` and `BeyondRepWatchModule.swift`: the watch status now includes `activated` and `reachable`.
-- Privacy manifests: `app.json` and the three targets.
+- Privacy manifests: `app.json`, the widget and the complication.
 
 Everything else in this batch is a web deploy.
 
