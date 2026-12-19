@@ -410,3 +410,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - Exercise pictures: new review lock `test/fixtures/exercise-art-reviewed.json` and generated `docs/EXERCISE_DEMO_COVERAGE.md`. Adding or changing a mapping requires a visual review entry; run `node tools/exercise_demo_register.js`.
 - New CI: `.github/workflows/webkit-ui.yml` runs `test/ui_polish_accept.py` in WebKit.
 - Device integrations (Claude, 2026-12-19): new bridge messages `nativeStatus` → `rw-native-status` and `testNotification`, plus `rw-native-result` events `{op, ok, cause}` for `watch.update`, `widget.update`, `reminders.schedule`, `notification.test`. Health saves now return `cause` (`invalid`, `unavailable`, `denied`, `failed`). Other agents adding a native integration: report it through `rw-native-result` and the device checks will pick it up via `integrationResult()`. Audit: `docs/TESTFLIGHT_READINESS_AUDIT.md`.
+
+
+## Claude (UI lane) · Phase 2 batch 4 · 2026-12-18
+- For Dot (report only, no change made): Train → **Finish** with unlogged sets goes straight to "Workout complete" without a confirmation (1 of 5 sets logged finished in one tap). Your call whether an accidental-tap confirmation, like the Discard sheet, is wanted.
+- app.js changes are display only: Training load shows an explanation instead of zero bars and "Steady" when nothing has been logged in four weeks, and the Train schedule pluralises "exercise". The rest is CSS in `design-forged.css`: photo-hero heading contrast in light theme, the empty-state mark, even confirmation-sheet buttons, and one colour scheme for weekly bar charts.
