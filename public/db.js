@@ -567,6 +567,13 @@ window.RWDB = (() => {
         write.onerror=()=>reject(write.error);write.onsuccess=()=>resolve(true);
       };
     })),
+    // Water log: read, change and write in one transaction so two windows can't lose each other's entries.
+    updateHydration: change => tx("kv","readwrite",async store=>{
+      const current=await req(store.get("hydration"));
+      const next=change(current??null);
+      await req(store.put(next,"hydration"));
+      return next;
+    }),
     addImportedPlan: (next) => tx("programs","readwrite",store=>new Promise((resolve,reject)=>{
       const id=next?.id;
       if(typeof id!=="string"||!/^pasted-plan-[0-9a-f]{64}$/.test(id))return reject(new Error("Invalid imported plan"));

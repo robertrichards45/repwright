@@ -52,3 +52,11 @@ test("recent foods: newest first, one per name, recorded calories only, within t
   const food={"2026-12-18":[{id:"a",name:"Oatmeal",cal:166},{id:"b",name:"Coffee",cal:2}],"2026-12-17":[{id:"c",name:"oatmeal",cal:150},{id:"d",name:"No cal"}],"2026-11-01":[{id:"e",name:"Old",cal:10}]};
   assert.deepEqual(N.recentFoods(food,"2026-12-18").map(x=>x.entry.id),["b","a"]);
 });
+
+test("Coach nutrition questions: today's remaining and logged amounts only",()=>{
+  assert.deepEqual(N.parseNutritionQuestion("How much protein do I have left?"),{kind:"left",nutrient:"protein"});
+  assert.deepEqual(N.parseNutritionQuestion("how many calories have I eaten today"),{kind:"eaten",nutrient:"cal"});
+  assert.deepEqual(N.parseNutritionQuestion("how much water have I drunk today"),{kind:"eaten",nutrient:"water"});
+  for(const t of ["how much protein should I eat","how much protein did I have yesterday","what should I eat after this workout","log 2 eggs","how much protein is in an egg"])
+    assert.equal(N.parseNutritionQuestion(t),null,t);
+});

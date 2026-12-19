@@ -561,3 +561,20 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-dashboard>.fuel-hero+.fuel-metric{grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:12px}
 .fuel-dashboard>.fuel-hero+.fuel-metric>progress{grid-column:1/-1}
 .fuel-goal-link{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+
+/* ---------- hydration ---------- */
+.fuel-water-total{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.fuel-water-total strong{font:700 calc(28px * var(--ts,1))/1 var(--ft);font-variant-numeric:tabular-nums}
+.fuel-water progress{width:100%;height:8px;border:0;border-radius:8px;overflow:hidden;background:light-dark(rgba(20,21,24,.08),rgba(255,255,255,.07))}
+.fuel-water progress::-webkit-progress-bar{background:light-dark(rgba(20,21,24,.08),rgba(255,255,255,.07))}
+.fuel-water progress::-webkit-progress-value{background:linear-gradient(90deg,light-dark(#1f6fd1,#3a8dff),light-dark(#36a3e0,#6cc4ff));border-radius:8px}
+.fuel-water progress::-moz-progress-bar{background:light-dark(#1f6fd1,#3a8dff)}
+.fuel-water-add{display:flex;flex-wrap:wrap;gap:8px}
+.fuel-water-add .btn{min-height:44px}
+.fuel-water-week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;height:64px;align-items:end}
+.fuel-water-week span{display:grid;grid-template-rows:1fr auto;height:100%;gap:4px;justify-items:center}
+.fuel-water-week i{align-self:end;width:100%;max-width:22px;border-radius:5px 5px 2px 2px;background:light-dark(rgba(31,111,209,.3),rgba(58,141,255,.35))}
+.fuel-water-week span.met i{background:light-dark(#1f6fd1,#3a8dff)}
+.fuel-water-week span.today b{color:var(--pv-acc-text)}
+.fuel-water-week b{font-size:calc(11px * var(--ts,1));font-weight:600;color:var(--pv-mute2)}
+.fuel-fiber{margin:0}

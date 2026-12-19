@@ -17,6 +17,7 @@ Before editing, fetch current `main`, check open PRs and this log, and record yo
 - Batch 1 scope: new `public/app-update.js`, `public/nutrition-core.js`, `web-build.js`; `/api/health` gains `web` and `minNative`; in `public/app.js` the update toast becomes a safe automatic reload (it waits for workouts, sheets, Coach requests, voice, media, food drafts and unsaved typing), plus `estimateFoodDraft` local-first estimate, `VIEWS.fuel` dashboard and recent foods. One condition in `public/forged-launch.js` skips the intro after an update reload. Service worker cache unchanged (new shell files).
 - Not touched: Coach parsing/dispatch, Guided, native audio, Watch, native shell. Others' "Settings → Reload app update" messages still work; that button stays as manual recovery.
 - Mocked and browser evidence only. Physical iPhone verification of the automatic reload is open (register lists the steps).
+- Batch 2 (stacked): hydration (`public/hydration.js`, kv `hydration`, backup device list), fiber, copy yesterday, barcode device cache in `public/premium.js` (lookup only), and a read-only Coach answer for "protein/calories/water left or eaten today" placed after the bulk-removal check in the typed Coach handler. One default field (`fiber`) added to `scaleFoodEntry` in `coach-actions.js`. No Coach write paths changed.
 
 ## Workout Builder handoff · 2026-12-14
 
