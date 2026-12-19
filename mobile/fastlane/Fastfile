@@ -5,7 +5,7 @@ require "open3"
 default_platform(:ios)
 
 platform :ios do
-  desc "Build, verify, and upload BeyondRep for internal TestFlight only"
+  desc "Build, verify, and upload BeyondRep for TestFlight (internal and external eligible)"
   lane :internal_testflight do
     UI.user_error!("Use the main-branch TestFlight workflow") unless ENV["GITHUB_ACTIONS"] == "true" && ENV["GITHUB_REF"] == "refs/heads/main"
     mobile = File.expand_path("..", __dir__)
@@ -102,7 +102,7 @@ platform :ios do
       output_directory: output,
       output_name: "BeyondRep.ipa",
       # Fastlane 2.242 accepts the legacy method name only. Archive with
-      # Fastlane, then give Xcode the original internal-only export plist.
+      # Fastlane, then give Xcode the external-compatible export plist.
       export_method: "app-store",
       skip_package_ipa: true,
       skip_profile_detection: true
@@ -110,7 +110,7 @@ platform :ios do
     sh("xcrun", "xcodebuild", "-exportArchive", "-archivePath", archive,
        "-exportOptionsPlist", export_options, "-exportPath", output)
     ipa = File.join(output, "BeyondRep.ipa")
-    UI.user_error!("Expected BeyondRep.ipa from the internal-only export") unless File.file?(ipa)
+    UI.user_error!("Expected BeyondRep.ipa from the external-compatible export") unless File.file?(ipa)
     verifier = File.join(repo, "scripts", "testflight-verify.py")
     sh("python3", verifier, "ipa", ipa, config_path)
     unpacked = File.join(signing, "verified-ipa")
