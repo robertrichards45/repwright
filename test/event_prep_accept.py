@@ -48,6 +48,8 @@ async def main():
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("taper")
         await expect(pg.locator("[aria-label='Program timeline']")).to_contain_text("baseline test")
         saved = await pg.evaluate("async () => (await window.RWDB.get('kv','state')).eventGoal")
+        ctx_line = await pg.evaluate("()=>coachSystem('how is my race prep going?')")
+        assert "Event goal: Half marathon" in ctx_line and "days away" in ctx_line and "week 1 of 12" in ctx_line, ctx_line[-1200:]
         assert saved["event"] == "half-marathon" and saved["date"] == date, saved
         await pg.locator("#evBuild").click()
         banner = pg.locator("[aria-label='Event program setup']")
@@ -75,5 +77,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown on Today']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide, Builder prefilled from event without saving")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide, Builder prefilled from event without saving, Coach sees the event")
 asyncio.run(main())

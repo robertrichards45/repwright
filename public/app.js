@@ -14140,6 +14140,17 @@ Act like a real coach: if something important is unclear, ask one short question
 }
 // A small, always-present picture of the rest of the app, so everyday questions don't need a read tool.
 // Food names go out only when the question is about eating; otherwise only the day's totals do.
+function coachEventLine(now=Date.now()){
+  const E=window.RWEventPrep, g=S.eventGoal;
+  if(!E?.eventSummary||!g?.event||!g.date)return "";
+  const sm=E.eventSummary(g,cardioEfforts(now),now,{level:S.profile?.experience});
+  if(!sm)return "";
+  if(sm.status!=="active")return `Event goal: ${E.EVENTS[g.event]?.label||g.event} on ${g.date} has passed; ask how it went and offer to set the next goal (Train for an event page).`;
+  const miles=S.settings.units!=="kg", d=km=>`${Math.round((miles?km/1.609344:km)*10)/10} ${miles?"mi":"km"}`;
+  const wk=sm.thisWeek?` This week's ${sm.thisWeek.kind==="ride"?"riding":"running"}: ${d(sm.thisWeek.doneKm)} of ${d(sm.thisWeek.targetKm)} target, ${sm.thisWeek.sessions} sessions, longest ${d(sm.thisWeek.longKm)}${sm.thisWeek.keySession?`, key session ${sm.thisWeek.keySession}`:""}.`:"";
+  const lift=g.liftId&&g.targetLb?` Goal: ${exOf(g.liftId)?.n||g.liftId} ${g.targetLb} lb one-rep max.`:"";
+  return `Event goal: ${sm.label} on ${g.date}, ${sm.daysLeft} days away, week ${sm.week} of ${sm.weeks} (${sm.phase}${sm.recovery?", recovery week":""}${sm.checkpoint?", test week":""}). Focus: ${sm.focus}${wk}${lift}${sm.predictedSeconds?` Predicted finish from their result: ${E.formatTime(sm.predictedSeconds)} (estimate).`:""}${sm.warnings?.length?` Notes: ${sm.warnings.join(" ")}`:""}${sm.standardNote?` ${sm.standardNote}`:""} The full plan is on the Train for an event page.`.slice(0,900);
+}
 function coachAppSnapshot(question=""){
   const lines=[], foodTalk=/\b(?:eat|ate|eating|food|meal|breakfast|lunch|dinner|snack|diet|calorie|calories|kcal|protein|carb|carbs|fat|macro|macros|nutrition|diary|log|logged|drink|drank)\b/i.test(String(question||""));
   if(S.settings.nutritionOn){
@@ -14149,6 +14160,8 @@ function coachAppSnapshot(question=""){
   }else lines.push("Nutrition is turned off in Settings.");
   const rows=Array.isArray(S.body)?S.body.filter(b=>b&&b.date):[], last=rows.at(-1);
   if(S.settings.bodyOn)lines.push(`Body: ${S.profile?.weightLb?`profile weight ${S.profile.weightLb} lb`:"no profile weight"}; ${rows.length?`${rows.length} measurement days, latest ${last.date}`:"no measurements logged"} (read tool "body" for details).`);
+  // The athlete's saved event (Train for an event), read-only, so Coach can talk about their preparation.
+  try{const ev=coachEventLine();if(ev)lines.push(ev);}catch{}
   lines.push(`Settings: units ${S.settings.units}, default rest ${S.settings.restDefault} s, routine workout changes without asking ${S.settings.coachAutoApply===false?"off":"on"}.`);
   return lines.join("\n");
 }

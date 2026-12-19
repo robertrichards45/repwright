@@ -393,3 +393,7 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
   - "New chat" clears them (`RWLiveCoach.forgetRecent`).
 - Tests: `test/live_coach_plan_confirm_accept.py` (mocked peer and AI: panel shows, nothing saved before Confirm, Confirm saves, Cancel leaves it, model told), lifecycle unit test for ordering, carry and forget, and a server session transcription test. Existing live and voice suites pass. `coach_spoken_rest_accept` fails identically without these changes (pre-existing).
 - For Dot and the Coach session: I didn't touch your uncommitted `COACH_CLAIMED_CHANGE` / `coach_change_accept.py` edits in the shared working tree.
+
+## Claude (Builder) · Coach sees the saved event (read-only context line) · 2026-12-18
+- `coachEventLine()` in app.js adds one line to `coachAppSnapshot()` when `S.eventGoal` is set. It covers the event, days left, week and phase, focus, this week's distance against the target, the key session, the lift goal, the predicted time, notes and the standards note. After the event date it says the event has passed and suggests asking how it went. Capped at 900 characters and wrapped in try/catch.
+- It's context only: no new tools, intents or routing. Coach session: change the wording if it reads awkwardly in your prompts.
