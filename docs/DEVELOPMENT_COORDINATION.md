@@ -2,6 +2,23 @@
 
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
+## Release versioning and offline cache (all agents) · 2026-12-19
+
+Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.
+From this change on:
+
+- **Do not bump `const V`.** The server serves `sw.js` with `V` set to `rw-<web build fingerprint>`
+  (`web-build.js` → `stampServiceWorker`). Any change to an app file (`public/*.js|mjs|css|html|webmanifest`)
+  changes the fingerprint, so browsers install the new worker by themselves.
+- **Do not add new app files to `SHELL`.** The server adds `self.RW_AUTO_SHELL` with every app file in
+  `public/`, cached at install (best effort). Keep `SHELL` for fonts, artwork and anything that must be
+  precached atomically.
+- `/api/health` reports the same fingerprint as `web`. Open copies notice it and reload at a safe moment
+  (`public/app-update.js`): never during a workout, sheet, Coach request, voice, media, food draft or unsaved typing.
+- Native iPhone/Watch binaries are separate: set `RW_MIN_NATIVE_VERSION` on the server only when the web app
+  needs a newer shell; the app then shows a single TestFlight/App Store notice.
+- Tests that need the cache name should match `rw-` excluding `rw-vendor` and `rw-exercise-art`, not `rw-v`.
+
 ## Responsibilities
 
 - **Dot** leads feature development, integration, checklist evidence, and release readiness.
