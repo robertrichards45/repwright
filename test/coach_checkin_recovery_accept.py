@@ -4,6 +4,15 @@ import os
 
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -269,7 +278,7 @@ async def main():
         await page.locator("#liveCoachSend").click()
         await expect(status).to_contain_text("There’s unsaved set feedback in Train")
         await page.locator("#liveCoachClose").click()
-        await page.locator('[data-act=finishW]').first.click()
+        await _finish_tap(page, page.locator('[data-act=finishW]').first)
         await expect(page.locator("#exerciseFeedbackForm textarea")).to_have_value("Last two reps slowed down near lockout.")
         assert not await page.evaluate("async () => (await RWDB.all('sessions')).length")
         await page.locator("#exerciseFeedbackForm").get_by_role("button",name="Cancel",exact=True).click()
@@ -324,7 +333,7 @@ async def main():
         await other.close()
         await page.reload()
         await expect(third_draft).to_be_visible()
-        await page.locator('[data-act=finishW]').first.click()
+        await _finish_tap(page, page.locator('[data-act=finishW]').first)
         await expect(editor.locator("textarea")).to_have_value("I slowed down before lockout")
         await expect(editor.get_by_role("status")).to_contain_text("it wasn’t saved")
         assert not await page.evaluate("async () => (await RWDB.all('sessions')).length")
@@ -341,7 +350,7 @@ async def main():
             dispatchEvent(new CustomEvent('rw-guided-result',{detail:{id,text:'Grip slipped on the last rep'}})); }""")
         await expect(page.locator("#guidedStatus")).to_contain_text("Saved feedback for Barbell bench press, set 3.")
         await expect(page.locator("[data-set-feedback]").nth(2)).to_contain_text("Grip slipped on the last rep")
-        await page.locator('[data-act=finishW]').first.click()
+        await _finish_tap(page, page.locator('[data-act=finishW]').first)
         await page.wait_for_function("async () => (await RWDB.all('sessions')).some(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')")
         sid = await page.evaluate("async () => (await RWDB.all('sessions')).find(s=>s[1].exercises?.[0]?.sets[1]?.feedback?.effort === 'hard')[1].id")
         await page.goto(BASE + "/#session/" + sid)

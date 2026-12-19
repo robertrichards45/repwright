@@ -27380,6 +27380,14 @@ document.addEventListener("click", async e => {
         sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`);
         break;
       }
+      // Owner decision 2026-12-19 (#942): finishing with working sets still unlogged asks first, so an
+      // accidental tap can't end the session. Everything logged still finishes in one tap.
+      const unloggedSets=A.exercises.filter(ex=>!ex.skipped).reduce((n,ex)=>n+(ex.sets||[]).filter(z=>!z.done&&z.t!=="w").length,0);
+      if(unloggedSets&&b.dataset.confirmed!=="1"){
+        sheet(`<h3>Finish with ${unloggedSets} set${unloggedSets===1?"":"s"} not logged?</h3><p class="mute">Unlogged sets aren’t saved. Everything you logged is kept.</p><div class="row"><button class="btn pri" data-act="finishW" data-confirmed="1">Finish workout</button><button class="btn" data-act="close">Keep going</button></div>`);
+        break;
+      }
+      if(b.dataset.confirmed==="1")closeSheet();
       finishingWorkout = true;
       try {
         await waitForLocalActiveWrites();

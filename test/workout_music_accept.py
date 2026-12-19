@@ -6,6 +6,15 @@ import wave
 
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
@@ -281,7 +290,7 @@ async def coach_off_timer_preserves_workout_music(browser, paused=False, apple=F
         # different workout, even with the old clear-to-resume track loaded.
         await page.evaluate("()=>musicGuardTrack.pause()")
         await expect(resume).to_be_visible()
-        await page.get_by_role("button",name="Finish",exact=True).first.click()
+        await _finish_tap(page, page.get_by_role("button",name="Finish",exact=True).first)
         await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
         assert not await page.evaluate("()=>RWDB.get('kv','active')")
         await expect(resume).to_be_hidden()

@@ -2,6 +2,15 @@
 success, a stale target, invalid values and replay, against real IndexedDB. Synthetic data."""
 import asyncio, os, json
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 D = "(a) => window.__rw.dispatch(a)"
@@ -416,7 +425,7 @@ async def main():
                 assert not await records() and await pp.evaluate("()=>RWDB.get('kv','active')") == durable
                 await pp.get_by_role("button", name="Confirm", exact=True).click()
             else:
-                await finish.click()
+                await _finish_tap(pp, finish)
             await expect(pp.locator("#sheet")).to_contain_text("Workout complete")
             sessions = await records()
             assert len(sessions) == 1 and sessions[0][0] == durable["id"], sessions
