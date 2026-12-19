@@ -11601,6 +11601,39 @@ function eventWeekSchedule(tw, efforts) {
   });
 }
 const EVENT_SESSION_LABEL = {long:"Long", key:"Key session", easy:"Easy"};
+// Start today's planned run or ride from the event plan as an ordinary workout, so its logged distance
+// and time count toward the week. Uses the normal manual-start path (nothing else is written).
+function eventTodaySession(now = Date.now()) {
+  const E = window.RWEventPrep, g = S.eventGoal;
+  if (!E || !g?.event || !g.date) return null;
+  const plan = E.planEvent({event:g.event, eventDate:new Date(g.date + "T12:00").getTime(), level:S.profile?.experience});
+  if (!plan.ok) return null;
+  const i = Math.max(0, Math.min(plan.plan.length - 1, Math.floor((now - plan.plan[0].start) / (7 * 864e5))));
+  const kind = E.EVENTS[plan.event].kind === "ride" ? "ride" : "run", efforts = cardioEfforts(now);
+  const tw = E.weekTargets(plan, E.weeklyHistory(efforts, kind, now, 8), i, {level:S.profile?.experience});
+  const day = tw ? eventWeekSchedule(tw, efforts)?.find(x => x.date === ymd(trainingDate())) : null;
+  return day?.kind ? {plan, kind, day, tw, efforts} : null;
+}
+async function startEventSession() {
+  if (ACTIVE) { location.hash = "#train"; return toast("Finish or discard your current workout first."); }
+  const s = eventTodaySession(), E = window.RWEventPrep;
+  if (!s) return toast("No run is planned for today.");
+  const {plan, kind, day, tw, efforts} = s;
+  const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
+  const effort = kind === "run" ? E.bestRecentEffort(efforts, "run") : null, pg = effort ? E.paceGuide(effort) : null;
+  const pace = ([a, b]) => `${E.formatTime(miles ? a * 1.609344 : a)}–${E.formatTime(miles ? b * 1.609344 : b)} per ${miles ? "mi" : "km"}`;
+  const secPerKm = day.kind === "long" ? (pg ? pg.long[1] : 450) : (pg ? pg.easy[1] : 420);
+  const minutes = day.minutes || Math.max(10, Math.round((day.km || 3) * (kind === "ride" ? 150 : secPerKm) / 60));
+  const key = day.kind === "key" ? tw.keySession : null;
+  const label = day.kind === "key" ? `Key session (${({sprint:"sprints", pyramid:"pyramid intervals", threshold:"threshold intervals", aerobic:"long easy aerobic", tabata:"Tabata", variable:"variable intervals"})[key?.format] || "intervals"})`
+    : day.kind === "long" ? `Long ${kind}` : `Easy ${kind}`;
+  const note = key ? `${key.rounds} work ${key.rounds === 1 ? "block" : "rounds"} after a 5-minute easy warm-up, then 5 minutes easy. Hard parts hard, recoveries truly easy.${pg ? ` Intervals around ${pace(pg.interval)}; threshold around ${pace(pg.threshold)}.` : ""}`
+    : `${day.km ? d(day.km) + " " : ""}at an easy, conversational pace${pg ? ` (about ${pace(day.kind === "long" ? pg.long : pg.easy)})` : ""}. Log the distance when you finish.`;
+  const exId = kind === "ride" ? "outdoor-cycling" : "outdoor-run";
+  const draft = {id:uid(), name:`${plan.label}: ${label}`, start:Date.now(), swaps:[],
+    exercises:[makeExercise({exId, kind:"cardio", sets:1, reps:`${minutes} min`, rest:0, note})]};
+  return persistManualWorkoutStart(draft);
+}
 // Compact event countdown for Today: shown only when an event is saved and still ahead.
 function eventTodayCard() {
   const E = window.RWEventPrep, g = S.eventGoal;
@@ -11621,6 +11654,7 @@ function eventTodayCard() {
   return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
     <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
     ${todayLine ? `<p class="fp-sub" style="margin:4px 0"><b>${esc(todayLine)}</b></p>` : ""}
+    ${plannedToday?.kind && !(plannedToday.doneKm > 0) && !ACTIVE ? `<div class="fp-row"><button class="fp-btn sm" data-act="startEventSession">Start this ${kind === "ride" ? "ride" : "run"}</button></div>` : ""}
     ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}
     ${next && (next.recovery || next.phase === "taper") && prog() ? `<p class="fp-sub" style="margin-top:8px">Next week is a ${next.recovery ? "recovery" : "taper"} week for your event. Lighter lifting helps you arrive fresh.</p><div class="fp-row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button></div>` : ""}</section>`;
 }
@@ -26510,6 +26544,7 @@ document.addEventListener("click", async e => {
     }
     case "stopIntervals": await tickIntervals(Date.now(), true); break;
     case "doneSet": await completeManualSet(ei,si,{suppressZeroRestCue:quietManualFinalSet(ei,si)}); break;
+    case "startEventSession": await startEventSession(); break;
     case "addSet": {
       const e2=A?.exercises[ei];
       if(!e2||A.interval?.exercise===e2.uid||A.outdoorRun?.exercise===e2.uid)return toast("Finish the active timer before adding sets.");
