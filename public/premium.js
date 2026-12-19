@@ -502,7 +502,18 @@ window.RWPremium = (() => {
     const plansByDay = {1:[1], 2:[1,4], 3:[1,3,5], 4:[1,2,4,6], 5:[1,2,3,5,6], 6:[1,2,3,4,5,6], 7:[0,1,2,3,4,5,6]};
     const splitLabels = {auto:"Let Coach choose", focusedAuto:"Let Coach choose · no full-body days", full:"Full body", upperLower:"Upper / lower", ppl:"Push / pull / legs",
       upperLowerFull:"Upper / lower / full body", pplul:"Push / pull / legs + upper / lower", arnold:"Chest & back / shoulders & arms / legs",
-      bodypart:"One muscle group a day (chest, back, legs, shoulders, arms)", torsoLimbs:"Torso / limbs"};
+      bodypart:"One muscle group a day (chest, back, legs, shoulders, arms)", torsoLimbs:"Torso / limbs",
+      anteriorPosterior:"Anterior / posterior emphasis", powerbuilding:"Upper / lower strength and hypertrophy (powerbuilding)",
+      classic4:"Chest & triceps / back & biceps / legs / shoulders", pplArms:"Push / pull / legs / arms",
+      upperLowerArms:"Upper / lower + arm specialization", lowerFocus:"Glutes & hamstrings / upper / quads & calves / upper",
+      upperLowerPpl:"Upper / lower / push / pull / legs", strengthCardio:"Full-body strength / conditioning",
+      upperLowerCardio:"Upper / lower / conditioning", pplCardio:"Push / pull / legs / conditioning"};
+    const splitCategories = [
+      ["Coach selection",["auto","focusedAuto"]],
+      ["Foundation and strength",["full","upperLower","upperLowerFull","torsoLimbs","anteriorPosterior","powerbuilding"]],
+      ["Bodybuilding and specialization",["ppl","pplul","upperLowerPpl","arnold","bodypart","classic4","pplArms","upperLowerArms","lowerFocus"]],
+      ["Strength and conditioning",["strengthCardio","upperLowerCardio","pplCardio"]]
+    ];
     // Splits built from named days: each day says what it trains; RWIntent checks every exercise against it.
     const SPLIT_DAYS = {
       ppl:[{groups:["chest","shoulders","triceps"], name:"Push"}, {groups:["back","biceps"], name:"Pull"}, {focus:"lower", name:"Legs"}],
@@ -511,6 +522,18 @@ window.RWPremium = (() => {
       arnold:[{groups:["chest","back"]}, {groups:["shoulders","arms"]}, {focus:"lower", name:"Legs"}],
       bodypart:[{groups:["chest"]}, {groups:["back"]}, {focus:"lower", name:"Legs"}, {groups:["shoulders"]}, {groups:["arms"]}],
       torsoLimbs:[{groups:["chest","back","shoulders"], name:"Torso"}, {groups:["legs","arms"], name:"Limbs"}],
+      anteriorPosterior:[{groups:["chest","shoulders","quads","triceps","core"],name:"Anterior emphasis"},{groups:["back","hamstrings","glutes","biceps","calves"],name:"Posterior emphasis"}],
+      powerbuilding:[{focus:"upper",name:"Upper body — strength",goal:"strength"},{focus:"lower",name:"Lower body — strength",goal:"strength"},
+        {focus:"upper",name:"Upper body — hypertrophy",goal:"muscle"},{focus:"lower",name:"Lower body — hypertrophy",goal:"muscle"}],
+      classic4:[{groups:["chest","triceps"]},{groups:["back","biceps"]},{focus:"lower",name:"Legs"},{groups:["shoulders"]}],
+      pplArms:[{groups:["chest","shoulders","triceps"],name:"Push"},{groups:["back","biceps"],name:"Pull"},{focus:"lower",name:"Legs"},{groups:["arms"],name:"Arms"}],
+      upperLowerArms:[{focus:"upper"},{focus:"lower"},{focus:"upper"},{focus:"lower"},{groups:["arms"],name:"Arms"}],
+      lowerFocus:[{groups:["glutes","hamstrings"],name:"Glutes & hamstrings"},{focus:"upper"},{groups:["quads","calves"],name:"Quads & calves"},{focus:"upper"}],
+      upperLowerPpl:[{focus:"upper"},{focus:"lower"},{groups:["chest","shoulders","triceps"],name:"Push"},{groups:["back","biceps"],name:"Pull"},{focus:"lower",name:"Legs"}],
+      strengthCardio:[{focus:"full",name:"Full body — strength",goal:"strength"},{focus:"conditioning",name:"Conditioning",goal:"conditioning"}],
+      upperLowerCardio:[{focus:"upper",goal:"strength"},{focus:"lower",goal:"strength"},{focus:"conditioning",name:"Conditioning",goal:"conditioning"}],
+      pplCardio:[{groups:["chest","shoulders","triceps"],name:"Push"},{groups:["back","biceps"],name:"Pull"},{focus:"lower",name:"Legs"},
+        {focus:"conditioning",name:"Conditioning",goal:"conditioning"}],
     };
     const recoveryLabels = {unknown:"Not sure", good:"Recovering well", mixed:"Varies week to week", limited:"Limited by sleep, stress or fatigue"};
     const blockWeeks = [4,6,8,12,16,24];
@@ -707,8 +730,8 @@ window.RWPremium = (() => {
       </section>`;
     }
     function splitField(cfg){
-      return `<label class="f builder-split-field">Training split<select id="rwBuildSplit">${Object.entries(splitLabels).map(([key,label])=>option(key,label,cfg.split)).join("")}</select>
-        <span class="small mute">Let Coach choose from your goal and schedule, or pick a split you enjoy.</span></label>`;
+      return `<label class="f builder-split-field">Training split<select id="rwBuildSplit">${splitCategories.map(([group,keys])=>`<optgroup label="${esc(group)}">${keys.map(key=>option(key,`${splitLabels[key]}${minimumSplitDays(key)>1?` · ${minimumSplitDays(key)}+ days`:""}`,cfg.split)).join("")}</optgroup>`).join("")}</select>
+        <span class="small mute">${Object.keys(splitLabels).length} choices. Select a schedule you enjoy, or let Coach tailor one for you.</span></label>`;
     }
     function planChecks(plan){
       const q = plan.quality;
@@ -1029,6 +1052,16 @@ window.RWPremium = (() => {
     const resistanceGoal = cfg => ["strength","muscle","bodybuilding","powerlifting"].includes(cfg.goal);
     const isResistance = x => x.p !== "cardio" && x.p !== "mobility";
     const splitTerms=[
+      ["powerbuilding",/\bpower[ -]?building\b/i],
+      ["anteriorPosterior",/\b(?:anterior\s*[/ ,&-]+\s*posterior|front\s*[/ ,&-]+\s*back (?:body |muscle )?split)\b/i],
+      ["classic4",/\b(?:classic (?:4|four)[ -]day (?:split|bodybuilding)|chest and triceps.*back and biceps.*legs.*shoulders)\b/i],
+      ["upperLowerPpl",/\bupper(?: body)?\s*[/ ,&-]+\s*lower(?: body)?\s*[/ ,&+-]+\s*(?:ppl|push\s*[/ ,&-]+\s*pull\s*[/ ,&-]+\s*legs)\b/i],
+      ["pplArms",/\b(?:ppl|push\s*[/ ,&-]+\s*pull\s*[/ ,&-]+\s*legs?)\s*(?:\+|plus|with|\/|,)\s*(?:an? )?arms?(?: day)?\b/i],
+      ["upperLowerArms",/\bupper(?: body)?\s*[/ ,&-]+\s*lower(?: body)?\s*(?:\+|plus|with|\/|,)\s*(?:an? )?arms?(?: day| specialization)?\b/i],
+      ["lowerFocus",/\b(?:glute[ -]focused|lower[ -]body specialization|glutes? and hamstrings.*quads? and calves) (?:workout |training )?(?:split|schedule)\b/i],
+      ["pplCardio",/\b(?:ppl|push\s*[/ ,&-]+\s*pull\s*[/ ,&-]+\s*legs?)\s*(?:\+|plus|with|\/|,)\s*(?:cardio|conditioning)\b/i],
+      ["upperLowerCardio",/\bupper(?: body)?\s*[/ ,&-]+\s*lower(?: body)?\s*(?:\+|plus|with|\/|,)\s*(?:cardio|conditioning)\b/i],
+      ["strengthCardio",/\b(?:full[ -]?body strength|strength training)\s*(?:\+|plus|with|\/|,)\s*(?:cardio|conditioning) (?:split|schedule|days)\b/i],
       ["pplul",/\b(?:ppl\s*\+\s*(?:upper|ul)|push\s*[/ -]+\s*pull\s*[/ -]+\s*legs\s*\+\s*upper\s*[/ -]+\s*lower)\b/i],
       ["upperLowerFull",/\bupper(?: body)?\s*[/ -]+\s*lower(?: body)?\s*[/ -]+\s*full[ -]?body\b/i],
       ["ppl",/\b(?:ppl|push\s*[/ ,&-]+\s*pull\s*[/ ,&-]+\s*(?:and\s+)?legs?)\b/i],
@@ -1056,13 +1089,15 @@ window.RWPremium = (() => {
           if(rank>preferenceRank){preferred=split;preferenceRank=rank;}
         }
       }
-      if(avoided.has("full"))avoided.add("upperLowerFull");
+      if(avoided.has("full"))for(const split of Object.keys(splitLabels))if(hasFullBodyDays(split))avoided.add(split);
       return {preferred,avoided};
     }
+    function splitSpec(split,index){return SPLIT_DAYS[split]?.[index%SPLIT_DAYS[split].length];}
+    function hasFullBodyDays(split){return split==="full"||SPLIT_DAYS[split]?.some(day=>day.focus==="full")===true;}
     function splitIntent(split,index) {
       const I=window.RWIntent;
       if(!I)return null;
-      const spec=SPLIT_DAYS[split]?.[index%SPLIT_DAYS[split].length];
+      const spec=splitSpec(split,index);
       if(spec)return spec.groups?I.fromGroups(spec.groups,spec.name):I.fromFocus(spec.focus);
       if(split==="upperLower")return I.fromFocus(index%2?"lower":"upper");
       if(split==="ppl")return [I.fromGroups(["chest","shoulders","triceps"],"Push"),I.fromGroups(["back","biceps"],"Pull"),I.fromFocus("lower")][index%3];
@@ -1073,14 +1108,18 @@ window.RWPremium = (() => {
       if(split==="full")return true;
       if(Number(cfg.days)<minimumSplitDays(split))return false;
       if(!window.RWIntent)return true;
-      return Array.from({length:minimumSplitDays(split)},(_,index)=>splitIntent(split,index)).every(intent=>
-        !intent||intent.focus==="full"||candidates.some(x=>isResistance(x)&&!window.RWIntent.check(x,intent)&&
-          intent.muscles?.includes(String(x.m).toLowerCase())&&!["core","flexion"].includes(x.p)));
+      return Array.from({length:minimumSplitDays(split)},(_,index)=>splitIntent(split,index)).every(intent=>{
+        if(!intent)return true;
+        if(intent.focus==="conditioning")return candidates.some(x=>x.p==="cardio");
+        if(intent.focus==="full")return candidates.some(x=>isResistance(x)&&!["core","flexion","carry"].includes(x.p));
+        return candidates.some(x=>isResistance(x)&&!window.RWIntent.check(x,intent)&&
+          intent.muscles?.includes(String(x.m).toLowerCase())&&!["core","flexion"].includes(x.p));
+      });
     }
     function chooseProgramSplit(cfg,candidates) {
       const {preferred,avoided}=requestedProgramSplit(cfg);
       const days=Number(cfg.days), muscle=["muscle","bodybuilding"].includes(cfg.goal);
-      if(cfg.split==="focusedAuto"){avoided.add("full");avoided.add("upperLowerFull");}
+      if(cfg.split==="focusedAuto")for(const split of Object.keys(splitLabels))if(hasFullBodyDays(split))avoided.add(split);
       const automatic=["auto","focusedAuto"].includes(cfg.split);
       const explicit=automatic?(avoided.has(preferred)?null:preferred):cfg.split;
       if(explicit){
@@ -1097,6 +1136,12 @@ window.RWPremium = (() => {
         else if(days>=4)options=["upperLower",days>=5?"pplul":"upperLowerFull","full"];
         else if(cfg.goal==="strength")options=["upperLowerFull","upperLower","full"];
       }
+      const outcome=String(cfg.outcome||"").toLowerCase();
+      if(muscle&&days>=4&&!foundational(cfg)&&Number(cfg.minutes)>=35){
+        if(/\b(?:bigger|grow|build|prioriti[sz]e|emphasi[sz]e)\s+(?:my |the )?(?:arms|biceps|triceps)\b/.test(outcome))options.unshift(days>=5?"upperLowerArms":"pplArms");
+        if(/\b(?:bigger|grow|build|prioriti[sz]e|emphasi[sz]e)\s+(?:my |the )?(?:glutes|hamstrings|legs|quads)\b/.test(outcome))options.unshift("lowerFocus");
+      }
+      if(cfg.goal==="conditioning"&&days>=3&&/\b(?:hybrid|strength and (?:cardio|conditioning|endurance)|strength and running)\b/.test(outcome))options.unshift("upperLowerCardio");
       if(avoided.has("full")&&days===3)options=["ppl","arnold","upperLower",...options];
       if(avoided.size)options=[...options,...Object.keys(splitLabels).filter(split=>!["auto","focusedAuto"].includes(split))];
       const selected=options.find(split=>!avoided.has(split)&&splitFitsEquipment(split,cfg,candidates));
@@ -1112,6 +1157,9 @@ window.RWPremium = (() => {
     }
     function plannedSplitIntent(cfg,index){
       return programLightDay(cfg,index)?window.RWIntent?.fromFocus("conditioning"):splitIntent(cfg.resolvedSplit||cfg.split,index);
+    }
+    function scheduledSplitSpec(cfg,index){
+      return programLightDay(cfg,index)?{focus:"conditioning",goal:"conditioning",name:"Conditioning & core"}:splitSpec(cfg.resolvedSplit||cfg.split,index);
     }
     function activityTradeoffs(cfg,candidates,scheduled = candidates) {
       const notes = [];
@@ -1347,11 +1395,10 @@ window.RWPremium = (() => {
     // shown as a review note by RWBuilderQuality.review.
     function tidyAiProgram(blocks, cfg) {
       const broad = /^(?:upper body|lower body|full body|legs|full-body)\b/i, keep = ["cardio","mobility","core","flexion","carry","plyo","olympic"];
-      const liftFirst = ["strength","powerlifting","muscle","bodybuilding","general","consistency"].includes(cfg.goal);
       let dropped = 0;
       const I = window.RWIntent;
       const desc = {strength:"strength", powerlifting:"strength", muscle:"hypertrophy", bodybuilding:"hypertrophy", fatloss:"strength & conditioning",
-        conditioning:"strength & conditioning", general:"strength", consistency:"strength"}[cfg.goal] || "strength";
+        conditioning:"strength & conditioning", general:"strength", consistency:"strength"};
       // AI day names ("Strength training") say what the day trains, from its exercises: "Upper body — strength + cardio".
       const region = items => {
         const lifts = items.filter(i => i.kind === "strength").map(i => exOf(i.exId)).filter(Boolean);
@@ -1359,10 +1406,13 @@ window.RWPremium = (() => {
         for (const focus of ["upper", "lower"]) if (lifts.every(x => !I.check(x, {...I.fromFocus(focus), finisher:true}))) return focus === "upper" ? "Upper body" : "Lower body";
         return "Full body";
       };
-      const next = blocks.map(block => ({...block, days:block.days.map(day => {
+      const next = blocks.map(block => ({...block, days:block.days.map((day,index) => {
         let items = day.items.slice();
+        const spec=scheduledSplitSpec(cfg,index), dayGoal=spec?.goal||cfg.goal;
+        const liftFirst=["strength","powerlifting","muscle","bodybuilding","general","consistency"].includes(dayGoal);
         const area = region(items);
-        if (area && /^Strength (?:training|and cardio)$/.test(day.name || "")) day = {...day, name:`${area} — ${desc}${items.some(i => i.kind === "cardio") ? " + cardio" : ""}`};
+        if(spec?.name)day={...day,name:spec.name};
+        else if (area && /^Strength (?:training|and cardio)$/.test(day.name || "")) day = {...day, name:`${area} — ${desc[dayGoal]||"strength"}${items.some(i => i.kind === "cardio") ? " + cardio" : ""}`};
         if (broad.test(String(day.name || ""))) {
           const seen = new Set();
           items = items.filter(item => {
@@ -1375,6 +1425,7 @@ window.RWPremium = (() => {
         }
         if (liftFirst && !/conditioning/i.test(day.name || "") && items.some(i => i.kind === "cardio") && items.some(i => i.kind === "strength"))
           items = [...items.filter(i => i.kind !== "cardio"), ...items.filter(i => i.kind === "cardio")];
+        if(spec?.focus==="conditioning")items=[...items.filter(i=>i.kind==="cardio"),...items.filter(i=>i.kind!=="cardio")];
         dropped = 0;
         return {...day, items};
       })}));
@@ -1393,7 +1444,8 @@ window.RWPremium = (() => {
       // days, and a 7-day week always keeps one lighter day mid-week instead of lifting every day.
       const light = programLightDay(cfg,index);
       // The day's own spec: the Workout-for-today focus, else the chosen split's day for this slot.
-      const splitDay = !cfg.focus && !light && SPLIT_DAYS[split] ? SPLIT_DAYS[split][index % SPLIT_DAYS[split].length] : null;
+      const splitDay = !cfg.focus&&!light?splitSpec(split,index):null;
+      if(splitDay?.goal)cfg={...cfg,goal:splitDay.goal};
       const dayFocus = cfg.focus || (splitDay ? (splitDay.groups ? "muscles" : splitDay.focus) : null);
       const dayGroups = cfg.focus ? (cfg.focusGroups || []) : splitDay?.groups || [];
       const focusRoles = {upper:[1,2,1,2,7,4], lower:[0,3,0,3,6,4], conditioning:[5,4,4], full:null}[dayFocus] || (dayFocus === "full" ? full : null);
@@ -1589,7 +1641,9 @@ window.RWPremium = (() => {
           const entries = day?.items;
           if (!Array.isArray(entries) || !entries.length || entries.length > 6 || new Set(entries.map(entry => entry?.id)).size !== entries.length ||
               entries.some(entry => !keys.has(entry?.id))) throw new Error("The coach returned a movement outside the selected equipment or exclusions.");
-          const items = entries.map(entry=>validatePrescription(keys.get(entry.id),cfg,entry));
+          const spec=scheduledSplitSpec(cfg,index);
+          const prescriptionCfg=spec?.goal?{...cfg,goal:spec.goal}:cfg;
+          const items = entries.map(entry=>validatePrescription(keys.get(entry.id),prescriptionCfg,entry));
           const types = new Set(items.map(item=>item.kind));
           const name = types.has("strength") ? (types.has("cardio") ? "Strength and cardio" : "Strength training")
             : types.has("cardio") ? "Cardio" : "Mobility";
@@ -1771,7 +1825,8 @@ window.RWPremium = (() => {
           outcome:cfg.outcome,preferredExercises:cfg.prefer,sex:cfg.trainingSex || undefined,sexSpecificContext:cfg.sexNotes,
           profile:fitnessProfileContext(profile),limitations:profile.limitNotes || "",trainingHistory:cfg.history,recentWeeklySets:cfg.recentSets,
           eventDate:cfg.eventDate,preferredSplit:splitLabels[cfg.resolvedSplit],recovery:recoveryLabels[cfg.recovery],weekdays:cfg.weekdays.map(i=>weekdays[i]),
-          sessionFocus:cfg.weekdays.map((dow,index)=>({day:weekdays[dow],focus:plannedSplitIntent(cfg,index)?.label||"General session"})),
+          sessionFocus:cfg.weekdays.map((dow,index)=>({day:weekdays[dow],focus:plannedSplitIntent(cfg,index)?.label||"General session",
+            trainingGoal:metricLabels[scheduledSplitSpec(cfg,index)?.goal||cfg.goal]})),
           minutes:workBudget.minutes,sessionMinutes:cfg.minutes,warmupMinutes:phaseDefaults.warmup,cooldownMinutes:phaseDefaults.cooldown,
           phases, preferredActivities:names, onlySelectedActivities:cfg.onlyActivities, excludeWeights:cfg.noWeights,
           activityNotes:cfg.activityNotes, loggedHistory:logged?.workouts ? {workoutsLast8Weeks:logged.recentWorkouts, perWeek:logged.perWeek, daysSinceLastWorkout:logged.daysSinceLast, returningFromBreak:logged.returning, regularExercises:logged.names} : undefined, excludedActivities:cfg.excludedActivities.map(mode=>RW.ACTIVITY_TYPES[mode]), goalTradeoffs:availableTradeoffs};
@@ -1789,10 +1844,16 @@ window.RWPremium = (() => {
             if(intent&&window.RWIntent){
               const permitted={...intent,finisher:intent.focus!=="conditioning"};
               const check=window.RWIntent.validateDay(day,permitted,exOf);
-              const targeted=intent.focus==="conditioning"||intent.focus==="full"||day.items.some(item=>
+              const targeted=intent.focus==="conditioning"?day.items.some(item=>item.kind==="cardio"):intent.focus==="full"?day.items.some(item=>item.kind==="strength"):day.items.some(item=>
                 item.kind==="strength"&&intent.muscles?.includes(String(exOf(item.exId)?.m||"").toLowerCase())&&!["core","flexion"].includes(exOf(item.exId)?.p));
               if(!check.ok||!targeted)throw new Error(`Coach's draft did not match the ${intent.label.toLowerCase()} day you selected. Regenerate to keep your training split.`);
-              day.name=intent.label;
+              const spec=scheduledSplitSpec(cfg,index);
+              if(cfg.resolvedSplit==="powerbuilding"&&!foundational(cfg)&&cfg.recovery!=="limited"){
+                const working=day.items.filter(item=>item.kind==="strength").map(item=>Number(String(item.reps).match(/\d+/)?.[0]));
+                if(spec?.goal==="strength"&&!working.some(reps=>reps<=8)||spec?.goal==="muscle"&&!working.some(reps=>reps>=8&&reps<=15))
+                  throw new Error(`Coach's draft needs a distinct ${metricLabels[spec.goal].toLowerCase()} prescription for this powerbuilding day.`);
+              }
+              day.name=spec?.name||intent.label;
             }
           }
         } catch(error) {
@@ -3608,7 +3669,7 @@ window.RWPremium = (() => {
         !appleMusicSelected&&musicWantsPlayback&&!pendingMusicStart&&!ownsInterruptedMusic(interruptedMusic)&&!player.paused&&!player.ended;
       return sameTrack()?sameTrack:null;
     };
-    return {todayWorkout,openFitnessBuilder,openCoachBuilder,holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
+    return {todayWorkout,openFitnessBuilder,openCoachBuilder,programSplitOptions:()=>Object.entries(splitLabels),holdMusicForCoach,musicCommand,musicRecoveryMarkup,musicSourceSettingsMarkup,
       optionalCoachCueCanPlay,captureLocalWorkoutMusicCue,appleWorkoutPlaybackConfirmed,workoutMusicObservedPlaying,
       staleAppleTimerObservation,protectAppleMusicAtTimerFallback,refreshPhotoJournal};
   }

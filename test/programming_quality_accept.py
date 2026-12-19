@@ -85,6 +85,21 @@ async def main():
                 pick = lambda pats, n: [i for i, p in allowed if p in pats][:n]
                 cardio = [i for i, p in allowed if p == "cardio" and "interval" not in i and "circuit" not in i][:1]
                 lift = lambda i: {"id": i, "sets": 3, "repsMin": 6, "repsMax": 10, "restSeconds": 90, "rir": 2}
+                if split_response.startswith("power"):
+                    assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body","Upper body","Lower body"]
+                    assert intake["sessionFocus"][0]["trainingGoal"] != intake["sessionFocus"][2]["trainingGoal"]
+                    upper=lift(pick({"hpush"},1)[0]); lower=lift(pick({"squat"},1)[0])
+                    heavy=lambda item:{**item,"repsMin":10 if split_response=="powerWrong" else 5,"repsMax":12 if split_response=="powerWrong" else 8}
+                    light=lambda item:{**item,"repsMin":8,"repsMax":12}
+                    return await r.fulfill(json={"json":{"blocks":[{"days":[
+                        {"items":[heavy(upper)]},{"items":[heavy(lower)]},{"items":[light(upper)]},{"items":[light(lower)]}
+                    ]}]},"research":{"status":"baseline","sources":[]}})
+                if split_response.startswith("hybrid"):
+                    assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body","Conditioning & core"]
+                    finish=lift(pick({"core"},1)[0]) if split_response=="hybridWrong" else {"id":cardio[0],"minutes":15}
+                    return await r.fulfill(json={"json":{"blocks":[{"days":[
+                        {"items":[lift(pick({"hpush"},1)[0])]},{"items":[lift(pick({"squat"},1)[0])]},{"items":[finish]}
+                    ]}]},"research":{"status":"baseline","sources":[]}})
                 if split_response:
                     assert [d["focus"] for d in intake["sessionFocus"]] == ["Upper body","Lower body"]
                     upper=lift(pick({"hpush"},1)[0])
@@ -143,6 +158,26 @@ async def main():
         await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
         focused = await apage.evaluate(READ)
         check("Upper body" in focused[0]["title"] and "Lower body" in focused[1]["title"], "AI follows the selected split on every scheduled day")
+        split_response = "powerWrong"
+        await apage.locator("#rwBuildDays").select_option("4")
+        await apage.locator("#rwBuildSplit").select_option("powerbuilding")
+        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await expect(apage.locator("[data-build-failure]")).to_contain_text("distinct strength prescription")
+        split_response = "powerRight"
+        await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
+        await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
+        focused = await apage.evaluate(READ)
+        check(all("strength" in d["title"] for d in focused[:2]) and all("hypertrophy" in d["title"] for d in focused[2:]), "AI powerbuilding differentiates the phase emphasis")
+        split_response = "hybridWrong"
+        await apage.locator("#rwBuildDays").select_option("3")
+        await apage.locator("#rwBuildSplit").select_option("upperLowerCardio")
+        await apage.get_by_role("button",name="Design with Coach",exact=True).click()
+        await expect(apage.locator("[data-build-failure]")).to_contain_text("conditioning & core day")
+        split_response = "hybridRight"
+        await apage.get_by_role("button",name="Try again with Coach",exact=True).click()
+        await expect(apage.get_by_role("heading",name="Review your plan")).to_be_visible()
+        focused = await apage.evaluate(READ)
+        check(any(item["kind"]=="cardio" for item in focused[-1]["items"]), "AI hybrid plan includes actual cardio on the conditioning day")
         split_response = ""
         # The same deterministic balance allocation applies to a valid mocked AI draft.
         balance_request = True

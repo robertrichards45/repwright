@@ -20,6 +20,7 @@ Codex owns the progression and planned-duration regression work. [#737](https://
 - Scope: generated-plan phase reservation and split selection in `public/premium.js`, the Builder's per-session review timeline and its styling, and offline/mocked-AI time-budget and split regressions. The typed Coach setup handoff and cloud new-plan split vocabulary in `public/app.js` forward the chosen split to this same Builder. Existing Coach program mutation paths, Plan Studio version commits, Guided session execution and native timers remain with their current owners.
 - A generated default must reserve preparation and recovery before selecting work. The review must show the same total as the saved workout and update immediately when the customer edits phase minutes. Existing manual plans and customer-controlled phase choices remain supported.
 - The Quick Build selector includes an automatic focused option that excludes full-body days. A selected split is authoritative for both offline and AI creation. Automatic defaults depend on goal, availability, experience, and eligible exercise coverage. The customer's active program provides the default if it contains an explicit saved split decision.
+- The owner requested a broader catalog during review. The grouped selector and Coach protocol now share 20 choices, including actual muscle-group, powerbuilding and conditioning templates.
 
 ## Codex · trusted-device AI access · 2026-12-17
 

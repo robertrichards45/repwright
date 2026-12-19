@@ -38,7 +38,14 @@ async def build(page, profile, *, split="auto", outcome="", history="", days=Non
 INTENT_OK = """([days, split])=>{const slug=n=>n.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
   const m=new Map(RW.EX_RAW.map(([n,mm,s,e,pp])=>[slug(n),{id:slug(n),n,m:mm,p:pp}]));
   const spec={upperLowerFull:['upper','lower','full'],pplul:[['chest','shoulders','triceps'],['back','biceps'],'lower','upper','lower'],
-    arnold:[['chest','back'],['shoulders','arms'],'lower'],bodypart:[['chest'],['back'],'lower',['shoulders'],['arms']],torsoLimbs:[['chest','back','shoulders'],['legs','arms']]}[split];
+    arnold:[['chest','back'],['shoulders','arms'],'lower'],bodypart:[['chest'],['back'],'lower',['shoulders'],['arms']],torsoLimbs:[['chest','back','shoulders'],['legs','arms']],
+    anteriorPosterior:[['chest','shoulders','quads','triceps','core'],['back','hamstrings','glutes','biceps','calves']],
+    powerbuilding:['upper','lower','upper','lower'],classic4:[['chest','triceps'],['back','biceps'],'lower',['shoulders']],
+    pplArms:[['chest','shoulders','triceps'],['back','biceps'],'lower',['arms']],upperLowerArms:['upper','lower','upper','lower',['arms']],
+    lowerFocus:[['glutes','hamstrings'],'upper',['quads','calves'],'upper'],
+    upperLowerPpl:['upper','lower',['chest','shoulders','triceps'],['back','biceps'],'lower'],
+    strengthCardio:['full','conditioning'],upperLowerCardio:['upper','lower','conditioning'],
+    pplCardio:[['chest','shoulders','triceps'],['back','biceps'],'lower','conditioning']}[split];
   return days.map((d,i)=>{const s=spec[i%spec.length];const it=Array.isArray(s)?RWIntent.fromGroups(s):RWIntent.fromFocus(s);
     const v=RWIntent.validateDay({items:d.items.filter(x=>x.kind!=='warmup').map(x=>({exId:x.id,kind:x.kind}))},{...it,finisher:true},id=>m.get(id));
     return {title:d.title, ok:v.ok, why:v.violations.map(x=>x.reason)};});}"""
@@ -54,7 +61,7 @@ async def main():
         opts = await page.locator("#rwBuildSplit option").all_inner_texts() if await page.goto(BASE + "/#build") or True else []
         await page.wait_for_selector("#rwBuildSplit", state="attached")
         opts = await page.locator("#rwBuildSplit option").all_inner_texts()
-        check(len(opts) >= 9, "the split menu offers %d choices" % len(opts))
+        check(len(opts) == 20 and len(set(opts)) == 20, "the split menu offers 20 distinct choices")
         # Quick Build and natural-language preferences use a focused schedule where appropriate.
         three = await build(page, {}, days=3)
         check(all(any(group in d["title"] for d in three) for group in ["Push","Pull","Legs"]),
@@ -73,10 +80,23 @@ async def main():
               "ordinary language chooses the requested split and excludes full-body workouts")
         await build(page, {"goals":["general"]}, days=1, split="focusedAuto",expect_error="split preferences do not fit")
         check(True, "a one-day no-full-body preference has an explained refusal")
-        for split, n in (("upperLowerFull", 3), ("pplul", 5), ("arnold", 3), ("bodypart", 5), ("torsoLimbs", 4)):
+        for split, n in (("upperLowerFull",3),("pplul",5),("arnold",3),("bodypart",5),("torsoLimbs",4),
+                         ("anteriorPosterior",2),("classic4",4),("pplArms",4),("upperLowerArms",5),
+                         ("lowerFocus",4),("upperLowerPpl",5),("strengthCardio",2),("upperLowerCardio",3),("pplCardio",4),("powerbuilding",4)):
             days = await build(page, {}, split=split, days=n)
             res = await page.evaluate(INTENT_OK, [days, split])
             check(all(r["ok"] for r in res), f"{split}: every day matches what it trains ({', '.join(r['title'] for r in res)}) {[r for r in res if not r['ok']]}")
+            if split in ("strengthCardio","upperLowerCardio","pplCardio"):
+                check(any(item["kind"]=="cardio" for item in days[-1]["items"]), f"{split}: conditioning slot has actual cardio")
+            if split=="powerbuilding":
+                check(all(any(item["kind"]=="strength" and re.search(r"× (?:3–5|5–8)", item["dose"]) for item in day["items"]) for day in days[:2]),
+                      "powerbuilding strength days prescribe strength-oriented ranges")
+                check(all(any(item["kind"]=="strength" and "8–12" in item["dose"] for item in day["items"]) for day in days[2:]),
+                      "powerbuilding hypertrophy days prescribe moderate-rep work")
+        await build(page, {}, days=4, outcome="I prefer a powerbuilding split")
+        await expect(page.locator(".builder-split-summary")).to_contain_text("powerbuilding")
+        await build(page, {}, days=5, outcome="Grow my arms")
+        await expect(page.locator(".builder-split-summary")).to_contain_text("arm specialization")
         await build(page, {}, split="bodypart", days=3, expect_error="needs 5 training days")
         check(True, "a split that can't fit the chosen days says so")
         # Answers that matter
