@@ -16617,7 +16617,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     await offerCoachChange(q,{title:"Finish today’s workout",scopeLabel:"This workout",
       rows:[{label:"Working sets logged",before:"",after:`${done} of ${total}`}],reason:"Unfinished sets aren’t saved. You’ll see the workout summary next.",
       confirm:`Finish the workout now? ${done} of ${total} working sets are logged.`},
-      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>document.querySelector('[data-act="finishW"]')?.click(),60);}}
+      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>{const f=document.querySelector('[data-act="finishW"]');if(!f)return;f.dataset.confirmed="1";f.click();delete f.dataset.confirmed;},60);}}
         :{ok:false,stale:true,message:"The workout changed. Ask again."});
     return true;
   }
@@ -27380,6 +27380,14 @@ document.addEventListener("click", async e => {
         sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`);
         break;
       }
+      // Owner decision 2026-12-19 (#942): finishing with working sets still unlogged asks first, so an
+      // accidental tap can't end the session. Everything logged still finishes in one tap.
+      const unloggedSets=A.exercises.filter(ex=>!ex.skipped).reduce((n,ex)=>n+(ex.sets||[]).filter(z=>!z.done&&z.t!=="w").length,0);
+      if(unloggedSets&&b.dataset.confirmed!=="1"){
+        sheet(`<h3>Finish with ${unloggedSets} set${unloggedSets===1?"":"s"} not logged?</h3><p class="mute">Unlogged sets aren’t saved. Everything you logged is kept.</p><div class="row"><button class="btn pri" data-act="finishW" data-confirmed="1">Finish workout</button><button class="btn" data-act="close">Keep going</button></div>`);
+        break;
+      }
+      if(b.dataset.confirmed==="1")closeSheet();
       finishingWorkout = true;
       try {
         await waitForLocalActiveWrites();

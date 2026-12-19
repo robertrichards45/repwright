@@ -1,6 +1,15 @@
 """Chromium acceptance for set types (RW-P54.01): per-side L/R, AMRAP, timed, assisted. Synthetic data, external hosts blocked."""
 import asyncio, os
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -66,7 +75,7 @@ async def main():
         await log(1, 0, "40", "8")                                     # assisted
         await log(2, 0, "25", "45", key="sec")                         # timed
         await log(3, 0, "135", "12")                                   # AMRAP bench
-        await page.locator("[data-act=finishW]").first.click()
+        await _finish_tap(page, page.locator("[data-act=finishW]").first)
         await page.wait_for_timeout(900)
         if await page.locator("#sheet").count():
             review = await page.inner_text("#sheet")

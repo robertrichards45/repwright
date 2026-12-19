@@ -7,6 +7,15 @@ import re
 
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 
@@ -1531,7 +1540,7 @@ async def main():
         await expect(status).to_contain_text("Optional cool-down")
         current=await persisted()
         assert not current.get("phaseTimer") and not current.get("prePost")
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
         unplanned=await page.evaluate("()=>RWDB.get('sessions','undirected-cooldown')")
         assert unplanned["setCount"]==1 and not unplanned.get("prePost")

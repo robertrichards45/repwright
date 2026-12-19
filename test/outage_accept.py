@@ -1,6 +1,15 @@
 """Chromium acceptance for offline workouts and AI outages (RW-38.01-.03). Synthetic data."""
 import asyncio, os
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 FAIL = """async () => { try { await window.__rw.requestAi({task:'coach', messages:[]}, 'openai'); return {ok:true}; }
@@ -62,7 +71,7 @@ async def main():
         assert back and back[0] == ["135", "8", True], back
         await page.goto(BASE + "/#train"); await page.wait_for_timeout(500)
         await log(1, "135", "7")
-        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
+        await _finish_tap(page, page.locator("[data-act=finishW]").first); await page.wait_for_timeout(900)
         await page.evaluate("() => document.getElementById('sheet')?.remove()")
         sessions = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1])")
         assert len(sessions) == 1 and [s["r"] for s in sessions[0]["exercises"][0]["sets"] if s.get("done")] == ["8", "7"], sessions
