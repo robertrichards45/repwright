@@ -63,16 +63,19 @@ async def main():
             last = lambda t: pg.evaluate(f"()=>sentNative.filter(m=>m.type==='{t}').at(-1)")
             saved = lambda: pg.evaluate("async()=>(await RWDB.get('kv','active'))")
             async def agree(label, expect_set):
+                # The channels must agree promptly (within 3 s), not necessarily in the same instant.
+                await pg.wait_for_function("""async()=>{const a=await RWDB.get('kv','active');const done=a.exercises.reduce((n,e)=>n+e.sets.filter(z=>z.done).length,0);
+                  const m=sentNative.filter(m=>m.type==='watchSummary').at(-1);return m&&m.live&&m.live.completed===done}""", timeout=3000)
                 w = (await last("watchSummary"))["live"]; wd = (await last("widgetSummary"))["summary"]; a = await saved()
                 done = sum(z["done"] for e in a["exercises"] for z in e["sets"])
                 check(w["completed"] == done and w["total"] == 3, f"{label}: watch shows {w['completed']} of 3 done, phone has {done}")
                 if expect_set: check(w["exercise"] == expect_set[0] and w["set"] == expect_set[1], f"{label}: watch is on {expect_set[0]} set {expect_set[1]}")
                 check(wd.get("active") is True and wd["name"] == "Upper A" and wd["when"] == "Now", f"{label}: widget shows the workout as now")
             await agree("start", ("Barbell bench press", 1))
-            for _ in range(2):
+            for n in (1, 2):
                 key = (await last("watchSummary"))["live"]["key"]
                 await pg.evaluate(f"()=>window.dispatchEvent(new CustomEvent('rw-watch-action',{{detail:{{action:'logSet',key:'{key}'}}}}))")
-                await pg.wait_for_function(f"async()=>{{const m=sentNative.filter(m=>m.type==='watchSummary').at(-1);return m.live&&m.live.key!=='{key}'}}", timeout=8000)
+                await pg.wait_for_function(f"()=>{{const m=sentNative.filter(m=>m.type==='watchSummary').at(-1);return m.live&&m.live.completed==={n}}}", timeout=8000)
             await agree("after two watch taps", ("Seated cable row", 1))
             # The last set on the phone.
             await pg.evaluate("""async()=>{const a=await RWDB.get('kv','active');Object.assign(a.exercises[1].sets[0],{done:true,r:'10',at:Date.now()});await RWDB.put('kv','active',a);}""")
