@@ -9389,6 +9389,23 @@ function machineDistanceSeries(now=Date.now()){
   }
   return [...grouped.values()];
 }
+// Weekly running and riding distance and pace, 12 weeks, from logged distance only. Bars are relative
+// to the athlete's own biggest week; weeks with nothing logged show as empty, never estimated.
+function cardioWeeklyTrendCard(){
+  const E=window.RWEventPrep; if(!E)return "";
+  const efforts=cardioEfforts(), miles=S.settings.units!=="kg", du=miles?"mi":"km";
+  const conv=km=>Math.round((miles?km/1.609344:km)*10)/10;
+  const kinds=[["run","Running"],["ride","Riding"],["row","Rowing"]].map(([k,label])=>({k,label,h:E.weeklyHistory(efforts,k,Date.now(),12)})).filter(x=>x.h.some(w=>w.km));
+  if(!kinds.length)return "";
+  return `<section class="card stack" aria-label="Weekly cardio distance"><h3 style="margin:0">Weekly cardio distance</h3>
+    <p class="small mute" style="margin:0">From workouts where distance was logged. Pace shows only when time was logged too.</p>
+    ${kinds.map(({k,label,h})=>{const max=Math.max(...h.map(w=>w.km)),rows=h.slice().reverse();
+      const recent=h.slice(1,5).reduce((a,w)=>a+w.km,0)/4, prior=h.slice(5,9).reduce((a,w)=>a+w.km,0)/4; // completed weeks only
+      const change=prior>0?Math.round((recent-prior)/prior*100):null;
+      return `<div class="stack" style="gap:4px"><b>${label}</b>${change!==null?`<span class="small mute">Last 4 full weeks average ${conv(recent)} ${du} a week, ${change>=0?"up":"down"} ${Math.abs(change)}% from the 4 weeks before.</span>`:""}
+      <div role="img" aria-label="${label} distance per week for 12 weeks" style="display:flex;align-items:flex-end;gap:3px;height:64px">${rows.map(w=>`<i title="${esc(new Date(w.weekStart).toLocaleDateString())}: ${conv(w.km)} ${du}" style="flex:1;background:var(--acc);opacity:${w.km?1:.15};height:${w.km?Math.max(6,Math.round(w.km/max*100)):6}%;border-radius:3px 3px 0 0"></i>`).join("")}</div>
+      <span class="small mute">This week ${conv(h[0].km)} ${du}${h[0].pace?` · avg ${E.formatTime(miles?h[0].pace*1.609344:h[0].pace)} per ${du}`:""} · best week ${conv(max)} ${du}</span></div>`;}).join("")}</section>`;
+}
 function renderMachineDistanceHistory(series){
   if(!series.length)return `<section class="card stack" aria-label="Machine distance history"><h3>Machine distance history</h3><p class="small mute">No comparable machine distances yet. To include a workout, enter the starting counter and matching readings in Train or History.</p></section>`;
   const current=series.find(s=>s.key===progressMachineKey)||series[0];
@@ -9531,6 +9548,7 @@ VIEWS.progress = () => {
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Logged workouts per week, last 12 weeks. Days only marked done don’t count.</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
   <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  ${cardioWeeklyTrendCard()}
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   ${progressEstimatedBests(lifted)}
   <div class="card stack"><h3>Export your data</h3><div class="row"><button class="btn sm" data-act="exportCsv">Sets (CSV)</button><button class="btn sm" data-act="exportFeedbackCsv">Private notes (CSV)</button><button class="btn sm" data-act="backup">Full backup (JSON)</button></div></div></div>`;
