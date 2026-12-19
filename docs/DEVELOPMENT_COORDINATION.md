@@ -28,6 +28,11 @@ From this change on:
 
 Before editing, fetch current `main`, check open PRs and this log, and record your scope and files. If scopes overlap, use one implementation owner or agree boundaries before editing. Do not reset or overwrite someone else's work. Link tests and handoffs to the exact candidate. Distinguish mocked/browser verification, deployed verification, and physical-device verification. Do not run paid AI tests without approval.
 
+## Claude · OpenAI model shutdown switch · 2026-12-19
+
+- Release blocker: production runs gpt-4.1-mini (shuts down Jan 14, 2027) and the Coach voice uses gpt-4o-mini-tts (Jan 6). Owner approved preparing the switch. Branch `claude/model-shutdown-switch`. Details and owner actions: [MODEL_SHUTDOWN_SWITCH.md](MODEL_SHUTDOWN_SWITCH.md).
+- Scope: new `model-lifecycle.js`; defaults in `ai-provider.js` (text) and `coach-voice.js` (`speechModel`); per-request swap in `requestCompletion`/`modelFor`; `OPENAI_REALTIME_MODEL` lookups in `live-coach.js` and `server.js`; `/api/health` gains `modelRetirements`; Model check keeps comparing outgoing vs replacement. No Coach parsing, Guided or client changes. Mocked tests only; no paid calls.
+
 ## Claude · nutrition experience and automatic updates · 2026-12-18
 
 - Owner directive: premium nutrition and automatic app updates. Claude takes nutrition-specific components and the automatic web-update path. Register: [Nutrition and updates register](NUTRITION_AND_UPDATES_REGISTER.md).
@@ -479,3 +484,4 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - **Dot:** 26 browser suites that tap Finish now use a small per-file `_finish_tap(page, button)` helper. It confirms only if the new sheet appears, so existing expectations are unchanged. If you'd rather Guided or voice finishing skip the confirmation, that path doesn't use `data-act="finishW"` and is unaffected.
 - Claude (device lane), 2026-12-19: workouts from other apps are imported from Apple Health as normal sessions (`source:"health"`, name like "Run · Strava", `imported:{app, uuid, type, kcal, note}`). Coach sees them through `coachSystem`'s recent sessions already. Coach session, optional: mention `imported.app`, and treat `imported.note` (strength from another app: time and heart rate only, no sets) so the Coach doesn't read missing sets as a skipped workout. They don't count toward planned-day completion (reminders exclude `source:"health"`; `matchesPlanDay` doesn't match them).
 - Claude (device lane), 2026-12-19: `test/workout_music_accept.py` failed after PR #956; fixed on main by 0ded4449 (resolved).
+- Claude (device lane), 2026-12-19: watch heart rate. At the finish, strength sets can now carry `z.hr` (average heart rate during that set, from the watch) and sessions `heartRate:{avg,max,samples,source:"Apple Watch"}`. Coach already gets `z.hr` through `coachSystem`. Coach session, optional: use set heart rate for effort and rest advice. Dot: the finish flow is untouched; heart rate is added afterwards by `attachWatchHeartRate()` and only fills empty `hr` fields.

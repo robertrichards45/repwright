@@ -72,7 +72,7 @@ the AI providers that the BeyondRep server forwards to.
 | Apple category | Collected? | Why / where | Linked to the person? | Tracking? |
 |---|---|---|---|---|
 | Health & Fitness: Fitness | Yes, when AI features are on | Workout context sent to the Coach via the server to OpenAI or Anthropic (`/api/ai`, `/api/live-coach`) | Not linked: there are no accounts. A device access token exists for AI access, so confirm. | No |
-| Health & Fitness: Health | Yes, when AI features are on and the person turned on the import from Health: workouts from other apps (type, times, distance, energy, average heart rate) are in history and so in the Coach's context | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
+| Health & Fitness: Health | Yes, when AI features are on and the person turned on the import from Health, or uses watch heart rate: workouts from other apps and per-set heart rate from the watch are in history and so in the Coach's context | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
 | Audio Data | Yes, during Live Coach and voice check-ins | Microphone audio streamed to the voice provider | Not linked | No |
 | User Content: Other user content | Yes | Coach chat messages and in-app feedback text (`feedback.js` stores reports) | Not linked | No |
 | Diagnostics: Crash Data, Performance Data, Other Diagnostic Data | Yes, when diagnostics are on | `/api/diagnostics` (technical events only; no health values, workout IDs or credentials) | Not linked (random tester pseudonym) | No |

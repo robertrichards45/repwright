@@ -13,6 +13,11 @@ module.exports = {
   colors: {
     $accent: { color: '#D20F2A', darkColor: '#D20F2A' },
   },
-  ...(process.env.BEYONDREP_COMPLICATION === '1'
-    ? { entitlements: { 'com.apple.security.application-groups': ['group.com.robert.repwright'] } } : {}),
+  // With BEYONDREP_WATCH_HEALTH=1 (the watch profile includes HealthKit) the watch runs an Apple Health workout
+  // session during BeyondRep workouts: live heart rate, and starting today's workout from the watch.
+  entitlements: {
+    ...(process.env.BEYONDREP_COMPLICATION === '1' ? { 'com.apple.security.application-groups': ['group.com.robert.repwright'] } : {}),
+    ...(process.env.BEYONDREP_WATCH_HEALTH === '1' ? { 'com.apple.developer.healthkit': true, 'com.apple.developer.healthkit.access': [] } : {}),
+  },
+  // The matching Info.plist keys (usage text, workout background mode) are written by app.config.js.
 };

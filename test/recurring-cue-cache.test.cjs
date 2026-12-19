@@ -2,10 +2,13 @@
 const test = require("node:test"), assert = require("node:assert/strict"), http = require("node:http");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 
-test("recurring lines are generated once per voice; other text is generated every time", async t => {
+// Caching is model-independent; this fixture mocks the legacy MP3 voice, kept with RW_LEGACY_TTS=1 until its shutdown
+// on Jan 6, 2027 (model-lifecycle.js). After that the server uses the Realtime voice, which this fixture can't mock yet.
+const LEGACY_VOICE_GONE = Date.now() >= Date.parse("2027-01-06T00:00:00Z");
+test("recurring lines are generated once per voice; other text is generated every time", {skip:LEGACY_VOICE_GONE && "needs a Realtime voice fixture (legacy voice retired)"}, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-cue-"));
   fs.chmodSync(dir, 0o700);
-  Object.assign(process.env, {PORT:"0", OPENAI_API_KEY:"fixture", APP_PASSCODE:"pw", RW_GENERIC_AUDIO_CACHE_DIR:dir});
+  Object.assign(process.env, {PORT:"0", OPENAI_API_KEY:"fixture", APP_PASSCODE:"pw", RW_GENERIC_AUDIO_CACHE_DIR:dir, RW_LEGACY_TTS:"1"});
   const calls = [];
   const realFetch = global.fetch;
   global.fetch = async (url, init) => {
