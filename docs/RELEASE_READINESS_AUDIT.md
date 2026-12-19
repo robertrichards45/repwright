@@ -61,3 +61,25 @@ Nothing in this review was rebuilt.
 2. Fill in the App Store Connect privacy questionnaire. Health data is stored on the device; diagnostics hold technical data only.
 3. Decide on Live Activities and App Intents (build or defer), and on accounts, sync and payments.
 4. Gate C in `docs/testflight-device-acceptance.md`: update over an installed build and confirm all data stays.
+
+## Appendix: draft App Store Connect privacy answers (owner to confirm)
+
+This is a starting point, worked out from the code on 2026-12-19. It is not legal advice, and the owner submits it.
+Apple counts data as "collected" when it leaves the device to the developer or its service providers, including
+the AI providers that the BeyondRep server forwards to.
+
+| Apple category | Collected? | Why / where | Linked to the person? | Tracking? |
+|---|---|---|---|---|
+| Health & Fitness: Fitness | Yes, when AI features are on | Workout context sent to the Coach via the server to OpenAI or Anthropic (`/api/ai`, `/api/live-coach`) | Not linked: there are no accounts. A device access token exists for AI access, so confirm. | No |
+| Health & Fitness: Health | Only if heart rate imported from Apple Health is included in Coach context. Confirm with the Coach lane. | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
+| Audio Data | Yes, during Live Coach and voice check-ins | Microphone audio streamed to the voice provider | Not linked | No |
+| User Content: Other user content | Yes | Coach chat messages and in-app feedback text (`feedback.js` stores reports) | Not linked | No |
+| Diagnostics: Crash Data, Performance Data, Other Diagnostic Data | Yes, when diagnostics are on | `/api/diagnostics` (technical events only; no health values, workout IDs or credentials) | Not linked (random tester pseudonym) | No |
+| Identifiers: Device ID | Check | The AI device-access token (`ai-device-access.js`) and the usage ledger (`ai-usage.js`). If the ledger records the token, declare Device ID for App Functionality. | — | No |
+| Photos or Videos | No | Camera Coach runs on the device; progress photos stay on the device (encrypted backup is the person's own file) | — | — |
+| Product Interaction, Contact Info, Location, Financial Info, Purchases | No | Not collected today. Outdoor run GPS stays on the device; confirm before release. | — | — |
+
+Other items for review:
+- Barcode lookups send only the barcode number to Open Food Facts.
+- Live Activities and App Intents don't exist, so there's nothing to declare for them.
+- Privacy manifests (`PrivacyInfo.xcprivacy`) are present in all four bundles (PR #934's compile).
