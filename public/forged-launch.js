@@ -20,7 +20,8 @@
   try {
     const at = +sessionStorage.getItem(key) || 0;     // legacy value "1" reads as 1 ms after 1970: not recent
     seen = Date.now() - at < 30000;
-    recovering = Date.now() - (+sessionStorage.getItem("br-boot-retry-v1") || 0) < 60000;
+    recovering = Date.now() - (+sessionStorage.getItem("br-boot-retry-v1") || 0) < 60000 ||
+      Date.now() - (+sessionStorage.getItem("br-update-reload-v1") || 0) < 60000;   // an automatic update reload is not a launch
   } catch (_) {}
   // A link to an existing workout or Coach is a request to go there, not
   // a new home-screen launch. Do not show a splash or acquire ambient audio.
