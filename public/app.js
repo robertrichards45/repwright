@@ -3871,7 +3871,7 @@ VIEWS.train = () => {
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
     return `<div class="stack train-ready"><h1>Train</h1>
-    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
     <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
@@ -9634,6 +9634,9 @@ let savingWorkoutTarget=false;
    week, plus their own check-ins and set feedback. Suggestions go through Coach's reviewed deload change. */
 function trainingLoadCard(){
   const L = window.RWTrainingLoad?.trainingLoad(SESS, {now:Date.now()}); if (!L) return "";
+  // Nothing logged in the last four weeks: no zero bars and no "Steady" verdict, just what will appear (UI audit).
+  if (!L.usual && L.weeks.every(n => !n)) return `<section class="card stack training-load empty-load" aria-label="Training load"><h3>Training load</h3>
+    <p class="small mute">After a few logged workouts, this compares each week's hard sets with your usual week and flags when to take it lighter.</p></section>`;
   const max = Math.max(...L.weeks, L.usual || 0, 1), labels = ["This week", "1 week ago", "2 weeks ago", "3 weeks ago"];
   return `<section class="card stack training-load ${L.status}" aria-label="Training load"><div class="row between"><h3>Training load</h3><span class="tag ${L.status === "ok" ? "ok" : L.status === "watch" ? "" : "warn"}">${{ok:"Steady", watch:"Watch recovery", recover:"Take it lighter"}[L.status]}</span></div>
     <div class="load-bars" role="img" aria-label="Hard sets per week: ${L.weeks.map((n, i) => `${labels[i]} ${n}`).join(", ")}${L.usual ? `; usual ${L.usual}` : ""}">${L.weeks.slice().reverse().map((n, i) => `<span class="load-bar${i === 3 ? " now" : ""}" style="--h:${Math.max(4, Math.round(n / max * 100))}%"><i>${n}</i><em>${["3 wk","2 wk","1 wk","Now"][i]}</em></span>`).join("")}${L.usual ? `<span class="load-usual" style="--u:${Math.round(L.usual / max * 100)}%" aria-hidden="true"></span>` : ""}</div>
