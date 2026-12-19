@@ -48,6 +48,12 @@ const EXN = new Map(EX.map(x => [x.n.toLowerCase(), x]));
 function registerEx(x) { if (!EXI.has(x.id)) { EX.push(x); EXI.set(x.id, x); EXN.set(x.n.toLowerCase(), x); } }
 const byName = n => EXN.get(String(n).toLowerCase());
 const exOf = (idOrName) => EXI.get(idOrName) || byName(idOrName) || {id:slug(idOrName), n:String(idOrName), m:"", s:"", e:"", p:"", r:null, f:"", custom:true};
+// Rest periods read naturally: "45 s" under a minute, "1.5 min" / "2 min" above (UI audit 2026-12-18).
+const restLabel = sec => { const s = Math.round(Number(sec) || 0); return s < 60 ? `${s} s` : `${Math.round(s / 6) / 10} min`; };
+// Display name for a logged exercise: the catalog name, else the name the workout recorded, never a raw id.
+const loggedLiftName = id => { const known = EXI.get(id) || byName(id); if (known) return known.n;
+  for (let i = SESS.length - 1; i >= 0; i--) { const hit = SESS[i]?.exercises?.find?.(e => e?.exId === id && e.name); if (hit) return String(hit.name); }
+  return exOf(id).n; };
 const hasEquip = (expr, eq) => !expr || expr.split("|").some(alt => alt.split("+").every(k => k === "bw" || eq.includes(k)));
 const difficulty = x => x.reference ? (x.level === "expert" ? "advanced" : x.level || "beginner") : /olympic|plyo/.test(x.p) ? "advanced" : (/bb|tb/.test(x.e) && x.r >= 2) ? "intermediate" : "beginner";
 const guideOf = x => RW.GUIDES[x.n] || null;
@@ -1839,7 +1845,7 @@ VIEWS.plan = () => {
         ${(window.RWWorkoutPhases?.targetSummary(d,Object.keys(phaseBookends))||[]).map(t=>`<p class="small mute">${esc(t)}</p>`).join("")}
         <div class="list plan-exercises">${phaseRow("warmup")}${d.items.map(it => {
           const perSet = window.RWCoachActions?.setTargetsSummary?.(it, S.settings.units), perSetRows = perSet && window.RWCoachActions.activeSetTargets(it, S.settings.units);
-          const detail = [perSet ? "" : it.load,it.rest ? `rest ${Math.round(it.rest/6)/10} min` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
+          const detail = [perSet ? "" : it.load,it.rest ? `rest ${restLabel(it.rest)}` : "",it.tempo ? `tempo ${it.tempo}` : "",it.note].filter(Boolean).join(" · ");
           const art = exerciseArt(exOf(it.exId));
           return `<div class="li${art ? " plan-ex-art" : ""}">${art ? `<img class="nm-art" src="exercise-art/${art}/1.webp" alt="" width="40" height="40" loading="lazy">` : ""}<span class="grow"><b>${it.group ? `<span class="tag">${esc(it.group)}</span> ` : ""}${esc(it.ex)}</b>${detail ? `<span class="small mute">${esc(detail)}</span>` : ""}${perSet ? `<span class="small mute plan-set-targets">${esc(perSet)}</span>` : ""}</span><span class="num plan-prescription">${perSetRows ? `${perSetRows.length} sets` : `${esc(it.sets)} × ${esc(it.reps)}`}</span></div>`;
         }).join("")}${phaseRow("cooldown")}</div>
@@ -4424,7 +4430,7 @@ function exCard(e, ei) {
   return `<div class="card exc" id="ex-${e.uid}">
     ${e.group ? `<span class="tag">Superset ${esc(e.group)}</span>` : ""}
     <div class="hd"><div class="grow"><button class="nm${exerciseArt(exOf(e.exId)) ? " nm-has-art" : ""}" data-act="exDetail" data-ex="${esc(e.exId)}" data-guide-from="${esc(e.uid)}" title="Open written form guide">${exerciseArt(exOf(e.exId)) ? `<img class="nm-art" src="exercise-art/${exerciseArt(exOf(e.exId))}/1.webp" alt="" width="44" height="44" loading="lazy" decoding="async">` : ""}<span>${esc(e.name)}</span></button>
-    <div class="tgt">${e.target ? `Target ${esc(e.target.sets)} × ${esc(e.target.reps)} · ${esc(e.target.load || "")} · rest ${Math.round((e.target.rest || 0) / 6) / 10} min` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
+    <div class="tgt">${e.target ? `Target ${[`${esc(e.target.sets)} × ${esc(e.target.reps)}`, esc(e.target.load || ""), e.target.rest ? `rest ${restLabel(e.target.rest)}` : ""].filter(Boolean).join(" · ")}` : "No target — log what you do"}${e.target?.tempo ? ` · tempo ${esc(e.target.tempo)}` : ""}${e.target && e.target.note ? `<br>${esc(e.target.note)}` : ""}${swapped ? `<br><span class="tag warn">Swapped today only</span>` : ""}</div></div>
     <button class="iconbtn" data-act="exMenu" data-ei="${ei}" aria-label="Options for ${esc(e.name)}"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>
     ${["warmup","cooldown"].filter(phase=>window.RWWorkoutPhases?.exercisePhaseRoutine?.(e,phase)?.every(({id})=>phaseActivityFits(ACTIVE,id))&&liftPhaseReady(ACTIVE,e,phase)).map(phase=>`<button class="btn sm" data-act="showLiftPhase" data-phase="${phase}" data-ei="${ei}">View optional ${liftPhaseLabel(phase)} steps</button>`).join("")}
     ${canSetWorkoutLoadLimit(e)?`<div class="row">${limit?`<span class="small mute">Equipment limit today: ${limit.weight} ${limit.unit}.</span>`:""}<button class="btn sm ghost" data-act="workoutLoadLimit" data-ei="${ei}">${limit?"Edit equipment limit":"Set equipment limit"}</button>${limit&&e.sets.some(z=>z.t==="n"&&!z.done)?`<button class="btn sm" data-act="underLimitReview" data-ei="${ei}">Review remaining sets</button>`:""}</div>`:""}
@@ -9624,7 +9630,7 @@ function progressEstimatedBests(ids) {
   })).sort((a,b)=>b.best.date-a.best.date||b.best.start-a.best.start).slice(0,12);
   return `<div class="card"><h3>Best estimated lifts</h3><p class="small mute">From completed working sets, shown separately by weight convention. These aren’t tested maxes.</p><div class="list">${rows.map(({id,basis,best})=>{
     const suffix={each:" per dumbbell",total:" total","":""}[basis], amount=Math.round(best.loadLb*factor*10)/10;
-    return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(exOf(id).n)}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
+    return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(loggedLiftName(id))}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
 // Calendar and History retain completion markers, but they are not logged workouts.
@@ -9649,7 +9655,7 @@ VIEWS.progress = () => {
   <div class="cal" role="group" aria-label="Workout calendar for ${esc(m.toLocaleDateString(undefined,{month:"long",year:"numeric"}))}">${["M","T","W","T","F","S","S"].map(d => `<span class="ch">${d}</span>`).join("")}${Array(startPad).fill("<span></span>").join("")}${Array.from({length:daysIn}, (_, i) => { const k = ymd(new Date(m.getFullYear(), m.getMonth(), i + 1)); const s = byDay[k]; return s ? `<a class="cd on" href="#session/${s[0].id}" aria-label="${esc(k)}: ${esc(s.map(x => x.name).join(", "))}">${i + 1}</a>` : `<span class="cd ${k === trainingDay() ? "today" : ""}">${i + 1}</span>`; }).join("")}</div></div>
   <div class="card"><h3>Consistency</h3><p class="small mute" style="margin:2px 0 8px">Logged workouts per week, last 12 weeks. Days only marked done don’t count.</p><div id="consFig" class="barfig"></div></div>
   <div class="card"><h3>Weekly volume</h3><p class="small mute" style="margin:2px 0 8px">Working-set weight × reps (${S.settings.units}), warm-ups excluded</p><div id="volFig" class="barfig"></div></div>
-  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
+  <div class="card"><h3>Strength trend</h3>${lifted.length ? `<select id="progEx" aria-label="Exercise for the strength trend" style="margin:8px 0">${lifted.map(id => `<option value="${esc(id)}" ${id === progEx ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select><p class="small mute" style="margin:0 0 6px">Estimated 1RM per session from completed working sets of 1–12 reps. This isn’t a tested max.</p><div id="strengthTrendDetail"></div><div class="fig" id="exFig"></div>` : `<p class="mute">Log a workout to see trends.</p>`}</div>
   ${cardioWeeklyTrendCard()}
   ${renderMachineDistanceHistory(machineDistanceSeries())}
   ${progressEstimatedBests(lifted)}
@@ -9860,9 +9866,9 @@ VIEWS.checkin = () => {
     const target=x.s.exercises.find(e => e.exId === x.id)?.target;
     return RWProgression.weeklyEvidence(SESS.filter(s=>s.start<W.we),x.id,target,p.id,Math.min(W.we,Date.now()));
   });
-  if(hit) sug.push({t:`${exOf(hit.id).n}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
+  if(hit) sug.push({t:`${loggedLiftName(hit.id)}: recent comparable sets support reviewing a possible small load increase. Check Program review before changing your routine.`, link:hit.s});
   const miss = comps.find(x => { const ex = x.s.exercises.find(e => e.exId === x.id); const tgt = ex && ex.target ? firstNum(ex.target.reps) : null; const work = ex ? ex.sets.filter(z => z.t !== "w") : []; return tgt && work.filter(z => +z.r < tgt).length >= 2; });
-  if (miss && sug.length < 2) sug.push({t:`${exOf(miss.id).n}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
+  if (miss && sug.length < 2) sug.push({t:`${loggedLiftName(miss.id)}: two or more sets fell short of the target. Keep the same weight next week rather than adding more.`, link:miss.s});
   if (!sug.length) {
     const next = p ? "No sessions logged this week. Start with your next planned session." : "No sessions logged this week. Choose a plan or add a workout you already completed.";
     sug.push({t:W.done.length ? "Keep loads steady while you collect more comparable sessions." : next, link:null});
@@ -9900,7 +9906,7 @@ VIEWS.verdict = () => {
     effort_unknown:"Same load, not enough effort data", modified:"Recent session was interrupted or adjusted",
     setup:"Recent sessions didn't match", insufficient:"Not enough comparable evidence"
   };
-  const compared = lifts.slice(0,30).map(id=>({name:exOf(id).n,trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id),id}));
+  const compared = lifts.slice(0,30).map(id=>({name:loggedLiftName(id),trend:typeof RWProgression==="undefined"?{status:"insufficient"}:RWProgression.strengthTrend(SESS,id),id}));
   const stallReasons={
     insufficient:"A stall review needs six distinct logged sessions for this lift.",
     same_day:"More than one entry was logged on the same day. Review those entries before comparing.",
@@ -11613,7 +11619,7 @@ VIEWS.event = () => {
   <form id="eventForm" class="card stack"><label class="f">Event<select id="evType"><option value="">Choose an event</option>${opts}</select></label>
     ${(() => { const lifts = [...new Set(SESS.filter(x => !x.completionOnly).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))];
       const unit = S.settings.units === "kg" ? "kg" : "lb";
-      return `<div id="evLiftRow" class="grid2" ${g.event === "strength-milestone" ? "" : "hidden"}><label class="f">Lift<select id="evLift"><option value="">Choose a lift you've logged</option>${lifts.map(id => `<option value="${esc(id)}" ${g.liftId === id ? "selected" : ""}>${esc(exOf(id).n)}</option>`).join("")}</select></label>
+      return `<div id="evLiftRow" class="grid2" ${g.event === "strength-milestone" ? "" : "hidden"}><label class="f">Lift<select id="evLift"><option value="">Choose a lift you've logged</option>${lifts.map(id => `<option value="${esc(id)}" ${g.liftId === id ? "selected" : ""}>${esc(loggedLiftName(id))}</option>`).join("")}</select></label>
       <label class="f">Goal one-rep max (${unit})<input type="number" step="any" min="0" id="evTarget" data-unit="${unit}" value="${g.targetLb ? Math.round((unit === "kg" ? g.targetLb * KG : g.targetLb) * 10) / 10 : ""}"></label></div>`; })()}
     <label class="f">Event date<input type="date" id="evDate" value="${esc(g.date || "")}" min="${ymd()}"></label>
     <div class="grid2"><label class="f">Recent run distance (${du}, optional)<input type="number" step="any" min="0" id="evKm" data-unit="${du}" value="${goalKm ? Math.round((miles ? goalKm / 1.609344 : goalKm) * 100) / 100 : ""}"></label>
@@ -11624,7 +11630,7 @@ VIEWS.event = () => {
     let topLift = null;
     for (const id of [...new Set(SESS.filter(x => !x.completionOnly && x.start > Date.now() - 84 * 864e5).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))]) {
       const grp = progressStrengthGroups(id).filter(x => x.basis !== "each").sort((a, b) => b.points.length - a.points.length)[0];
-      if (grp && grp.points.length >= 4 && (!topLift || grp.points.length > topLift.n)) topLift = {id, name:exOf(id).n, n:grp.points.length, current:Math.max(...grp.points.slice(-3).map(p => p.estimate))};
+      if (grp && grp.points.length >= 4 && (!topLift || grp.points.length > topLift.n)) topLift = {id, name:loggedLiftName(id), n:grp.points.length, current:Math.max(...grp.points.slice(-3).map(p => p.estimate))};
     }
     const ideas = E.suggestEvents({goals:S.profile?.goals || [], efforts, topLift, level:S.profile?.experience});
     const kg = S.settings.units === "kg";
