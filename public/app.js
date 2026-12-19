@@ -1124,8 +1124,21 @@ function watchSummary() {
 // "Log set" from the watch: logs exactly the set the watch was showing, with its planned values, through the
 // same path as tapping the set's check mark (rest timer, records, guide). Anything changed means nothing logged.
 let watchLogBusy = false;
+// Taps the watch queued while the phone was away can arrive before the saved workout has loaded; hold them.
+const watchHeld = [];
 async function handleWatchAction(detail) {
-  if (!window.RW_NATIVE?.watch || !ACTIVE || detail?.action !== "logSet" || typeof detail.key !== "string" || watchLogBusy) return;
+  if (!window.RW_NATIVE?.watch || detail?.action !== "logSet" || typeof detail.key !== "string") return;
+  if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
+  const queued = detail.queued === true;
+  if (!ACTIVE) {
+    if (queued) {
+      toast("A set you tapped on your watch arrived after the workout ended, so it wasn't added.");
+      integrationResult({op:"watch.command", ok:false, cause:"workout-ended"});
+      diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"workout-ended", class:"recovered"});
+    }
+    return;
+  }
+  if (watchLogBusy) return;
   const shown = watchSummary().live;
   const [euid, sid] = detail.key.split(":");
   const ei = ACTIVE.exercises.findIndex(x => x.uid === euid), si = ei >= 0 ? ACTIVE.exercises[ei].sets.findIndex(z => z.id === sid) : -1;
@@ -1137,6 +1150,7 @@ async function handleWatchAction(detail) {
   if (!shown?.canLog || shown.key !== detail.key || si < 0) {
     integrationResult({op:"watch.command", ok:false, cause:"workout-changed"});
     diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"stale-set", class:"recovered"});
+    if (queued) toast("A set you tapped on your watch while your phone was away wasn't added: the workout had moved on.");
     lastWatchSummary = ""; pushWatchSummary(); return;
   }
   watchLogBusy = true;
@@ -1144,7 +1158,7 @@ async function handleWatchAction(detail) {
     const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
     if (!r) return;
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
-    if (ok) toast("Set logged from your watch.");
+    if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
@@ -1209,7 +1223,10 @@ window.addEventListener("rw-health-resume", resyncDeviceIntegrations);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) resyncDeviceIntegrations(); });
 let deviceIntegrationsStarted = false;
 function render() {
-  if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) { deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000); }
+  if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) {
+    deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000);
+    if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
+  }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
@@ -8048,8 +8065,13 @@ function healthSaveAttempt(item) {
   const onResult = event => { if (event.detail?.id === item.id) finish(event.detail); };
   window.addEventListener("rw-health-save", onResult);
   const timer = setTimeout(() => finish(null), 60000);
-  native({type:"saveWorkout", id:item.id, start:item.start, end:item.end, kind:item.kind});
+  native({type:"saveWorkout", id:item.id, start:item.start, end:item.end, kind:item.kind, version:item.tries + 1});
 }
+// A "saved" reply that arrives after the attempt gave up still clears the queue.
+window.addEventListener("rw-health-save", event => {
+  const id = event.detail?.id;
+  if (event.detail?.saved === true && typeof id === "string") void healthQueueUpdate(q => q.filter(x => x.id !== id));
+});
 let healthRetrying = false;
 async function retryHealthSaves() {
   if (healthRetrying || S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave) return;

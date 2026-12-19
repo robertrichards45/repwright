@@ -42,6 +42,8 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
   @Published var sentKey: String?
   @Published var notice: String?
+  // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
+  @Published var queuedKey: String?
   private let key = "beyondrep.payload"
 
   override init() {
@@ -70,33 +72,45 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
         self.notice = nil
         WKInterfaceDevice.current().play(.success)
       }
+      if let queued = self.queuedKey, next.live?.key != queued {
+        // The phone has moved past the queued set: either it logged it or the workout changed.
+        self.queuedKey = nil
+        if self.notice?.hasPrefix("Saved on your watch") == true { self.notice = nil }
+      }
     }
   }
 
   // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
   func logSet(_ setKey: String) {
     guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-    guard WCSession.default.isReachable else {
-      notice = "Open BeyondRep on your iPhone to log from your watch."
-      WKInterfaceDevice.current().play(.failure)
-      return
-    }
+    guard queuedKey != setKey else { return }
+    guard WCSession.default.isReachable else { queue(setKey); return }
     sentKey = setKey
     notice = nil
     WKInterfaceDevice.current().play(.click)
     WCSession.default.sendMessage(["action": "logSet", "key": setKey], replyHandler: nil) { _ in
       DispatchQueue.main.async {
-        if self.sentKey == setKey {
-          self.sentKey = nil
-          self.notice = "Couldn't reach your iPhone. Log it there."
-          WKInterfaceDevice.current().play(.failure)
-        }
+        if self.sentKey == setKey { self.sentKey = nil; self.queue(setKey) }
       }
     }
     // If the phone doesn't confirm within a few seconds, let the athlete try again.
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
       if self.sentKey == setKey { self.sentKey = nil; self.notice = "No answer from your iPhone yet. Check it there." }
     }
+  }
+
+  // Phone out of reach: hand the tap to WatchConnectivity, which delivers it once the phone is back, even after
+  // the watch app closes. The phone only logs it if that set is still the current one.
+  private func queue(_ setKey: String) {
+    guard WCSession.default.activationState == .activated else {
+      notice = "Couldn't reach your iPhone. Log it there."
+      WKInterfaceDevice.current().play(.failure)
+      return
+    }
+    WCSession.default.transferUserInfo(["action": "logSet", "key": setKey, "at": Date().timeIntervalSince1970 * 1000])
+    queuedKey = setKey
+    notice = "Saved on your watch. It logs when your iPhone is back in range."
+    WKInterfaceDevice.current().play(.click)
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -320,19 +334,20 @@ struct LogSetButton: View {
   let setKey: String
   var body: some View {
     let sending = link.sentKey == setKey
+    let queued = link.queuedKey == setKey
     Button {
       link.logSet(setKey)
     } label: {
       HStack(spacing: 6) {
-        if sending { ProgressView().tint(.white).frame(width: 16, height: 16) } else { Image(systemName: "checkmark") }
-        Text(sending ? "Logging…" : "Log set").font(.system(.body, design: .rounded).weight(.bold))
+        if sending { ProgressView().tint(.white).frame(width: 16, height: 16) } else { Image(systemName: queued ? "clock" : "checkmark") }
+        Text(sending ? "Logging…" : queued ? "Queued" : "Log set").font(.system(.body, design: .rounded).weight(.bold))
       }
       .frame(maxWidth: .infinity)
     }
     .tint(Color.brCrimson)
     .buttonStyle(.borderedProminent)
     .buttonBorderShape(.capsule)
-    .disabled(sending)
+    .disabled(sending || queued)
     .accessibilityHint("Logs this set on your iPhone with the planned weight and reps")
   }
 }

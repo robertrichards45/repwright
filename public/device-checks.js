@@ -23,6 +23,7 @@
     "no-reply": "The iPhone app didn't answer in time",
     "app-group-write-failed": "The widget's shared storage couldn't be written",
     "workout-changed": "The workout changed before the watch tap arrived",
+    "workout-ended": "A watch tap arrived after the workout ended",
     "set-not-saved": "The set from the watch couldn't be saved",
   };
   const causeText = cause => CAUSE_TEXT[cause] || (cause ? String(cause) : "Failed");
