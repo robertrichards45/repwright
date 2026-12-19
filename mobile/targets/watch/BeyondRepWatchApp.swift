@@ -45,6 +45,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published var notice: String?
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
+  private var receivedKey: String?
   private let key = "beyondrep.payload"
 
   override init() {
@@ -76,7 +77,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       if let queued = self.queuedKey, next.live?.key != queued {
         // The phone has moved past the queued set: either it logged it or the workout changed.
         self.queuedKey = nil
-        if self.notice?.hasPrefix("Saved on your watch") == true { self.notice = nil }
+        if self.notice?.hasPrefix("Saved on your") == true { self.notice = nil }
       }
     }
   }
@@ -88,15 +89,26 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     guard WCSession.default.isReachable else { queue(setKey); return }
     sentKey = setKey
     notice = nil
+    receivedKey = nil
     WKInterfaceDevice.current().play(.click)
-    WCSession.default.sendMessage(["action": "logSet", "key": setKey], replyHandler: nil) { _ in
+    WCSession.default.sendMessage(["action": "logSet", "key": setKey], replyHandler: { reply in
+      DispatchQueue.main.async { if reply["received"] as? Bool == true { self.receivedKey = setKey } }
+    }) { _ in
       DispatchQueue.main.async {
         if self.sentKey == setKey { self.sentKey = nil; self.queue(setKey) }
       }
     }
-    // If the phone doesn't confirm within a few seconds, let the athlete try again.
+    // No update within a few seconds usually means the iPhone is locked. If it confirmed it has the tap, the set
+    // logs as soon as BeyondRep is opened; if not, hand the tap to the delivery queue (the phone ignores a repeat).
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-      if self.sentKey == setKey { self.sentKey = nil; self.notice = "No answer from your iPhone yet. Check it there." }
+      guard self.sentKey == setKey else { return }
+      self.sentKey = nil
+      if self.receivedKey == setKey {
+        self.queuedKey = setKey
+        self.notice = "Saved on your iPhone. It logs when you open BeyondRep."
+      } else {
+        self.queue(setKey)
+      }
     }
   }
 

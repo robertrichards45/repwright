@@ -283,3 +283,8 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Web: `liveActivityState()` reuses the watch's live state; `pushLiveActivity()` sends only on change, ends on finish or when switched off; the first message after a launch ends any card left by a crash. Settings switch `liveActivity` (default on). Bridge flag `liveActivity`; device-check row; `NATIVE_FEATURES` entry; `nativeUpdateMissing` now treats only a missing flag as an older build.
 - Limit: no push server, so the card updates while BeyondRep runs; the rest countdown runs on its own.
 - Tests: `test/live_activity_accept.py` (12 checks), device-check unit test, and a bridge source check that the two attributes declarations match (82 checks). Simulated and compiled only.
+
+## Batch 20: watch taps while the iPhone is locked (2026-12-19)
+- Gap found by re-checking: a live watch tap reaching a locked phone was injected into the suspended web view and could be lost, and the watch only said "No answer". Queued taps drained in the background had the same risk.
+- Now every tap (live or queued) is saved to disk by the phone module first (`keepTap`, with `via`). Newer watch builds get a receipt and show "Saved on your iPhone. It logs when you open BeyondRep."; without a receipt the watch falls back to `transferUserInfo`. App.tsx hands taps to the web app only while BeyondRep is in front (`AppState.currentState === 'active'`). Taps held for more than 15 s, or delivered by transfer, are marked late. Duplicates are refused by the existing set-key check.
+- Bridge source checks: 85. Simulated and source-checked only.
