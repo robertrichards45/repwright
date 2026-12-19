@@ -133,3 +133,13 @@ test("scaling a day toward the calorie target stays within 0.6 to 1.6 and says w
   assert.equal(N.scaleDay({cal:3000,protein:150},1500).direction,"remove");
   assert.equal(N.scaleDay(null,2000),null);assert.equal(N.scaleDay({cal:1500,protein:1},0),null);
 });
+test("meal swaps are the closest allowed meals by calories and protein, never the same meal",()=>{
+  const opts=[{id:"a",name:"A",cal:500,protein:40},{id:"b",name:"B",cal:520,protein:38},{id:"c",name:"C",cal:900,protein:10},{id:"d",name:"D",cal:480,protein:30},{id:"e",name:"E"}];
+  assert.deepEqual(N.mealSwaps({id:"a",cal:500,protein:40},opts).map(o=>o.id),["b","d"]);
+  assert.deepEqual(N.mealSwaps({id:"a",cal:500,protein:40},opts,5).map(o=>o.id),["b","d"],"far-off and unestimated meals are not offered");
+  assert.deepEqual(N.mealSwaps(null,opts),[]);assert.deepEqual(N.mealSwaps({id:"x",cal:0,protein:0},opts),[]);
+});
+test("meal prep lists meals that repeat across the plan",()=>{
+  assert.deepEqual(N.prepPlan([["a","b"],["a","c"],["a","b"]]),[{id:"a",count:3},{id:"b",count:2}]);
+  assert.deepEqual(N.prepPlan([["a"],["b"]]),[]);assert.deepEqual(N.prepPlan(null),[]);
+});

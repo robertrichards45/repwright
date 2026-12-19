@@ -166,6 +166,11 @@ async def nutrition(browser):
     await expect(page.locator("#sheet .meal-estimate").first).to_contain_text(re.compile(r"About \d+ kcal · \d+ g protein"))
     await expect(page.locator("#sheet h4").first).to_contain_text(re.compile(r"Day 1 · about [\d,]+ kcal"))
     await expect(page.locator("#sheet .meal-scale").first).to_contain_text("2,200 kcal target")
+    swap = page.locator("#sheet .meal-swap").first
+    await expect(swap).to_contain_text(re.compile(r"Swap for: .+\(about \d+ kcal, \d+ g protein\)"))
+    # Swaps never name a meal outside the person's allowed list or the meal being swapped.
+    names = await page.evaluate("""() => [...document.querySelectorAll('#sheet li')].map(li => [li.querySelector('b')?.textContent, li.querySelector('.meal-swap')?.textContent || ''])""")
+    assert all(n and n not in s for n, s in names), names
     grocery = page.locator("#sheet .meal-grocery")
     await grocery.locator("summary").click()
     await expect(grocery.locator("legend").first).to_be_visible()

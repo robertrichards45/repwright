@@ -1799,8 +1799,24 @@ window.RWPremium = (() => {
         const [,name,ingredients]=entry;
         const time=times[slot];
         const est=window.RWNutrition?.mealEstimate?.(ingredients);
-        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p>${est?`<p class="small meal-estimate">About ${est.cal} kcal · ${est.protein} g protein · ${est.carbs} g carbs · ${est.fat} g fat</p>`:""}</li>`;
-      }).join("")}</ol></div>`).join("")+(window.RWNutrition?.mealEstimate?'<p class="small mute">Calories and macros are typical-portion estimates from each recipe’s ingredients. Adjust portions to your targets.</p>':"")+groceryHtml(schedule,allowed);
+        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p>${est?`<p class="small meal-estimate">About ${est.cal} kcal · ${est.protein} g protein · ${est.carbs} g carbs · ${est.fat} g fat</p>`:""}${swapHtml(id,est,allowed)}</li>`;
+      }).join("")}</ol></div>`).join("")+(window.RWNutrition?.mealEstimate?'<p class="small mute">Calories and macros are typical-portion estimates from each recipe’s ingredients. Adjust portions to your targets.</p>':"")+prepHtml(schedule,allowed)+groceryHtml(schedule,allowed);
+    }
+    // Swap options: allowed meals (same diet, allergen and avoid filters) closest in calories and protein.
+    function swapHtml(id,est,allowed){
+      const N=window.RWNutrition;
+      if(!N?.mealSwaps||!est||!allowed)return "";
+      const options=[...(allowed instanceof Map?allowed.keys():allowed)].map(o=>mealById.get(o)).filter(Boolean).map(e=>({id:e[0],name:e[1],...(N.mealEstimate(e[2])||{})}));
+      const swaps=N.mealSwaps({id,...est},options);
+      return swaps.length?`<p class="small meal-swap">Swap for: ${swaps.map(o=>`${esc(o.name)} <span class="mute">(about ${o.cal} kcal, ${o.protein} g protein)</span>`).join(" or ")}</p>`:"";
+    }
+    // Meal prep: meals that repeat in the plan can be cooked once and portioned.
+    function prepHtml(schedule,allowed){
+      const N=window.RWNutrition;
+      if(!N?.prepPlan)return "";
+      const repeats=N.prepPlan(schedule.map(day=>day.filter(id=>mealById.has(id)&&(!allowed||allowed.has(id)))));
+      if(!repeats.length)return "";
+      return `<div class="card stack meal-prep"><h4>Meal prep</h4><ul class="stack" style="margin:0;padding-left:1.2em">${repeats.map(r=>`<li>${esc(mealById.get(r.id)[1])}: cook once for ${r.count} meals, then refrigerate portions for up to 3–4 days or freeze the rest.</li>`).join("")}</ul></div>`;
     }
     // Grocery list for the outline: each ingredient once, grouped by aisle, with how many meals use it.
     function groceryHtml(schedule,allowed){
@@ -1937,7 +1953,7 @@ window.RWPremium = (() => {
         }
         if(route()!=="fuel"||(!dialog.isConnected&&$("#sheet")))return;
         const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
-        const html = goalNote + mealOutline(schedule,times) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
+        const html = goalNote + mealOutline(schedule,times,allowedMeals) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
         const sheetOwner=dialog.isConnected?dialog:container;

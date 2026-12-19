@@ -569,6 +569,21 @@
       fits:raw >= .6 && raw <= 1.6, direction:raw > 1.6 ? "add" : raw < .6 ? "remove" : null};
   }
 
-  const api = {scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  // Swap options for one planned meal: the allowed meals closest in calories and protein (the caller passes only
+  // meals that already pass the person's diet, allergen and avoid filters). Meals without an estimate are skipped.
+  function mealSwaps(current, options, limit = 2) {
+    if (!current || !(current.cal > 0)) return [];
+    const dist = o => Math.abs(o.cal - current.cal) / current.cal + Math.abs(o.protein - current.protein) / Math.max(current.protein, 10);
+    return (options || []).filter(o => o && o.id !== current.id && o.cal > 0 && Number.isFinite(o.protein) && dist(o) <= .6)
+      .sort((a, b) => dist(a) - dist(b) || a.name.localeCompare(b.name)).slice(0, limit);
+  }
+  // Meal prep: meals that appear more than once in the plan, so they can be cooked once and portioned.
+  function prepPlan(schedule) {
+    const counts = new Map();
+    for (const id of (schedule || []).flat()) if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    return [...counts].filter(([, n]) => n > 1).map(([id, count]) => ({id, count})).sort((a, b) => b.count - a.count || String(a.id).localeCompare(String(b.id)));
+  }
+
+  const api = {mealSwaps, prepPlan, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);
