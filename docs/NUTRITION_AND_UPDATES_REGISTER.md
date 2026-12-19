@@ -267,6 +267,13 @@ don't add up to its calories), add a meat/meatless flag from the menu descriptio
 
 ## Outstanding backlog (priority order)
 
+### Dec 19/20 · adaptive energy review and calorie targets
+
+- The existing Training & nutrition check-in now supports 21- and 28-day reviews. It uses only explicitly marked-complete days with recorded calories and unique comparable scale or clinical weights. The app reports missing days and weights, identifies estimated entries, excludes ambiguous readings and holds an estimate or suggestion when the records are insufficient or implausible.
+- The energy-balance calculation is a coarse retrospective approximation rounded to 100 kcal. The app explains that fluid shifts, estimates and unlogged food affect it. A 3,500 kcal/lb approximation is not a validated dynamic prediction of future weight change. [Energy content of weight loss](https://pubmed.ncbi.nlm.nih.gov/22257646/), [Dynamic energy balance review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6513301/). The coverage thresholds, conservative offsets and 200 kcal maximum step are product rules. Individual clinical review remains outside this feature.
+- The customer may save an evidence fingerprint for Coach. Coach uses the same deterministic review with no provider call and asks for confirmation on every suggested calorie change. Both the Nutrition dashboard/meal planner target and Coach's legacy target record update in one local transaction while preserving other preferences, macros and food entries. A changed evidence snapshot or target blocks a stale confirmation. Undo restores the prior exact target. A confirmed change holds further adaptive suggestions for seven days; manual target controls remain available.
+- Scope: `adaptive-nutrition.js`, existing check-in, a narrow transactional writer in `db.js`, Coach question/confirmation adapter, and focused regression. Physical iPhone acceptance remains pending.
+
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
 4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
 5. Before-and-after meal photos (Ate part covers the amount eaten without AI; photos only if still wanted).

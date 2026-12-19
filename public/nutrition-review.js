@@ -6,7 +6,7 @@
   const goals={bulk:'Muscle / weight gain',cut:'Fat-loss goal',maintenance:'Maintenance',recomp:'Recomposition',performance:'Training performance',general:'General wellbeing'};
   const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const isDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-  const reviewWindows=[7,14,28];
+  const reviewWindows=[7,14,21,28];
   function daysBefore(today,windowDays=7){
     if(!isDate(today))throw Error('Invalid review date');
     if(!reviewWindows.includes(windowDays))throw Error('Choose a supported review window');
@@ -177,7 +177,9 @@
       const count=input.food[d]?.length||0;
       return `<label class="row"><input type="checkbox" data-nr-date="${d}" ${count?'':'disabled'} ${count&&selected.has(d)?'checked':''}> ${d} · ${count} entries</label>`;
     }).join('');
-    host.innerHTML=`<section class="card stack" aria-label="Training and nutrition review"><h3>Training &amp; nutrition check-in</h3><p class="small mute">Choose a period of completed days. Nothing is uploaded or changed.</p><details><summary>Review my records</summary><div class="stack"><label class="f">Current goal<select id="nrGoal">${Object.entries(goals).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select></label><label class="f">Review window<select id="nrWindow">${reviewWindows.map(n=>`<option value="${n}">Previous ${n} days</option>`).join('')}</select></label><label class="row"><input type="checkbox" id="nrEligible"> I am an adult and do not have a medical or disordered-eating concern that makes this review unsuitable.</label><fieldset><legend>Which days did you log all your food? (Optional)</legend><div class="stack" id="nrDays">${dayOptions()}</div></fieldset><button type="button" class="btn pri" id="nrRun">Review recorded progress</button><div id="nrOutput"></div></div></details></section>`;
+    const A=root.RWAdaptive;
+    const initialGoal=({lose:"cut",gain:"bulk",maintain:"general"})[A?.goalOf(input.goals)]||"general";
+    host.innerHTML=`<section class="card stack" aria-label="Training and nutrition review"><h3>Training &amp; nutrition check-in</h3><p class="small mute">Review completed days and your weight trend. ${A?"Choose 21 or 28 days for an adaptive calorie estimate.":""} Records stay on this device.</p><details><summary>Review my records</summary><div class="stack"><label class="f">Current goal<select id="nrGoal">${Object.entries(goals).map(([k,v])=>`<option value="${k}" ${k===initialGoal?"selected":""}>${esc(v)}</option>`).join('')}</select></label><label class="f">Review window<select id="nrWindow">${reviewWindows.map(n=>`<option value="${n}">Previous ${n} days</option>`).join('')}</select></label><label class="row"><input type="checkbox" id="nrEligible"> I am an adult and do not have a medical or disordered-eating concern that makes this review unsuitable.</label><fieldset><legend>Which days did you log all your food? (Optional)</legend><p class="small mute">Only mark days you logged completely.</p><div class="row"><button type="button" class="btn sm" id="nrAll">Mark all listed logged days complete</button><button type="button" class="btn sm ghost" id="nrClear">Clear choices</button></div><div class="stack" id="nrDays">${dayOptions()}</div></fieldset><button type="button" class="btn pri" id="nrRun">Review recorded progress</button><div id="nrOutput"></div></div></details></section>`;
     const out=host.querySelector('#nrOutput'), dates=()=>[...host.querySelectorAll('[data-nr-date]:checked')].map(el=>el.dataset.nrDate);
     host.querySelector('#nrWindow').onchange=event=>{
       const selected=new Set(dates());
@@ -186,7 +188,37 @@
       out.textContent='';
     };
     for(const id of ['#nrGoal','#nrEligible','#nrDays'])host.querySelector(id).addEventListener('change',()=>{out.textContent='';});
-    host.querySelector('#nrRun').onclick=()=>{try{out.innerHTML=renderResult(review({...input,age,eligible:host.querySelector('#nrEligible').checked,windowDays,goal:host.querySelector('#nrGoal').value,completeDates:dates()}));}catch(e){out.textContent=e.message;}};
+    for(const id of ['#nrAll','#nrClear'])host.querySelector(id).onclick=()=>{
+      for(const checkbox of host.querySelectorAll('[data-nr-date]:not(:disabled)'))checkbox.checked=id==="#nrAll";
+      out.textContent='';
+    };
+    host.querySelector('#nrRun').onclick=()=>{
+      const selection={...input,age,eligible:host.querySelector('#nrEligible').checked,windowDays,goal:host.querySelector('#nrGoal').value,completeDates:dates()};
+      try{
+        out.innerHTML=renderResult(review(selection));
+        if(!A||!selection.eligible||![21,28].includes(windowDays)||typeof input.onAdaptiveReview!=="function")return;
+        const est=A.estimate(input.food,input.body,input.today,windowDays,selection.completeDates);
+        const proposal=A.suggest(est,{goals:[selection.goal],current:input.targets?.cal,age,eligible:true,heightIn:input.heightIn,today:input.today,lastChangeDate:input.lastChangeDate});
+        const expectedSignature=A.evidenceSignature(selection);
+        const section=document.createElement("section");
+        section.className="card stack adaptive-nutrition";
+        section.setAttribute("aria-label","Adaptive calorie review");
+        section.innerHTML=`<h3>Adaptive calorie review</h3>${est.ok?`<div class="adaptive-energy"><span>Estimated daily energy use</span><b>${esc(est.tdee.toLocaleString())} <small>kcal</small></b></div>`:""}
+          <p class="small">${esc(A.describe(est,{showEstimate:!est.ok}))}</p><p class="small">${esc(A.proposalMessage(proposal))}</p>
+          ${est.ok?`<p class="small mute">Review the evidence and decide whether to save. Applying a target always requires confirmation.</p><div class="row">${proposal.target&&!proposal.none?'<button type="button" class="btn pri" data-adaptive-action="target">Review calorie target</button>':""}<button type="button" class="btn" data-adaptive-action="remember">Save review for Coach</button></div>`:""}<p role="status" data-adaptive-status class="small"></p>`;
+        out.appendChild(section);
+        for(const button of section.querySelectorAll('[data-adaptive-action]'))button.onclick=async()=>{
+          button.disabled=true;
+          const status=section.querySelector('[data-adaptive-status]');
+          try{
+            const result=await input.onAdaptiveReview({today:input.today,windowDays,goal:selection.goal,completeDates:selection.completeDates,eligible:true,
+              expectedSignature,expectedTarget:proposal.none?null:proposal.target},button.dataset.adaptiveAction);
+            if(section.isConnected&&result?.message)status.textContent=result.message;
+          }catch(error){if(section.isConnected)status.textContent=error.message||"The review couldn’t be saved.";}
+          finally{if(button.isConnected)button.disabled=false;}
+        };
+      }catch(e){out.textContent=e.message;}
+    };
   }
   const validMealTime=value=>typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
   function savedMealTimes(state,count=6){
