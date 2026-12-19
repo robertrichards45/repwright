@@ -2138,6 +2138,10 @@ window.RWPremium = (() => {
         input.value="";
         return stamp;
       };
+      // Once a number is in the box (found or typed), Look up product becomes the primary action.
+      const markReady=()=>lookup.classList.toggle("pri",/^(?:\d{8}|\d{12,14})$/.test(barcodeNumber()));
+      input.addEventListener("input",markReady);
+      new MutationObserver(markReady).observe(status,{childList:true,characterData:true,subtree:true});
       input.oninput=invalidate;
       input.onkeydown=event=>{
         if(event.key==="Enter"){event.preventDefault();lookup.click();}
@@ -2183,6 +2187,7 @@ window.RWPremium = (() => {
         stopCameraButton.onclick=()=>{if(camera)finishCamera("Camera off. Use a photo or enter the barcode.");};
         startCamera.onclick=async()=>{
           if(!refresh()||document.hidden||camera)return;
+          const automatic=startCamera.dataset.auto==="1";delete startCamera.dataset.auto;
           const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
@@ -2253,11 +2258,16 @@ window.RWPremium = (() => {
             scan();
           }catch(error){
             if(camera!==running)return;
+            // An automatic start on a device without a usable camera falls back quietly to photo or typed entry.
+            if(automatic&&error?.name!=="NotAllowedError"){finishCamera();if(currentDay())status.textContent="";return;}
             finishCamera(error?.name==="NotAllowedError"
               ?"Camera access was not granted. Take or choose a photo, or type the number."
               :"Live camera is unavailable. Take or choose a photo, or type the number.");
           }
         };
+        // Opening the scanner starts scanning straight away (this runs inside the tap on Scan barcode). If the
+        // camera is denied or unavailable, the message says so and photo or typed entry still work.
+        if(!document.hidden){startCamera.dataset.auto="1";startCamera.click();}
       }
       for (const key of ["rwBarcodeCapture","rwBarcodeFile"]) {
         const button=$(`#${key}Button`,dialog);
