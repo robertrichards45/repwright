@@ -120,6 +120,11 @@ async def main():
         await expect(estimates.filter(has_text="Per dumbbell")).to_contain_text("Best: ~41 lb from 35 lb × 5")
         await expect(estimates.filter(has_text="Total weight")).to_contain_text("Best: ~70 lb from 60 lb × 5")
         await expect(db_guide.locator(".ex-history-stats > div").first.locator("b")).to_have_text("4")
+        readback = db_guide.locator(".ex-history-list")
+        for recorded in ("35 × 5 · lb per dumbbell", "60 × 5 · lb total",
+                         "200 × 5 · lb (entry mode unknown)", "5 reps · load unavailable"):
+            await expect(readback).to_contain_text(recorded)
+        await expect(readback).not_to_contain_text("900")
         await db_guide.get_by_role("button", name="Close", exact=True).click()
         await page.evaluate("()=>exDetail('pull-up')")
         pullup = page.get_by_role("dialog", name="Pull-up")
