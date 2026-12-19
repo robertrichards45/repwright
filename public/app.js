@@ -1072,8 +1072,47 @@ function pushWidgetSummary() {
     native({type:"widgetSummary", summary});
   } catch {}
 }
+// Apple Watch: today's workout, and during a workout the current exercise, set, target and rest countdown.
+// Display only; the watch never logs anything. Sent only when something changed.
+let lastWatchSummary = "";
+function watchSummary() {
+  const p = prog(), nx = p ? nextPlanned(p) : null, day = nx?.day;
+  const wkStart = mondayOf(new Date()).getTime();
+  const done = SESS.filter(x => x.start >= wkStart && !x.completionOnly).length;
+  const planned = p ? blockFor(p, curWeek()).days.filter(isLift).length : 0;
+  const today = ACTIVE ? {name:ACTIVE.name, when:"Now", active:true, exercises:ACTIVE.exercises.length, done, planned}
+    : day ? {name:day.name, when:nx.inDays === 0 ? "Today" : nx.inDays === 1 ? "Tomorrow" : DOWL[nx.date.getDay()],
+        minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
+    : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
+  let live = null;
+  if (ACTIVE) {
+    const list = ACTIVE.exercises.filter(e => !e.skipped), work = e => (e.sets || []).filter(z => z.t !== "w");
+    const at = list.findIndex(e => work(e).some(z => !z.done));
+    const total = list.reduce((a, e) => a + work(e).length, 0), completed = list.reduce((a, e) => a + work(e).filter(z => z.done).length, 0);
+    if (at >= 0) {
+      const e = list[at], sets = work(e), si = sets.findIndex(z => !z.done), z = sets[si];
+      const unit = S.settings.units === "kg" ? "kg" : "lb";
+      const weight = e.kind === "strength" && z?.w !== "" && z?.w != null ? `${fmtW(z.w, z.u)} ${unit}` : "";
+      const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (z?.r || e.target?.reps || "");
+      live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
+        target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
+        restEnd:restEnd > Date.now() ? restEnd : null, next:list[at + 1]?.name || "", completed, total};
+    } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone"};
+  }
+  return {today, live};
+}
+function pushWatchSummary() {
+  if (!window.RW_NATIVE?.watch || !appLoaded) return;
+  try {
+    const summary = watchSummary(), text = JSON.stringify(summary);
+    if (text === lastWatchSummary) return;
+    lastWatchSummary = text;
+    native({type:"watchSummary", ...summary});
+  } catch {}
+}
 function render() {
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
+  if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;
