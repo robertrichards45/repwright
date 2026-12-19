@@ -1244,7 +1244,8 @@ function pushWatchSummary() {
 const integrationState = {};
 const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "watch.command":"Set logged from the watch",
   "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
-  "health.save":"Workout saved to Apple Health", "notification.test":"Test notification scheduled"};
+  "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
+  "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
 const ENVIRONMENT_CAUSES = new Set(["not-paired", "watch-app-not-installed", "unsupported", "notifications-denied", "denied", "unavailable", "phone-unreachable"]);
@@ -8141,13 +8142,13 @@ function healthSaveAttempt(item) {
     window.removeEventListener("rw-health-save", onResult); clearTimeout(timer);
     const tries = item.tries + 1;
     if (detail?.saved) {
-      void healthQueueUpdate(q => q.filter(x => x.id !== item.id));
+      void healthQueueUpdate(q => q.filter(x => !(x.id === item.id && x.op !== "delete")));
       integrationResult({op:"health.save", ok:true}, item.tries > 0 ? {recovered:true} : {});
       return;
     }
     const cause = detail?.cause || (detail ? "failed" : "no-reply");
     const permanent = cause === "invalid" || cause === "unavailable";
-    void healthQueueUpdate(q => [...q.filter(x => x.id !== item.id), ...(!permanent && tries < HEALTH_MAX_TRIES ? [{...item, tries, cause, at:Date.now()}] : [])]);
+    void healthQueueUpdate(q => [...q.filter(x => !(x.id === item.id && x.op !== "delete")), ...(!permanent && tries < HEALTH_MAX_TRIES ? [{...item, tries, cause, at:Date.now()}] : [])]);
     integrationResult({op:"health.save", ok:false, cause});
     if (item.tries === 0 && detail?.error) toast(cause === "denied" ? detail.error : detail.error + " BeyondRep will try again later.");
   };
@@ -8159,15 +8160,44 @@ function healthSaveAttempt(item) {
 // A "saved" reply that arrives after the attempt gave up still clears the queue.
 window.addEventListener("rw-health-save", event => {
   const id = event.detail?.id;
-  if (event.detail?.saved === true && typeof id === "string") void healthQueueUpdate(q => q.filter(x => x.id !== id));
+  if (event.detail?.saved === true && typeof id === "string") void healthQueueUpdate(q => q.filter(x => !(x.id === id && x.op !== "delete")));
 });
+// A workout deleted in BeyondRep is removed from Apple Health once the Undo window has passed. The delete waits in
+// the same queue as saves, so it survives the app closing and retries; Undo takes it back out.
+function queueHealthDelete(id) {
+  if (!window.RW_NATIVE?.healthWorkoutDelete || typeof id !== "string") return;
+  void healthQueueUpdate(q => [...q.filter(x => x.id !== id), {id, op:"delete", tries:0, notBefore:Date.now() + 6000}]);
+  setTimeout(() => void retryHealthSaves(), 6500);
+}
+function cancelHealthDelete(id) {
+  void healthQueueUpdate(q => q.filter(x => !(x.id === id && x.op === "delete")));
+}
+function healthDeleteAttempt(item) {
+  let settled = false;
+  const finish = detail => {
+    if (settled) return; settled = true;
+    window.removeEventListener("rw-health-delete", onResult); clearTimeout(timer);
+    const ok = !!detail && !detail.error;
+    void healthQueueUpdate(q => q.filter(x => !(x.id === item.id && x.op === "delete")).concat(
+      ok || item.tries + 1 >= HEALTH_MAX_TRIES ? [] : [{...item, tries:item.tries + 1, cause:detail?.cause || "no-reply"}]));
+    integrationResult({op:"health.delete", ok, ...(ok ? {} : {cause:detail?.cause || "no-reply"})});
+  };
+  const onResult = event => { if (event.detail?.id === item.id) finish(event.detail); };
+  window.addEventListener("rw-health-delete", onResult);
+  const timer = setTimeout(() => finish(null), 30000);
+  native({type:"deleteWorkout", id:item.id});
+}
 let healthRetrying = false;
 async function retryHealthSaves() {
   if (healthRetrying || S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave) return;
   healthRetrying = true;
   try {
     await healthQueueWrite;
-    for (const item of (await healthQueueRead()).filter(x => x.tries < HEALTH_MAX_TRIES)) healthSaveAttempt(item);
+    const now = Date.now();
+    for (const item of (await healthQueueRead()).filter(x => x.tries < HEALTH_MAX_TRIES)) {
+      if (item.op === "delete") { if (!(item.notBefore > now)) healthDeleteAttempt(item); }
+      else healthSaveAttempt(item);
+    }
   } finally { healthRetrying = false; }
 }
 const heartRateImports = new Set();
@@ -12184,7 +12214,7 @@ async function runDeviceChecks() {
     const [status, log, queue, backend] = await Promise.all([
       requestNativeStatus(),
       RWDB.get("kv", "integrationLog").catch(() => []),
-      healthQueueRead(),
+      healthQueueRead().then(q => q.filter(x => x.op !== "delete" || !(x.notBefore > Date.now()))),
       readServerHealth().then(j => ({ok:true, commit:/^[0-9a-f]{7}$/.test(j?.commit || "") ? j.commit : null})).catch(() => ({ok:false})),
     ]);
     deviceChecks = {status, statusError:status || !window.RW_NATIVE?.deviceChecks ? "" : "The iPhone app didn't answer within 4 seconds",
@@ -27432,7 +27462,7 @@ document.addEventListener("click", async e => {
     case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || trainingDay()); break;
     case "shareRecord": { const r = progressMilestones().recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
-    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); go("history"); toast("Session deleted", async () => { SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
+    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); queueHealthDelete(s.id); go("history"); toast("Session deleted", async () => { cancelHealthDelete(s.id); SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
     case "mcAsk": void modelCheckAsk(+b.dataset.i); break;
     case "mcPick": {

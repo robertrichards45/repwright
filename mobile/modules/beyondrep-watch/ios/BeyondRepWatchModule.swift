@@ -42,6 +42,18 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
     do { try session.updateApplicationContext(["payload": json]); return true } catch { return false }
   }
 
+  // Wakes the watch app in the background so the watch face complication refreshes even when the watch app is
+  // closed. Apple allows about 50 a day, so the caller sends only when the face would show something different,
+  // and a small reserve is kept.
+  func updateComplication(_ json: String) -> Bool {
+    guard WCSession.isSupported() else { return false }
+    let session = WCSession.default
+    guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled, session.isComplicationEnabled,
+          session.remainingComplicationUserInfoTransfers > 3 else { return false }
+    session.transferCurrentComplicationUserInfo(["payload": json])
+    return true
+  }
+
   func status() -> [String: Bool] {
     guard WCSession.isSupported() else { return ["supported": false, "activated": false, "paired": false, "installed": false, "reachable": false] }
     let session = WCSession.default
@@ -85,5 +97,9 @@ public class BeyondRepWatchModule: Module {
     }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
     Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
+    Function("updateComplication") { (json: String) -> Bool in
+      guard json.count <= 4000 else { return false }
+      return BeyondRepWatchLink.shared.updateComplication(json)
+    }
   }
 }

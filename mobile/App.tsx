@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending } from './watch-native';
-import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor } from '@kingstinct/react-native-healthkit';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -108,7 +108,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -238,6 +238,22 @@ export default function App() {
         } catch {
           emitGuided('rw-native-result', { op: 'widget.update', ok: false, cause: 'app-group-write-failed' });
         }
+        return;
+      }
+      // A workout deleted in BeyondRep is removed from Apple Health too. HealthKit only lets an app delete what it
+      // saved, and the sync identifier picks exactly that workout. No permission prompt: without write access
+      // there is nothing of ours to delete.
+      if (m.type === 'deleteWorkout') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:_-]{1,100}$/i.test(m.id)) return;
+        const send = (value: object) => emitGuided('rw-health-delete', { id: m.id, ...value });
+        try {
+          if (!(await isHealthDataAvailable())) { send({ deleted: 0, cause: 'unavailable' }); return; }
+          if ((authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number) !== 2) { send({ deleted: 0, cause: 'not-authorized' }); return; }
+          const deleted = await deleteObjects('HKWorkoutTypeIdentifier', {
+            metadata: { withMetadataKey: 'HKMetadataKeySyncIdentifier', operatorType: 4 as any, value: 'beyondrep:' + m.id },
+          });
+          send({ deleted: Number(deleted) || 0 });
+        } catch { send({ error: 'failed', cause: 'failed' }); }
         return;
       }
       // Save a finished BeyondRep workout to Apple Health when the person turned that on.

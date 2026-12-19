@@ -15,7 +15,9 @@ on:
         options: [xcode-27, macos-26, macos-26-intel]
         default: xcode-27
   pull_request:
-    paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/fastlane/**']
+    # Any native change gets an unsigned compile (iPhone app, widget, watch app, complication) before it can merge;
+    # pushes to main go straight to the signed upload.
+    paths: ['.github/workflows/ios-testflight.yml', 'scripts/testflight-github-*', 'mobile/**']
   push:
     branches: [main]
     paths: ['mobile/**', '!mobile/fastlane/**']

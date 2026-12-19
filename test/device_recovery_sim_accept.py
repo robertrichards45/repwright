@@ -112,6 +112,27 @@ async def main():
             await pg.evaluate("()=>{window.__H=false;document.dispatchEvent(new Event('visibilitychange'))}"); await pg.wait_for_timeout(400)
             check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='watchSummary').length") == n0 + 1, "unlocking re-syncs once")
 
+            # 5b. Deleting a workout removes it from Apple Health after the Undo window; Undo cancels the delete.
+            await pg.add_init_script("""window.RW_NATIVE.healthWorkoutDelete=true;{const post=window.ReactNativeWebView.postMessage;window.ReactNativeWebView.postMessage=raw=>{
+              const m=JSON.parse(raw);if(m.type==='deleteWorkout'){sentNative.push(m);setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-health-delete',{detail:{id:m.id,deleted:1}})),30);return;}post(raw);}}""")
+            for sid in ("del1", "del2"):
+                await pg.evaluate(f"""async()=>{{const t=Date.now();await RWDB.put('sessions','{sid}',{{id:'{sid}',name:'Gone',start:t-3600000,end:t-1800000,setCount:1,volumeLb:100,source:'repwright',
+                  exercises:[{{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[{{t:'n',w:'100',u:'lb',r:'5',done:true,at:t-2000000}}]}}]}});}}""")
+            async def delete_session(sid, undo):
+                await pg.goto(base + f"/#session/{sid}"); await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.S")
+                await pg.locator('[data-act="delSession"]').click()
+                if undo: await pg.locator(".toast .tbtn").click()
+            await delete_session("del1", False)
+            await pg.wait_for_timeout(1500)
+            check(await pg.evaluate("()=>sentNative.filter(m=>m.type==='deleteWorkout').length") == 0, "nothing is removed from Health during the Undo window")
+            await until(pg, "()=>sentNative.some(m=>m.type==='deleteWorkout'&&m.id==='del1')", timeout=12)
+            await until(pg, "async()=>!((await RWDB.get('kv','healthSaveQueue'))||[]).some(x=>x.op==='delete')")
+            check(True, "after the Undo window the deleted workout is removed from Apple Health once")
+            await delete_session("del2", True)
+            await pg.wait_for_timeout(8000)
+            check(not await pg.evaluate("()=>sentNative.some(m=>m.type==='deleteWorkout'&&m.id==='del2')"), "Undo keeps the workout in Apple Health")
+            check(await pg.evaluate("()=>window.__rw.state.SESS.some(s=>s.id==='del2')"), "and in BeyondRep")
+
             # 6. An older iPhone build that sends no failure cause still queues and retries.
             await pg.evaluate("""()=>{window.fake.health='old';const post=window.ReactNativeWebView.postMessage;window.ReactNativeWebView.postMessage=raw=>{const m=JSON.parse(raw);
               if(m.type==='saveWorkout'&&window.fake.health==='old'){sentNative.push(m);setTimeout(()=>window.dispatchEvent(new CustomEvent('rw-health-save',{detail:{id:m.id,error:'Could not save.'}})),30);return;}post(raw);}}""")

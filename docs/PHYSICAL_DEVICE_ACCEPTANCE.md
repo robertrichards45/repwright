@@ -33,12 +33,14 @@ How to record:
 ## 3. Watch face complication
 - [ ] Add a BeyondRep complication (circular, rectangular, inline or corner) to a watch face.
 - [ ] It shows the week ring when idle, the set gauge during a workout, and the rest countdown after a set.
+- [ ] With the watch app closed (press the crown, stay on the face), log two sets on the iPhone: the complication's count catches up within a minute or so. Apple limits these background updates per day, so it may lag late in a very long day.
 
 ## 4. Apple Health
 - [ ] Settings → turn on Save finished workouts to Apple Health; allow it in the Health prompt.
 - [ ] Finish a workout: it appears once in Health → Workouts (and in Fitness rings) with the right start and end time.
 - [ ] Turn off BeyondRep's workout permission in the Health app and finish a workout: BeyondRep says it couldn't save and will retry. Owner checks show Health permission Fail and one workout waiting.
 - [ ] Turn the permission back on and reopen BeyondRep: the waiting workout appears in Health once, not twice.
+- [ ] Delete a finished workout in BeyondRep (History → workout → Delete) and wait 10 seconds: it disappears from Health → Workouts. Delete another and tap Undo: it stays in both.
 - [ ] Heart rate import (if you use it): it's labelled as measured, not typed in.
 
 ## 5. Home Screen and Lock Screen widget
