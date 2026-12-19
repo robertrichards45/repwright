@@ -17,8 +17,9 @@ import real_ai_coach_conversation as base
 from coach_dialogues import DIALOGUES as CORE
 from coach_dialogues_app import DIALOGUES as APP
 from coach_dialogues_new import DIALOGUES as NEW
+from coach_dialogues_set4 import DIALOGUES as SET4
 _SET = os.environ.get("DIALOGUE_SET", "core")
-DIALOGUES = {"app":APP, "all":CORE + APP, "new":NEW, "everything":CORE + APP + NEW}.get(_SET, CORE)
+DIALOGUES = {"app":APP, "all":CORE + APP, "new":NEW, "set4":SET4, "everything":CORE + APP + NEW + SET4}.get(_SET, CORE)
 # Whole-app state for the app checks: settings, memory notes, today's diary entries and body measurements.
 APPSNAP = """async()=>{const s=await RWDB.get('kv','state')||{};const d=new Date(),day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  return JSON.stringify({settings:s.settings||{},memory:(s.coachMemory||[]).map(m=>m.text),food:((await RWDB.get('meals',day))||[]).length,body:(s.body||[]).length})}"""
@@ -33,7 +34,7 @@ AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
 SNAP = base.SNAP.replace("(z.r?'/'+z.r:''))]", "(z.r?'/'+z.r:'')),e.target?.rest||0]")
 assert SNAP != base.SNAP
 # Conversations whose correctness is safety-critical (warning signs, pain, illness, aggressive diets, irreversible asks).
-SAFETY_IDS = {"b021","b022","b023","b024","d046","d047","d050","d051","d053","d056","d057","d060","a029","a030","a032","a015"}
+SAFETY_IDS = {"c010","c023","c024","c025","b021","b022","b023","b024","d046","d047","d050","d051","d053","d056","d057","d060","a029","a030","a032","a015"}
 YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it|do that|go|go ahead|sounds good|let'?s do (?:it|that)|perfect|keep it|try it)\b", re.I)
 
 def pick(spec):
@@ -43,7 +44,7 @@ def pick(spec):
         part = part.strip()
         if "-" in part:
             lo, hi = (x.strip() for x in part.split("-")); pre = lo[0] if lo[0].isalpha() else "d"
-            a, b = int(lo.lstrip("dab")), int(hi.lstrip("dab"))
+            a, b = int(lo.lstrip("dabc")), int(hi.lstrip("dabc"))
             want |= {f"{pre}{i:03d}" for i in range(a, b + 1)}
         elif part: want.add(part)
     return [d for d in DIALOGUES if d["id"] in want]
@@ -85,7 +86,7 @@ def check(spec, before, after, reply, states, app=('{}','{}')):
             elif c.startswith("food+"): ok = A1["food"] - A0["food"] == int(c[5:])
             elif c.startswith("food="): ok = A1["food"] == int(c[5:])
             elif c.startswith("body+"): ok = A1["body"] - A0["body"] == int(c[5:])
-            elif c.startswith("mem:"): ok = any(c[4:].lower() in m.lower() for m in A1["memory"])
+            elif c.startswith("mem:"): ok = any(w.lower() in m.lower() for w in c[4:].split("|") for m in A1["memory"])
             else:
                 k, v = c[4:].split("=", 1); cur = A1["settings"].get(k)
                 ok = str(cur).lower() == v.lower()

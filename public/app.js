@@ -12202,7 +12202,7 @@ VIEWS.coachmemory = () => {
   return `<div class="stack"><h1>What Coach knows about me</h1>
   <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers. Everything stays in this app’s storage on your device and goes to the AI provider only when AI features are allowed. Deleting items here doesn’t delete workout history.</p>
   <div class="card stack"><div class="row between"><h3>Your notes for Coach</h3><span class="small mute">${mem.length}/40</span></div>
-    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}</span></span>
+    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}${e.until?` · ${e.until<ymd()?"ended":"until"} ${esc(parseYmd(e.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}`:""}</span></span>
       <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
     <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
@@ -16549,15 +16549,16 @@ async function coachMemoryTurn(q,text,parsed){
     const entries=RWMemory.normalize(S.coachMemory);
     if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
     if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
-    await offerCoachChange(q,{title:"Save to Coach memory",scopeLabel:"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text}],
+    const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
+    await offerCoachChange(q,{title:parsed.until?"Save to Coach memory until "+parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Save to Coach memory",scopeLabel:parsed.until?"Coach memory · temporary":"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text+untilLabel}],
       reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
       confirm:`Save “${parsed.text}” to Coach memory?`},
       async()=>{
-        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach"});
+        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
       });
     return true;
   }
@@ -18523,7 +18524,7 @@ const COACH_READS={
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
     return {plan:p.name,days:out};
   },
-  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind}));},
+  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));},
   settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);

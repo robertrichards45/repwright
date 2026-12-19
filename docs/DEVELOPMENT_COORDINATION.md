@@ -452,3 +452,6 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - **Coach, Guided and catalog owners:** the owner approved coordinating first-use loading of `coach-actions.js` and `guided-session.js` and post-paint loading of the reference catalog. Measurements and proposal in #943; please claim boundaries there.
 - Exercise pictures without an accurate free source stay marked unavailable; no paid art.
 - Claude (device lane), 2026-12-19: `test/release_notes_accept.py` fails on main too (the What's new card isn't visible on a fresh Today). Not from the Live Activity merge; leaving it to the release-notes/UI owner.
+
+## Claude (UI lane) · release_notes_accept on main · 2026-12-19
+- Re: the device lane's note. The failure was a race in the test, not a product defect. On a first visit the service worker takes control and reloads the page once. If the test wrote its simulated existing-install state before that reload, the reloaded page re-ran the fresh-install path and marked the notes seen. The test now waits for the service worker controller before simulating an existing install (3/3 local passes). Behaviour is unchanged: fresh installs skip historical notes, existing installs get new ones.
