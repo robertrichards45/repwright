@@ -14434,7 +14434,7 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
       "Coach questions",{interactive:false,signal});
     if(!current())throw new Error("Conversation closed or changed.");
     const offered=typeof response.text==="string"?coachCloudChange(response.text):{content:""};
-    const reply=offered.content.trim()+(offered.change?" Say yes to save it, or no to leave your plan as it is.":"");
+    const reply=offered.content.trim()+(offered.change?" It’s on screen now: say yes or tap Confirm to save it, or no to leave your plan as it is.":"");
     if(!reply)throw new Error("The coach didn’t return a reply. Tap to speak again.");
     const next=[...pending,{role:"assistant",content:offered.content,mid:coachChangeId(),
       ...(offered.change?{local:true,change:offered.change}:{})}].slice(-200);
@@ -14809,7 +14809,15 @@ function liveCoach(previewOnly = false, wakeStart = false, recoveredRestFeedback
     onEnd:previewOnly ? null : noteVoiceEnd,
     pendingCommand:!previewOnly ? () => {
       const pending=pendingCoachChange();
-      return pending?.coachSetting||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer?pending.title:releaseGuidance.pending?.();
+      if(pending?.coachSetting||pending?.cardioSection||pending?.phaseTarget||pending?.localSetCorrection||pending?.restTimer||pending?.intervalTimer)return pending.title;
+      // Any other reviewable Coach change (a plan or workout change Coach proposed through AI) is shown here too,
+      // so a spoken "say yes to save it" always comes with Confirm and Cancel on screen. Scheduled plan reviews
+      // keep their own Review plan change panel.
+      if(pending?.title&&!pending.scheduledPlan&&!pending.recurringCardioTiming){
+        const rows=(Array.isArray(pending.rows)?pending.rows:[]).slice(0,3).map(r=>`${r.label}: ${r.before} → ${r.after}`);
+        return [`Proposed: ${pending.title}`,...rows,"Nothing is saved until you confirm."].join(" · ").slice(0,400);
+      }
+      return releaseGuidance.pending?.();
     } : undefined,
     feedback:commandEnabled ? {get:releaseGuidance.feedback,answer:releaseGuidance.answerFeedback,
       prepareShortcut:releaseGuidance.prepareFeedbackShortcut,
@@ -20320,7 +20328,7 @@ async function coachVoiceTurn(words, {confirm = false, temporaryGym, localOnly =
       if (reply) {
         const sheetOpen = !!window.__rwProposal;
         const waiting = reply.change?.status === "pending";
-        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " Say yes to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
+        const text = String(reply.content || "").replace(/\s+/g, " ").slice(0, 500) + (waiting ? " It’s on screen now: say yes or tap Confirm to save it, or no to leave it." : sheetOpen ? " Tap Accept on the review to apply it." : "");
         return {text, saved:false, pending:waiting};
       }
     }
@@ -26681,7 +26689,7 @@ document.addEventListener("click", async e => {
     case "coachChangeConfirm": await confirmCoachChange(b.dataset.id,e.isTrusted); break;
     case "coachChangeCancel": await cancelCoachChange(b.dataset.id); break;
     case "coachChangeUndo": await undoCoachChange(b.dataset.id); break;
-    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; RWDB.put("kv", "chat", CHAT); render(); break;
+    case "clearChat": if($("#coachIn"))$("#coachIn").value=""; coachDraftStore(""); CHAT = []; chatUnsaved = []; window.RWLiveCoach?.forgetRecent?.(); RWDB.put("kv", "chat", CHAT); render(); break;
     case "reviewQuickBody": if(!quickBodyListen)reviewQuickBody($("#quickBodyText")?.value);break;
     case "listenQuickBody": listenQuickBody();break;
     case "saveQuickBody": await saveQuickBody();break;
