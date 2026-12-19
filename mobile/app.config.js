@@ -18,10 +18,13 @@ module.exports = ({ config }) => {
   return {
     ...config,
     plugins: [...(config.plugins || []), ...(targets.length ? [['@bacons/apple-targets', { match }]] : [])],
+    // The workout Live Activity (Lock Screen and Dynamic Island) is drawn by the widget extension, so it ships
+    // with the widget and needs no App ID or profile of its own, only this Info.plist key.
     ios: widget ? {
       ...config.ios,
       entitlements: { ...(config.ios?.entitlements || {}), 'com.apple.security.application-groups': [APP_GROUP] },
+      infoPlist: { ...(config.ios?.infoPlist || {}), NSSupportsLiveActivities: true },
     } : config.ios,
-    extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch },
+    extra: { ...(config.extra || {}), appPass: process.env.BEYONDREP_APP_PASSCODE || '', widget, watch, liveActivity: widget },
   };
 };

@@ -13,6 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
+import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
@@ -23,6 +24,8 @@ const VERSION = Constants.expoConfig?.version ?? '';
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
 const WIDGET: boolean = (Constants.expoConfig?.extra as any)?.widget === true;
+// Live Activities ship inside the widget extension, so they exist only in builds that include the widget.
+const LIVE_ACTIVITY: boolean = (Constants.expoConfig?.extra as any)?.liveActivity === true && nativeLiveActivityAvailable;
 const APP_GROUP = 'group.com.robert.repwright';
 // The Apple Watch app is part of builds with BEYONDREP_WATCH=1; the phone module must also be present.
 const WATCH_BUILD: boolean = (Constants.expoConfig?.extra as any)?.watch === true;
@@ -99,6 +102,7 @@ async function nativeStatus() {
     version: VERSION, build: String((Constants.expoConfig?.ios as any)?.buildNumber ?? ''),
     notifications: { status: perm?.status ?? 'unknown', canAskAgain: perm?.canAskAgain ?? null, reminders: reminders.length, nextReminderAt: nextAt },
     watch: WATCH_BUILD ? watchStatus() : null, watchApp: WATCH_BUILD, widget: WIDGET, health,
+    liveActivity: LIVE_ACTIVITY ? { enabled: liveActivityEnabled() } : null,
   };
 }
 async function cancelRest() {
@@ -108,7 +112,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -355,6 +359,13 @@ export default function App() {
         case 'restCancel': await cancelRest(); break;
         case 'workoutReminders':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
+          break;
+        case 'liveActivity':
+          if (LIVE_ACTIVITY && e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const r = await syncLiveActivity(m);
+            const ok = ['started', 'updated', 'ended', 'none'].includes(r);
+            emitGuided('rw-native-result', { op: 'liveActivity', ok, ...(ok ? { result: r } : { cause: 'live-' + r }) });
+          }
           break;
         case 'nativeStatus':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-status', await nativeStatus());

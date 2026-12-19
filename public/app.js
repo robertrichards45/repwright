@@ -1230,6 +1230,30 @@ async function handleWatchAction(detail) {
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
+// Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
+// watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.
+let lastLiveActivity = "";
+function liveActivityState() {
+  if (!ACTIVE || S.settings.liveActivity === false) return {active:false};
+  const live = watchSummary().live;
+  if (!live) return {active:false};
+  const done = !live.sets && live.exercise === "All sets done";
+  return {active:true, workoutId:String(ACTIVE.id), workout:ACTIVE.name || "Workout", state:{
+    exercise:live.exercise || "", detail:done ? "" : [`Set ${live.set} of ${live.sets}`, live.target].filter(Boolean).join(" · "),
+    next:live.next || "", completed:live.completed || 0, total:live.total || 0,
+    ...(live.restStart ? {restStart:live.restStart} : {}), ...(live.restEnd ? {restEnd:live.restEnd} : {}), done}};
+}
+function pushLiveActivity() {
+  if (!window.RW_NATIVE?.liveActivity || !appLoaded) return;
+  try {
+    const state = liveActivityState(), text = JSON.stringify(state);
+    if (text === lastLiveActivity) return;
+    // Nothing to end on a fresh launch with no workout and nothing shown yet, except leftovers after a crash,
+    // which the first {active:false} clears.
+    lastLiveActivity = text;
+    native({type:"liveActivity", ...state});
+  } catch {}
+}
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   try {
@@ -1246,6 +1270,7 @@ const integrationState = {};
 const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "watch.command":"Set logged from the watch",
   "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
   "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
+  "liveActivity":"Workout shown on the Lock Screen",
   "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
@@ -1281,9 +1306,10 @@ window.addEventListener("rw-native-result", event => integrationResult(event.det
 // reminders even if it looks unchanged (the phone may have restarted or the watch reconnected), and retry Health.
 function resyncDeviceIntegrations() {
   if (!appLoaded) return;
-  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = "";
+  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = ""; lastLiveActivity = "";
   if (window.RW_NATIVE?.watch) pushWatchSummary();
   if (window.RW_NATIVE?.widget) pushWidgetSummary();
+  if (window.RW_NATIVE?.liveActivity) pushLiveActivity();
   if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
   void retryHealthSaves();
 }
@@ -1298,6 +1324,7 @@ function render() {
     if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
   }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
+  if (window.RW_NATIVE?.liveActivity) Promise.resolve().then(pushLiveActivity);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
@@ -1624,11 +1651,14 @@ async function changeWorkoutReminder(action,expectedDate){
 const NATIVE_FEATURES = [
   {flag:"deviceChecks", what:"automatic Apple Health retries and the device checks"},
   {flag:"watchKeyV2", what:"safer Log set from your Apple Watch, including while your phone is away", needs:"watch"},
+  {flag:"liveActivity", what:"your workout on the Lock Screen and in the Dynamic Island"},
 ];
 function nativeUpdateMissing() {
   const n = window.RW_NATIVE;
   if (!n || n.platform !== "ios") return [];
-  return NATIVE_FEATURES.filter(f => !n[f.flag] && (!f.needs || n[f.needs]));
+  // A flag set to false means this build knows the feature but can't offer it (e.g. built without the widget):
+  // only a missing flag means an older build.
+  return NATIVE_FEATURES.filter(f => !(f.flag in n) && (!f.needs || n[f.needs]));
 }
 function nativeUpdateCard() {
   const missing = nativeUpdateMissing();
@@ -12467,6 +12497,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
+    ${window.RW_NATIVE?.liveActivity ? `<label class="switch"><input type="checkbox" data-set="liveActivity" ${st.liveActivity !== false ? "checked" : ""}> Show the active workout on the Lock Screen and in the Dynamic Island</label>` : ""}
     <label class="switch"><input type="checkbox" data-set="saveWorkoutsToHealth" ${st.saveWorkoutsToHealth === true ? "checked" : ""} ${window.RW_NATIVE?.healthWorkoutSave ? "" : "disabled"}> Save finished workouts to Apple Health</label>
     <p class="small mute" style="margin:0">${window.RW_NATIVE?.healthWorkoutSave ? "Each workout you finish appears in Apple Health and Fitness and counts toward your Activity rings. Only the workout type and its start and end times are saved." : "Needs the latest installed BeyondRep iPhone app."}</p>
   </div>
@@ -22093,6 +22124,16 @@ async function coachChangeTurnInner(q, stage = "all") {
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
+  // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
+  if(dayRemove?.fromName){
+    const p=prog();
+    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+    const hit=C.namedPlanDay(p,dayRemove.fromName,curWeek()),kind=dayRemove.fromName.replace(/s$/,"");
+    if(!hit){await coachPost(q,`I couldn’t find ${/^[aeiou]/.test(kind)?"an":"a"} ${kind} day in this part of your plan. Say which weekday it’s on, for example “skip my Tuesday workout this week.” Nothing changed.`);return true;}
+    if(hit.ambiguous){await coachPost(q,`You have more than one ${kind} day: ${hit.ambiguous.map(d=>`${d.name} on ${DOWL[d.dow]}`).join(", ")}. Say which weekday, for example “skip my ${DOWL[hit.ambiguous[0].dow]} workout this week.” Nothing changed.`);return true;}
+    const {fromName,...rest}=dayRemove;
+    await coachDayRemove(q,{...rest,dow:hit.dow});return true;
+  }
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRead=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
