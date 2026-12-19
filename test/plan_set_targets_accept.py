@@ -4,6 +4,15 @@ Synthetic plan, no AI consent, and loopback GET requests only."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("RW_BASE", "http://127.0.0.1:3187")
 SEED = """async () => {
   const dow = new Date().getDay();
@@ -150,7 +159,7 @@ async def main():
         await expect(page.locator("#guidedStatus")).to_contain_text("Prescribed rest after this set: 120 seconds")
         await page.wait_for_function("()=>planVoiceSpeech.some(x=>x.includes('10 reps')&&x.includes('120 seconds'))")
         check(await state()==[active_before,plans_before,history_before], "simulated spoken read kept the actual set, timer, plan and history unchanged")
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
         active_after,plans_after,history_after=await state()
         saved=next(s for sid,s in history_after if sid==active_before["id"])

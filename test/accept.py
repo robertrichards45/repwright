@@ -1,6 +1,15 @@
 import os
 import asyncio, json, sys
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 URL=os.environ.get("REPWRIGHT_PREMIUM_URL", "http://localhost:3123/").rstrip("/") + "/"
 res=[]
 def ok(c,m): res.append(("PASS" if c else "FAIL")+" "+m); print(res[-1])
@@ -74,7 +83,7 @@ async def main():
         await page.locator(f"#ex-{uidx} input[data-in=w]").first.fill("100")
         await page.locator(f"#ex-{uidx} input[data-in=r]").first.fill("10")
         await page.locator(f"#ex-{uidx} button.ck").first.click(); await page.wait_for_timeout(300)
-        await page.click("[data-act=finishW] >> nth=0"); await page.wait_for_timeout(500)
+        await _finish_tap(page, page.locator("[data-act=finishW]").first); await page.wait_for_timeout(500)
         await page.screenshot(path="/tmp/s5_finish.png")
         sheet=await page.inner_text("#sheet")
         ok("unchanged" in sheet, "finish sheet offers (not forces) applying the swap")

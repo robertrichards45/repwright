@@ -9,6 +9,15 @@ import re
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 
 async def built_in_front_plank(browser):
@@ -77,7 +86,7 @@ async def built_in_front_plank(browser):
     manual=await read()
     row=manual["exercises"][0]["sets"][0]
     assert (row["sec"],row["done"])==("41",True) and not row.get("r"),row
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     saved_manual=await page.evaluate("id=>RWDB.get('sessions',id)",manual["id"])
     assert saved_manual["exercises"][0]["sets"][0]==row
@@ -137,7 +146,7 @@ async def built_in_front_plank(browser):
     assert await page.evaluate("id=>RWDB.get('sessions',id)",legacy["id"])==legacy
     # The actual measured Guided session must be in History before export.
     await page.goto(BASE+"/#train")
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     await page.keyboard.press("Escape")
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_have_count(0)
@@ -259,7 +268,7 @@ async def scheduled_hollow_hold(browser):
     actual_first,actual_second=saved["exercises"][0]["sets"]
     assert actual_first==first
     assert actual_second["sec"]=="47" and actual_second["done"] is True and not actual_second.get("r"),actual_second
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     final=await page.evaluate("id=>RWDB.get('sessions',id)",saved["id"])
     assert final["exercises"][0]["sets"]==[actual_first,actual_second]
@@ -2885,7 +2894,7 @@ async def wake_ordinary_set_receipt(browser,mode):
         assert await read()==workout
         await page.get_by_role("button",name="Resume Guided Coach",exact=True).click()
         assert await read()==workout and await page.evaluate("()=>window.__rw.restEnd()")==workout["restEnd"]
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
         await page.get_by_role("link",name="View session",exact=True).click()
         await page.reload()
@@ -5091,7 +5100,7 @@ async def guided_exact_assistance(browser, *, spoken=False):
         assert await page.evaluate("()=>assistanceBridge.filter(x=>x.type==='restStart').map(x=>x.seconds)")==[120]
     await page.reload()
     assert await read()==after
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     session=await page.evaluate("()=>RWDB.get('sessions','assistance-proof')")
     assert session["volumeLb"]==0 and session["prs"]==[] and session["exercises"][0]["sets"]==[row]

@@ -3,6 +3,15 @@ check-in, log strength and cardio with some values left blank and one exercise u
 saved session, recap, history, Progress milestones and the next-time suggestion. Synthetic data."""
 import asyncio, os
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 SEED = """async () => { const dow = new Date().getDay(), day = 86400000;
@@ -80,7 +89,7 @@ async def main():
         if await sk.count(): await sk.first.click()
 
         # PG.03: finish; the saved session is exact and missing work is explained.
-        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(1000)
+        await _finish_tap(page, page.locator("[data-act=finishW]").first); await page.wait_for_timeout(1000)
         sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'before')")
         bench = next(e for e in sess["exercises"] if e["exId"] == "barbell-bench-press")
         assert [(s["w"], s["r"]) for s in bench["sets"] if s.get("done")] == [("140", "8"), ("140", "7")], bench["sets"]

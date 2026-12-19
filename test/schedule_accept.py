@@ -1,6 +1,15 @@
 """Chromium acceptance for Not today: reviewed move to an open day (tomorrow is already planned, so it is not offered), rest day and undo (RW-P58.01, PR #55 reviewed moves). Synthetic plan, external hosts blocked."""
 import asyncio, datetime, os
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 FIXED_NOW = datetime.datetime(2026, 12, 7, 12, tzinfo=datetime.timezone.utc)
@@ -154,7 +163,7 @@ async def coach_night_shift_move(browser, mode):
                 await peer.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
                 await peer.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
                 await peer.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done")
-                await peer.locator('[data-act=finishW]:visible').first.click()
+                await _finish_tap(peer, peer.locator('[data-act=finishW]:visible').first)
                 await expect(peer.get_by_role("dialog",name="Workout complete")).to_be_visible()
             before_undo=await read()
             assert before_undo["state"]["dayOverrides"]["2026-12-10"]["from"]=="2026-12-09"
@@ -226,7 +235,7 @@ async def coach_night_shift_move(browser, mode):
                 await peer.locator('[data-in=r][data-ei="0"][data-si="0"]').fill("8")
                 await peer.locator('[data-act=doneSet][data-ei="0"][data-si="0"]').click()
                 await peer.wait_for_function("async()=> (await RWDB.get('kv','active'))?.exercises[0].sets[0].done")
-                await peer.locator('[data-act=finishW]:visible').first.click()
+                await _finish_tap(peer, peer.locator('[data-act=finishW]:visible').first)
                 await expect(peer.get_by_role("dialog",name="Workout complete")).to_be_visible()
                 await peer.wait_for_function("async()=> (await RWDB.get('kv','state'))?.recent?.includes('barbell-bench-press')")
             # Allow the real peer notification/refresh to run; an open Sheet
