@@ -41,6 +41,8 @@ Baseline before changes: axe WCAG 2.1 AA clean on 25 screens × 2 themes, 44 px 
 | UI-11 | Plan, Train | Rest under a minute read "rest 0.8 min" | `restLabel`: "45 s" under a minute | ui_polish_accept |
 | UI-12 | Progress, event goal | Imported/custom exercises showed their raw id ("dumbbell-row per dumbbell") | `loggedLiftName`: catalog name, else the name the workout recorded | ui_polish_accept |
 | UI-13 | Exercise demos | One-sided exercises showed two-sided pictures and the reverse: Landmine press (two hands) showed the one-arm press; Leg extension (ankle strap, one leg) showed the machine; Cable lateral raise and Lean-away (one arm) showed a two-arm crossover; Bayesian cable curl (one arm) showed a two-hand bar curl | Mappings removed (no picture beats a wrong one); unused `cable-lateral-raise` frames removed | `test/exercise-art.test.cjs` sidedness test with a curated one-/two-sided art list |
+| UI-14 | First run | Five equal welcome tiles: no recommended first step, "Start blank workout" alone beside an empty cell | Coach plan tile carries the accent; odd last option spans the row | onboarding_accept, screenshot review |
+| UI-15 | Coach | "Build a program with Coach" wrapped to two centred lines beside "Talk to Coach" | Hero actions stack full width on phones; style line balances | coach_redesign_accept, screenshot review |
 
 Files: new `public/design-forged.css` (loaded after `design-premium.css`, cached by `sw.js`), new
 `tools/ui_audit.py`, new `test/ui_polish_accept.py`, `public/exercise-art.js`, `test/exercise-art.test.cjs`, and
@@ -56,7 +58,7 @@ a loopback server and no AI. Not verified: physical iPhone, WebKit, deployed Rai
    dumbbell movements) and add the picture-less high-use exercises to an art backlog.
 2. First-run and feature discovery: audit the welcome/intro → first plan path on 320 and 390 px; reduce the Today
    page length for brand-new users (empty states, one clear next step).
-3. Coach screen header metadata wraps to three lines at 390 px; "Build a program with Coach" wraps centred.
+3. Owner decision: a brand-new install shows the "What's new" release card under the welcome (release_notes_accept requires it today). Recommend marking the current notes seen on first launch so new users see only the welcome.
 4. Light theme pass on every screen (screenshots captured; no defects logged yet).
 5. Settings and More: long forms at largest text; sticky section navigation like the Fitness profile.
 6. WebKit run of `ui_polish_accept` and `accessibility_accept` (iOS rendering parity) before external TestFlight.

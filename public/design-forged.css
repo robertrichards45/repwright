@@ -53,3 +53,16 @@
 /* UI-09 · 320 px phones (iPhone SE 1st gen, 200% zoom): the set-number column was 30 px but its button is 36 px, so
    the button ran 6 px under the weight field. Give the column the button's width. */
 @media(max-width:320px){.sets th:first-child,.sets td:first-child{width:38px}}
+
+/* UI-14 · First run: the welcome offered five equal tiles in a two-column grid, leaving "Start blank workout" alone
+   under an empty cell and no clear first step. The recommended path (Build a plan with Coach) carries the accent;
+   an odd last option spans the row as a lighter inline choice. */
+.fp-welcome .fp-quick>:first-child{border-color:light-dark(rgba(194,13,38,.45),rgba(255,74,96,.5));
+  background:radial-gradient(120% 120% at 100% 0%,var(--pv-acc-soft,rgba(226,24,52,.13)),transparent 70%),var(--surf)}
+.fp-welcome .fp-quick>:last-child:nth-child(odd){grid-column:1/-1;display:flex;align-items:center;gap:10px;min-height:48px;padding-block:10px}
+
+/* UI-15 · Coach page: on phones the two hero actions split the row and "Build a program with Coach" wrapped onto two
+   centred lines beside a one-line "Talk to Coach". Stack them full width on phones; the AI coach style line
+   balances its wrap instead of leaving one word behind. */
+@media(max-width:430px){.fp-coach-hero .coach-primary-actions>*{flex:1 1 100%}}
+.fp-coach-hero .fp-coach-top .fp-sub{text-wrap:balance}
