@@ -40,7 +40,9 @@ CAP = int(os.environ.get("REPWRIGHT_LIVE_AI_CAP", "40"))
 BUDGET = float(os.environ.get("REPWRIGHT_LIVE_BUDGET_USD", "5"))
 LEDGER = os.path.expanduser(os.environ.get("REPWRIGHT_LIVE_LEDGER", "~/.beyondrep-real-ai-ledger.json"))
 # gpt-4.1-mini list prices per 1K tokens, with a 2x margin for rounding and hidden tokens. ~4 characters per token.
-PRICE_IN, PRICE_OUT = 0.0004 * 2, 0.0016 * 2
+# REPWRIGHT_PRICE_MULTIPLIER scales the estimate when the server's Coach model costs more (gpt-4.1 ≈ 5x gpt-4.1-mini).
+_MULT = float(os.environ.get("REPWRIGHT_PRICE_MULTIPLIER", "1") or 1)
+PRICE_IN, PRICE_OUT = 0.0004 * 2 * _MULT, 0.0016 * 2 * _MULT
 CLAIM = re.compile(r"\b(?:i(?:'ve| have)|i just|done[,.!]? i)\s+(?:added|changed|updated|saved|removed|swapped|replaced|logged|moved|shortened|eased)\b", re.I)
 
 SEED = """async([pass,auto])=>{const now=Date.now();const s=await RWDB.get('kv','state')||JSON.parse(JSON.stringify(window.__rw.state.S));
@@ -243,4 +245,4 @@ async def run_all(book, calls, cost):
     print(f"Report: {out}")
     if failures: print("FAIL", failures); raise SystemExit(1)
     print("PASS real-AI Coach conversation")
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

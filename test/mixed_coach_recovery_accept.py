@@ -1,6 +1,15 @@
 """No-charge mixed workout recovery journey: synthetic hardware and provider streams."""
 import asyncio,os,re
 from playwright.async_api import async_playwright,expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 
 async def scenario(pw,width):
@@ -424,7 +433,7 @@ async def scenario(pw,width):
         cardio_set=page.locator('[data-act=doneSet][data-ei="1"][data-si="0"]')
         await cardio_set.click()
         await expect(cardio_set).to_have_attribute("aria-pressed","true")
-    await page.locator('[data-act=finishW]').first.click()
+    await _finish_tap(page, page.locator('[data-act=finishW]').first)
     await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
     await page.goto(BASE+"/#session/"+workout_id)
     await page.reload()
@@ -638,7 +647,7 @@ async def paired_private_feedback_handoff(browser):
     assert b_saved[0]["restEnd"]==b1["at"]+40000
     assert b_saved[0]["restSource"]=={"exercise":"pair-b","set":"b1","at":b1["at"]}
     assert b_saved[0]["exercises"][0]==before[0]["exercises"][0]
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     editor=page.locator("#exerciseFeedbackForm")
     await expect(editor.locator("textarea")).to_have_value(note)
     assert await read()==b_saved

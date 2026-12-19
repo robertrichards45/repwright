@@ -70,10 +70,11 @@
   // Which records the person means. null = unclear (ask, only if the request needs it).
   function scopeOf(text) {
     const t = normalize(text);
-    // "Swap bench for dumbbell press on Monday" plans ahead: an exercise swap, add or removal said as an instruction
-    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log.
-    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take out|put|move)\b/.test(t)
-      && !/\b(?:yesterday|last|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
+    // "Swap bench for dumbbell press on Monday" or "take a set off bench on Monday" plans ahead: an exercise swap, add or removal said as an instruction
+    // with only a weekday is about the plan. Past words ("I did", "was", "logged", "last Monday") still mean the log;
+    // "the last set" is a set, not a past day.
+    const planSwapOnDay = /^(?:please |can you |could you |would you |let's |lets )?(?:swap|switch|replace|substitute|sub|add|remove|drop|take|put|move)\b/.test(t)
+      && !/\b(?:yesterday|last(?! (?:sets?|reps?|warm ?ups?|warmups?|exercises?|lifts?)\b)|earlier today|days? ago|previous|past|i did|i logged|i recorded|should have been|was|were|had|did)\b/.test(t);
     if (!planSwapOnDay && /\b(?:yesterday|last (?:workout|session|time)|earlier today|(?:on|last) (?:sun|mon|tues|wednes|thurs|fri|satur)day(?:'s)?(?! workout)|days? ago|previous workout|past workout|i did|i logged|i recorded|should have been|not \d)/.test(t)
       && !/\bnext\b/.test(t)) return "history";
     // "The second set of squats in my latest workout was 225", "in Monday's workout I did 8": a logged workout, said after the lift.
@@ -82,7 +83,9 @@
     // "Monday's squats were actually front squats": "was actually" says a logged lift, though "Monday's" alone may be the plan.
     if (!/\bnext\b/.test(t) && /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day's [a-z][a-z' -]*? (?:was|were) (?:actually|really) [a-z]/.test(t)) return "history";
     // "Call Monday's workout leg day", "change Monday's workout name to Push Day": only a logged workout has a name to change.
-    if (/^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
+    // A plan word ("in my plan", "every week") makes it the planned day instead.
+    if (!/\b(?:(?:in|on|for) (?:my |the |our )?(?:plan|program|schedule|routine|split)|every week|each week|from now on|going forward|for good|permanently)\b/.test(t)
+      && /^(?:please |can you |could you )?(?:(?:rename|call|name|retitle|change the (?:name|title) of) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)\b|(?:change|set|make) (?:my |the |that )?(?:sun|mon|tues|wednes|thurs|fri|satur)day's (?:workout|session)(?:'s)? (?:name|title) (?:to|as)\b)/.test(t)) return "history";
     if (/\btomorrow\b/.test(t)) return "tomorrow";
     if (/\b(?:next|on) (?:sun|mon|tues|wednes|thurs|fri|satur)day\b|\bon the \d{1,2}(?:st|nd|rd|th)\b/.test(t)) return "date";
     if (/\b(?:this|next|one|that|for (?:the|a)) week\b|\bweek \d+\b|\bweek only\b/.test(t)) return "week";
@@ -2246,6 +2249,70 @@
   }
 
   // -------- individual planned sets --------
+  // "Increase all my weights by 5 lb", "add 10 lb to every lift", "lower all my main lifts by 10%": every planned
+  // weight at once. kind is "main" or "acc" when said; scope is null when unsaid ("week" or "program" otherwise).
+  function parseBulkLoad(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    let body = t, scope = null, nextWeek = false;
+    const s = / (from now on|going forward|for good|permanently|every week|each week|for the rest of (?:the |my |this )?(?:program|plan)|this week only|this week|next week only|next week|for next week)$/.exec(body);
+    if (s) { body = body.slice(0, s.index); scope = /week/.test(s[1]) && !/every|each/.test(s[1]) ? "week" : "program"; nextWeek = /next week/.test(s[1]); }
+    const n = String.raw`(\d{1,3}(?:\.\d{1,2})?|${Object.keys(NUM).join("|")})`, u = String.raw`(?: ?(lb|lbs|pounds?|kg|kgs|kilos?|%| percent))?`;
+    const all = String.raw`(?:all (?:of )?(?:my |the )?|every (?:one of my )?|each (?:of my )?)(?:(main|compound|accessory|accessories|strength) )?(?:weights?|lifts?|loads?|exercises?|working weights?|planned weights?)?(?: weights?| loads?)?`;
+    let m, dir, amount, unit, kind;
+    if ((m = new RegExp(String.raw`^(increase|raise|bump(?: up)?|up|decrease|lower|reduce|drop|cut) ${all}(?: up| down)? by ${n}${u}$`).exec(body))) [, dir, kind, amount, unit] = m;
+    else if ((m = new RegExp(String.raw`^(add|put) ${n}${u} (?:on|onto|to) ${all}$`).exec(body))) [, dir, amount, unit, kind] = m;
+    else if ((m = new RegExp(String.raw`^(take|knock|drop) ${n}${u} off(?: of)? ${all}$`).exec(body))) [, dir, amount, unit, kind] = m;
+    else if ((m = new RegExp(String.raw`^(bump|move|put|take) ${all} (up|down) (?:by )?${n}${u}$`).exec(body))) { [, , kind, dir, amount, unit] = m; }
+    else return null;
+    const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down)$/.test(dir.split(" ")[0]);
+    const value = num(amount), percent = /%|percent/.test(unit || "");
+    if (!(value > 0) || (percent ? value > 25 : value > 100)) return {invalid:true, percent};
+    const out = {delta:down ? -value : value, scope};
+    if (percent) out.percent = true;
+    else if (unit) out.unit = /^k/.test(unit) ? "kg" : "lb";
+    if (kind) out.kind = /^acc/.test(kind) ? "acc" : "main";
+    if (nextWeek) out.nextWeek = true;
+    return out;
+  }
+  // Shifts every plain planned weight (and its per-set targets) in the weeks of the scope. A weight said in the other
+  // unit is converted; a percentage rounds to 5 lb or 2.5 kg. A weight that would reach zero is left as it is.
+  function planBulkLoad(program, {delta, unit = null, percent = false, kind = null, scope = "program", currentWeek, week = currentWeek}, library = []) {
+    const [a, b] = weekRange(program, scope, currentWeek, week);
+    if (a > b) return {invalid:"There are no weeks left in this program to change. Nothing changed."};
+    const blocks = isolateWeeks(program, a, b), rows = [];
+    const round = (x, u, step) => Math.round(x / step) * step;
+    const shift = (w, u) => {
+      if (percent) return round(w * (1 + delta / 100), u, u === "kg" ? 2.5 : 5);
+      let d = delta;
+      if (unit && unit !== u) d = u === "kg" ? round(delta * 0.45359237, u, 0.5) : round(delta / 0.45359237, u, 1);
+      return Math.round((w + d) * 100) / 100;
+    };
+    let count = 0, skipped = 0;
+    for (const block of blocks.filter(x => x._target)) for (const day of block.days) for (const item of day.items) {
+      if (item.kind === "warmup" || (kind && item.kind !== kind)) continue;
+      const load = plainLoad(item.load);
+      if (!load) continue;
+      const w = Number(load.w), next = shift(w, load.u);
+      if (!(next > 0) || next > 2000) { skipped++; continue; }
+      if (next === w) continue;
+      const stale = item.setTargets && JSON.stringify(item.setTargets.base) !== JSON.stringify(setBase(item));
+      const before = item.load;
+      item.load = `${next} ${load.u}`;
+      if (item.setTargets && !stale && Array.isArray(item.setTargets.rows)) {
+        item.setTargets = {...item.setTargets, base:setBase(item), rows:item.setTargets.rows.map(r => {
+          const rw = Number(r.w);
+          if (!r.w || r.u !== load.u) return r;
+          const nw = shift(rw, r.u);
+          return nw > 0 && nw <= 2000 ? {...r, w:String(nw)} : r;
+        })};
+      }
+      count++;
+      if (rows.length < 6) rows.push({label:`${itemName(item, library)} · ${day.name}, week${block.weeks.length > 1 ? "s" : ""} ${block.weeks[0]}${block.weeks.length > 1 ? "–" + block.weeks.at(-1) : ""}`, before, after:item.load});
+    }
+    if (!count) return {invalid:skipped ? "That change would take your planned weights to zero or below. Nothing changed." : "There are no planned weights in that part of your plan to change. Nothing changed.", reason:skipped ? "zero" : "none"};
+    return {next:{...clone(program), blocks:finish(blocks)}, rows, count, skipped, weeks:[a, b]};
+  }
   // A planned exercise can carry one target per set, so set 2 can differ from set 1:
   // setTargets = {version:1, base:{exId, reps, load}, rows:[{t:"w"|"n", r, w, u}]}.
   // An empty r or w follows the exercise's own target. "base" records the exercise target the rows were written
@@ -2405,11 +2472,22 @@
   // "Make the second set of bench 10 reps tomorrow", "set 3 of squats to 225 for 5", "add a warm-up set to rows",
   // "remove the last set of curls from now on". Returns null for anything else. Scope is null when unsaid.
   function parseSetTargetChange(text) {
+    const request = setTargetChange(text);
+    if (!request) return request;
+    // "Add a set to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
+    // Past words ("I did", "was") keep a logged workout.
+    const t = normalize(text);
+    const m = /\b(?:(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)\b/.exec(t);
+    if (m && (request.scope !== "history" || !/\b(?:yesterday|ago|i did|i logged|i recorded|was|were|had|did)\b/.test(t))) return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1] || m[2] || m[3])};
+    return request;
+  }
+  function setTargetChange(text) {
     if (typeof text !== "string" || text.length > 240 || /[\r\n]/.test(text)) return null;
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach[:, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:please )?/, "");
     if (ADVICE.test(t) || /\b(?:and then|also| or )\b/.test(t)) return null;
-    const scope = scopeOf(t);
-    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|from now on|going forward|permanently|for good|every (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
+    // "Every week" or "each week" with no day is every workout, as "from now on" is.
+    const scope = scopeOf(t) || (/ (?:every|each) week$/.test(t) ? "program" : null);
+    const tail = String.raw`(?: (?:for |in |on )?(?:today(?:'s workout)?|tomorrow(?:'s workout)?|this week|next week|(?:next |on )?(?:sun|mon|tues|wednes|thurs|fri|satur)day|(?:every |each )(?:sun|mon|tues|wednes|thurs|fri|satur)day|on (?:sun|mon|tues|wednes|thurs|fri|satur)days|from now on|going forward|permanently|for good|(?:every|each) (?:time|week|workout)|(?:in|for) (?:my|the) (?:program|plan)|(?:in|for) all (?:my |future )?workouts|only))*$`;
     const ord = String.raw`(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th|last|final)`;
     const ordNum = w => ORD[w] ?? ({seventh:7, eighth:8, ninth:9, tenth:10, "7th":7, "8th":8, "9th":9, "10th":10})[w];
     const words = Object.keys(NUM).join("|");
@@ -2950,12 +3028,76 @@
           (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
-          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) return null;
+          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
+      // "Skip leg day this week", "drop my upper body workout", "make leg day a rest day": a planned day named by
+      // what it trains. The caller finds its weekday in the plan.
+      const K = `(${DAY_KIND_WORDS})(?: day| workout| session| training)`;
+      const named = (m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}${K}${where}$`).exec(body)) ||
+        (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+        (m = new RegExp(`^(?:take|have) ${own}${K} off$`).exec(body)) ||
+        (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
+      if (!named) return null;
+      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : null;
+      return {fromName:m[1] || m[2], remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
+    }
     const d = listDayRef(m[1]);
     if (!d || typeof d.dow !== "number") return null;
     const every = d.scope === "program" || /s$/.test(m[1]) && !/'s$/.test(m[1]), dated = d.scope === "date";
     const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : every ? "program" : dated ? "week" : null;
     return {dow:d.dow, remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {}), ...(!tail && dated && !every ? {upcoming:true, ...(d.next ? {nextDay:true} : {})} : {})};
+  }
+  // "Rename my Monday workout to Push Day", "call my Friday workout Leg Day", "rename Upper A to Push Day in my plan".
+  // A planned day's name, every week it appears. "Monday's workout" alone is a logged workout (see scopeOf), so the
+  // plan reads only "my Monday workout" or a plan word. fromName is checked against the plan by the caller.
+  function parseDayRename(text) {
+    const t = listWords(text);
+    if (!t || String(text).includes("?") || ADVICE.test(t)) return null;
+    const plan = " (?:in|on|for) (?:my |the |our )?(?:plan|program|schedule|routine|split)| every week| each week| from now on| going forward| for good| permanently";
+    const s = new RegExp(`(${plan})$`).exec(t), lead = new RegExp(`^(.+?)(${plan}) (to|as) (.+)$`).exec(t);
+    let body = s ? t.slice(0, s.index) : t, planWord = !!s;
+    if (!s && lead) { body = `${lead[1]} ${lead[3]} ${lead[4]}`; planWord = true; }
+    const WD = "(sun|mon|tues|wednes|thurs|fri|satur)day(s|'s)?";
+    const thing = "(?: (?:workouts?|sessions?|training day|training|day|lifting day|gym day))";
+    let m, dow = null, fromName = null, name;
+    if ((m = new RegExp(`^(?:rename|retitle|relabel|change the (?:name|title) of) (?:my |the |our )?(?:every |each )?${WD}${thing} (?:to|as) (.+)$`).exec(body)) ||
+        (m = new RegExp(`^(?:call|name) (?:my |the |our )?(?:every |each )?${WD}${thing} (?:as )?(.+)$`).exec(body)) ||
+        (m = new RegExp(`^(?:change|set|make) (?:my |the |our )?${WD}${thing}(?:'s)? (?:name|title) (?:to|as) (.+)$`).exec(body))) {
+      if (m[2] === "'s" && !planWord) return null;
+      dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1]);
+      name = m[3];
+    } else if ((m = /^(?:rename|retitle|relabel|change the (?:name|title) of) (?:my |the |our )?(.+?)(?: (?:workouts?|sessions?|day))? (?:to|as) (.+)$/.exec(body))) {
+      if (/\b(?:yesterday|today|tomorrow|last|this|next|previous|latest|recent|(?:sun|mon|tues|wednes|thurs|fri|satur)day)\b/.test(m[1])) return null;
+      fromName = m[1].replace(/^(?:workout|day|session) /, "").trim();
+      name = m[2];
+    } else return null;
+    name = name.replace(/^(?:the name |the title )?(?:to |as )?/, "").replace(/^["'“”‘’]+|["'“”‘’.!]+$/g, "").trim();
+    if (!name || name.length > 40 || /\b(?:workout|session|day) (?:to|as)\b/.test(name) || (fromName && (!fromName || fromName.length > 40))) return null;
+    const raw = String(text).trim(), at = raw.toLowerCase().lastIndexOf(name);
+    let shown = at >= 0 ? raw.slice(at, at + name.length) : name;
+    if (!/[A-Z]/.test(shown)) shown = shown.replace(/\b[a-z]/g, c => c.toUpperCase());
+    return {...(dow !== null ? {dow} : {fromName}), name:shown};
+  }
+  // Renames planned days: every day on that weekday, or every day with that name, across the whole program.
+  // Completed workouts keep the name they were logged with.
+  function planDayRename(program, {dow = null, fromName = null, name}) {
+    const want = String(fromName || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const hit = d => dow !== null ? d.dow === dow : String(d.name || "").toLowerCase().replace(/\s+/g, " ").trim() === want;
+    const blocks = clone(program?.blocks || []), rows = [];
+    let count = 0, same = 0;
+    for (const block of blocks) for (const d of block.days || []) {
+      if (!hit(d)) continue;
+      if (String(d.name || "") === name) { same++; continue; }
+      const before = d.name || "Workout";
+      d.name = name;
+      count++;
+      if (rows.length < 6) {
+        const weeks = `week${(block.weeks || []).length > 1 ? "s" : ""} ${(block.weeks || [])[0]}${(block.weeks || []).length > 1 ? "–" + block.weeks.at(-1) : ""}`;
+        rows.push({label:`${DAYS[d.dow].replace(/^./, c => c.toUpperCase())} · ${weeks}`, before, after:name});
+      }
+    }
+    if (!count) return {invalid:same ? `That workout is already called “${name}”. Nothing changed.` : dow !== null
+      ? `${DAYS[dow].replace(/^./, c => c.toUpperCase())} has no workout in your plan to rename. Nothing changed.` : `I couldn't find a workout called “${fromName}” in your plan. Nothing changed.`, reason:same ? "same" : "missing"};
+    return {next:{...clone(program), blocks}, rows, count};
   }
   // Removes the planned workout on one weekday in each week of the scope. Completed weeks are never touched; the
   // caller leaves out a week already started. A program keeps at least one workout a week.
@@ -3075,8 +3217,14 @@
     let tail = null, day = null, body = t, m;
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
+    // "Move curls to the end of Friday's workout": the day said inside the position is the same day said after it.
+    if ((m = /^(.+?) (?:to )?(?:the )?(start|beginning|end|top|bottom) of (?:my |the )?((?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:'s)?) (?:workouts?|sessions?)$/.exec(body)))
+      body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
+    // "Make bench the first exercise", "make deadlifts my last lift": the same as "do bench first".
+    if ((m = /^make (.+?) (?:the|my) (first|last|final) (?:exercise|lift|movement|thing)(?: (?:of|in) the (?:day|workout|session))?$/.exec(body)))
+      body = `do ${m[1]} ${m[2] === "first" ? "first" : "last"}`;
     let exercise, where, other = null;
     if ((m = /^(?:move|put|do|have|place) (.+?) (before|after|ahead of|right before|right after) (.+)$/.exec(body))) {
       exercise = listName(m[1]); other = listName(m[3]); where = /after/.test(m[2]) ? "after" : "before";
@@ -3673,6 +3821,13 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
+    // on that weekday when one is named; the tail isn't part of the exercise name.
+    const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
+    if (tail && !/\b(?:today|tomorrow|this|next)\b/.test(t)) {
+      const dow = tail[2] || tail[3];
+      return {from:from.trim(), to:to.trim().slice(0, tail.index).trim(), scope:"program", ...(dow ? {dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(dow)} : {})};
+    }
     return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
   }
   function parseEquipmentCap(text) {
@@ -3740,9 +3895,18 @@
   // change from what it is now. The lift, the signed change and any unit are read here; the app finds the weight
   // it changes from. A day, a set or a second lift is left to the other readers.
   function parseRelativeLoad(text) {
+    if (typeof text !== "string") return null;
+    // "Add 2 sets to bench every Friday", "on Fridays", "on Friday every week": that weekday in every week of the program.
+    const day = / (?:(?:on )?(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day|on (sun|mon|tues|wednes|thurs|fri|satur)days|on (sun|mon|tues|wednes|thurs|fri|satur)day (?:every|each) week)$/.exec(normalize(text).replace(/ please$/, ""));
+    if (!day) return relativeLoad(text);
+    const request = relativeLoad(normalize(text).replace(/ please$/, "").slice(0, day.index));
+    if (!request || request.scope) return null;
+    return {...request, scope:"program", dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(day[1] || day[2] || day[3])};
+  }
+  function relativeLoad(text) {
     const t = normalize(text).replace(/^(?:(?:hey |ok |okay )?coach\s*:? )?(?:(?:can|could|would) you )?(?:please )?/, "").replace(/ please$/, "");
     // "Do 2 more reps on curls" is a change, though questions also start with "do".
-    if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )reps? (?:on|for|of) /.test(t)) return null;
+    if (!t || t.length > 120 || ADVICE.test(t) && !/^do \S+ (?:more |extra |fewer |less )(?:reps?|sets?) (?:on|for|of) /.test(t)) return null;
     let scope = null, body = t;
     const later = / (?:from now on|going forward|moving forward|for good|permanently|(?:in |for )?every (?:workout|session|time|week)|each week|(?:in |for )?all (?:my )?(?:future )?workouts)$/.exec(body);
     const next = / (?:next time|(?:for |in )?(?:my )?next (?:workout|session)(?: only)?|next time only|just next time|just for next time)$/.exec(body);
@@ -3759,32 +3923,36 @@
       [new RegExp(String.raw`^go (up|down) ${n}${u} on ${lift}$`), 4, 2, 3, 1],
       [new RegExp(String.raw`^go ${n}${u} (heavier|lighter) on ${lift}$`), 4, 1, 2, 3],
     ];
-    // Reps: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps".
+    // Reps or sets: "add 2 reps to bench", "do two more reps on curls", "take a rep off squats", "increase bench by 2 reps",
+    // "add 2 sets to bench", "remove 2 sets from curls".
     const r = String.raw`(\d{1,2}|a|an|${Object.keys(NUM).join("|")})`;
-    const repForms = [
-      [new RegExp(String.raw`^(add|do) ${r} (?:more |extra )?reps? (?:to|on|for|onto) ${lift}$`), 3, 2],
-      [new RegExp(String.raw`^do ${r} (fewer|less) reps? (?:on|for|of) ${lift}$`), 3, 1, 2],
-      [new RegExp(String.raw`^(take|drop|cut|remove|knock) ${r} reps? (?:off(?: of)?|from) ${lift}$`), 3, 2],
-      [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
-      [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut) ${lift}(?: reps)? by ${r} reps?$`), 2, 3],
-    ];
-    for (const [re, liftAt, amountAt, dirAt] of repForms) {
-      const m = re.exec(body);
-      if (!m) continue;
-      const exercise = m[liftAt].trim();
-      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
-          new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
-      const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
-      const down = /^(?:decrease|lower|reduce|drop|cut|take|remove|knock|fewer|less)$/.test(word);
-      const amount = /^an?$/.test(m[amountAt]) ? 1 : num(m[amountAt]);
-      if (!Number.isInteger(amount) || amount <= 0 || amount > 10) return {exercise, scope, reps:true, invalid:true};
-      return {exercise, repDelta:down ? -amount : amount, scope};
+    for (const noun of ["rep", "set"]) {
+      const w = String.raw`${noun}s?`;
+      const countForms = [
+        [new RegExp(String.raw`^(add|do) ${r} (?:more |extra )?${w} (?:to|on|for|onto|of) ${lift}$`), 3, 2],
+        [new RegExp(String.raw`^do ${r} (fewer|less) ${w} (?:on|for|of) ${lift}$`), 3, 1, 2],
+        [new RegExp(String.raw`^(take|drop|cut|remove|knock) ${r} ${w} (?:off(?: of)?|from) ${lift}$`), 3, 2],
+        [new RegExp(String.raw`^(increase|raise|bump(?: up)?|up) ${lift}(?: ${noun}s)? by ${r} ${w}$`), 2, 3],
+        [new RegExp(String.raw`^(decrease|lower|reduce|drop|cut) ${lift}(?: ${noun}s)? by ${r} ${w}$`), 2, 3],
+      ];
+      for (const [re, liftAt, amountAt, dirAt] of countForms) {
+        const m = re.exec(body);
+        if (!m) continue;
+        const exercise = m[liftAt].trim();
+        if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
+            new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
+        const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
+        const down = /^(?:decrease|lower|reduce|drop|cut|take|remove|knock|fewer|less)$/.test(word);
+        const amount = /^an?$/.test(m[amountAt]) ? 1 : num(m[amountAt]);
+        if (!Number.isInteger(amount) || amount <= 0 || amount > (noun === "rep" ? 10 : 5)) return {exercise, scope, [noun === "rep" ? "reps" : "sets"]:true, invalid:true};
+        return {exercise, [noun === "rep" ? "repDelta" : "setDelta"]:down ? -amount : amount, scope};
+      }
     }
     for (const [re, liftAt, amountAt, unitAt, dirAt] of forms) {
       const m = re.exec(body);
       if (!m) continue;
       const exercise = m[liftAt].trim();
-      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then)\b/.test(exercise) ||
+      if (/\b(?:sets?|reps?|rest|calories|cals|kcal|protein|carbs?|fats?|fiber|water|steps|body ?weight|bodyweight|weight|goal|target|cardio|run|walk|day|days|week|weeks|workouts?|sessions?|program|plan|today|tomorrow|yesterday|and|or|then|all|every|each)\b/.test(exercise) ||
           new RegExp(String.raw`\b(?:${DAYS.join("|")})(?:'s|s)?\b`).test(exercise)) return null;
       const word = (dirAt ? m[dirAt] : m[1]).split(" ")[0];
       const down = /^(?:decrease|lower|reduce|drop|cut|take|knock|down|lighter)$/.test(word);
@@ -3802,6 +3970,18 @@
     if (!m) return null;
     const to = num(m[2] || m[3] || m[4] || m[5]), from = m[1] ? num(m[1]) : null;
     return Number.isInteger(to) && to >= 1 && to <= 7 ? {days:to, from} : null;
+  }
+  // "Add another training day on Saturday", "add a workout on Saturdays": a new planned day, filled from an existing one.
+  // scope is "program" with "every", a plural or "from now on", "week" with "this week", otherwise null (asked).
+  function parseAddTrainingDay(text) {
+    if (typeof text !== "string" || text.includes("?")) return null;
+    const t = normalize(text).replace(/[.!]+$/, "").replace(/ please$/, "");
+    if (ADVICE.test(t)) return null;
+    const m = /^(?:please |can you |could you |would you |i want to |i'd like to |id like to |let's |lets )?add (?:another|a|an|one more|1 more|an extra|one extra|a new) (?:extra |new )?(?:training day|training session|workout day|workout|session|lifting day|lifting session|gym day|day of training) (?:on|for) (?:a |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)day(s)?(?: (every week|each week|from now on|going forward|this week|this week only|next week))?(?: (?:to|in) my (?:plan|program|schedule|week))?$/.exec(t);
+    if (!m) return null;
+    const dow = ["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(m[1]);
+    const every = m[2] || /^add [a-z0-9 ]+ (?:on|for) (?:every|each) /.test(t) || /^(?:every week|each week|from now on|going forward)$/.test(m[3] || "");
+    return {dow, scope:every ? "program" : /^this week/.test(m[3] || "") ? "week" : m[3] === "next week" ? "week" : null, ...(m[3] === "next week" ? {nextWeek:true} : {})};
   }
   const CARDIO_MACHINE = [
     [/\b(?:treadmill)\b/, "treadmill"], [/\b(?:bike|cycling|bicycle)\b/, "bike"],
@@ -4108,6 +4288,9 @@
 
   function parseTime(text) {
     const t = normalize(text);
+    // "Make (all) my workouts 45 minutes" / "keep my workouts under 45 minutes": every workout in the plan.
+    const plural = /^(?:make|keep|set|cap|limit|change|get) (?:all (?:of )?)?(?:my |the |every )?(?:workouts|sessions|training days|lifting days)(?: (?:to|at|under|around|about|below|within))? (\d{2,3}) ?(?:min|mins|minutes)(?: (?:long|each|max|or less|tops))*$/.exec(t);
+    if (plural) return {minutes:Number(plural[1]), remaining:false, scope:"program"};
     if (!/\b(?:only (?:have|got)|i(?:'ve| have) (?:only )?got|have (?:only )?got|only)\b.*\b(?:min|minutes?|hour)|\b(?:shorter|too long|take too long|takes too long)\b/.test(t)) return null;
     const m = /\b(\d{2,3}|[a-z]+(?: [a-z]+)?) ?(?:min|minutes?)\b/.exec(t);
     let minutes = m ? (num(m[1]) || num(m[1].split(" ")[0]) + (num(m[1].split(" ")[1]) || 0)) : /\ban hour\b/.test(t) ? 60 : /\bhalf (?:an )?hour\b/.test(t) ? 30 : NaN;
@@ -4786,7 +4969,7 @@
     return {entry:hits[0]};
   }
   // The same entry eating a fraction (or a multiple) of what was logged. Unknown values stay unknown.
-  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat"]) {
+  function scaleFoodEntry(entry, factor, fields = ["cal", "protein", "carbs", "fat", "fiber", "sugar", "sodium"]) {   // fiber/sugar/sodium: from estimates and labels
     const next = {...entry};
     let scaled = 0;
     for (const key of fields) {
@@ -4795,7 +4978,7 @@
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) return null;
       const amount = Math.round(n * factor * 1000) / 1000;
-      if (amount > (key === "cal" ? 20000 : 2500)) return null;
+      if (amount > (key === "cal" ? 20000 : key === "sodium" ? 100000 : 2500)) return null;
       next[key] = amount; scaled++;
     }
     if (!scaled) return null;
@@ -5133,7 +5316,7 @@
   }
 
   const api = {normalize, scopeOf, intent, parseRelativeLoad, parseStartTodayWorkout, parseResumeActiveWorkout, isUnsupportedWorkoutStart, matchExercise, parseHistoryCorrection, planHistoryCorrection, parseExactSidedHistoryCorrection, isExactSidedHistoryLead, planReplace,parseFuturePhaseTarget,parseFuturePhaseActivity,parseFuturePhaseRoutine,parseFuturePhaseRoutineBundle,planFuturePhaseTarget,planFuturePhaseRoutineBundle,
-    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
+    planEquipmentCap, planShorten, cardioSeconds, cardioInterval, planDays, parseAddTrainingDay, planPrescription, planSetTarget, parseSetTargetChange, parseExerciseListChange, planExerciseListChange, parseExerciseMove, planExerciseMove, parseExerciseOrder, planExerciseOrder, parseDayMove, parseDayCopy, planDayMove, namedPlanDay, parseDayRemove, planDayRemove, parseDayRename, planDayRename, parseBulkLoad, planBulkLoad, parseDeload, planDeload, parseBuildToday, parseNoOutdoor, parseGearToday, parseRebuild, parseEmphasis, planEmphasis, parseNeverExercise, parseTravel, travelWindow, parseEasierToday, parseIntensity, planIntensity, parseScopedPrescription, activeSetTargets, materializeSetTargets, storeSetTargets, setTargetsSummary, normalizeSetRows, startingSetRows, planComparableFeedbackIncrease, parseRemaining, singleSetTargetEdit, parseSkipWorkingSet, extractProposal, applyOperations, estimateDayMinutes, feedbackSignals, feedbackProposal, hasWorkoutFeedbackWarning, explicitEffortOwner, automaticEffortReply, automaticCardioEarlyReply, parseReplace,
     parseEquipmentCap, parseDays, parseTime, parseCardioSection, parseCardioSplit, parseActivePhaseActivity, parseActivePhaseRoutine, parseActivePhaseRoutineBundle, parseUnscopedPhaseRoutineBundle, allocateCardioSplit, cardioSectionTiming, cardioMachine, parseGym, parseNamedSetCorrection, parseCurrentNamedSetStatus, parseNextSetTargets, parseNamedSavedSetNote, isNamedSetNoteReadRequest, parseCurrentNamedRoundStatus, parseSavedPortionIntake, parseBodyMeasurementReport, coachWorkoutRemainingRequested, parseGuidedPortionSnapshot, parseNutrition, planNutrition, scopeQuestion, weekRange, isolateWeeks};
   api.cardioExercise = cardioExercise;
   api.shiftSessionTime = shiftSessionTime;

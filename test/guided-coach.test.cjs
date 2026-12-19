@@ -239,6 +239,7 @@ test("guided check-in requires confirmation, uses the active set, and saves an a
 
 test("guided speech generates the actual cue with the selected coaching tone", async () => {
   const provider = {key:"fixture"};
+  // The legacy MP3 voice path, named explicitly: the default is now the Realtime voice (model-lifecycle.js).
   const result = await guidedSpeech(provider,"intense","cedar","Rest is over. Bench press, set two.", async (url, req) => {
     assert.equal(url, "https://api.openai.com/v1/audio/speech");
     const body = JSON.parse(req.body);
@@ -246,7 +247,7 @@ test("guided speech generates the actual cue with the selected coaching tone", a
     assert.equal(body.voice,"cedar");
     assert.match(body.instructions,/project hard and loud/i);
     return new Response("ID3 mock audio data");
-  });
+  }, {model:"gpt-4o-mini-tts"});
   assert.equal(result.toString(),"ID3 mock audio data");
   assert.equal(await guidedSpeech(provider,"calm","unknown","Test",() => assert.fail("Unexpected request")),null);
 });
@@ -521,7 +522,7 @@ test("voice comparison keeps the words constant while changing voice and deliver
   for (const style of ['intense','gymBro']) await coachAudio({key:'fixture'},style,'auto',async (_,request)=> {
     captures.push(JSON.parse(request.body));
     return new Response('ID3 mock mp3 audio');
-  });
+  }, {model:'gpt-4o-mini-tts'});
   assert.equal(captures[0].input,captures[1].input);
   assert.equal(captures[0].voice,'cedar');
   assert.equal(captures[1].voice,'verse');

@@ -99,10 +99,10 @@
     // A real question ("why does a longer warm-up…", "should I take a break this week") is never turned into an
     // action; only the two read intents answer questions.
     const asks = /^(?:what|why|how|when|where|which|who|is|are|does|do i|do you|should|would|am i|will)\b/.test(t) && !/^(?:what is next|what now|what next|how (?:much|long))\b/.test(t);
-    const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
+    const out = (intent, canonical, extra = {}) => asks && !["rest_left","next_info","schedule_read","volume_today","time_left"].includes(intent) ? null : ({intent, canonical, normalized:t, ...extra});
 
     // Safety words are never reinterpreted here.
-    if (/\b(?:hurt|hurts|pain|injur|dizzy|chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
+    if (/\b(?:hurt|hurts|pain|injur|dizzy|chest (?:pains?|tight|tightness|pressure|hurts?|feels|is)|tight chest|faint|numb|tingl|breath(?:e|ing) (?:hard|problem)|cannot breathe)\b/.test(t) && !/catch my breath/.test(t)) return null;
 
     // Break / pause the workout: many ways to say "hold on".
     const breakWords = /\b(?:pause(?: (?:my|the|this))? (?:workout|session|training|everything|it)|pause$|^pause\b|hold on|hang on|give me (?:a|1|another) (?:second|sec|minute|moment|min)|^1 (?:second|moment|minute)$|just a (?:second|minute|moment|sec)|wait (?:a|1) (?:second|minute|moment|sec)|^wait$|hold up|water break|bathroom break|restroom break|need a (?:break|breather|second|minute)|take a (?:break|breather|quick break)|catch my breath|breather|time ?out|stop (?:the |my )?(?:timer|clock|workout|everything) for (?:a|1) (?:second|minute|moment|sec)|be right back|brb)\b/;
@@ -145,7 +145,26 @@
         : word != null ? Number(word) : rirTail[2] != null ? Number(rirTail[2]) : rirTail[3] != null ? Number(rirTail[3]) : Math.round(10 - Number(rirTail[4]));
       if (Number.isInteger(rir) && rir >= 0 && rir <= 10) { effortRir = rir; setText = t.slice(0, rirTail.index).trim(); }
     }
-    // A finished set: reps with or without weight.
+    // Schedule reads (no workout needed): "what does my week look like", "what's my workout tomorrow", "what am I
+    // doing on Friday", "what's my next workout".
+    if (/^(?:what does|how does) (?:my|this|the) week look(?: like)?$|^what(?: is|'s)? (?:my|the) (?:schedule|plan|training|week)(?: for| this)? ?(?:this week|the week|week)?$|^what(?: is)? on (?:my|the) (?:plan|schedule|calendar)(?: this week)?$|^what am i doing this week$|^(?:show me )?my week$/.test(t))
+      return out("schedule_read", null, {action:"schedule_read", span:"week"});
+    // (Today has its own, fuller on-device brief; this handles other days.)
+    let sm = /^what(?: is)?(?: my)? (?:workout|training|session|plan)(?: for| on)? (tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$|^what am i (?:doing|training|lifting)(?: on)? (tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$|^what(?: is)? (?:on )?(?:for )?(tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/.exec(t);
+    if (sm) return out("schedule_read", null, {action:"schedule_read", span:"day", day:sm[1] || sm[2] || sm[3]});
+    if (/^what(?: is)? (?:my )?next (?:workout|session|training day)$|^when(?: is)? (?:my )?next (?:workout|session)$/.test(t))
+      return out("schedule_read", null, {action:"schedule_read", span:"next"});
+    // "Skip leg day this week" / "skip my workout on Friday": one week only, reviewed.
+    sm = /^(?:skip|cancel|drop|miss) (?:my |the |this week'?s? )?(?:(leg|legs|lower|lower body|upper|upper body|push|pull|chest|back|arm|arms|cardio|shoulder|shoulders) day|(?:workout|session) on (monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: this week)?$/.exec(t);
+    if (sm) return out("skip_day", null, {action:"skip_day", kind:sm[1] || null, day:sm[2] || null});
+    // "I missed yesterday's workout, reschedule it" / "make up my missed workout".
+    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)|^i (?:missed|skipped) (?:my |the |yesterday(?:'s| is|s)? )?(?:workout|session|training)(?: yesterday| on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?$/.test(t))
+      return out("missed", null, {action:"missed"});
+    // "Change my split to push pull legs": a new plan, built in the Builder.
+    sm = /^(?:change|switch|move|make) (?:my |the )?(?:split|program|plan|training)(?: split)? (?:to|into) (?:an? )?(push pull legs|ppl|upper lower|upper\/lower|full body|bro split|body part split)(?: split)?$/.exec(t);
+    if (sm) return out("new_split", null, {action:"new_split", split:sm[1]});
+    // A finished set: reps with or without weight. A short feeling at the end ("did 8 at 180, easy") isn't part of it.
+    if (effortRir == null) setText = setText.replace(/,? (?:easy|easily|super easy|pretty easy|hard|tough|smooth|solid|felt (?:easy|good|great|hard|heavy|light|fine))$/, "");
     const repsWeight = new RegExp(`^(?:i |just )?(?:did|got|hit|completed|finished|made|managed|knocked out|banged out|pumped out|squeezed out|ground out|that was|it was|logged|log)?(?: me)? ?(\\d{1,2})(?: reps?| times)?(?: (?:at|with|on|using|of|for)| x)? (\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?$`).exec(setText)
       || (m => m && [m[0], m[3], m[1], m[2]])(new RegExp(`^(?:i |just )?(?:did|got|hit|lifted|moved|put up|did the|went)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}? (?:for|x|times) (\\d{1,2})(?: reps?| times)?$`).exec(setText));
     if (repsWeight) {
@@ -169,14 +188,32 @@
       const n = Number(delta[2]), u = delta[3] ? UNITS[delta[3]] : unit;
       if (n > 0 && n <= 100) return out(down ? "weight_down" : "weight_up", down ? `take ${n} ${u === "kg" ? "kg" : "pounds"} off` : `add ${n} ${u === "kg" ? "kg" : "pounds"}`, {delta:down ? -n : n, unit:u});
     }
-    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|for the next sets?|on the next sets?|for the rest))?$`).exec(t);
+    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|then|please|for the next sets?|on the next sets?|for the rest))*$`).exec(t);
     if (absolute && !question) {
       const w = Number(absolute[1]), u = absolute[2] ? UNITS[absolute[2]] : unit;
+      // "Drop it to 85" right after talking about another lift means that lift.
+      if (w > 0 && w <= 2000 && ctx.focus && ctx.focus !== ctx.current && /\b(?:it|that|them|those)\b/.test(t))
+        return out("weight_named", `change my remaining ${ctx.focus} sets to ${w} ${u}`, {exercise:ctx.focus, weight:w, unit:u});
       if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
     }
-    if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question)
+    // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.
+    // So is a feeling with its own number ("too light, 105") or one that continues talk about another lift ("still too
+    // light" right after changing curls): the AI trainer resolves those from the conversation.
+    // Any other lift named anywhere in the sentence ("curls and rows both feel too easy") makes it not about this set.
+    const namedHere = exerciseIn(t, ctx), otherNamed = t.split(/\band\b|,|\bboth\b/).some(p => { const x = exerciseIn(p.trim(), ctx); return !!x && x !== ctx.current; });
+    const elsewhere = otherNamed || !!namedHere && namedHere !== ctx.current
+      || /\b\d{2,4}\b/.test(t) || (!namedHere && !!ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t));
+    // A feeling about another named lift ("these curls are too light"), or "still too light" right after changing one,
+    // steps that lift's unfinished sets — unless a number is given (the AI resolves those).
+    const heavyWords = /\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|too much weight)\b/, lightWords = /\b(?:too easy|way too easy|really easy|super easy|too light|felt light|feel light|feels light|could do more)\b/;
+    const stepTarget = /\b\d{2,4}\b/.test(t) || question ? null : namedHere && namedHere !== ctx.current ? namedHere
+      : !namedHere && ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t) ? ctx.focus : null;
+    // Only a short, single statement is handled here; anything longer is a conversation for the AI trainer.
+    if (stepTarget && ctx.active && t.split(" ").length <= 7 && !/\b(?:and|but|so|because)\b/.test(t) && (heavyWords.test(t) || lightWords.test(t)))
+      return out("weight_step", null, {action:"weight_step", exercise:stepTarget, heavier:!heavyWords.test(t)});
+    if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was too heavy", {heavier:false});
-    if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question)
+    if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was easy", {heavier:true});
     if (/^(?:make it|go|let us go|i want to go|i need to go|put more|more)? ?(?:heavier|lighter)(?: please| now| next set| on the next set)?$|^(?:go|let us go) (?:up|down) (?:in|on) weight$/.test(t))
       return out("weight_feel", /heavier|up/.test(t) ? "make it heavier" : "make it lighter", {heavier:/heavier|up/.test(t)});
@@ -216,7 +253,7 @@
       return out("rest_target", null, {action:"rest_target", delta:30, all:true});
     // Adding a lift today: "add lateral raises", "add face pulls at the end" (names checked against the library).
     cm = /^(?:let us |can you |please |also |i want to |could you )?(?:add|throw in|put in|include|tack on)(?: some| a few sets of| a couple sets of| an?)? (.+?)(?: at the end| to the end| after| too| as well| to (?:today|this workout|the workout)| today| please)*$/.exec(t);
-    if (cm && ctx.active && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
+    if (cm && ctx.active && !/\b(?:something|anything|stuff|that|this|it|them|one|those)\b/.test(cm[1]) && !/\b(?:\d|minutes?|seconds?|sets?|reps?|rest|pounds?|lb|kg|weight|set|warm ?up|drop set)\b/.test(cm[1]) && !/^(?:more|extra|additional|some more)\b/.test(cm[1]) && !exerciseIn(cm[1], ctx))
       return out("add_exercise", null, {action:"add_exercise", name:cm[1]});
     if (ctx.active && /^(?:remove|drop|skip|cut|delete|take out|lose) (?:the )?(?:last|final) (?:exercise|lift|movement|one)(?: today)?$/.test(t))
       return out("skip_last", null, {action:"skip_last"});
@@ -262,6 +299,24 @@
       if (/^(?:i |just )?(?:did|finished|completed|done with|have done)(?: my| the| a)?(?: \d{1,2} ?(?:minutes?|mins?|minute))?(?: of)? (?:warm ?up|cool ?down)(?: for \d{1,2} ?(?:minutes?|mins?))?$|^(?:warm ?up|cool ?down) (?:is )?(?:done|finished|complete)(?: \d{1,2} ?(?:minutes?|mins?))?$/.test(t))
         return out("phase", null, {action:"phase", phase, op:"done", minutes:mins ? Number(mins) : null});
     }
+    // Redesigning today (CO-§9): the Workout Builder makes the new part; lifts with logged sets always stay.
+    if (ctx.active && !asks) {
+      const focusWord = w => /^upper/.test(w) ? "upper" : /^lower|^leg/.test(w) ? "lower" : /^full|^total/.test(w) ? "full" : /^(?:cardio|conditioning|hiit)/.test(w) ? "conditioning" : null;
+      let rm = /^(?:make|turn|change|switch)(?: today| this(?: workout)?| it| today'?s workout| the workout)(?: into| to)? (?:an? )?(upper|lower|full|total|leg)[ -]?(?:body)?(?: workout| day| session)?(?: instead)?$/.exec(t)
+        || /^(?:replace|swap|switch|change) (?:today'?s?|this|the|my) (?:workout|session)(?: today)? (?:with|for|to|into) (?:some |a |an )?(cardio|conditioning|hiit|upper body|lower body|full body|legs|upper|lower)(?: workout| session| instead)?$/.exec(t)
+        || /^(?:let us |can we |i want to )?(?:just )?do (?:some )?(cardio|conditioning|upper body|lower body|legs|full body) (?:instead|today instead)$/.exec(t);
+      if (rm && focusWord(rm[1])) return out("redesign", null, {action:"redesign", focus:focusWord(rm[1])});
+      if (/^(?:make|turn) (?:today|this(?: workout)?|it|the workout) (?:into )?(?:a |an )?(?:recovery|easy|light|deload|active recovery|gentle) (?:workout|day|session)$|^(?:give me|i want|i need|let us do) (?:a |an )?(?:recovery|easy|light|active recovery|gentle) (?:workout|day|session)(?: today| instead)?$/.test(t))
+        return out("redesign", null, {action:"redesign", focus:"auto", feeling:"tired", recovery:true});
+      if (/^(?:give me|i want|let us do|can we do|i need|let us try) (?:something|a workout|a session) (?:different|else|new)(?: today| instead)?$|^(?:mix it up|switch it up|change it up)(?: today)?$/.test(t))
+        return out("redesign", null, {action:"redesign", focus:"auto"});
+      rm = /^(?:keep|leave) (?:the )?first (one|two|three|four|\d) (?:exercises?|lifts?|movements?)(?: and| but| then)? (?:change|replace|swap|redo|switch) (?:everything else|the rest|all the rest)$/.exec(t);
+      if (rm) return out("redesign", null, {action:"redesign", focus:"auto", keep:{one:1,two:2,three:3,four:4}[rm[1]] ?? Number(rm[1])});
+      rm = /^(?:add|give me|i want|throw in|let us do|can we do|i need) (?:some )?(?:more|extra|additional|some extra) (chest|back|shoulders?|delts|biceps|triceps|arms|legs|glutes|core|abs|quads|hamstrings)(?: work| exercises?| stuff| volume| training)?(?: today| at the end| too)?$|^(?:i want to )?(?:focus|hit) (?:more )?(?:on )?(?:my )?(chest|back|shoulders?|biceps|triceps|arms|legs|glutes|core|abs)(?: more)?(?: today)?$/.exec(t);
+      if (rm) { const g = (rm[1] || rm[2]).replace(/^shoulder$/, "shoulders").replace(/^delts$/, "shoulders").replace(/^abs$/, "core").replace(/^(?:quads|hamstrings)$/, "legs"); return out("add_focus", null, {action:"add_focus", group:g}); }
+      if (/^(?:make )?(?:this|today|it|the workout|this workout)(?: workout)? (?:a bit |a little |way )?(?:more challenging|harder|tougher|more intense)(?: without (?:adding|more|increasing|changing) (?:the )?(?:weight|load))?$|^(?:make it|make this) (?:a bit |a little )?harder without (?:adding|more) weight$/.test(t))
+        return out("harder", null, {action:"harder"});
+    }
     // Time limits: "get me out of here in 20 minutes", "I've got 30 minutes", "I need to be done in 25".
     const tl = /\b(?:get me out(?: of here)?|i need to (?:be done|leave|go|finish)|i have to (?:leave|go|be done)|i (?:have|have got|got)(?: only)?|only have|done|finish(?: up)?|wrap (?:it |this )?up|out of here) (?:in |within )?(?:about |like |maybe )?(\d{1,3}) ?(?:minutes?|mins?)\b/.exec(t.replace(/\bonly /g, ""));
     if (tl && ctx.active && !asks) { const n = Number(tl[1]); if (n >= 5 && n <= 180) return out("time_limit", `I only have ${n} minutes`, {minutes:n}); }
@@ -294,6 +349,9 @@
     // "Skip ahead to curls" / "jump to curls": go to that lift now, not remove it.
     m = /^(?:let us |can we |just )?(?:skip|jump|go|move|fast forward)(?: ahead| over| straight)? to (?:the |my )?(.+?)(?: now| next)?$/.exec(t);
     if (m && ctx.active) { const named = exerciseIn(m[1], ctx); if (named) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
+    // "Switch to curls", "I'm gonna do overhead press now instead", "let me do rows now".
+    m = /^(?:ok |okay |actually )?(?:(?:let us |can we |i want to |i will |i am going to |i am gonna |im gonna |gonna |let me )?switch (?:over )?to|(?:i am going to|i am gonna|im gonna|gonna|i will|let me|let us|i want to|can i|can we) do) (?:the |my |some )?(.+?)(?: now)?(?: instead)?(?: now)?$/.exec(t);
+    if (m && ctx.active && /\b(?:now|instead)$|switch/.test(t) && !/\b(?:sets?|reps?|minutes?|more|extra|first|last|after|before)\b|\d/.test(m[1])) { const named = exerciseIn(m[1], ctx); if (named && named !== ctx.current) return out("switch_to", `switch to ${named} now`, {exercise:named}); }
     // "Flip the order of rows and curls" / "do curls before rows": today's order only.
     m = /^(?:flip|swap|switch|reverse|trade)(?: around)? (?:the order of |the )?(.+?) and (.+?)(?: around| order)?$/.exec(t) || /^(?:let us |i want to |can we )?do (?:the |my )?(.+?) before (?:the |my )?(.+?)$/.exec(t);
     if (m && ctx.active) {
@@ -301,6 +359,8 @@
       if (a && bb && a !== bb) return out("reorder", null, {action:"reorder", first:a, second:bb, before:/\bbefore\b/.test(t)});
     }
     m = /^(?:let us |i want to |i am going to |i will |just )?(?:skip|pass on|do not want to do|i do not want to do|i am skipping|drop|ditch|no) (?:the |my |this )?(.+?)(?: today| this time)?$/.exec(t);
+    // "no it was 6" / "no, just skip it" are corrections or answers, not "no <exercise>".
+    if (m && /^no /.test(t) && /^(?:it|that|this|just|i|we|you|not|actually|wait|thanks|thank)\b/.test(m[1])) m = null;
     if (m && ctx.active && !/\b(?:rest|timer|set|sets|reps?)\b/.test(m[1]) && !/\b(?:after|before|everything|whatever|the rest|anything|all)\b/.test(m[1])) {
       const named = exerciseIn(m[1], ctx);
       if (named) return out("skip_exercise", `skip ${named}`, {exercise:named});
@@ -322,10 +382,14 @@
     if (/^(?:remove|delete|drop|cut|ditch|get rid of|take out|lose) (?:this|that|the current)(?: exercise| lift| one| movement)?$/.test(t) && ctx.active && ctx.current)
       return out("skip_exercise", `skip ${ctx.current}`, {exercise:ctx.current});
     // Undo and corrections.
-    if (/^(?:actually |no |wait |hmm |nah )?(?:undo(?: (?:that|it|the last (?:one|set|change)))?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|revert(?: that| it)?|go back|put it back|change it back|switch it back|set it back|back to (?:how|the way) it was|go back to (?:what|how) (?:i|it|we) (?:was|were|had)(?: doing| it)?(?: before)?|go back to (?:the way|how) it was(?: before)?|leave it (?:like|as) it was|i liked it better before)$/.test(t))
+    if (/^(?:actually |no |wait |hmm |nah )?(?:undo(?: (?:that|it|the last (?:one|set|change)|the one before(?: that)?|that one too|one more|again))?(?: again| too| as well)?|take (?:that|it) back|scratch that|that is wrong|that was wrong|i did not mean (?:that|to)|wrong one|oops|my bad|reverse that|revert(?: that| it)?|go back|put it back|change it back|switch it back|set it back|back to (?:how|the way) it was|go back to (?:what|how) (?:i|it|we) (?:was|were|had)(?: doing| it)?(?: before)?|go back to (?:the way|how) it was(?: before)?|leave it (?:like|as) it was|i liked it better before)$/.test(t))
       return out("undo", "undo that");
+    // "Make it 4" alone could mean sets, reps or pounds; only "make it 4 reps" is a rep correction here.
     m = /^(?:no |actually |wait |sorry )?(?:it was|that was|make (?:it|that)|i meant|i actually did|i did|correction) (\d{1,2})(?: reps?)?(?: not \d{1,2})?$/.exec(t);
-    if (m && /^(?:no|actually|wait|sorry|i meant|correction|make)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
+    if (m && /^(?:no |actually |wait |sorry )?make (?:it|that) \d{1,2}(?: not \d{1,2})?$/.test(t)) m = null;
+    // A correction right after logging a set fixes that set's reps (same path as "that last set was actually 7").
+    if (m && /^(?:no|actually|wait|sorry|i meant|correction)/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {action:"correct_last", reps:Number(m[1])});
+    if (m && /^make/.test(t)) return out("correct_reps", `that was ${Number(m[1])} reps`, {reps:Number(m[1])});
     return null;
   }
 

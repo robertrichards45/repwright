@@ -10,8 +10,20 @@ on:
         description: "Most AI requests this run"
         default: "40"
       budget_usd:
-        description: "Cumulative real-AI test budget in USD"
+        description: "Cumulative real-AI test budget in USD (owner approved $15 on 2026-12-19)"
+        default: "15"
+      price_multiplier:
+        description: "Cost estimate multiplier for the server's Coach model (1 = gpt-4.1-mini, 5 = gpt-4.1)"
         default: "5"
+      suite:
+        description: "conversation (short rounds) or dialogues (multi-turn conversations)"
+        default: "conversation"
+      dialogues:
+        description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
+        default: ""
+      dialogue_set:
+        description: "Which conversations: core (d001-d100), app (a001-a040), new (b001-b040, held-out set 3), set4 (c001-c040, held-out set 4), all (core+app) or everything"
+        default: "core"
   push:
     tags: ['real-ai-*']
 permissions:
@@ -25,11 +37,15 @@ jobs:
   real-ai:
     if: github.repository == 'robertrichards45/repwright'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 170
     env:
       REPWRIGHT_LIVE_URL: https://repwright-production.up.railway.app
-      REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || '40' }}
-      REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '5' }}
+      REPWRIGHT_LIVE_AI_CAP: ${{ github.event.inputs.ai_cap || (contains(github.ref_name, 'dialogues') && '600') || '40' }}
+      # A tag such as real-ai-dialogues-all-<n> runs the dialogue suite (all / app / core conversations) without the form.
+      SUITE: ${{ github.event.inputs.suite || (contains(github.ref_name, 'dialogues') && 'dialogues') || 'conversation' }}
+      DIALOGUE_SET: ${{ github.event.inputs.dialogue_set || (contains(github.ref_name, '-all-') && 'all') || (contains(github.ref_name, '-app-') && 'app') || 'core' }}
+      REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '15' }}
+      REPWRIGHT_PRICE_MULTIPLIER: ${{ github.event.inputs.price_multiplier || '5' }}
       REPWRIGHT_LIVE_LEDGER: ${{ github.workspace }}/ledger/real-ai-ledger.json
       REPWRIGHT_LIVE_REPORT: ${{ github.workspace }}/report/real-ai-report.json
     steps:
@@ -51,7 +67,17 @@ jobs:
           if [ -n "$id" ]; then gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > /tmp/ledger.zip && unzip -o -q /tmp/ledger.zip -d ledger || true; fi
           [ -f ledger/real-ai-ledger.json ] && python -c "import json;d=json.load(open('ledger/real-ai-ledger.json'));print(f'Spent so far: \${d.get(\"spent_usd\",0):.3f}')" || echo "No earlier ledger"
       - name: Real-AI Coach conversation
+        if: ${{ (github.event.inputs.suite || 'conversation') == 'conversation' }}
         run: python test/real_ai_coach_conversation.py
+      - name: Real-AI Coach multi-turn dialogues
+        if: ${{ github.event.inputs.suite == 'dialogues' }}
+        env:
+          DIALOGUES: ${{ github.event.inputs.dialogues }}
+          DIALOGUE_SET: ${{ github.event.inputs.dialogue_set }}
+        run: |
+          python test/real_ai_coach_dialogues.py || status=$?
+          python test/coach_dialogue_quality.py report/real-ai-report.json report/dialogue-transcripts.md || true
+          exit ${status:-0}
       - name: Show the report (no secrets in it)
         if: always()
         run: |

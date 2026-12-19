@@ -3,6 +3,15 @@ import asyncio
 import os
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -59,7 +68,7 @@ async def finished_sparse_set_preserves_label(browser):
     assert empty=={"id":"unrecorded-set-1","t":"n","r":"","w":"","u":"lb","done":False}
     assert (actual["id"],actual["r"],actual["w"],actual["feedback"]["note"])==("recorded-set-2","8","135",private_note)
     assert not active.get("restEnd")
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     recap=page.locator("#sheet")
     await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     await recap.get_by_role("link",name="View session",exact=True).click()
@@ -252,7 +261,7 @@ async def named_sided_history_correction_requires_exact_new_evidence(browser):
         setCount:1,prs:[],exercises:[legacy]});
     }""")
     await page.reload()
-    await page.get_by_role("button",name="Finish",exact=True).first.click()
+    await _finish_tap(page, page.get_by_role("button",name="Finish",exact=True).first)
     recap=page.get_by_role("dialog")
     await expect(recap.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     await recap.get_by_role("link",name="View session",exact=True).click()

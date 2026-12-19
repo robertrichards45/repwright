@@ -15,6 +15,21 @@ async def main():
         page.on("request",lambda r:writes.append(r.url) if r.method not in ("GET","HEAD") else None)
         await page.goto(BASE+"/#today")
         notice=page.get_by_role("region",name="What's new in BeyondRep")
+        # A brand-new install sees the welcome, not historical release notes (owner decision 2026-12-18).
+        await expect(page.get_by_role("region",name="Get started")).to_be_visible()
+        await expect(notice).to_have_count(0)
+        await page.reload()
+        await expect(notice).to_have_count(0)
+        # An existing install (saved state) that hasn't seen this release still gets the announcement.
+        # Let the first-visit service worker take control (it reloads the page once) before simulating it,
+        # or that reload re-runs the fresh-install path after the simulated state is written.
+        await page.evaluate("()=>navigator.serviceWorker.ready")
+        await page.wait_for_function("()=>!!navigator.serviceWorker.controller")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady?.()!==false&&!!window.__rw?.state.S")
+        await page.wait_for_timeout(300)
+        await page.evaluate("""async()=>{await RWDB.put('kv','state',JSON.parse(JSON.stringify(window.__rw.state.S)));
+          for(const [k] of await RWDB.all('kv')) if(String(k).startsWith('whatsNewSeen:')) await RWDB.del('kv',k);}""")
+        await page.reload()
         await expect(notice).to_be_visible()
         await page.evaluate("()=>navigator.serviceWorker.ready")
         await page.evaluate("()=>RWDB.put('kv','whatsNewSeen:workout-tools-2026-12-07',true)")

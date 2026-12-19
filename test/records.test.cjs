@@ -106,6 +106,22 @@ test("milestones: active weeks, this week vs last week, recent records; rest wee
   assert.strictEqual(R.milestones([], now).activeWeeks, 0);
 });
 
+test("recent milestones sort and label by workout day, not date-only placeholders", () => {
+  const day = d => new Date(2026, 11, d).getTime(), now = day(12)+3600e3;
+  const row = (id, start, workoutDay, dateOnly=false) => ({id,start,workoutDay,dateOnly,
+    prs:[{name:id,text:"New best"}]});
+  const sessions = [
+    row("older date-only",day(20),day(7),true),
+    row("newer date-only",day(2),day(10),true),
+    row("timed",day(9)+3600e3,day(9)),
+    row("unverified date-only",day(11),NaN,true),
+  ];
+  const result = R.milestones(sessions,now,8,()=>0,{sessionDay:s=>s.workoutDay});
+  assert.deepStrictEqual(result.recent.map(r=>[r.session,r.date]),[
+    ["newer date-only",day(10)],["timed",day(9)],["older date-only",day(7)]]);
+  assert.equal(result.recordsThisMonth,3);
+});
+
 test("corrected history only rebuilds dependent badges, preserving unrelated raw data",()=>{
   const prior=sess(4,ex([set(100,8)]),{source:"repwright"});
   const old=sess(3,ex([set(120,8)]),{source:"repwright",prs:[{exId:"bench",type:"load",text:"old"}],
@@ -194,4 +210,19 @@ test("strength estimates use only finished, bounded, comparable evidence per ses
   assert.strictEqual(result[1].points[0].estimate,210);
   assert.deepStrictEqual(R.strengthEstimateSeries(rows,"other",{now:T}),[]);
   assert.strictEqual(JSON.stringify(rows),before);
+});
+
+test("date-only strength evidence uses the verified entered day instead of a placeholder time", () => {
+  const exercise=ex([set(100,5)]), day=T-DAY;
+  const rows=[
+    sess(-1,exercise,{id:"provided-day",dateOnly:true,day:T}),
+    sess(1,exercise,{id:"future-day",dateOnly:true,day:T+DAY}),
+    sess(1,exercise,{id:"damaged-day",dateOnly:true}),
+    sess(-1,exercise,{id:"timed-future",day}),
+    sess(1,exercise,{id:"timed-past",day})
+  ];
+  const input=JSON.stringify(rows);
+  const result=R.strengthEstimateSeries(rows,"bench",{now:T,day:s=>s.day,dateOnlyDay:s=>s.day});
+  assert.deepStrictEqual(result[0].points.map(x=>[x.sessionId,x.date]),[["timed-past",day],["provided-day",T]]);
+  assert.strictEqual(JSON.stringify(rows),input);
 });

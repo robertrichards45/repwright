@@ -4,6 +4,11 @@ const fs = require("fs");
 const path = require("path");
 const { timingSafeEqual, createHash, createHmac } = require("node:crypto");
 const { selectProvider, requestCompletion, completeForFeature, ProviderError } = require("./ai-provider");
+const { liveModel, retirement } = require("./model-lifecycle");
+function retiringModels(env = process.env) {
+  const names = ["OPENAI_MODEL", "OPENAI_REALTIME_MODEL", ...Object.keys(env).filter(k => /^OPENAI_MODEL_[A-Z_]+$/.test(k))];
+  return [...new Set(names)].map(k => ({k, r:retirement(String(env[k] || "").trim())})).filter(x => x.r).map(({k, r}) => ({variable:k, ...r}));
+}
 const { createGenericSpeechCache } = require("./generic-speech-cache");
 const { createUsageLedger } = require("./ai-usage");
 const { createRequestGate, createRouteWindow } = require("./ai-request-limits");
@@ -11,6 +16,7 @@ const requestGate = createRequestGate(process.env);
 if (requestGate.invalid.length) console.warn("AI paused: invalid limit settings:", requestGate.invalid.join(", "));
 
 const { lookup, barcodeValid } = require("./barcode");
+const { webBuildFingerprint, minNativeVersion, appFiles, stampServiceWorker } = require("./web-build");
 const { coachAudio, guidedSpeech, speechModel, previewCue, recurringCueSpec } = require("./coach-voice");
 const { startCoachCall } = require("./live-coach");
 const MODEL_CHECK = require("./model-compare");
@@ -61,6 +67,14 @@ function testBudgetLeft(now = new Date()) {
   return true;
 }
 const PUB = path.join(__dirname, "public");
+// Automatic updates: computed once per process (a deploy starts a new process with the new files).
+const WEB_BUILD = webBuildFingerprint(PUB), MIN_NATIVE = minNativeVersion();
+const SW_STAMPED = (() => {
+  try {
+    const body = Buffer.from(stampServiceWorker(fs.readFileSync(path.join(PUB, "sw.js"), "utf8"), WEB_BUILD, appFiles(PUB)), "utf8");
+    return {body, etag:`"sw-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`};
+  } catch { return null; }
+})();
 const {createDeviceAccess, equalSecret, cookie, PENDING_COOKIE} = require("./ai-device-access");
 const DEVICE_ACCESS = createDeviceAccess(process.env.RW_AI_ACCESS_FILE,process.env.RW_AI_ACCESS_ADMIN_KEY,{publicDir:PUB,warn:console.warn});
 function sameDeviceOrigin(req){
@@ -104,8 +118,8 @@ function usageSummary() {
   } catch { return null; }
 }
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
-function completeAi(feature, options, imageCount = 0) {
-  return completeForFeature(PROVIDER, feature, {...options,
+function completeAi(feature, options, imageCount = 0, modelFeature = feature) {
+  return completeForFeature(PROVIDER, modelFeature, {...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }
@@ -213,7 +227,9 @@ async function aiTask(b) {
       const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
         .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500})};
+      // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
+      const strong = b.tier === "strong";
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard"};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";
@@ -269,14 +285,18 @@ const server = http.createServer(async (req, res) => {
       const protectedAI=!!(PASS||DEVICE_ACCESS.enabled);
       return send(res, 200, {
         ok:true, ai:!!(PROVIDER && protectedAI && !requestGate.paused), aiPaused:requestGate.paused,
-        passcode:protectedAI&&!device?.authorized, model:protectedAI ? PROVIDER?.model || null : null,
+        passcode:protectedAI&&!device?.authorized, model:protectedAI ? (PROVIDER ? liveModel(PROVIDER.model) : null) : null,
+        // Models named in Railway variables that OpenAI is retiring (swapped automatically on the shutdown day).
+        ...(protectedAI && retiringModels().length ? {modelRetirements:retiringModels()} : {}),
         provider:protectedAI ? PROVIDER?.name || null : null,
         ...(device?{deviceAccess:{enabled:true,authorized:device.authorized,pending:device.pending}}:{}),
         reports:FEEDBACK.enabled, diagnostics:DIAG.enabled, owner:!!DIAG.ownerReady, audioCache:audioCacheReady, guidedCueLookup:audioCacheReady,
         limits:{perMinute:PER_MINUTE, daily:requestGate.dailyLimit > 0 ? requestGate.dailyLimit : null},
         disabled:SWITCHES.disabled,
         // BR3-20: which deployed commit is answering, so incidents name the exact build. Public anyway (open repository).
-        commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null
+        commit:/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || "") ? process.env.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : null,
+        // Automatic updates: the deployed web app's content fingerprint, and the oldest compatible iPhone app version.
+        web:WEB_BUILD, minNative:MIN_NATIVE
       }, undefined, {"Cache-Control":"no-store",...(device?.renewCookie?{"Set-Cookie":device.renewCookie}:{})});
     }
     if (p.startsWith("/api/ai-access/")) {
@@ -437,7 +457,7 @@ const server = http.createServer(async (req, res) => {
           }
         }
         if (p === "/api/live-coach") {
-          const sdp = await voiceAttempt("realtime-connect", process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5",
+          const sdp = await voiceAttempt("realtime-connect", liveModel(process.env.OPENAI_REALTIME_MODEL?.trim() || "gpt-realtime-1.5"),
             () => startCoachCall(PROVIDER,body));
           return send(res, 200, sdp, "application/sdp", {"Cache-Control":"no-store"});
         }
@@ -501,6 +521,14 @@ const server = http.createServer(async (req, res) => {
       return serveFile(res, f, "public, max-age=2592000");
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, {error:"Method not allowed."}, "application/json", {Allow:"GET, HEAD"});
+    // The service worker is stamped with the web build: cache name and precache list follow the deployed files.
+    if (p === "/sw.js" && SW_STAMPED) {
+      const match = String(req.headers["if-none-match"] || "");
+      const headers = {"Content-Type":"text/javascript; charset=utf-8", "Cache-Control":"no-cache", ETag:SW_STAMPED.etag};
+      if (match.split(/\s*,\s*/).some(tag => tag === SW_STAMPED.etag || tag === `W/${SW_STAMPED.etag}`)) { res.writeHead(304, headersWith(headers)); return res.end(); }
+      res.writeHead(200, headersWith({...headers, "Content-Length":SW_STAMPED.body.length}));
+      return res.end(req.method === "HEAD" ? undefined : SW_STAMPED.body);
+    }
     let f = path.normalize(path.join(PUB, p === "/" ? "index.html" : p));
     if (!f.startsWith(PUB + path.sep)) return send(res, 403, "Forbidden", "text/plain");
     if (!fs.existsSync(f)) f = path.join(PUB, "index.html");

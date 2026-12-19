@@ -196,6 +196,47 @@ async def main():
         changed=[d for d,rows in after_days if dict(before_days).get(d)!=rows]
         assert len(after_days)==len(before_days) and len(changed)==1 and dict(after_days)[changed[0]][:-1]==dict(before_days)[changed[0]]
         assert dict(after_days)[changed[0]][-1]["cal"]==40
+        # Renaming and removing affect only the reusable preset, never the diary.
+        await p.locator("[data-premium=savedMeals]").click()
+        await p.get_by_role("button",name="Rename",exact=True).click()
+        rename=p.get_by_role("dialog",name="Rename saved meal")
+        await expect(rename.get_by_role("button",name="Save name")).to_be_disabled()
+        await rename.get_by_label("Meal name").fill("Lunch to go")
+        original=await p.evaluate("async()=> (await RWDB.get('kv','state')).savedMeals[0]")
+        assert original["name"]=="Lunch"
+        # An unrelated preset and settings from another tab survive.
+        await p.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          s.savedMeals.push({id:'other-preset',name:'Snack elsewhere',items:[]});
+          s.testMealSetting='peer edit';
+          await RWDB.put('kv','state',s);
+        }""")
+        await rename.get_by_role("button",name="Save name").click()
+        await expect(p.get_by_text("Lunch to go",exact=True)).to_be_visible()
+        await expect(p.get_by_text("Snack elsewhere",exact=True)).to_be_visible()
+        stored=await p.evaluate("()=>RWDB.get('kv','state')")
+        assert stored["savedMeals"][0]=={**original,"name":"Lunch to go"} and stored["testMealSetting"]=="peer edit"
+        target=p.locator(".li").filter(has=p.get_by_text("Lunch to go",exact=True))
+        await target.get_by_role("button",name="Remove",exact=True).click()
+        removal=p.get_by_role("dialog",name="Remove saved meal")
+        await removal.get_by_role("button",name="Cancel",exact=True).click()
+        assert (await p.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]==stored["savedMeals"]
+        await target.get_by_role("button",name="Remove",exact=True).click()
+        await p.evaluate("""async()=>{
+          const s=await RWDB.get('kv','state');
+          s.savedMeals[0].items[0].cal=81;
+          await RWDB.put('kv','state',s);
+        }""")
+        await removal.get_by_role("button",name="Remove saved meal",exact=True).click()
+        await expect(p.locator(".toast")).to_contain_text("The saved meal changed")
+        assert (await p.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"][0]["items"][0]["cal"]==81
+        await p.reload()
+        await p.locator("[data-premium=savedMeals]").click()
+        await target.get_by_role("button",name="Remove",exact=True).click()
+        await removal.get_by_role("button",name="Remove saved meal",exact=True).evaluate("b=>{b.click();b.click();}")
+        await expect(p.locator(".toast")).to_contain_text("Saved meal removed.")
+        assert (await p.evaluate("()=>RWDB.get('kv','state')"))["savedMeals"]==[stored["savedMeals"][1]]
+        assert await p.evaluate("()=>RWDB.all('meals')")==after_days
         print("PASS barcode nutrition scaling and reusable meals without duplicate taps or stale dates")
         assert not errors, errors
         await browser.close()

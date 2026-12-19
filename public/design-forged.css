@@ -1,0 +1,202 @@
+/* BeyondRep · Forged Performance — release polish layer (Claude UI lane, 2026-12-18).
+   Loaded last, after design-premium.css. Presentation only: no element is hidden, removed or reordered, so every
+   control that scripts and tests address stays in the DOM and reachable. Each block names the audit finding it fixes
+   (docs/UI_POLISH_REGISTER.md). Keep new screen polish here rather than in the inline block in index.html so this
+   lane does not collide with feature owners. */
+
+/* UI-01 · Train: each exercise card ended in up to nine wrapped chips (How it felt, Add set, Swap, Rest timer, Set
+   options, Warm-ups, Weight calculator, Equipment busy, Check my form), four to five rows of buttons per exercise.
+   They now sit on one swipeable row with an edge fade, so the set table stays the focus. Order is unchanged: the two
+   most-used actions stay first. Large text keeps the wrapped layout so nothing needs precise horizontal swiping. */
+.exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;
+  scroll-snap-type:x proximity;scrollbar-width:none;gap:8px;margin-inline:-2px;padding:2px 28px 4px 2px;
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
+.exc>.row:has(>[data-act="exerciseFeedback"])::-webkit-scrollbar{display:none}
+.exc>.row:has(>[data-act="exerciseFeedback"])>*{flex:none;scroll-snap-align:start;white-space:nowrap}
+:root[data-ts-large] .exc>.row:has(>[data-act="exerciseFeedback"]){flex-wrap:wrap;overflow:visible;padding-right:2px;-webkit-mask-image:none;mask-image:none}
+
+/* UI-02 · Today hero: Edit today / Preview plan / Music / Not today? wrapped with one orphan on its own line on
+   narrow phones and at larger text. Lay them out as an even grid that wraps in pairs. */
+@media(max-width:400px){.today-work .fp-work-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}}
+:root[data-ts-large] .today-work .fp-work-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+
+/* UI-03 · Today shortcuts: "Weekly review" wrapped to two lines beside one-line Plans and History. Keep all three
+   labels on one line; tighten the icon gap first, and stack icon over label only when space runs out. */
+.today-shortcuts a{white-space:nowrap;gap:5px;padding-inline:6px}
+@media(max-width:375px){.today-shortcuts a{white-space:normal}}
+
+/* UI-04 · Plan: rows with an illustration were indented and rows without one were not, so exercise names zig-zagged
+   down the list. Rows without art keep the same 40 px slot with a quiet neutral mark. Warm-up and cool-down rows
+   are not exercises and stay flush. */
+.plan-exercises .li:not(.plan-ex-art):not(.plan-phase-item){display:flex;align-items:center;gap:12px}
+.plan-exercises .li:not(.plan-ex-art):not(.plan-phase-item)::before{content:"";flex:none;box-sizing:border-box;width:40px;height:40px;border-radius:11px;
+  background:radial-gradient(circle at 50% 50%,light-dark(rgba(20,21,24,.22),rgba(255,255,255,.2)) 0 3px,transparent 3.5px),
+    light-dark(linear-gradient(180deg,#f3f4f6,#e7e9ec),radial-gradient(circle at 50% 35%,#22252b,#111215 80%));
+  border:1px solid var(--pv-hair,var(--line))}
+
+/* UI-05 · Wide screens (Galaxy Fold inner screen, iPad compatibility mode, desktop browser) without the side rail:
+   a 980 px column made 900 px-wide buttons and 120-character lines. Hold the reading column to a phone-like measure
+   and centre the bottom tab bar's items under it. The rail layout (foldable_layout_accept) is untouched. */
+@media (min-width:600px) and (not ((min-width:900px) or ((min-width:740px) and (min-aspect-ratio:5/4)))){
+  main{max-width:720px}
+  nav.tabs{padding-inline:max(6px,calc((100vw - 640px) / 2))}
+  header.top{padding-inline:max(16px,calc((100vw - 720px) / 2 + 16px))}
+  .thumbbar.train-dock{max-width:720px;margin-inline:auto}
+}
+@media (min-width:900px),(min-width:740px) and (min-aspect-ratio:5/4){main{max-width:820px}}
+
+/* UI-06 · Small type floor: chart week labels were 9 px and the narrow-screen set table and tab labels 9 px.
+   Raise to 10 px (still fits five tabs at 320 px wide). */
+@media(max-width:420px){.bars .bl{font-size:calc(10px * var(--ts,1))}}
+@media(max-width:320px){nav.tabs a{font-size:calc(10px * var(--ts,1));letter-spacing:-.01em}.sets th{font-size:calc(10px * var(--ts,1))}}
+
+/* UI-09 · 320 px phones (iPhone SE 1st gen, 200% zoom): the set-number column was 30 px but its button is 36 px, so
+   the button ran 6 px under the weight field. Give the column the button's width. */
+@media(max-width:320px){.sets th:first-child,.sets td:first-child{width:38px}}
+
+/* UI-14 · First run: the welcome offered five equal tiles in a two-column grid, leaving "Start blank workout" alone
+   under an empty cell and no clear first step. The recommended path (Build a plan with Coach) carries the accent;
+   an odd last option spans the row as a lighter inline choice. */
+.fp-welcome .fp-quick>:first-child{border-color:light-dark(rgba(194,13,38,.45),rgba(255,74,96,.5));
+  background:radial-gradient(120% 120% at 100% 0%,var(--pv-acc-soft,rgba(226,24,52,.13)),transparent 70%),var(--surf)}
+.fp-welcome .fp-quick>:last-child:nth-child(odd){grid-column:1/-1;display:flex;align-items:center;gap:10px;min-height:48px;padding-block:10px}
+
+/* UI-15 · Coach page: on phones the two hero actions split the row and "Build a program with Coach" wrapped onto two
+   centred lines beside a one-line "Talk to Coach". Stack them full width on phones; the AI coach style line
+   balances its wrap instead of leaving one word behind. */
+@media(max-width:430px){.fp-coach-hero .coach-primary-actions>*{flex:1 1 100%}}
+.fp-coach-hero .fp-coach-top .fp-sub{text-wrap:balance}
+
+/* UI-16 · Exercise details without a verified picture say so (instead of an unexplained gap). */
+.ex-art-none{display:flex;align-items:center;gap:10px;margin:0;padding:10px 12px;border:1px dashed var(--pv-hair,var(--line));border-radius:var(--r-sm,12px)}
+.ex-art-none::before{content:"";flex:none;width:28px;height:28px;border-radius:8px;background:radial-gradient(circle,light-dark(rgba(20,21,24,.3),rgba(255,255,255,.28)) 0 2.5px,transparent 3px),light-dark(#eceef1,#191b1f)}
+
+/* UI-17 · Active workout: the exercise you're on is unmistakable, finished exercises step back, the set you're about to
+   do is marked in the table, a logged set confirms itself, and the progress line carries a percentage. Markers only
+   (exc-current, exc-done, set-next, set-just); logging, timers and Guided are unchanged. */
+.exc.exc-current{box-shadow:var(--pv-shadow),0 0 0 1.5px light-dark(rgba(194,13,38,.55),rgba(255,74,96,.6))}
+.exc-status{display:flex;align-items:center;gap:6px;margin:0 0 6px;font:700 calc(12px * var(--ts,1))/1.2 "Barlow Condensed","Inter",sans-serif;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--pv-acc-text,var(--acc))}
+.exc.exc-done .exc-status{color:light-dark(#1f7a45,#5fd08f)}
+.exc.exc-done:not(.exc-current){opacity:.82}
+.exc.exc-done:not(.exc-current) .sets{filter:saturate(.7)}
+.sets tr.set-next td:first-child .typ{box-shadow:0 0 0 2px light-dark(#c20d26,#ff4a60)}
+.sets tr.set-next td{background:light-dark(rgba(194,13,38,.05),rgba(255,74,96,.06))}
+.sets tr.set-next td:first-child{border-radius:10px 0 0 10px}.sets tr.set-next td:last-child{border-radius:0 10px 10px 0}
+.train-pct{font-variant-numeric:tabular-nums;color:var(--pv-acc-text,var(--acc));font-weight:700}
+@media (prefers-reduced-motion:no-preference){
+  .sets tr.set-just .ck{animation:fp-logged .6s var(--pv-ease,ease-out)}
+  .sets tr.set-just td{animation:fp-logged-row .9s ease-out}
+}
+@keyframes fp-logged{0%{transform:scale(.8)}45%{transform:scale(1.12);box-shadow:0 0 0 6px light-dark(rgba(31,122,69,.18),rgba(95,208,143,.22))}100%{transform:none}}
+@keyframes fp-logged-row{0%{background:light-dark(rgba(31,122,69,.14),rgba(95,208,143,.14))}100%{background:transparent}}
+
+/* UI-18 · Landscape phones (height ≤ 500 px): the sticky header (64 px) plus the stacked workout dock (≈ 218 px) left
+   about 100 px of a 390 px screen, so the set table being worked on was hidden. The header scrolls away and the dock
+   puts the rest timer and the next set side by side (≈ 135 px). Every dock control stays visible and 44 px tall. */
+@media (orientation:landscape) and (max-height:500px){
+  header.top{position:relative}
+  .thumbbar.train-dock{column-gap:14px;row-gap:4px;padding-block:6px}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer){grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"timer tools" "timer main"}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer)>*{grid-column:1/-1}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer)>:is(#timer,#intervalTimer){grid-area:timer;align-self:center}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer)>.train-dock-tools{grid-area:tools;flex-wrap:wrap;row-gap:2px}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer)>.tb-main{grid-area:main}
+  .thumbbar.train-dock #timer{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .thumbbar.train-dock #timer .t-wrap{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+  .thumbbar.train-dock #timer .t-wrap .small{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .thumbbar.train-dock #timer .t-wrap .t{flex:none}
+  .thumbbar.train-dock .train-dock-tools .btn{padding-inline:10px}
+  .thumbbar.train-dock .train-dock-tools>.num{flex:1 1 100%}
+  .thumbbar.train-dock #timer .t{font-size:calc(30px * var(--ts,1))}
+}
+
+/* UI-21 · Light theme: photo heroes (Build, Plan studio) inherited the light-mode dark-ink heading gradient, so the
+   title was dark-on-dark over the photograph. Headings on photo heroes always use the silver-on-dark treatment. */
+main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradient(180deg,#ffffff 20%,#c3c8cf);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* UI-22 · Empty states: the generic red blob above "No workouts yet" and similar messages becomes the BeyondRep
+   barbell mark in a silver ring, the same icon language as the tab bar. */
+.empty::before{background:light-dark(linear-gradient(180deg,#f6f7f8,#e7e9ec),linear-gradient(180deg,#22252a,#16181b));
+  box-shadow:inset 0 1px 0 light-dark(#fff,rgba(255,255,255,.06)),0 0 0 4px light-dark(rgba(194,13,38,.06),rgba(226,24,52,.08))}
+.empty::before{grid-row:1;grid-column:1}
+.empty::after{content:"";grid-row:1;grid-column:1;align-self:center;justify-self:center;width:22px;height:22px;background:var(--pv-acc-text,var(--acc));
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* UI-23 · Confirmation sheets: the closing row of actions (e.g. Discard / Keep going) had buttons sized to their
+   labels. A final row of two or three buttons now splits the width evenly, like an iOS action sheet. */
+.sheet>.row:last-child:has(>.btn.pri):not(:has(>:nth-child(4))){display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+.sheet>.row:last-child:has(>.btn.pri):not(:has(>:nth-child(4)))>.btn{width:100%;justify-content:center}
+:root[data-ts-large] .sheet>.row:last-child:has(>.btn.pri){grid-auto-flow:row}
+
+/* UI-24 · Charts speak one language: Consistency was all crimson, Weekly volume all silver and Training load silver
+   with a crimson current week. Every weekly bar chart now uses the Training load scheme: brushed-silver past weeks,
+   crimson for the current week, the same rounded caps and a hairline baseline. */
+.bars{border-bottom:1px solid var(--pv-hair,var(--line))}
+.bars .b .bv{background:linear-gradient(180deg,light-dark(#9aa0a8,#5b616b),light-dark(#c9ced6,#2b2f36))!important;border-radius:6px 6px 2px 2px}
+.bars .b:last-child .bv{background:linear-gradient(180deg,#ff4a60,#8a0618)!important}
+
+/* UI-26 · Settings is 6,000–12,000 px tall (largest text), and its section shortcuts sat only at the top as a grid.
+   They become a sticky, swipeable strip under the header (like the Fitness profile jump bar), so any section is
+   one tap away from anywhere on the page; jumps land below the strip. */
+.settings-page>.settings-shortcuts{position:sticky;top:calc(var(--hdr-h,64px) + 4px);z-index:6;display:flex;gap:8px;overflow-x:auto;
+  overscroll-behavior-x:contain;scrollbar-width:none;padding:6px 2px;margin-inline:-2px;background:linear-gradient(var(--bg) 78%,transparent)}
+.settings-page>.settings-shortcuts::-webkit-scrollbar{display:none}
+.settings-page>.settings-shortcuts .btn{flex:none;white-space:nowrap;min-height:44px;padding-inline:12px}
+.settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:calc(var(--hdr-h,64px) + 72px)}
+@media (orientation:landscape) and (max-height:500px){.settings-page>.settings-shortcuts{top:0}.settings-page [id^="settings"],.settings-page h3[tabindex]{scroll-margin-top:72px}}
+
+/* UI-27 · Offline: Coach said nothing about the missing connection (green status dot, full-strength Talk button).
+   The dot turns grey, the Today card says "Offline · logging still works", and the Coach page explains what still works. */
+.coach-offline-note{margin:0;padding:10px 12px;border-radius:var(--r-sm,12px);font-size:calc(13.5px * var(--ts,1));line-height:1.45;
+  color:light-dark(#6b4a00,#f2c46d);background:light-dark(rgba(242,179,61,.14),rgba(242,179,61,.1));border:1px solid light-dark(rgba(150,110,0,.35),rgba(242,179,61,.3))}
+
+/* UI-28 · Very short landscape screens (iPhone SE, height ≤ 360 px, no side rail): the labelled tab bar and the dock
+   still covered almost the whole screen. Tabs become a 44 px icon row (names stay as accessible text) and the dock's
+   tool row shares one line with the workout clock. */
+@media (orientation:landscape) and (max-height:360px){
+  nav.tabs{padding-block:2px calc(2px + env(safe-area-inset-bottom))}
+  nav.tabs a{min-height:44px;padding:0;justify-content:center}
+  nav.tabs a span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  nav.tabs a.on::before{top:-2px}
+  .thumbbar{bottom:calc(48px + env(safe-area-inset-bottom))}
+  main{padding-bottom:calc(56px + env(safe-area-inset-bottom))}
+  .thumbbar.train-dock .train-dock-tools{flex-wrap:nowrap}
+  .thumbbar.train-dock .train-dock-tools>.num{flex:0 1 auto;white-space:nowrap}
+  .thumbbar.train-dock:has(>#timer,>#intervalTimer){grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr)}
+  .thumbbar.train-dock .train-dock-tools>.row{flex-wrap:nowrap;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none}
+  .thumbbar.train-dock .train-dock-tools .btn{padding-inline:8px;font-size:calc(14px * var(--ts,1))}
+  .thumbbar.train-dock .tb-main .tb-info .small{line-height:1.15}
+  .thumbbar.train-dock #timer button{padding-inline:2px;font-size:calc(15px * var(--ts,1));min-width:0}
+}
+
+/* UI-29 · Quick check-in (readiness before a workout): each question label sat flush against the chips above it, so
+   the four groups read as one block. Groups get breathing room and their labels the app's small-caps kicker style. */
+.sheet .stack:has(>b.small+.chips){margin-top:14px;gap:8px!important}
+.sheet .stack:has(>b.small+.chips)>b.small{font:700 calc(12px * var(--ts,1))/1.2 "Barlow Condensed","Inter",sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--pv-mute2,var(--mute))}
+.sheet .stack:has(>b.small+.chips)~label.f{margin-top:8px}
+
+/* UI-30 · Workout recap: two short numbers (sets, volume) each took a full-width tile, pushing records and feedback
+   below the fold. Number tiles sit side by side whenever they fit; at large text they stack as before. */
+.sheet .grid2:has(>.kpi){grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+:root[data-ts-large] .sheet .grid2:has(>.kpi){grid-template-columns:1fr}
+
+/* UI-31 · iPhone Duo open (890 × 626 points, passport-shaped) and similar wide, short screens with the side rail:
+   the stacked workout dock took the bottom third, leaving about 400 px for the exercise. The dock becomes a right-hand
+   column the height of the screen, so the current exercise and its set table get the full height. Taller tablets
+   and phones keep the bottom dock. */
+@media (min-width:860px) and (max-height:700px) and (min-aspect-ratio:5/4) and (not ((orientation:landscape) and (max-height:500px))){
+  .thumbbar.train-dock{left:auto;right:0;bottom:0;top:var(--hdr-h,64px);width:310px;max-width:none;margin:0;
+    grid-template-columns:minmax(0,1fr)!important;grid-template-areas:none!important;align-content:start;overflow-y:auto;
+    border-top:0;border-left:1px solid var(--pv-hair,var(--line));padding:14px 14px max(14px,env(safe-area-inset-bottom))}
+  .thumbbar.train-dock>*{grid-column:1/-1!important;grid-area:auto!important}
+  main:has(.thumbbar.train-dock){padding-right:322px;max-width:none}
+  .thumbbar.train-dock #timer{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .thumbbar.train-dock #timer .t-wrap{grid-column:1/-1}
+  .thumbbar.train-dock #timer button{min-width:0;padding-inline:4px}
+}
+
+/* UI-32 · Workout dock tool buttons (Coach, Music, How the set felt) used the small 40 px button style, under the
+   44 px touch-target minimum, on every phone when no rest timer was running. */
+.thumbbar.train-dock .train-dock-tools .btn{min-height:44px}

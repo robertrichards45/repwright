@@ -6,6 +6,10 @@ window.RWLiveCoach = (() => {
   const LIVE_POLICY_REFRESH_MS = 60000;
   const FEEDBACK_LISTEN_MS = 10000;
   const LIVE_RECONNECT_GRACE_MS = 8000;
+  // Both sides of the recent live conversation, kept in memory only (never stored), so a call that ended on
+  // the idle timer, or a voice sheet closed and reopened, picks up where it left off for a short while.
+  const LIVE_CARRY_MS = 20 * 60000;
+  const carried = {turns:[], at:0};
 
   function open({sheet, closeSheet, context, style, voice, intensity, adult, voiceSetting, passcode, unavailable, deviceAccessEnabled=false, deviceAccessRequired=false, getLiveStartBlock = null, refreshForegroundHealth = null, emergencyPaused = null, refreshEmergencyPause = null, explicitStartOnly = false, previewOnly = false,
     previewAvailable = true, replyAudioAvailable = previewAvailable, changeTurn = null, onEnd = null, deviceRoutineReadback = false, allowDeviceFallback = false, speechTurn, commandTurn, pairedReadback, savedPortionForm, typedAssistanceForm, typedRestFollowing, typedTimedSet, typedNumberedSide, typedSetRest, typedNamedSwap, pendingCommand, feedback, lastSetFeedback, setCapture, onDeviceCheckIn = !!speechTurn, native, onSelection, onDispose, onAudioReleased, onVoiceStarting, autoStart = false, wakeStart = false, wakeOrdinarySet, wakeShortcutAllowed, scopedFeedbackPeerMute, mayStart = () => true, onVoiceConsent, useText, planReview, coachName = "Coach"}) {
@@ -152,11 +156,13 @@ window.RWLiveCoach = (() => {
     let call = null, playback = null, speech = null;
     const peerMutedPassiveFeedback=new WeakSet();
     let greeted = false, quietHandoff = false;
-    const history = [];
+    if (Date.now() - carried.at > LIVE_CARRY_MS) carried.turns = [];
+    const history = carried.turns;
     function remember(role, content) {
       if (typeof content !== "string" || !content.trim()) return;
       history.push({role, content:content.trim().slice(0,600)});
       history.splice(0, Math.max(0, history.length - 10));
+      carried.at = Date.now();
     }
     function controls() {
       const target = feedback?.get();
@@ -201,7 +207,9 @@ window.RWLiveCoach = (() => {
         pending.hidden = !description;
         pendingText.textContent = description && status.textContent !== description ? description : "";
         pendingText.hidden = !pendingText.textContent;
-        confirmButton.disabled = cancelButton.disabled = busy;
+        // During a live call the on-screen Confirm and Cancel decide the proposed change directly (same as saying
+        // yes or no), so a spoken "it's waiting for your approval" always has buttons that work.
+        confirmButton.disabled = cancelButton.disabled = !!speech || deciding || (!!call && !changeTurn);
       }
       if (feedbackCard) {
         feedbackCard.hidden = !target || !!setDraft?.checkIn;
@@ -740,10 +748,11 @@ window.RWLiveCoach = (() => {
           return;
         }
         status.textContent = "Coach is thinking…";
-        const messages = [...history,{role:"user",content:words}].slice(-10);
+        const messages = [...history.filter(t => t.content).map(({role, content}) => ({role, content})),{role:"user",content:words}].slice(-10);
         const result = await speechTurn(messages,current.controller.signal);
         if (!isCurrent()) return;
         history.splice(0,history.length,...messages,{role:"assistant",content:result});
+        carried.at = Date.now();
         status.textContent = result;
         if (spoken) await speak(result,selection());
       } catch (error) {
@@ -796,6 +805,23 @@ window.RWLiveCoach = (() => {
         return;
       }
       await runTurn(current,event.detail.text,true,assistanceLease);
+    }
+    let deciding = false;
+    async function decideDuringCall(event, yes) {
+      const current = call;
+      if (!event?.isTrusted || !current || !changeTurn || deciding || speech || document.hidden) return;
+      deciding = true; controls();
+      let result = null;
+      try { result = await changeTurn(yes ? "yes" : "no", {confirm:true}); } catch { result = null; }
+      deciding = false;
+      if (call === current) {
+        status.textContent = result?.text || "I couldn’t apply that. Nothing changed.";
+        // Tell the voice model what happened on screen, without making it speak over the athlete.
+        try { current.events?.send(JSON.stringify({type:"conversation.item.create", item:{type:"message", role:"user",
+          content:[{type:"input_text", text:`(App note, not the athlete speaking) The athlete tapped ${yes ? "Confirm" : "Cancel"} on the proposed change. Result: ${status.textContent}`.slice(0,600)}]}})); } catch {}
+        remember("assistant", status.textContent);
+      }
+      controls();
     }
     async function sendTyped(words, feedbackKey) {
       if (!words || speech || document.hidden) return;
@@ -916,8 +942,8 @@ window.RWLiveCoach = (() => {
       planReview.open(id);
     };
     if (pending) {
-      confirmButton.onclick = () => sendTyped("confirm");
-      cancelButton.onclick = () => sendTyped("cancel");
+      confirmButton.onclick = event => call && changeTurn ? decideDuringCall(event, true) : sendTyped("confirm");
+      cancelButton.onclick = event => call && changeTurn ? decideDuringCall(event, false) : sendTyped("cancel");
     }
     if (feedbackForm) {
       feedbackForm.onsubmit = event => {
@@ -1257,6 +1283,10 @@ window.RWLiveCoach = (() => {
             if(current.muted && (data.type === "input_audio_buffer.speech_started" || data.type === "input_audio_buffer.speech_stopped")) return;
             if(data.type === "input_audio_buffer.committed") {
               if(recovery?.item && data.item_id === recovery.item) recovery.committed = true;
+              // Reserve the athlete's turn now, so a transcript that arrives after Coach's reply still sits before it.
+              if(typeof data.item_id === "string" && data.item_id.length <= 128 && !history.some(t => t.itemId === data.item_id)) {
+                history.push({role:"user", content:"", itemId:data.item_id}); history.splice(0, Math.max(0, history.length - 12));
+              }
               return;
             }
             if(current.awaitingSpeech) {
@@ -1313,6 +1343,14 @@ window.RWLiveCoach = (() => {
             // reconnect can pick up the conversation.
             case "response.output_audio_transcript.done": case "response.audio_transcript.done":
               remember("assistant", data.transcript); break;
+            // What the athlete said, so a restarted call knows both sides, not only Coach's replies.
+            case "conversation.item.input_audio_transcription.completed": {
+              const slot = history.find(t => t.itemId && t.itemId === data.item_id);
+              const text = typeof data.transcript === "string" ? data.transcript.trim().slice(0,600) : "";
+              if (slot) { slot.content = text; delete slot.itemId; carried.at = Date.now(); }
+              else remember("user", text);
+              break;
+            }
             // Coach-modification directive: the model passes words back; the app validates, proposes and saves.
             case "error": stop("The voice service ended the conversation. Try again.", "provider-error", {providerCode:typeof data.error?.code === "string" ? data.error.code.slice(0, 40) : ""}); break;
           }
@@ -1331,7 +1369,7 @@ window.RWLiveCoach = (() => {
           headers:{"content-type":"application/json", "x-rw-pass":passcode, "x-rw-provider":"openai"},
           signal:current.abort.signal,
           body:JSON.stringify({sdp:peer.localDescription.sdp, context:typeof context === "function" ? context() : context, greet:current.greet && !history.length,
-            ...(history.length ? {recent:history.slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
+            ...(history.some(t => t.content) ? {recent:history.filter(t => t.content).map(({role, content}) => ({role, content})).slice(-10)} : {}), ...(changeTurn ? {changes:true} : {}), ...(setCapture ? {setCapture:true} : {}), ...selected}),
         });
         if (!response.ok) {
           const failure = await response.json().catch(() => ({}));
@@ -1591,5 +1629,5 @@ window.RWLiveCoach = (() => {
       if(!speech&&!feedback?.get())listenOnce(undefined,false,false,true);
     }else if(autoStart&&!explicitStartOnly)void connect();
   }
-  return {open,exactWakeSameLoad:true};
+  return {open,exactWakeSameLoad:true,forgetRecent:()=>{carried.turns=[];carried.at=0;}};
 })();

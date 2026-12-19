@@ -103,6 +103,31 @@ The profile suite runs the shared Workout Builder score, lists common programmin
 
 The synthetic matrix establishes structural fit for the tested inputs. Release still requires the full create, review, modify, execute and adapt cycle plus independent professional review. Automated tests use synthetic logs and simulated model responses.
 
+## Intelligent Workout Builder directive check (2026-12-18, Claude)
+
+The owner's "Intelligent Workout Builder and Adaptive Programming Engine" directive was compared with this register and the code at `2cb2f744`. Its sections are already implemented by the batches above:
+- Validation and repair (§5): `builder-quality.js` and `workout-intent.js`.
+- Progression (§6): `progression.js`, #737 and #741.
+- Recovery (§7): `training-load.js` and the readiness check-in.
+- Schedules (§8): workout-day rollover (default 4 AM), travel, pause and moved days.
+- Equipment and ceilings (§9): #703, #707 and #716.
+- Session phases (§10): `workout-phases.js`.
+- Cardio and intervals (§11).
+- Creation paths (§12): Quick Build, Builder, manual, Plan Studio, Workout for today and the Coach builder entry.
+- Preferences (§13), and Coach operations (§15) through `coach-actions.js`.
+
+Re-run at `2cb2f744`, all passing:
+- `builder-quality`, `workout-intent` and `training-load` unit tests: 19/19.
+- `builder_scenarios_accept.py`: 19 scenarios.
+- `programming_quality_accept.py` and `workout_builder_quick_accept.py`.
+- `program_builder_profile_matrix.py`: 1,004 profiles; 1,000 valid, 4 explained refusals, no problems.
+
+Next highest-impact gaps, unchanged from "Internal synthetic quality evaluation":
+- Event preparation and distance-based cardio time bounds.
+- More interval formats.
+- Independent professional review of reference plans.
+- Physical-iPhone verification.
+
 ## Mandatory scenarios (directive §25)
 
 `test/builder_scenarios_accept.py` builds each profile offline through the real builder UI (no AI requests) and
@@ -146,3 +171,143 @@ client needs:
 - Plans for older adults, people returning from injury, and anyone with a medical limitation. The app filters by stated limits, but those filters are not a clinical assessment.
 - Programming for minors is refused.
 - Equipment load limits are enforced at workout time (`planEquipmentCap`), not when the plan is built.
+
+## Event preparation and endurance math (2026-12-18, Claude)
+
+Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
+
+- `public/event-prep.js` (`RWEventPrep`, deterministic, no AI calls):
+  - Event templates: Marine Corps PFT and CFT, Army Fitness Test, law-enforcement fitness test, 5K, 10K, half marathon, marathon, century ride, cycling event, obstacle race, strength milestone, personal goal. Military and agency tests list their components only. Scoring tables are not restated; the plan tells the athlete to check the current official standard.
+  - `planEvent()` builds a goal-date plan. Phases are base, build, peak and taper; the taper lasts 1–3 weeks depending on distance. Every fourth base or build week is a recovery week at 60% volume. Week 1 is a baseline test, and checkpoint tests are scheduled through base and build. It warns when there is too little lead time for the event.
+  - `adjustForMissed()`: after two or more missed weeks, the return week is lighter. The event date and taper stay fixed, and the plan never crams volume to catch up.
+  - Pace helpers: `pacePerKm`, a Riegel `predictTime` with a confidence label, `estimateDuration`, `formatTime`, and `bestRecentEffort`, which uses only logged sets that record both distance and time.
+  - `hrZones()`: the Karvonen method when resting HR is known, otherwise percent of max. Max HR comes from a measured value, or is estimated as 208 − 0.7 × age.
+  - `intervals()`: sprint, pyramid, variable, Tabata, threshold, aerobic base and recovery formats, scaled by level, as explicit warm-up, work, recovery and cool-down steps.
+- UI: More → Training → **Train for an event** (`#event`). It shows a day countdown, the current week and phase with its focus, the predicted finish from the athlete's own result (offered from the log), a full week timeline with the current week marked, the standards note, warnings and heart-rate zones. The event is saved as `S.eventGoal`, and the plan is recomputed from the date on every view.
+- Coach and other agents can call `RWEventPrep.planEvent(...)`, `hrZones(...)` and `intervals(...)` directly. These are read-only calculations and change no stored state. Coach conversation routing was not changed (that belongs to the other Coach session).
+- Tests: `test/event-prep.test.cjs` (8 tests, in `npm test`) and `test/event_prep_accept.py` (Chromium at 390 px: plan, countdown, prediction, 12-week timeline, persistence across reload, military note, removal).
+
+### Batch 2: weekly endurance targets from logged cardio (2026-12-18)
+- Pre-check found strength plateau and deload work already in place, so it was not rebuilt. That covers `RWProgression.strengthTrend` and `strengthStallReview` (stall review), `RWTrainingLoad.trainingLoad` (lighter-week advice from hard-set load, check-ins and pain), the estimated-1RM strength trend on Progress, and custom fitness tests in `fitness-tests.js`. Event checkpoint weeks now link to Fitness tests so results go into that existing record rather than a new one.
+- `cardioEfforts()` in `app.js` reads real cardio logs. Distance comes from the verified machine counter total, or else the sum of per-round distances. A bare number is used only when the exercise recorded its unit. Time comes from logged minutes. `RWEventPrep.toKm` and `cardioKind` normalize each entry.
+- `weeklyHistory()` groups logged runs or rides into Monday weeks, newest first, with distance, session count, longest session and average pace when time was logged.
+- `weekTargets()` sets this week's distance for an event plan. It's anchored to the last four completed weeks and capped at 10% over the best of them. Recovery weeks run at 70% or less and taper weeks scale down. Sessions are never split under about 3 km running or 10 km riding. Each week gets one key session from `intervals()`, none in recovery weeks. When 10%-a-week growth can't reach about 60% of a typical peak before the taper, it warns and suggests a later date or a finish-comfortably goal.
+- The UI shows this week's targets, the key session and an 8-week log history. Distances display in miles when the weight unit is pounds and in km otherwise. Fixed: a logged distance such as 4.99 blocked the form because of `step="0.1"` (now `step="any"`).
+
+### Continuation checkpoint
+- Branch `main`. Done: Apple Health save, the widget shipped in TestFlight 1.5.1, two-profile signing, and event prep batches 1 and 2.
+- Batch 3 done: a compact event card on Today (days to go, week and phase, test week, distance done against the target with a bar). Coach and agents get `RWEventPrep.eventSummary` (read-only, documented in DEVELOPMENT_COORDINATION.md for the Coach session).
+- Batch 4 done: when next week is an event recovery or taper week and a program is active, the Today event card offers the existing **Make next week lighter** flow. That flow is a Coach deload review card, and nothing is saved until the athlete confirms, so no new adjustment system was added. The event card also shows on the first-run Today layout. Test: `test/event_today_lighter_accept.py`.
+- Batch 5 done: forecast for a strength-milestone event. The athlete picks a logged lift and a goal max. `RWEventPrep.strengthForecast(points, targetLb, eventDate)` uses each week's best estimated 1RM from `RWRecords.strengthEstimateSeries` (via `progressStrengthGroups`) over 12 weeks and fits a least-squares trend, discounted 25%. It reports reached, on track, stretch, unlikely or not enough data, with the projection and the weekly gain needed. Labeled as an estimate, not a tested max. Tests: unit tests plus `test/event_strength_goal_accept.py`.
+- Batch 6 done: a **Weekly cardio distance** card on Progress covering running, riding and rowing. It shows 12 weekly bars relative to the athlete's best week, compares the last 4 full weeks with the 4 before (the current partial week is excluded), and gives this week's distance and pace. Empty weeks show empty and are never estimated.
+- Batch 7 done:
+  - **Stress tests** in `test/event-prep-matrix.test.cjs`, part of `npm test`. They cover every event, 1–52 week lead times, three levels, four histories and missed-week adjustment, over 500 plans and 1,000 weekly targets. Checks: phase order, taper last, volume bounds, long ≤ total, the 10% cap, no key session in recovery weeks, interval validity, HR-zone and prediction sanity, and a fuzzed strength forecast with no NaN.
+  - **After the event:** Today hides the card, and Train for an event asks how it went. It links to Fitness tests to record the result and offers to set the next event, with a reminder to take an easy week first.
+- Batch 8 done: **time in each heart-rate zone** for the last 7 days, from the average heart rate already stored on each cardio set (entered by hand or imported from Apple Health by `syncHeartRate`). `RWEventPrep.zoneMinutes` assigns each set to the zone of its average and is labeled an estimate. `intensityBalance` compares the easy share (Zone 2 or below) with the phase's target (base 80%, build and peak 75%, taper 70%). It flags "too hard" or "no intensity", and only when at least 60 minutes have heart rate logged.
+- Batch 9 done:
+  - **Event ideas** (`RWEventPrep.suggestEvents`). With no event set, up to three ideas come from the profile goals and real logs:
+    - run distance ladder: 5K, then 10K, then half marathon;
+    - a ride-based cycling event;
+    - a strength milestone about 5% (beginners 10%) above the most-logged lift's current estimate, rounded up to 5 lb;
+    - a walk-run 5K for general or fat-loss goals.
+    - "Use" fills in the form only; nothing is saved until Save.
+  - **Fixed:** profile experience values were never mapped, so everyone scaled as intermediate. `normLevel` now maps new and returning to beginner, intermediate and experienced to intermediate, and advanced, competitive and professional to advanced.
+- Batch 10 done: **pace guide** (`RWEventPrep.paceGuide`). It gives easy, long, threshold and interval pace ranges from the athlete's best logged run, using Riegel-equivalent 5K, 10K and half marathon paces. It's shown under "Your paces" in this week's running, with a note to go by effort or heart rate if a pace feels wrong.
+
+### Continuation checkpoint (latest)
+- Branch `main`. Event prep batches 1–10 are pushed, with tests green (npm test about 1,073; event Chromium suites: `event_prep_accept`, `event_today_lighter_accept`, `event_strength_goal_accept`).
+- Batch 11 done: **Build a strength and conditioning program for this event** on the event page. It reuses the existing `openFitnessBuilder` handoff from the fitness-test intake rather than adding a new path. The setup banner has an event variant ("Build around your …?").
+  - Applying it fills the goal: conditioning, or strength for a strength milestone.
+  - It also fills the event date, the outcome ("Prepare for … on …", plus the lift goal) and the block length. Block length is the longest of 4, 6, 8, 12, 16 or 24 weeks that fits before the event.
+  - Days, minutes, gear and experience come from the profile.
+  - Nothing is saved until the athlete reviews and saves.
+  - The fitness-test handoff still passes, and the deterministic Builder is unchanged (19 scenarios and quick build pass).
+- Batch 12 done: **Event taper in the on-device Builder.** `withEventTaper()` (premium.js) applies when the Builder's event date falls in or within a week after the program's last week and the program is 4 weeks or longer. The final week is split into an "Event taper" block that uses the existing `recoveryPrescription` (half the sets, easy effort, shorter cardio), with a note naming the event date. It doesn't apply when there's no event date or when the last block is already a recovery block. AI-built plans are unchanged (they already receive `eventDate`).
+  - Verified: `test/event_builder_taper_accept.py` (an 8-week block from the event page ends in week 8 at half the sets; none without an event date), 19 Builder scenarios, quick build, programming quality, fitness handoff, and the profile matrix (1,004 profiles: 1,000 valid, 4 explained refusals, no problems).
+- Batch 13 done: the event handoff now fills the Builder's existing "Exercises you want to prioritize".
+  - Run, military, tactical and obstacle events get Outdoor run, Treadmill run and Treadmill sprints.
+  - Ride events get Outdoor cycling and Spin bike (steady and intervals).
+  - Equipment and limits still filter these.
+  - Before this, a 10K program got an interval circuit, a brisk walk and jump rope; it now includes running.
+- Remaining: placing cardio days in the program to match weekly run targets is still deferred; the event page holds those targets. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+
+### Batch 14: weekly run and ride schedule around lifting days (2026-12-18)
+- `RWEventPrep.weekSchedule(targets, liftDays)` places this week's sessions:
+  - The long session goes on Saturday or Sunday (Friday as a fallback), preferring a day without lifting.
+  - The key session goes Tuesday to Thursday (or Monday), never the day before or after the long one. Its distance is estimated from its length (about 7 minutes per km running, 2.4 minutes per km riding). A week too small for that shows it by time only.
+  - Easy sessions fill the remaining days without lifting first, with at least 3 km running or 10 km riding. Sessions placed on lifting days are marked "after lifting".
+- Lifting days come from the active program's current week. The event page shows a Monday–Sunday list with a ✓ and the logged distance on days already done. The Today event card shows today's session, or that none is planned today, or that it's done.
+- This doesn't touch the program generator. Tests: unit tests, the stress matrix (every event, history and lifting pattern), and `event_prep_accept`.
+
+### Session checkpoint (2026-12-18, ~23:50 ET)
+- Branch `main`; the latest of my commits are listed in `git log`. All pushed; npm test (1,078) and the event, watch and reminder Chromium suites are green.
+- Shipped tonight, beyond event prep:
+  - Talk to Coach shows Confirm and Cancel for proposed changes, and they work during a call; both sides of the live conversation carry over for 20 minutes.
+  - Workout reminders arrive as iPhone notifications.
+  - Apple Watch app with the redesign and Log set.
+  - Watch face complication.
+  - Coach can see the saved event.
+  - Weekly run and ride schedule around lifting days.
+  - Details are in the project doc `claude/widget-watch-health-plan.md` and in DEVELOPMENT_COORDINATION.md.
+- Still needs checking on the device: the widget content, the Health save, reminders arriving, Log set from the watch, the complication.
+- Known pre-existing failure: `coach_spoken_rest_accept` scenario `peer-unrelated-held-read`. It's in Dot's audio area, fails the same way without these changes, and is noted for Dot.
+- Deferred: making the Builder's program generator event-aware, i.e. placing cardio days by the weekly targets. Today the event page and the Today card hold the schedule.
+
+## Batch 15: device integration reliability (NEXT DEVELOPMENT PHASE, 2026-12-19)
+- The iPhone app now reports the result of every watch send, widget write, reminder schedule and Health save (`rw-native-result`), answers a device report (`nativeStatus`) and can send a test notification. Native build.
+- Recovery: Health saves that fail or get no answer retry on foreground, at most 6 tries, without duplicates. The watch, widget and reminders re-sync on foreground. Duplicate and stale watch taps change nothing.
+- Diagnostics: 8 new integration codes. A local `integrationLog` records failures and recoveries only, never steady success.
+- Owner Center → **iPhone & Watch checks** (`public/device-checks.js`): pass, fail or not checked, with test buttons.
+- Privacy manifests for the app's App Group storage and the watch, complication and widget targets.
+- Audit: `docs/TESTFLIGHT_READINESS_AUDIT.md`, including which items need a native build and the physical checks still open.
+- Tests: `test/device-checks.test.cjs` (10), `test/device_integration_sim_accept.py` (25 simulated scenarios). Fixed a midnight flake in `workout_reminder_notifications_accept.py`. `data-coverage` lists both new records as device-only.
+- Verification: automated and simulated only. Nothing in this batch has been seen on a device yet.
+
+## Batch 16: watch taps while the phone is away, Health retry versions (2026-12-19)
+- Watch Log set no longer fails when the phone is out of reach. The tap is queued with `transferUserInfo`, stored by the phone module until the web app asks (`takePending`), and held by the web app if it arrives before the workout loads. Late taps that no longer apply are explained on screen.
+- Health retries send `version: tries + 1` (HKMetadataKeySyncVersion). A late "saved" reply clears the queue.
+- Watch privacy manifest: no separate file needed. Expo already copies the iPhone app's manifest into the watch app; the unsigned compile now checks every bundle (PR #934).
+- Tests: `test/device_recovery_sim_accept.py` (14 checks). The weight-leak check in `device_integration_sim_accept.py` now looks for weight data, not a bare number that a timestamp can contain.
+- Verification: simulated, plus an unsigned compile on PR #934. Not seen on a device.
+
+## Batch 17: command integrity, automatic updates, release audit (2026-12-19)
+- Watch set keys carry a fingerprint of what the watch showed (exercise, weight, unit, reps), on builds with `watchKeyV2`. A swap keeps the exercise and set IDs, so before this a tap queued before a swap or a weight change could log values the watch never showed. Found and proven by `test/watch_command_fuzz_accept.py`, which fails without the fingerprint (round 9: tapped at 120 lb, logged at 125 lb).
+- Automatic web updates: the other session's `app-update.js` landed at the same time, so my version was dropped at merge to avoid two updaters. Kept: the iPhone app sends `rw-app-background`, and app.js passes it to `appUpdate.hidden()`.
+- iPhone build update notice on Today (`NATIVE_FEATURES`), with dismissal stored per gap (`test/native_update_notice_accept.py`).
+- One workout across every channel: `test/device_sync_accept.py`.
+- Docs: `docs/RELEASE_READINESS_AUDIT.md` (verdict: not ready for commercial release; requirements review) and `docs/PHYSICAL_DEVICE_ACCEPTANCE.md`.
+- CI verify prints and checks privacy manifests in all four bundles (PR #934).
+
+## Batch 18: complication in the background, Health deletes (2026-12-19)
+- The watch face complication refreshes with the watch app closed. The phone module sends `updateComplication` (`transferCurrentComplicationUserInfo`) once per logged set or idle change, with a reserve of 3 kept. The watch app receives it through `didReceiveUserInfo` and a `.backgroundTask(.watchConnectivity)` scene task.
+- Deleting a finished workout removes it from Apple Health after the Undo window (`deleteWorkout`, flag `healthWorkoutDelete`, kv queue entry `op:"delete"`). Undo cancels it. There's no permission prompt; only BeyondRep's own sync identifier is targeted.
+- CI: the unsigned iPhone and watch compile now runs on any PR touching `mobile/**`. Bridge source checks went from 73 to 79.
+- Tests: `device_recovery_sim_accept` adds the delete and undo scenarios. Simulated and source-checked only.
+
+## Batch 19: Live Activity for the active workout (owner choice, 2026-12-19)
+- Lock Screen and Dynamic Island card showing the workout, exercise, "Set x of y · target", sets done, what's next, and a rest countdown drawn natively (`Text(timerInterval:)`).
+- Widget extension: `targets/widget/WorkoutActivity.swift` (`BeyondRepWorkoutAttributes`, `WorkoutLiveActivity`) registered in the bundle. App module: `modules/beyondrep-live-activity` (`available`, `sync`). `NSSupportsLiveActivities` is added with the widget, so no new App ID or profile is needed.
+- Web: `liveActivityState()` reuses the watch's live state; `pushLiveActivity()` sends only on change, ends on finish or when switched off; the first message after a launch ends any card left by a crash. Settings switch `liveActivity` (default on). Bridge flag `liveActivity`; device-check row; `NATIVE_FEATURES` entry; `nativeUpdateMissing` now treats only a missing flag as an older build.
+- Limit: no push server, so the card updates while BeyondRep runs; the rest countdown runs on its own.
+- Tests: `test/live_activity_accept.py` (12 checks), device-check unit test, and a bridge source check that the two attributes declarations match (82 checks). Simulated and compiled only.
+
+## Batch 20: watch taps while the iPhone is locked (2026-12-19)
+- Gap found by re-checking: a live watch tap reaching a locked phone was injected into the suspended web view and could be lost, and the watch only said "No answer". Queued taps drained in the background had the same risk.
+- Now every tap (live or queued) is saved to disk by the phone module first (`keepTap`, with `via`). Newer watch builds get a receipt and show "Saved on your iPhone. It logs when you open BeyondRep."; without a receipt the watch falls back to `transferUserInfo`. App.tsx hands taps to the web app only while BeyondRep is in front (`AppState.currentState === 'active'`). Taps held for more than 15 s, or delivered by transfer, are marked late. Duplicates are refused by the existing set-key check.
+- Bridge source checks: 85. Simulated and source-checked only.
+
+## Batch 21: workouts from other apps via Apple Health (owner choice, 2026-12-19)
+- Native `importWorkouts {request, from, to}` → `rw-health-workouts`: read-only (workouts and heart rate), skips BeyondRep's own (sync ID or bundle), maps duration, distance, energy, average heart rate, indoor flag and source app; window capped at 400 days; up to 5 pages of 200. Flag `healthWorkoutImport`.
+- `public/health-import.js` (pure): type → library exercise (outdoor or treadmill run, outdoor or spin-bike ride, walk, swim, row, elliptical, stair climber and more); one cardio-style session (`id hk-<uuid>`, `source:"health"`, `imported{app, uuid, type, kcal, note}`); skips already imported, deleted on this phone (kv `healthImportSeen`), overlapping a BeyondRep workout, or invalid; window of 90 days first, then 3 days before the last read.
+- App: Settings switch (off by default) and Import now; runs on launch, on return and on enable (throttled to every 10 minutes); not during a workout. Imported sessions don't count as doing the plan for reminders, and deleting one never touches Apple Health.
+- Coach, event prep, progress and the widget see imported workouts through the normal history. The Coach session could additionally use `imported.app` and `imported.note` (strength from other apps has no sets).
+- Tests: `test/health-import.test.cjs` (8), `test/health_import_accept.py` (11); bridge source checks 88. Simulated only.
+
+## Batch 22: watch heart rate and start from the watch (owner choice, 2026-12-19)
+- Watch: `targets/watch/WorkoutTracker.swift` (HKWorkoutSession + live builder; strength, indoor). Heart rate on the Today and Live pages, sent to the phone every 5 s. Ends when the phone workout ends: it saves to Health under `beyondrep:<id>` (version 100) when the person saves workouts, otherwise it discards. A start from the watch not picked up within 30 minutes ends unsaved. `WatchAppDelegate` handles `startWatchApp`. Start button on Today when `canStart`.
+- Phone module: `hr` → `onWatchHeartRate` (not stored); `startWorkout` and `workoutEnded` are queued like taps; `startWatchWorkout` (HKHealthStore.startWatchApp).
+- Web: payload `live.workoutId`, `healthSave`, `canStart`; `startWorkoutFromWatch` (today's plan, ignored when older than 30 minutes); heart-rate samples (kv `watchHr`) become per-set `z.hr` and `session.heartRate` at the finish (Coach already reads `z.hr`); the phone's Health save waits for the watch (`waitWatch`, 10 minutes) and is dropped or sent on `workoutEnded`.
+- Build: the watch HealthKit entitlement and Info.plist keys only with `BEYONDREP_WATCH_HEALTH=1`. The upload sets it when the watch profile contains HealthKit; the profile check requires it then; the unsigned compile always builds it. Bridge checks: 95.
+- Owner step needed before it reaches the watch: enable HealthKit on App ID `com.robert.repwright.watchkitapp`, regenerate "BeyondRep Watch TestFlight", update `IOS_WATCH_PROVISIONING_PROFILE_BASE64`.
+- Tests: `test/watch_health_accept.py` (17). Simulated only.
+- 2026-12-19 17:10 ET: owner step done. HealthKit enabled on the watch App ID, "BeyondRep Watch TestFlight" regenerated (contains com.apple.developer.healthkit), and the secret updated by Robert. Next upload builds with watch workout sessions on.

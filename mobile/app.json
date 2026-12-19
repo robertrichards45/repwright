@@ -11,6 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.robert.repwright",
+      "privacyManifests": { "NSPrivacyAccessedAPITypes": [{ "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPITypeReasons": ["CA92.1", "1C8F.1"] }] },
       "buildNumber": "11",
       "infoPlist": {
         "CFBundleDisplayName": "BeyondRep",
@@ -37,7 +38,7 @@
       }],
       ["@kingstinct/react-native-healthkit", {
         "NSHealthShareUsageDescription": "BeyondRep reads Apple Watch heart rate for a cardio set when you import it or turn on automatic import.",
-        "NSHealthUpdateUsageDescription": "BeyondRep uses Apple Health to import workout heart rate. BeyondRep does not write health data to Apple Health.",
+        "NSHealthUpdateUsageDescription": "When you turn it on, BeyondRep saves your finished workouts to Apple Health so they count in Fitness and Activity.",
         "background": false
       }],
       ["expo-audio", {"enableBackgroundRecording": false, "enableBackgroundPlayback": false, "recordAudioAndroid": false}],

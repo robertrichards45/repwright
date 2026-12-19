@@ -43,8 +43,9 @@ function harness({micDenied = false, captureMissing = false, initiallyOffline = 
     }}}),
     fetch:async (url, req) => { fetches++; lastBody = JSON.parse(req.body); return new Response(answer); },
   });
-  window.RWLiveCoach.open({sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),changeTurn,setCapture});
-  return {nodes, timers, durations, peers, tracks, endings, start:() => nodes.get("#liveCoachStart").onclick(),
+  const openArgs = {sheet:() => dialog, passcode:"p", voice:"marin", context:() => "ctx",onEnd:event=>endings.push(event.reason),changeTurn,setCapture};
+  window.RWLiveCoach.open(openArgs);
+  return {reopen:() => window.RWLiveCoach.open(openArgs), forget:() => window.RWLiveCoach.forgetRecent(), nodes, timers, durations, peers, tracks, endings, start:() => nodes.get("#liveCoachStart").onclick(),
     status:() => nodes.get("#liveCoachStatus").textContent, fetches:() => fetches, lastBody:() => lastBody, network(online) {
       navigator.onLine = online; window.dispatchEvent(new Event(online ? "online" : "offline"));
     }};
@@ -271,4 +272,30 @@ test("an interrupted in-flight tool cannot trigger a late provider response", as
   finish({text:"Old response",saved:false});
   await Promise.resolve();
   assert.deepEqual(peer.channel.sent,[],"no stale result or paid response.create after a disconnect");
+});
+
+// Owner report 2026-12-18: Talk to Coach forgot what was just said. Both sides are carried, in order, across a
+// restarted call and a reopened voice sheet, and "New chat" clears them.
+test("a restarted or reopened live call carries both sides of the recent conversation in order", async () => {
+  const h = harness();
+  await h.start();
+  const say = data => h.peers.at(-1).channel.onmessage({data:JSON.stringify(data)});
+  say({type:"input_audio_buffer.committed", item_id:"u1"});
+  say({type:"response.output_audio_transcript.done", transcript:"Sure, three sets of eight on rows."});
+  say({type:"conversation.item.input_audio_transcription.completed", item_id:"u1", transcript:"Can I do rows instead of pulldowns?"});
+  say({type:"input_audio_buffer.committed", item_id:"u2"}); // speech with no transcript yet is not sent
+  h.peers.at(-1).channel.onclose();
+  await h.start();
+  assert.deepStrictEqual(h.lastBody().recent, [
+    {role:"user", content:"Can I do rows instead of pulldowns?"},
+    {role:"assistant", content:"Sure, three sets of eight on rows."}]);
+  assert.strictEqual(h.lastBody().greet, false);
+  h.peers.at(-1).channel.onclose();
+  h.reopen();
+  await h.start();
+  assert.strictEqual(h.lastBody().recent.length, 2, "a reopened voice sheet continues the conversation");
+  h.peers.at(-1).channel.onclose();
+  h.forget(); h.reopen();
+  await h.start();
+  assert.strictEqual(h.lastBody().recent, undefined, "New chat clears the carried voice conversation");
 });

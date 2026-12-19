@@ -1843,7 +1843,99 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.equal(r.rejected.length, 1);
   });
 
+  test("adding a training day on a weekday is a plan request, not a food diary repeat", () => {
+    assert.deepEqual(C.parseAddTrainingDay("add another training day on Saturday"), {dow:6, scope:null});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturdays"), {dow:6, scope:"program"});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturday every week"), {dow:6, scope:"program"});
+    assert.deepEqual(C.parseAddTrainingDay("Add an extra training day on Saturday this week"), {dow:6, scope:"week"});
+    assert.deepEqual(C.parseAddTrainingDay("add a workout on Saturday next week"), {dow:6, scope:"week", nextWeek:true});
+    assert.deepEqual(C.parseAddTrainingDay("can you add one more session on Sunday"), {dow:0, scope:null});
+    for (const q of ["add another serving of oatmeal on Saturday", "should I add a training day on Saturday", "add a training day on Saturday?", "add bench on Saturday"])
+      assert.equal(C.parseAddTrainingDay(q), null, q);
+  });
+  test("changing every planned weight at once moves each plain weight and its per-set targets", () => {
+    assert.deepEqual(C.parseBulkLoad("increase all my weights by 5 lb"), {delta:5, scope:null, unit:"lb"});
+    assert.deepEqual(C.parseBulkLoad("add 10 pounds to every lift from now on"), {delta:10, scope:"program", unit:"lb"});
+    assert.deepEqual(C.parseBulkLoad("lower all my main lifts by 10%"), {delta:-10, scope:null, percent:true, kind:"main"});
+    assert.deepEqual(C.parseBulkLoad("take 5 kg off all my accessory lifts this week"), {delta:-5, scope:"week", unit:"kg", kind:"acc"});
+    assert.deepEqual(C.parseBulkLoad("drop all my weights by 10 lb next week"), {delta:-10, scope:"week", unit:"lb", nextWeek:true});
+    assert.deepEqual(C.parseBulkLoad("increase all my weights by 50%"), {invalid:true, percent:true});
+    for (const q of ["increase bench by 5 lb", "should I increase all my weights by 5 lb", "increase all my sets by 2"]) assert.equal(C.parseBulkLoad(q), null, q);
+    const program = {weeksTotal:4, blocks:[{weeks:[1, 2, 3, 4], days:[{dow:1, name:"Upper", items:[
+      {exId:"bench", ex:"Bench press", kind:"main", sets:2, reps:"8", load:"185 lb", setTargets:{version:1, base:{exId:"bench", reps:"8", load:"185 lb"}, rows:[{t:"n", r:"", w:"185", u:"lb"}, {t:"n", r:"", w:"195", u:"lb"}]}},
+      {exId:"row", ex:"Cable row", kind:"acc", sets:3, reps:"10", load:"40 kg"},
+      {exId:"plank", ex:"Plank", kind:"acc", sets:3, reps:"30 sec", load:"bodyweight"},
+      {exId:"bike", ex:"Bike", kind:"warmup", sets:1, reps:"5 min", load:"10 lb"}]}]}]};
+    const r = C.planBulkLoad(program, {delta:5, unit:"lb", scope:"program", currentWeek:2});
+    const items = r.next.blocks.find(b => b.weeks.includes(3)).days[0].items;
+    assert.equal(items[0].load, "190 lb");
+    assert.deepEqual(items[0].setTargets.rows.map(x => x.w), ["190", "200"]);
+    assert.equal(items[0].setTargets.base.load, "190 lb");
+    assert.equal(items[1].load, "42.5 kg");
+    assert.equal(items[2].load, "bodyweight");
+    assert.equal(items[3].load, "10 lb");
+    assert.equal(r.next.blocks.find(b => b.weeks.includes(1)).days[0].items[0].load, "185 lb");
+    assert.equal(r.count, 2);
+    assert.equal(C.planBulkLoad(program, {delta:-10, percent:true, kind:"main", scope:"week", currentWeek:1, week:1}).rows[0].after, "165 lb");
+    assert.equal(C.planBulkLoad(program, {delta:-500, unit:"lb", kind:"main", scope:"program", currentWeek:1}).reason, "zero");
+  });
+  test("a swap said with every week or a weekday plural changes the plan, and the tail isn't part of the new exercise", () => {
+    assert.deepEqual(C.parseReplace("swap bench for incline bench every week"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.deepEqual(C.parseReplace("replace squats with leg press on Fridays"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("replace squats with leg press every Friday"), {from:"squats", to:"leg press", scope:"program", dow:5});
+    assert.deepEqual(C.parseReplace("swap bench for incline bench from now on"), {from:"bench", to:"incline bench", scope:"program"});
+    assert.equal(C.parseReplace("replace squats with leg press on friday").scope, "date");
+    assert.equal(C.parseReplace("swap bench for incline bench today").scope, "current");
+  });
+  test("a planned day named by what it trains can be made a rest day", () => {
+    assert.deepEqual(C.parseDayRemove("skip leg day this week"), {fromName:"leg", remove:true, scope:"week"});
+    assert.deepEqual(C.parseDayRemove("skip legs this week"), {fromName:"legs", remove:true, scope:"week"});
+    assert.deepEqual(C.parseDayRemove("drop my upper body workout"), {fromName:"upper body", remove:true, scope:null});
+    assert.deepEqual(C.parseDayRemove("make leg day a rest day"), {fromName:"leg", remove:true, scope:null});
+    assert.deepEqual(C.parseDayRemove("drop push day every week"), {fromName:"push", remove:true, scope:"program"});
+    for (const q of ["skip leg day", "remove chest from my plan", "drop chest"]) assert.equal(C.parseDayRemove(q), null, q);
+  });
+  test("an exercise's place said as the first or last exercise, or the start or end of a day's workout, reorders it", () => {
+    assert.deepEqual(C.parseExerciseOrder("make bench the first exercise on Monday"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move bench to the start of my Monday workout"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
+  });
+  test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
+    assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
+    assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
+    assert.deepEqual(C.parseDayRename("rename Upper A to Push Day in my plan"), {fromName:"upper a", name:"Push Day"});
+    assert.deepEqual(C.parseDayRename("rename Monday's workout to Push Day in my plan"), {dow:1, name:"Push Day"});
+    assert.equal(C.scopeOf("rename Monday's workout to Push Day in my plan"), "program");
+    assert.equal(C.scopeOf("rename Monday's workout to Push Day"), "history");
+    for (const q of ["rename Monday's workout to Push Day", "rename yesterday's workout to Leg Day", "rename Monday's squats to front squats", "what should I rename my Monday workout to?"])
+      assert.equal(C.parseDayRename(q), null, q);
+    const program = {blocks:[{weeks:[1, 2], days:[{dow:1, name:"Upper A", items:[]}, {dow:3, name:"Lower A", items:[]}]}, {weeks:[3, 4], days:[{dow:1, name:"Upper A", items:[]}]}]};
+    const r = C.planDayRename(program, {fromName:"upper a", name:"Push Day"});
+    assert.equal(r.count, 2);
+    assert.deepEqual(r.next.blocks.map(b => b.days.map(d => d.name)), [["Push Day", "Lower A"], ["Push Day"]]);
+    assert.equal(program.blocks[0].days[0].name, "Upper A");
+    assert.equal(C.planDayRename(program, {dow:5, name:"Push Day"}).reason, "missing");
+    assert.equal(C.planDayRename(program, {dow:3, name:"Lower A"}).reason, "same");
+  });
   test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
+    assert.deepEqual(C.parseRelativeLoad("add 2 sets to bench every Friday"), {exercise:"bench", setDelta:2, scope:"program", dow:5});
+    assert.deepEqual(C.parseRelativeLoad("add 2 reps to squats on Fridays"), {exercise:"squats", repDelta:2, scope:"program", dow:5});
+    assert.deepEqual(C.parseRelativeLoad("increase bench by 5 lb on Monday every week"), {exercise:"bench", delta:5, unit:"lb", scope:"program", dow:1});
+    assert.equal(C.parseRelativeLoad("increase bench by 5 lb every week every Friday"), null);
+    // A weekday said with "every", as a plural, or with "every week" is that day in every week of the program.
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench every Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday every week"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of squats on Fridays"), {action:"remove", set:-1, warmup:false, exercise:"squats", scope:"program", dow:5});
+    assert.deepEqual(C.parseSetTargetChange("make the second set of bench 10 reps every Monday"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"program", dow:1});
+    assert.deepEqual(C.parseSetTargetChange("add a set to bench on Friday"), {action:"add", warmup:false, exercise:"bench", changes:{}, scope:"date"});
+    // "The last set" is a set, not "last Friday", so an instruction with only a weekday plans ahead.
+    assert.deepEqual(C.parseSetTargetChange("remove the last set of squats on Friday"), {action:"remove", set:-1, warmup:false, exercise:"squats", scope:"date"});
+    assert.deepEqual(C.parseSetTargetChange("take a set off bench on Monday"), {action:"remove", set:-1, warmup:false, exercise:"bench", scope:"date"});
+    assert.equal(C.scopeOf("remove the last set of squats on Friday"), "date");
+    assert.equal(C.scopeOf("remove the last set of squats last Friday"), "history");
+    assert.equal(C.scopeOf("I did 3 sets of squats on Friday"), "history");
+    assert.equal(C.scopeOf("remove the last set of squats yesterday"), "history");
     assert.deepEqual(C.parseSetTargetChange("Make the second set of bench 10 reps tomorrow"), {action:"edit", set:2, warmup:false, exercise:"bench", changes:{reps:10}, scope:"tomorrow"});
     assert.deepEqual(C.parseSetTargetChange("change set 3 of squats to 225 for 5 from now on"), {action:"edit", set:3, warmup:false, exercise:"squats", changes:{weight:225, reps:5}, scope:"program"});
     assert.deepEqual(C.parseSetTargetChange("Coach, can you make my first set of bench 135 lb for 10 next week"), {action:"edit", set:1, warmup:false, exercise:"bench", changes:{weight:135, unit:"lb", reps:10}, scope:"week"});
@@ -3706,7 +3798,7 @@ test("relative lift loads: \"increase bench by 5 lb\", \"add 10 lb to my squat\"
   assert.deepEqual(read("increase bench by 500"), {exercise:"bench", scope:null, invalid:true});
   // Food targets, body weight, a day, sets, a second lift and questions are left to other readers.
   for (const q of ["lower my calories by 200", "increase my protein by 20", "reduce weight by 5 pounds", "increase Monday's bench by 5",
-    "add 2 sets to bench", "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
+    "should I increase bench by 5 lb", "increase bench and squats by 5"]) assert.equal(C.parseRelativeLoad(q), null, q);
 });
 
 test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "take a rep off squats every week" read the lift and the signed reps', () => {
@@ -3721,6 +3813,20 @@ test('relative reps: "add 2 reps to bench", "do one fewer rep on squats" and "ta
   assert.deepEqual(read("add 20 reps to bench"), {exercise:"bench", scope:null, reps:true, invalid:true});
   for (const q of ["do I add reps to bench", "should I add 2 reps to bench", "add 2 reps to all my lifts", "add a rep to Monday bench"])
     assert.equal(C.parseRelativeLoad(q), null, q);
+});
+
+test('relative sets: "add 2 sets to bench", "do one more set of squats every week" and "remove 2 sets from curls next time"; "all my lifts" is left alone', () => {
+  const read = q => JSON.parse(JSON.stringify(C.parseRelativeLoad(q)));
+  assert.deepEqual(read("add 2 sets to bench"), {exercise:"bench", setDelta:2, scope:null});
+  assert.deepEqual(read("do one more set of squats every week"), {exercise:"squats", setDelta:1, scope:"program"});
+  assert.deepEqual(read("remove 2 sets from curls next time"), {exercise:"curls", setDelta:-2, scope:"occurrence"});
+  assert.deepEqual(read("increase bench by 2 sets"), {exercise:"bench", setDelta:2, scope:null});
+  assert.deepEqual(read("add 9 sets to bench"), {exercise:"bench", scope:null, sets:true, invalid:true});
+  for (const q of ["increase all my weights by 5 lb", "add 5 lb to all my lifts", "add 2 sets to all lifts", "do I add sets to bench"])
+    assert.equal(C.parseRelativeLoad(q), null, q);
+  // "Every week" or "each week" on a single-set change is every workout.
+  assert.equal(C.parseSetTargetChange("take one set off of squats every week").scope, "program");
+  assert.deepEqual(JSON.parse(JSON.stringify(C.parseSetTargetChange("drop a set from curls each week"))), {action:"remove", set:-1, warmup:false, exercise:"curls", scope:"program"});
 });
 
 test("best-lift questions read the heaviest logged set",()=>{

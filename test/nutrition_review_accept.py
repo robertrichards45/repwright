@@ -753,6 +753,8 @@ async def main():
         await page.evaluate("""async()=>{const st=await RWDB.get('kv','state');st.profile.age=16;await RWDB.put('kv','state',st)}""")
         await page.reload()
         await expect(page.get_by_text("Adult personalized measurement and food-target review is unavailable",exact=False)).to_be_visible()
+        # This part covers barcode photos: a device with no camera, so the scanner's automatic live start falls back quietly.
+        await page.evaluate("()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('No camera','NotFoundError');}}")
         await page.get_by_role("button",name="Scan barcode").click()
         dialog=page.get_by_role("dialog",name="Scan a food barcode")
         code=dialog.get_by_label("Barcode number")
@@ -767,15 +769,26 @@ async def main():
             await dialog.get_by_role("button",name="Choose photo",exact=True).click()
         assert await (await library_choice.value).element.get_attribute("id") == "rwBarcodeFile"
         assert await photo.get_attribute("capture") is None
-        await photo.set_input_files({"name":"blurred.png","mimeType":"image/png","buffer":b"not an image"})
+        async def select_barcode_photo(files,take=False):
+            async with page.expect_file_chooser() as chosen:
+                await dialog.get_by_role("button",name="Take barcode photo" if take else "Choose photo",exact=True).click()
+            await (await chosen.value).set_files(files)
+        fixture=Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"
+        await (await capture_choice.value).set_files(str(fixture))
+        await expect(code).to_have_value("")
+        await expect(dialog.locator("#rwBarcodeStatus")).to_be_empty()
+        await code.fill("12345678")
+        await (await library_choice.value).set_files(str(fixture))
+        await expect(code).to_have_value("12345678")
+        await expect(dialog.locator("#rwBarcodeStatus")).to_be_empty()
+        await select_barcode_photo({"name":"blurred.png","mimeType":"image/png","buffer":b"not an image"})
         await expect(dialog.get_by_text("Couldn’t read the barcode",exact=False)).to_be_visible()
-        await photo.set_input_files(str(Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"))
+        await select_barcode_photo(str(fixture))
         await expect(code).to_have_value("9876543210128")
         await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert looked_up==[]
         # Mock a phone frame: the existing barcode occupies a small part of the
         # image. Keep the label pixels sharp when the same frame is sideways.
-        fixture=Path(__file__).with_name("fixtures")/"synthetic-nutrition-barcode.png"
         image64=base64.b64encode(fixture.read_bytes()).decode()
         async def phone_frame(rotated=False):
             url=await page.evaluate("""async ({original,rotated})=>{
@@ -790,16 +803,16 @@ async def main():
               return frame.toDataURL('image/png');
             }""",{"original":image64,"rotated":rotated})
             return {"name":"phone-frame.png","mimeType":"image/png","buffer":base64.b64decode(url.split(",")[1])}
-        for target,rotated in [(capture,False),(capture,True)]:
+        for rotated in (False,True):
             await code.fill("")
-            await target.set_input_files(await phone_frame(rotated))
+            await select_barcode_photo(await phone_frame(rotated),take=True)
             await expect(code).to_have_value("9876543210128")
             await expect(dialog.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert looked_up==[] and estimated==[]
         diary_before_retry=await page.evaluate("()=>RWDB.all('meals')")
-        await photo.set_input_files([])
+        await select_barcode_photo([])
         await expect(code).to_have_value("9876543210128") # Canceling the picker isn't a replacement.
-        await photo.set_input_files({"name":"other-package-unreadable.png","mimeType":"image/png","buffer":b"new unreadable package"})
+        await select_barcode_photo({"name":"other-package-unreadable.png","mimeType":"image/png","buffer":b"new unreadable package"})
         await expect(dialog.get_by_text("Couldn’t read the barcode",exact=False)).to_be_visible()
         await expect(code).to_have_value("")
         await expect(dialog.get_by_role("button",name="Log reviewed serving")).to_have_count(0)
@@ -1096,10 +1109,9 @@ async def main():
         await cp.goto(BASE+"/#fuel")
         await cp.get_by_role("button",name="Scan barcode",exact=True).click()
         scanner=cp.get_by_role("dialog",name="Scan a food barcode")
-        await expect(scanner.get_by_role("button",name="Use live camera",exact=True)).to_be_visible()
-        assert not await cp.evaluate("()=>scanFixture.asks.length")
-        await scanner.get_by_role("button",name="Use live camera",exact=True).click()
+        # Opening the scanner starts the live camera by itself (owner request): no extra tap.
         await expect(scanner.locator("#rwBarcodeCode")).to_have_value("9876543210128")
+        await expect(scanner.get_by_role("button",name="Look up product",exact=True)).to_have_class(re.compile(r"\bpri\b"))
         await expect(scanner.get_by_text("Barcode found. Tap Look up product.",exact=True)).to_be_visible()
         assert not camera_calls
         first=await cp.evaluate("()=>({stops:scanFixture.stops,asks:scanFixture.asks,decodes:scanFixture.decodes,stream:document.getElementById('rwBarcodeView').srcObject})")

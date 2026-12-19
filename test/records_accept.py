@@ -2,6 +2,15 @@
 import asyncio, os, re
 from datetime import datetime, timezone
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 async def date_only_travel(browser):
@@ -104,6 +113,41 @@ async def strength_trend_evidence(browser):
         await c.close()
 
 
+async def progress_uses_entered_calendar_day(browser):
+    c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await c.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        pg=await c.new_page()
+        await pg.clock.set_fixed_time(datetime(2026,12,12,9,tzinfo=timezone.utc))
+        await pg.goto(BASE+"/#progress")
+        await pg.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await pg.evaluate("""async()=>{
+          const rows=[
+            ['known-day',12,135,{dateOnly:true,recordedDate:'2026-12-12'}],
+            ['actual-future-time',12,450,{}],
+            ['future-entered-day',11,500,{dateOnly:true,recordedDate:'2026-12-13'}],
+            ['old-day',10,100,{}]
+          ];
+          for(const [id,day,weight,extra] of rows){
+            const start=Date.UTC(2026,11,day,12);
+            const exercise={uid:id,exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',loadBasis:'total',
+              sets:[{t:'n',u:'lb',w:weight,r:5,done:true}]};
+            await RWDB.put('sessions',id,{id,name:id,start,end:start+1000,prs:[],exercises:[exercise],...extra});
+          }
+          return RWDB.all('sessions');
+        }""")
+        await pg.reload()
+        await expect(pg.locator("#strengthTrendLatest")).to_contain_text("135 lb")
+        await expect(pg.locator("#exFig circle")).to_have_count(2)
+        best=pg.locator(".card").filter(has=pg.get_by_role("heading",name="Best estimated lifts",exact=True)).get_by_role("link")
+        await expect(best).to_have_attribute("href","#session/known-day")
+        await best.click()
+        await expect(pg.get_by_role("heading",name="known-day",exact=True)).to_be_visible()
+        assert await pg.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await c.close()
+
+
 async def older_history_is_searchable(browser):
     c=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
     try:
@@ -116,10 +160,15 @@ async def older_history_is_searchable(browser):
           await RWDB.put('kv','state',{...__rw.state.S,volumeBasisVersion:1});
           for(let i=0;i<=301;i++){
             const id="long-history-"+i, start=Date.UTC(2026,11,12-i,12);
-            await RWDB.put('sessions',id,{id,name:i===301?'Original foundation workout':'Training session '+i,start,end:start+60000,prs:[],exercises:[]});
+            const dateOnly=i===301?{dateOnly:true,recordedDate:"2026-01-01",start:Date.UTC(2026,11,11,14),end:Date.UTC(2026,11,11,14)}:{};
+            await RWDB.put('sessions',id,{id,name:i===301?'Original foundation workout':'Training session '+i,start,end:start+60000,prs:[],exercises:[],...dateOnly});
           }
+          const start=Date.UTC(2025,0,1,12);
+          await RWDB.put('sessions','recent-date-only',{id:'recent-date-only',name:'Recently entered travel lift',
+            start,end:start,recordedDate:"2026-12-11",dateOnly:true,prs:[],exercises:[]});
         }""")
         await pg.reload()
+        await expect(pg.locator('section[aria-labelledby="history-day-2026-12-11"]')).to_contain_text("Recently entered travel lift")
         search=pg.get_by_role("searchbox",name="Find a workout")
         await expect(search).to_be_visible()
         await search.fill("foundation original")
@@ -133,10 +182,83 @@ async def older_history_is_searchable(browser):
         await expect(pg.get_by_role("link",name="Original foundation workout")).to_have_count(0)
         await pg.get_by_role("button",name="Show older workouts").click()
         await expect(pg.get_by_role("link",name="Original foundation workout")).to_be_visible()
-        await expect(pg.get_by_role("link",name="Training session 300")).to_be_focused()
-        assert await pg.evaluate("async()=> (await RWDB.all('sessions')).length")==302
+        await expect(pg.get_by_role("link",name="Training session 299")).to_be_focused()
+        assert await pg.evaluate("async()=> (await RWDB.all('sessions')).length")==303
     finally:
         await c.close()
+
+
+async def progress_distinguishes_logged_workouts(browser):
+    context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        page=await context.new_page()
+        await page.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#progress")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await page.evaluate("""async()=>{
+          const start=Date.UTC(2026,11,9,12),set={t:'n',w:'100',u:'lb',r:'5',done:true};
+          const logged={id:'logged-row',name:'Logged workout',start,end:start+3600000,prs:[],exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[set]}]};
+          const marker={id:'marker-row',name:'Marked workout',start:start+86400000,end:start+86400000,completionOnly:true,
+            prs:[{kind:'weight',exId:'barbell-row'}],exercises:[{exId:'barbell-row',name:'Barbell row',kind:'strength',sets:[set]}]};
+          await RWDB.put('sessions',logged.id,logged);
+          await RWDB.put('sessions',marker.id,marker);
+          return RWDB.all('sessions');
+        }""")
+        await page.reload()
+        await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 1 workouts$"))
+        await expect(page.get_by_role("region",name="Training totals").locator(".fp-tile").filter(has_text="Records set")).to_have_text(re.compile(r"0\s*Records set"))
+        await expect(page.locator("#progEx option")).to_have_count(1)
+        await expect(page.locator("#progEx")).to_have_value("barbell-bench-press")
+        marker=page.get_by_role("link",name=re.compile("2026-12-10: Marked workout"))
+        await marker.click()
+        await expect(page.get_by_text("Completion only",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await context.close()
+
+
+async def progress_milestones_show_verified_dates(browser):
+    context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        page=await context.new_page()
+        await page.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#progress")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await page.evaluate("""async()=>{
+          const make=(id,name,placeholder,entered,dist)=>({id,name,start:Date.UTC(2026,11,placeholder,12),
+            exercises:[{uid:'bike',kind:'cardio',exId:'spin-bike-steady',name:'Spin bike',distanceMode:'cumulative',
+              distanceUnit:'mi',odometerStart:'1 mi',sets:[{id:'round-1',t:'n',done:true,min:15,dist}]}],
+            ...(entered==null?{}:{dateOnly:true,recordedDate:entered}),prs:[{name,text:'New best'}]});
+          for(const s of [make('old','Earlier record',20,'2026-12-07','2.6'),make('new','Latest record',2,'2026-12-10','4.2'),
+             make('timed','Timed record',9,null,'3.5'),make('invalid','Unverified date',11,'2026-12-99','6'),
+             make('future','Future date',6,'2026-12-18','7'),make('aged','Outside range',5,'2026-08-21','8')])
+            await RWDB.put('sessions',s.id,s.id==='aged'?{...s,prs:[]}:s);
+          const legacy=Date.UTC(2026,7,20,12);
+          await RWDB.put('sessions','legacy-date-only',{id:'legacy-date-only',name:'Legacy date only',start:legacy,
+            dateOnly:true,exercises:[],prs:[]});
+          return RWDB.all('sessions');
+        }""")
+        await page.reload()
+        totals=page.get_by_role("region",name="Training totals").locator(".fp-tile")
+        await expect(totals.filter(has_text="All workouts")).to_have_text(re.compile(r"5\s*All workouts"))
+        await expect(totals.filter(has_text="This month")).to_have_text(re.compile(r"3\s*This month"))
+        await expect(totals.filter(has_text="Records set")).to_have_text(re.compile(r"3\s*Records set"))
+        await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 3 workouts$"))
+        milestones=page.get_by_role("region",name="Milestones")
+        await expect(milestones.locator(".li b")).to_have_text(["Latest record","Timed record","Earlier record"])
+        for name,date in [("Latest record","Dec 10"),("Timed record","Dec 9"),("Earlier record","Dec 7")]:
+            await expect(milestones.locator(".li").filter(has_text=name)).to_contain_text(date)
+        await expect(milestones).to_contain_text("3 records this month")
+        machine=page.get_by_role("region",name="Machine distance history")
+        await expect(machine.locator("strong")).to_have_text(["3.2 mi","2.5 mi","1.6 mi"])
+        await expect(machine.get_by_role("link")).to_have_text([re.compile("Dec 10"),re.compile("Dec 9"),re.compile("Dec 7")])
+        await machine.get_by_role("link").first.click()
+        await expect(page.get_by_role("heading",name="Latest record",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await context.close()
 
 
 async def main():
@@ -171,7 +293,7 @@ async def main():
             if await sk.count(): await sk.first.click()
         await log(0, "140", "5")     # heavier bench
         await log(1, "60", "12")     # more curl reps at the same weight
-        await page.locator("[data-act=finishW]").first.click(); await page.wait_for_timeout(900)
+        await _finish_tap(page, page.locator("[data-act=finishW]").first); await page.wait_for_timeout(900)
         sess = await page.evaluate("async () => (await RWDB.all('sessions')).map(x => x[1]).find(s => s.id !== 'old')")
         assert "New record on Barbell bench press and 1 more." in await page.evaluate("() => window.__said"), await page.evaluate("() => window.__said")
         texts = {r["exId"]: r["text"] for r in sess["prs"]}
@@ -207,7 +329,7 @@ async def main():
         await page.reload()
         await expect(page.locator("[data-act=finishW]").first).to_be_visible()
         already_said=await page.evaluate("()=>[...__said]")
-        await page.locator("[data-act=finishW]").first.click()
+        await _finish_tap(page, page.locator("[data-act=finishW]").first)
         await page.wait_for_function("async()=> (await RWDB.get('sessions','quiet-record'))?.prs?.length>0")
         await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
         assert await page.evaluate("()=>[...__said]")==already_said
@@ -233,7 +355,7 @@ async def main():
                 {name:'Installed voice',lang:'en-US',localService:true}];
             }""")
             await expect(page.locator("[data-act=finishW]").first).to_be_visible()
-            await page.locator("[data-act=finishW]").first.click()
+            await _finish_tap(page, page.locator("[data-act=finishW]").first)
             await expect(page.locator("#sheet")).to_contain_text("Heaviest yet")
             record=await page.evaluate("id=>RWDB.get('sessions',id)",f"selected-record-{weight}")
             assert any(f"{weight} lb" in p["text"] for p in record["prs"])
@@ -296,8 +418,11 @@ async def main():
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
         await older_history_is_searchable(browser)
+        await progress_milestones_show_verified_dates(browser)
+        await progress_uses_entered_calendar_day(browser)
         await strength_trend_evidence(browser)
         await date_only_travel(browser)
+        await progress_distinguishes_logged_workouts(browser)
         await browser.close()
     print("PASS Chromium: finishing shows a heaviest-load record and a most-reps-at-weight record with the previous best; Progress shows recovery-friendly milestones; sharing a record includes only exercise and numbers; opt-in spoken recognition after saving")
 asyncio.run(main())

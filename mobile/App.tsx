@@ -13,7 +13,9 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
-import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples } from '@kingstinct/react-native-healthkit';
+import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending, onWatchHeartRate, startWatchWorkout } from './watch-native';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -21,6 +23,15 @@ const VERSION = Constants.expoConfig?.version ?? '';
 // The app passcode, built in fetched at TestFlight build time (never in the repository), so testers
 // don't type it. It is handed only to the BeyondRep page itself.
 const APP_PASS: string = (Constants.expoConfig?.extra as any)?.appPass || '';
+const WIDGET: boolean = (Constants.expoConfig?.extra as any)?.widget === true;
+// Live Activities ship inside the widget extension, so they exist only in builds that include the widget.
+const LIVE_ACTIVITY: boolean = (Constants.expoConfig?.extra as any)?.liveActivity === true && nativeLiveActivityAvailable;
+const APP_GROUP = 'group.com.robert.repwright';
+// The Apple Watch app is part of builds with BEYONDREP_WATCH=1; the phone module must also be present.
+const WATCH_BUILD: boolean = (Constants.expoConfig?.extra as any)?.watch === true;
+const WATCH: boolean = WATCH_BUILD && nativeWatchAvailable;
+// The watch app runs Health workout sessions (live heart rate, start from the watch) only when its profile has HealthKit.
+const WATCH_HEALTH: boolean = WATCH && (Constants.expoConfig?.extra as any)?.watchHealth === true;
 const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return ''; } })();
 
 Notifications.setNotificationHandler({
@@ -39,6 +50,63 @@ async function scheduleRest(seconds: number, title: string) {
     trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.round(seconds) },
   });
 }
+// Workout reminders as phone notifications, so they arrive when BeyondRep is closed. The web app sends the
+// next two weeks of reminder times whenever the schedule changes; earlier reminders are replaced, never doubled.
+const REMINDER_PREFIX = 'workout-reminder-';
+type ReminderResult = { ok: boolean; count: number; cause?: string };
+async function scheduleWorkoutReminders(items: unknown): Promise<ReminderResult> {
+  if (!Array.isArray(items)) return { ok: false, count: 0, cause: 'invalid' };
+  const now = Date.now();
+  const clean = items.slice(0, 20).flatMap(item => {
+    const i = item as { id?: unknown; at?: unknown; title?: unknown; body?: unknown };
+    if (typeof i?.id !== 'string' || !/^workout-reminder-\d{4}-\d{2}-\d{2}$/.test(i.id)) return [];
+    if (typeof i.at !== 'number' || !Number.isFinite(i.at) || i.at <= now + 5000 || i.at > now + 20 * 86400e3) return [];
+    return [{ id: i.id, at: i.at, title: typeof i.title === 'string' ? i.title.slice(0, 80) : 'Workout time',
+      body: typeof i.body === 'string' ? i.body.slice(0, 200) : 'Your workout window is open.' }];
+  });
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const n of scheduled) if (n.identifier.startsWith(REMINDER_PREFIX)) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+  } catch { /* nothing scheduled yet */ }
+  if (!clean.length) return { ok: true, count: 0 };
+  const perm = await Notifications.getPermissionsAsync();
+  let ok = perm.granted;
+  if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+  if (!ok) return { ok: false, count: 0, cause: 'notifications-denied' };
+  let count = 0;
+  for (const r of clean) {
+    try {
+      await Notifications.scheduleNotificationAsync({
+        identifier: r.id,
+        content: { title: r.title, body: r.body, sound: true, data: { url: 'repwright://today' } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(r.at) },
+      });
+      count++;
+    } catch { /* skip one bad entry, keep the rest */ }
+  }
+  return count === clean.length ? { ok: true, count } : { ok: false, count, cause: 'some-not-scheduled' };
+}
+// Owner device checks: what this iPhone build can do right now. No health values, only permission states.
+async function nativeStatus() {
+  const perm = await Notifications.getPermissionsAsync().catch(() => null);
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => [] as Notifications.NotificationRequest[]);
+  const reminders = scheduled.filter(n => n.identifier.startsWith(REMINDER_PREFIX));
+  const nextAt = reminders.map(n => { const t = (n.trigger as any)?.value ?? (n.trigger as any)?.date; return typeof t === 'number' ? t : t ? new Date(t).getTime() : NaN; })
+    .filter(Number.isFinite).sort((a, b) => a - b)[0] ?? null;
+  let health: { available: boolean; workoutWrite?: string } = { available: false };
+  try {
+    if (await isHealthDataAvailable()) {
+      const st = authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number;
+      health = { available: true, workoutWrite: st === 2 ? 'allowed' : st === 1 ? 'denied' : 'not-asked' };
+    }
+  } catch { health = { available: false }; }
+  return {
+    version: VERSION, build: String((Constants.expoConfig?.ios as any)?.buildNumber ?? ''),
+    notifications: { status: perm?.status ?? 'unknown', canAskAgain: perm?.canAskAgain ?? null, reminders: reminders.length, nextReminderAt: nextAt },
+    watch: WATCH_BUILD ? watchStatus() : null, watchApp: WATCH_BUILD, widget: WIDGET, health,
+    liveActivity: LIVE_ACTIVITY ? { enabled: liveActivityEnabled() } : null,
+  };
+}
 async function cancelRest() {
   if (restNotificationId) { try { await Notifications.cancelScheduledNotificationAsync(restNotificationId); } catch {} restNotificationId = null; }
 }
@@ -46,7 +114,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, healthWorkoutImport: true, watchHealth: ${JSON.stringify(WATCH_HEALTH)}, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -61,6 +129,17 @@ export default function App() {
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
+  // Queued watch taps, oldest first, marked so the web app can say what happened to a late one.
+  // Every watch tap waits in the module (saved to disk) until the web app can act on it: only while BeyondRep is
+  // in front, because a web view behind a locked screen is suspended and would lose it. "queued" tells the web app
+  // the tap is late (delivered after the phone was away, or held while it was locked).
+  const deliverWatchQueue = useCallback(() => {
+    if (!WATCH || !ready.current || AppState.currentState !== 'active') return;
+    for (const a of takePendingWatchActions()) {
+      emitGuided('rw-watch-action', { action: a.action, key: a.key, at: a.at, queued: a.via === 'transfer' || Date.now() - a.at > 15000,
+        ...(a.action === 'workoutEnded' ? { saved: a.saved === true } : {}) });
+    }
+  }, [emitGuided]);
   const checkIn = useCallback(() => {
     if (!ready.current || AppState.currentState !== 'active') return;
     if (pendingToday.current && ref.current) {
@@ -84,19 +163,39 @@ export default function App() {
       checkIn();
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
+    // "Log set" from the Apple Watch goes to the web app, which logs it only if it is still the set the watch showed.
+    // Older phone modules sent taps straight as events; this build saves them first and drains the queue below.
+    const stopWatch = WATCH ? onWatchAction(() => deliverWatchQueue()) : () => {};
+    // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
+    const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
+    // Live heart rate only matters while BeyondRep is in front (it's recorded with the sets being logged).
+    const stopWatchHr = WATCH_HEALTH ? onWatchHeartRate(e => { if (ready.current && AppState.currentState === 'active') emitGuided('rw-watch-hr', e); }) : () => {};
+    // Tapping a workout reminder opens Today.
+    const tapped = Notifications.addNotificationResponseReceivedListener(response => {
+      const url = response.notification.request.content.data?.url;
+      if (typeof url === 'string') link(url);
+    });
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
-        if (ready.current) emitGuided('rw-health-resume');
+        if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
       } else stopGuidedNative();
+      // Lets the web app apply a waiting update while it's out of sight (never during a workout).
+      if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
-  }, [checkIn, emitGuided]);
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); stopWatchHr(); appState.remove(); stopGuidedNative(); };
+  }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
     try {
+      // "Open iPhone Settings" from Workout music, after iPhone stopped asking for Apple Music access.
+      if (m.type === 'openSettings') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || AppState.currentState !== 'active') return;
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
       if (m.type === 'appleMusic') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || !ready.current ||
             AppState.currentState !== 'active' || typeof m.id !== 'string' || !/^[a-z0-9:-]{1,80}$/i.test(m.id)) return;
@@ -127,7 +226,7 @@ export default function App() {
       }
       if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
-        if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
+        if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
           await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
@@ -135,6 +234,118 @@ export default function App() {
         if (m.type === 'guidedCue' && typeof m.audio === 'string') await playGuidedCue(m.audio, m.format === 'wav' ? 'wav' : 'mp3');
         if (m.type === 'guidedStop') stopGuidedNative();
         if (m.type === 'guidedStopCue') stopGuidedPlayback();
+        return;
+      }
+      // Apple Watch status: today's workout and the live set, sent as WatchConnectivity application context.
+      if (m.type === 'watchSummary') {
+        if (!WATCH || e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        const sent = sendToWatch(m);
+        emitGuided('rw-native-result', { op: 'watch.update', ok: sent, ...(sent ? {} : { cause: watchSendCause(watchStatus()) }) });
+        return;
+      }
+      // Home/Lock Screen widget summary: written to the shared App Group, then the widget reloads.
+      if (m.type === 'widgetSummary') {
+        if (!WIDGET || e.nativeEvent.url?.split('#')[0] !== APP_URL || !m.summary || typeof m.summary !== 'object') return;
+        const s = m.summary;
+        const text = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : undefined;
+        const num = (v: unknown) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < 10000 ? Math.round(v as number) : undefined;
+        const clean = { name: text(s.name, 60), when: text(s.when, 20), minutes: num(s.minutes), exercises: num(s.exercises),
+          done: num(s.done), planned: num(s.planned), active: s.active === true, updated: Date.now() };
+        try {
+          const { ExtensionStorage } = require('@bacons/apple-targets');
+          new ExtensionStorage(APP_GROUP).set('today', JSON.stringify(clean));
+          ExtensionStorage.reloadWidget();
+          emitGuided('rw-native-result', { op: 'widget.update', ok: true });
+        } catch {
+          emitGuided('rw-native-result', { op: 'widget.update', ok: false, cause: 'app-group-write-failed' });
+        }
+        return;
+      }
+      // Workouts recorded by other apps (Apple Workout, Strava, a gym's app...) read from Apple Health so BeyondRep's
+      // history, Coach and event prep see all training. BeyondRep's own workouts are skipped. Only summary numbers
+      // leave HealthKit: type, times, distance, energy, average heart rate and the source app's name.
+      if (m.type === 'importWorkouts') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        const request = typeof m.request === 'string' ? m.request.slice(0, 40) : '';
+        const from = Number(m.from), to = Number(m.to);
+        const send = (value: object) => emitGuided('rw-health-workouts', { request, ...value });
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > 400 * 864e5) { send({ error: 'invalid', cause: 'invalid' }); return; }
+        try {
+          if (!(await isHealthDataAvailable())) { send({ error: 'unavailable', cause: 'unavailable' }); return; }
+          await requestAuthorization({ toRead: ['HKWorkoutTypeIdentifier', 'HKQuantityTypeIdentifierHeartRate'] });
+          const found = await queryWorkoutSamples({ filter: { date: { startDate: new Date(from), endDate: new Date(to) } }, limit: 200, ascending: true });
+          const out: object[] = [];
+          for (const w of found as any[]) {
+            const sync = String(w.metadata?.HKMetadataKeySyncIdentifier ?? '');
+            const bundle = String(w.sourceRevision?.source?.bundleIdentifier ?? '');
+            if (sync.startsWith('beyondrep:') || bundle === 'com.robert.repwright') continue;
+            const q = (x: any, to: 'km' | 'kcal' | 's') => {
+              if (!x || !Number.isFinite(x.quantity)) return null;
+              const u = String(x.unit || '').toLowerCase();
+              if (to === 'km') return u === 'm' ? x.quantity / 1000 : u === 'km' ? x.quantity : u === 'mi' ? x.quantity * 1.609344 : u === 'yd' ? x.quantity * 0.0009144 : null;
+              if (to === 'kcal') return u === 'kcal' || u === 'cal' ? x.quantity : u === 'kj' ? x.quantity / 4.184 : null;
+              return u === 's' ? x.quantity : u === 'min' ? x.quantity * 60 : u === 'hr' || u === 'h' ? x.quantity * 3600 : null;
+            };
+            let hr: number | null = null;
+            try {
+              const stat: any = await w.getStatistic('HKQuantityTypeIdentifierHeartRate', 'count/min');
+              const avg = stat?.averageQuantity?.quantity;
+              if (Number.isFinite(avg) && avg > 30 && avg < 230) hr = Math.round(avg);
+            } catch {}
+            const start = new Date(w.startDate).getTime(), end = new Date(w.endDate).getTime();
+            if (!(end > start)) continue;
+            out.push({ uuid: String(w.uuid), type: Number(w.workoutActivityType) || 0, start, end,
+              seconds: q(w.duration, 's') ?? Math.round((end - start) / 1000), km: q(w.totalDistance, 'km'), kcal: q(w.totalEnergyBurned, 'kcal'),
+              hr, indoor: w.metadata?.HKIndoorWorkout === true || w.metadata?.HKIndoorWorkout === 1,
+              app: String(w.sourceRevision?.source?.name ?? '').slice(0, 40) });
+          }
+          send({ workouts: out, more: found.length >= 200 });
+        } catch { send({ error: 'failed', cause: 'failed' }); }
+        return;
+      }
+      // A workout deleted in BeyondRep is removed from Apple Health too. HealthKit only lets an app delete what it
+      // saved, and the sync identifier picks exactly that workout. No permission prompt: without write access
+      // there is nothing of ours to delete.
+      if (m.type === 'deleteWorkout') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:_-]{1,100}$/i.test(m.id)) return;
+        const send = (value: object) => emitGuided('rw-health-delete', { id: m.id, ...value });
+        try {
+          if (!(await isHealthDataAvailable())) { send({ deleted: 0, cause: 'unavailable' }); return; }
+          if ((authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number) !== 2) { send({ deleted: 0, cause: 'not-authorized' }); return; }
+          const deleted = await deleteObjects('HKWorkoutTypeIdentifier', {
+            metadata: { withMetadataKey: 'HKMetadataKeySyncIdentifier', operatorType: 4 as any, value: 'beyondrep:' + m.id },
+          });
+          send({ deleted: Number(deleted) || 0 });
+        } catch { send({ error: 'failed', cause: 'failed' }); }
+        return;
+      }
+      // Save a finished BeyondRep workout to Apple Health when the person turned that on.
+      // The sync identifier makes a repeat save replace the same workout instead of duplicating it.
+      if (m.type === 'saveWorkout') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:_-]{1,100}$/i.test(m.id)) return;
+        const send = (value: object) => emitGuided('rw-health-save', { id: m.id, ...value });
+        // A retry uses a higher sync version, so if the first save did land (and only its reply was lost) the
+        // retry replaces that record instead of being refused or duplicated.
+        const syncVersion = Number.isInteger(m.version) && m.version >= 1 && m.version <= 20 ? m.version : 1;
+        const start = Number(m.start), end = Number(m.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start || end > Date.now() + 60000 || end - start > 12 * 3600000) {
+          send({ error: 'That workout has no valid time range.', cause: 'invalid' });
+          return;
+        }
+        try {
+          if (!(await isHealthDataAvailable())) { send({ error: 'Apple Health is unavailable on this device.', cause: 'unavailable' }); return; }
+          await requestAuthorization({ toShare: ['HKWorkoutTypeIdentifier'] });
+          const type = m.kind === 'cardio' ? WorkoutActivityType.mixedCardio : WorkoutActivityType.traditionalStrengthTraining;
+          await saveWorkoutSample(type, [], new Date(start), new Date(end), undefined, {
+            HKMetadataKeySyncIdentifier: 'beyondrep:' + m.id, HKMetadataKeySyncVersion: syncVersion,
+            HKMetadataKeyWorkoutBrandName: 'BeyondRep',
+          });
+          send({ saved: true });
+        } catch {
+          let denied = false;
+          try { denied = (authorizationStatusFor('HKWorkoutTypeIdentifier') as unknown as number) === 1; } catch {}
+          send({ error: 'BeyondRep could not save this workout to Apple Health. Check its Health permissions.', cause: denied ? 'denied' : 'failed' });
+        }
         return;
       }
       if (m.type === 'importHeartRate' || m.type === 'authorizeHeartRate') {
@@ -205,6 +416,39 @@ export default function App() {
           break;
         case 'restStart': await scheduleRest(Number(m.seconds) || 0, String(m.title || '')); break;
         case 'restCancel': await cancelRest(); break;
+        case 'workoutReminders':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-result', { op: 'reminders.schedule', ...(await scheduleWorkoutReminders(m.items)) });
+          break;
+        case 'watchStartWorkout':
+          if (WATCH_HEALTH && e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const ok = await startWatchWorkout();
+            emitGuided('rw-native-result', { op: 'watch.start', ok, ...(ok ? {} : { cause: 'watch-start-failed' }) });
+          }
+          break;
+        case 'liveActivity':
+          if (LIVE_ACTIVITY && e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const r = await syncLiveActivity(m);
+            const ok = ['started', 'updated', 'ended', 'none'].includes(r);
+            emitGuided('rw-native-result', { op: 'liveActivity', ok, ...(ok ? { result: r } : { cause: 'live-' + r }) });
+          }
+          break;
+        case 'nativeStatus':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) emitGuided('rw-native-status', await nativeStatus());
+          break;
+        case 'testNotification':
+          if (e.nativeEvent.url?.split('#')[0] === APP_URL) {
+            const perm = await Notifications.getPermissionsAsync();
+            let ok = perm.granted;
+            if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+            if (!ok) { emitGuided('rw-native-result', { op: 'notification.test', ok: false, cause: 'notifications-denied' }); break; }
+            try {
+              await Notifications.scheduleNotificationAsync({ identifier: 'beyondrep-test',
+                content: { title: 'BeyondRep test notification', body: 'Notifications reach this iPhone.', sound: true },
+                trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 5 } });
+              emitGuided('rw-native-result', { op: 'notification.test', ok: true });
+            } catch { emitGuided('rw-native-result', { op: 'notification.test', ok: false, cause: 'schedule-failed' }); }
+          }
+          break;
         case 'shareText':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.message === 'string' && m.message.length <= 100000) {
             await Share.share({message:m.message}, {subject:String(m.title || 'BeyondRep').slice(0,160)});

@@ -53,7 +53,9 @@ async def main():
         for route in ["today","train","plan","progress","history","library","more","settings","profile","tools","fuel","coach","coachmemory",
                       "connect","help","about","body","checkin","camera","fitnesstests","import","pause","share","revisions","session/n1","edit","verdict"]:
             await page.goto(BASE + "/#" + route); await page.wait_for_timeout(250)
-            assert await page.locator("nav.tabs a").count() == 5, route
+            # Five tabs plus Nutrition, which has its own tab while nutrition is on (the default).
+            assert await page.locator("nav.tabs a").count() == 6, route
+            assert await page.locator('nav.tabs a[href="#fuel"]').count() == 1, route
             text = (await page.locator("main").inner_text()).strip()
             assert len(text) > 20, f"#{route} rendered empty"
         assert not errors, errors

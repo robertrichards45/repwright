@@ -1,6 +1,15 @@
 """Actual offline UI: optional pre/post activity records, not working-set credit."""
 import asyncio,os
 from playwright.async_api import async_playwright,expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE=os.environ.get("REPWRIGHT_TEST_URL","http://127.0.0.1:3187").rstrip("/")
 async def saved_set_survives_partial_exercise_skip(browser):
     ctx=await browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
@@ -54,7 +63,7 @@ async def saved_set_survives_partial_exercise_skip(browser):
     await section.locator("#phaseMinutes_cooldown").fill("3")
     await section.get_by_role("button",name="Log cool-down",exact=True).click()
     await expect(section).to_contain_text("Cool-down: 3 min")
-    await page.locator("[data-act=finishW]").first.click()
+    await _finish_tap(page, page.locator("[data-act=finishW]").first)
     await expect(page.locator("#sheet")).to_contain_text("Workout complete")
     sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
     assert len(sessions)==1 and sessions[0]["setCount"]==1 and sessions[0]["prePost"]["cooldown"]["minutes"]==3,sessions
@@ -250,7 +259,7 @@ async def main():
         await expect(g.locator("#phaseReached")).to_contain_text("Cool-down time reached")
         await expect(g.locator("#phaseReached")).to_contain_text("Timer chimes are off in Settings.")
         assert (await page.evaluate("()=>window.timerTones"))==[]
-        await page.locator("[data-act=finishW]").first.click()
+        await _finish_tap(page, page.locator("[data-act=finishW]").first)
         await expect(page.locator(".toast")).to_contain_text("Review or discard")
         await g.get_by_role("button",name="Discard timer").click()
         await g.get_by_role("button",name="Skip cool-down").click()
@@ -259,7 +268,7 @@ async def main():
         await g.locator("#phaseMinutes_cooldown").fill("3")
         await g.get_by_role("button",name="Log cool-down",exact=True).click()
         await expect(g).to_contain_text("Cool-down: 3 min")
-        await page.locator("[data-act=finishW]").first.click()
+        await _finish_tap(page, page.locator("[data-act=finishW]").first)
         await expect(page.locator("#sheet")).to_contain_text("Workout complete")
         sessions=await page.evaluate("async()=> (await RWDB.all('sessions')).map(x=>x[1])")
         assert len(sessions)==1,sessions

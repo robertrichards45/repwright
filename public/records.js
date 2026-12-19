@@ -74,11 +74,15 @@
 
   // Chart one best measured set per completed session and load convention.
   // Never join per-dumbbell, total, or ambiguous historical weights.
-  function strengthEstimateSeries(sessions, exId, {now = Date.now(), basis = basisOf, day = s => s.start} = {}) {
+  function strengthEstimateSeries(sessions, exId, {now = Date.now(), basis = basisOf, day = s => s.start, dateOnlyDay = null} = {}) {
     const grouped = new Map();
     for (const session of sessions || []) {
-      if (!session || session.completionOnly || !validTime(session.start) || session.start > now ||
-          !Array.isArray(session.exercises)) continue;
+      if (!session || session.completionOnly || !validTime(session.start) || !Array.isArray(session.exercises)) continue;
+      // Date-only records use an entered calendar day, not the synthetic
+      // timestamp stored for ordering. Actual timed sessions still use start.
+      const entered = session.dateOnly === true && dateOnlyDay;
+      const date = entered ? dateOnlyDay(session) : day(session);
+      if (!validTime(date) || (entered ? date : session.start) > now) continue;
       const best = new Map();
       for (const exercise of session.exercises) {
         if (exercise?.exId !== exId) continue;
@@ -92,8 +96,6 @@
         }
       }
       if (!best.size) continue;
-      const date = day(session);
-      if (!validTime(date)) continue;
       for (const [key,point] of best) {
         if (!grouped.has(key)) grouped.set(key,[]);
         grouped.get(key).push({date,start:session.start,...point,sessionId:session.id});
@@ -129,9 +131,11 @@
       const list = real.filter(row => row.day >= from && row.day < to).map(row => row.session);
       return {workouts:list.length, sets:list.reduce((a, s) => a + (Number(s.setCount) || 0), 0), volumeLb:list.reduce((a, s) => a + sessionVolume(s), 0)};
     };
-    const records = real.flatMap(({session,day}) => (session.prs || []).map(record => ({
-      day, record:{...record,date:session.start,session:session.id}
-    }))).sort((a, b) => b.record.date - a.record.date);
+    const records = real.flatMap(({session,day}) => (Array.isArray(session.prs) ? session.prs : []).map(record => ({
+      day, time:session.dateOnly === true ? -Infinity : session.start,
+      record:{...record,date:day,session:session.id}
+    }))).sort((a, b) => b.day - a.day || b.time - a.time ||
+      String(a.record.session ?? "").localeCompare(String(b.record.session ?? "")));
     const monthStart = new Date(calendarDate); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
     return {activeWeeks:active.filter(Boolean).length, weeks, active,
       thisWeek:tally(thisWeek, Infinity), lastWeek:tally(lastWeek, thisWeek),

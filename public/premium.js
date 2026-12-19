@@ -1,4 +1,18 @@
 window.RWPremium = (() => {
+  // Barcode results remembered on this device: no repeat network request for a product scanned again.
+  const BARCODE_CACHE="br-barcode-cache-v1", BARCODE_CACHE_DAYS=30, BARCODE_CACHE_MAX=200;
+  function barcodeCacheRead(){try{const c=JSON.parse(localStorage.getItem(BARCODE_CACHE)||"{}");return c&&typeof c==="object"&&!Array.isArray(c)?c:{};}catch{return {};}}
+  function barcodeCacheGet(code){
+    const hit=barcodeCacheRead()[code];
+    return hit&&Number.isFinite(hit.at)&&Date.now()-hit.at<BARCODE_CACHE_DAYS*864e5&&hit.product&&typeof hit.product.name==="string"?hit.product:null;
+  }
+  function barcodeCachePut(code,product){
+    try{
+      const c=barcodeCacheRead();c[code]={at:Date.now(),product};
+      const keys=Object.keys(c).sort((a,b)=>c[b].at-c[a].at).slice(0,BARCODE_CACHE_MAX);
+      localStorage.setItem(BARCODE_CACHE,JSON.stringify(Object.fromEntries(keys.map(k=>[k,c[k]]))));
+    }catch{}
+  }
   function install(api) {
     const {
       VIEWS, $, $$, esc, uid, ymd, parseYmd, mondayOf, fmtDate, route, routeArg, go, render,
@@ -594,6 +608,10 @@ window.RWPremium = (() => {
     function fitnessSetupBanner(){
       const p=pendingFitnessSetup;
       if(!p)return "";
+      if(p.source==="event")return `<section class="card stack" aria-label="Event program setup"><h2>Build around your ${esc(p.label)}?</h2>
+        <p>${esc(p.outcome)}. ${p.days} sessions per week, ${p.minutes} minutes per session${p.weeks?`, ${p.weeks} weeks`:""}.</p>
+        <p class="small mute">This fills the builder from your event and profile. It replaces any unsaved builder draft when you apply it, and nothing is saved until you review and save the plan. Your event's weekly running targets stay on the event page.</p>
+        <div class="row wrap">${btn("applyFitnessSetup","Use event setup")}${btn("discardFitnessSetup","Keep current draft")}</div></section>`;
       return `<section class="card stack" aria-label="Fitness test setup import"><h2>Use the reviewed fitness setup?</h2>
         <p>${esc(p.outcome)}. ${p.days} sessions per week, ${p.minutes} minutes per session.</p>
         ${p.adjusted?'<p class="small mute">The builder uses supported days and rounds session time down so it fits your availability.</p>':''}
@@ -1298,6 +1316,16 @@ window.RWPremium = (() => {
       const midpoint=Math.floor(weeks/2);
       return [{weeks:range(1,midpoint-1),mode:"base"},{weeks:[midpoint],mode:"recovery"},{weeks:range(midpoint+1,weeks),mode:"review"}];
     }
+    // Event taper: when the event falls in or within a week after the program's last week, that last week
+    // becomes a lighter taper (the recovery prescription: half the sets, easy effort) so the athlete arrives fresh.
+    function withEventTaper(specs,weeks,cfg,today=Date.now()) {
+      if(!cfg.eventDate||weeks<4||!/^\d{4}-\d{2}-\d{2}$/.test(cfg.eventDate))return specs;
+      const daysToEvent=(Date.parse(cfg.eventDate+"T12:00")-today)/864e5;
+      if(!(daysToEvent>=(weeks-1)*7&&daysToEvent<=(weeks+1)*7))return specs;
+      const last=specs.at(-1);
+      if(last.mode==="recovery"||last.weeks.length<2)return specs;
+      return [...specs.slice(0,-1),{...last,weeks:last.weeks.slice(0,-1)},{weeks:[last.weeks.at(-1)],mode:"taper"}];
+    }
     function recoveryPrescription(item) {
       if (item.kind==="strength") return {...item,sets:Math.max(1,Math.ceil(item.sets/2)),load:"Easy effort; leave at least 4 reps in reserve"};
       if (item.kind==="cardio") {
@@ -1811,7 +1839,7 @@ window.RWPremium = (() => {
       const availableTradeoffs = activityTradeoffs(cfg,candidates);
       const names = cfg.activities.filter(mode=>candidates.some(x=>exerciseModes(x,cfg.gear).includes(mode))).map(mode=>RW.ACTIVITY_TYPES[mode].toLowerCase());
       const preferenceSummary = [names.length ? `${cfg.onlyActivities ? "Activity choices" : "Activities prioritized"}: ${names.join(", ")}.` : "", cfg.noWeights ? "Weights and strength machines are excluded." : ""].filter(Boolean).join(" ");
-      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:offlinePhaseSpecs(weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
+      const weeks = Number(cfg.weeks), offlineSpecs=useAI?null:withEventTaper(offlinePhaseSpecs(weeks,cfg),weeks,cfg), phases=useAI?phaseWeeks(weeks):offlineSpecs.map(p=>p.weeks);
       let blocks, research, phaseDefaults = null;
       if (useAI) {
         phaseDefaults=recommendedPhases(cfg);
@@ -1851,7 +1879,7 @@ window.RWPremium = (() => {
               if(cfg.resolvedSplit==="powerbuilding"&&!foundational(cfg)&&cfg.recovery!=="limited"){
                 const working=day.items.filter(item=>item.kind==="strength").map(item=>Number(String(item.reps).match(/\d+/)?.[0]));
                 if(spec?.goal==="strength"&&!working.some(reps=>reps<=8)||spec?.goal==="muscle"&&!working.some(reps=>reps>=8&&reps<=15))
-                  throw new Error(`Coach's draft needs a distinct ${metricLabels[spec.goal].toLowerCase()} prescription for this powerbuilding day.`);
+                  throw new Error(`Coach's draft needs a distinct ${spec.goal==="strength"?"strength":"hypertrophy"} prescription for this powerbuilding day.`);
               }
               day.name=spec?.name||intent.label;
             }
@@ -1889,9 +1917,9 @@ window.RWPremium = (() => {
             }
           }
           const many = offlineSpecs.filter(x=>x.mode==="recovery").length>1;
-          return offlineSpecs.map(spec=>({name:spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
-          note:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
-          days:baseDays.map(day=>({...day,items:day.items.map(item=>spec.mode==="recovery"?recoveryPrescription(item):{...item})}))}));
+          return offlineSpecs.map(spec=>({name:spec.mode==="taper"?"Event taper":spec.mode==="base"?"Foundation":spec.mode==="recovery"?(many?`Recovery and reassessment ${spec.n}`:"Recovery and reassessment"):spec.mode==="build"?`Build ${spec.n}`:"Progression and review",weeks:spec.weeks,
+          note:spec.mode==="taper"?`Lighter week before your event on ${new Date(cfg.eventDate+"T12:00").toLocaleDateString()}: same exercises, fewer sets, easy effort so you arrive fresh.`:spec.mode==="base"?"Establish repeatable sets and record effort.":spec.mode==="recovery"?"Planned lower workload; review whether recovery is needed.":spec.mode==="build"?"Same exercises; add load or reps only when your logged sets and recovery support it.":"Keep exercise selection stable; progress only when recorded performance and recovery support it.",
+          days:baseDays.map(day=>({...day,items:day.items.map(item=>(spec.mode==="recovery"||spec.mode==="taper")?recoveryPrescription(item):{...item})}))}));
         };
         const first = offlineVariation; offlineVariation += 3;
         let best = null, lastError = null;
@@ -1985,13 +2013,48 @@ window.RWPremium = (() => {
       Array.isArray(value)&&validMealTime(value[i])?value[i]:"");
     const savedMealTimes=state=>window.RWNutritionReview?.savedMealTimes?.(state)??Array(6).fill("");
     function mealOutline(schedule,times=[],allowed=null) {
-      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}</h4><ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
+      const dayTotal=day=>{const all=day.map(id=>mealById.get(id)).filter(e=>e&&(!allowed||allowed.has(e[0]))).map(e=>window.RWNutrition?.mealEstimate?.(e[2]));
+        return all.length&&all.every(Boolean)?all.reduce((a,e)=>({cal:a.cal+e.cal,protein:a.protein+e.protein}),{cal:0,protein:0}):null;};
+      const target=Number(state().S.profile?.foodPreferences?.calories)||0;
+      const scaleLine=day=>{const sc=window.RWNutrition?.scaleDay?.(dayTotal(day),target);if(!sc)return "";
+        return `<p class="small meal-scale">${sc.factor===1?`Close to your ${target.toLocaleString()} kcal target at typical portions.`:
+          `For your ${target.toLocaleString()} kcal target: portions × ${sc.factor} (about ${sc.cal.toLocaleString()} kcal, ${sc.protein} g protein).`}${sc.fits?"":sc.direction==="add"?" Still short: add a meal or snack.":" Still over: drop a meal or snack."}</p>`;};
+      return schedule.map((day,i)=>`<div class="card stack"><h4>Day ${i+1}${dayTotal(day)?` <span class="small mute">· about ${dayTotal(day).cal.toLocaleString()} kcal, ${dayTotal(day).protein} g protein</span>`:""}</h4>${scaleLine(day)}<ol class="stack" aria-label="Meals for day ${i+1}" style="margin:0;padding-left:1.3em">${day.map((id,slot)=>{
         const entry = mealById.get(id);
         if (!entry || allowed&&!allowed.has(id)) return "";
         const [,name,ingredients]=entry;
         const time=times[slot];
-        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p></li>`;
-      }).join("")}</ol></div>`).join("");
+        const est=window.RWNutrition?.mealEstimate?.(ingredients);
+        return `<li value="${slot+1}">${validMealTime(time)?`<time datetime="${esc(time)}" class="small">${esc(time)}</time> · `:""}<b>${esc(name)}</b><p class="small mute">${esc(ingredients)}</p>${est?`<p class="small meal-estimate">About ${est.cal} kcal · ${est.protein} g protein · ${est.carbs} g carbs · ${est.fat} g fat</p>`:""}${swapHtml(id,est,allowed)}</li>`;
+      }).join("")}</ol></div>`).join("")+(window.RWNutrition?.mealEstimate?'<p class="small mute">Calories and macros are typical-portion estimates from each recipe’s ingredients. Adjust portions to your targets.</p>':"")+prepHtml(schedule,allowed)+groceryHtml(schedule,allowed);
+    }
+    // Swap options: allowed meals (same diet, allergen and avoid filters) closest in calories and protein.
+    function swapHtml(id,est,allowed){
+      const N=window.RWNutrition;
+      if(!N?.mealSwaps||!est||!allowed)return "";
+      const options=[...(allowed instanceof Map?allowed.keys():allowed)].map(o=>mealById.get(o)).filter(Boolean).map(e=>({id:e[0],name:e[1],...(N.mealEstimate(e[2])||{})}));
+      const swaps=N.mealSwaps({id,...est},options);
+      return swaps.length?`<p class="small meal-swap">Swap for: ${swaps.map(o=>`${esc(o.name)} <span class="mute">(about ${o.cal} kcal, ${o.protein} g protein)</span>`).join(" or ")}</p>`:"";
+    }
+    // Meal prep: meals that repeat in the plan can be cooked once and portioned.
+    function prepHtml(schedule,allowed){
+      const N=window.RWNutrition;
+      if(!N?.prepPlan)return "";
+      const repeats=N.prepPlan(schedule.map(day=>day.filter(id=>mealById.has(id)&&(!allowed||allowed.has(id)))));
+      if(!repeats.length)return "";
+      return `<div class="card stack meal-prep"><h4>Meal prep</h4><ul class="stack" style="margin:0;padding-left:1.2em">${repeats.map(r=>`<li>${esc(mealById.get(r.id)[1])}: cook once for ${r.count} meals, then refrigerate portions for up to 3–4 days or freeze the rest.</li>`).join("")}</ul></div>`;
+    }
+    // Grocery list for the outline: each ingredient once, grouped by aisle, with how many meals use it.
+    function groceryHtml(schedule,allowed){
+      const N=window.RWNutrition;
+      if(!N?.groceryList)return "";
+      const lists=schedule.flat().map(id=>mealById.get(id)).filter(entry=>entry&&(!allowed||allowed.has(entry[0]))).map(entry=>entry[2]);
+      const groups=N.groceryList(lists);
+      if(!groups.length)return "";
+      return `<details class="meal-grocery"><summary>Grocery list</summary><div class="stack" data-grocery-text="${esc(N.groceryText(groups))}">
+        ${groups.map(g=>`<fieldset class="stack"><legend>${esc(g.aisle)}</legend>${g.items.map(i=>`<label class="switch"><input type="checkbox"> ${esc(i.item)}${i.count>1?` <span class="small mute">· ${i.count} meals</span>`:""}</label>`).join("")}</fieldset>`).join("")}
+        <p class="small mute">Amounts depend on your portions. Check labels for allergens.</p>
+        <button type="button" class="btn" data-act="copyGrocery">Copy list</button></div></details>`;
     }
     function mealCandidates(diet,checked,avoid){
       const exclusions=new Set([...checked,...avoid.filter(x=>mealAllergens.includes(x))]);
@@ -2006,6 +2069,7 @@ window.RWPremium = (() => {
     }
     function mealPlanner() {
       const profile = state().S.profile, prefs = profile.foodPreferences || {};
+      let expected=window.RWDB?.reviewedMealOutlineSnapshot?.(state().S);
       const stored=state().S.mealOutline, lastCount=Array.isArray(stored?.[0])&&mealCounts.includes(stored[0].length)?stored[0].length:3;
       const priorTimes=savedMealTimes(state().S);
       const dialog = sheet(`<h3>Meal planner</h3><p class="small mute">Build a meal outline around your goal, eating style and foods to exclude. Choose portions based on your needs.</p>
@@ -2113,27 +2177,46 @@ window.RWPremium = (() => {
           preview.textContent="Your choices changed. Build a fresh outline before saving.";
           return;
         }
+        if(route()!=="fuel"||(!dialog.isConnected&&$("#sheet")))return;
         const goalNote=goal==="musclegain"?'<p class="small mute">Varied meals built around protein foods and starches. These ideas don’t set portions or calorie targets.</p>':"";
-        const html = goalNote + mealOutline(schedule,times) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
+        const html = goalNote + mealOutline(schedule,times,allowedMeals) + '<button class="btn pri" id="mpSaveOutline">Save this meal outline</button>';
         const container = dialog.isConnected ? preview : sheet(`<h3>Meal plan</h3>${html}<button class="btn" data-premium="mealPlanner">Build another plan</button>`);
         if (dialog.isConnected) preview.innerHTML = html;
-        $("#mpSaveOutline",container).onclick = async event => {
+        const sheetOwner=dialog.isConnected?dialog:container;
+        const button=$("#mpSaveOutline",container);
+        const saveCurrent=()=>sheetOwner.isConnected&&$("#sheet")===sheetOwner&&button.isConnected&&
+          route()==="fuel"&&state().S.settings.nutritionOn&&version===choicesVersion;
+        button.onclick = async () => {
+          if(button.disabled||!saveCurrent())return;
+          if(!expected||typeof RWDB.saveReviewedMealOutline!=="function"){
+            button.replaceWith("Reload BeyondRep before saving this meal outline.");return;
+          }
           if(dialog.isConnected){
             const stillAllowed=new Set(currentCandidates().map(row=>row[0]));
-            if(version!==choicesVersion||!schedule.every(day=>day.every(id=>stillAllowed.has(id)))){
+            if(!schedule.every(day=>day.every(id=>stillAllowed.has(id)))){
               preview.textContent="Your choices changed. Build a fresh outline before saving.";
               return;
             }
           }
-          const S=state().S, previous=S.mealOutline, previousTimes=S.mealOutlineTimes;
-          S.mealOutline=schedule;
-          S.mealOutlineTimes={outlineKey:JSON.stringify(schedule),slots:times};
-          try{await saveState(true);}catch(error){
-            if(S.mealOutline===schedule){S.mealOutline=previous;S.mealOutlineTimes=previousTimes;}
-            toast(error.message||"Could not save this meal outline.");return;
+          button.disabled=true;
+          try{
+            const result=await RWDB.saveReviewedMealOutline({expected,schedule,times,stillCurrent:saveCurrent});
+            if(!result.saved){
+              if(saveCurrent()){
+                const message=result.reason==="preferences"?"Your saved food choices changed. Reload before building another outline.":result.reason==="outline"?
+                  "A saved meal outline changed. Reload before replacing it.":"Couldn’t save this meal outline. Close and reopen the planner.";
+                button.replaceWith(message);
+              }
+              return;
+            }
+            Object.assign(state().S,{mealOutline:result.mealOutline,mealOutlineTimes:result.mealOutlineTimes});
+            if(saveCurrent()){
+              expected={...expected,outline:JSON.stringify([result.mealOutline,result.mealOutlineTimes])};
+              button.textContent="Saved on this device";
+            }
+          }catch{
+            if(saveCurrent()){button.disabled=false;toast("Couldn’t save this meal outline. Try again.");}
           }
-          event.target.textContent = "Saved on this device";
-          event.target.disabled = true;
         };
       };
       for (const [id,useAI] of [["#mpOffline",false],["#mpAI",true]]) {
@@ -2215,13 +2298,16 @@ window.RWPremium = (() => {
       const accepted=/^(?:\d{8}|\d{12,14})$/;
       const canScanLive=typeof navigator.mediaDevices?.getUserMedia==="function";
       const dialog = sheet(`<div class="barcode-flow">
-        <header class="barcode-head"><div><h3>Scan a food barcode</h3><p class="small mute">Food log · ${esc(day)}</p></div><button type="button" class="btn sm ghost" data-act="close">Cancel</button></header>
+        <header class="cam-top barcode-head"><button type="button" class="cam-x" data-act="close"><span aria-hidden="true">✕</span><span class="cam-x-label">Cancel</span></button>
+          <div class="cam-title"><h3>Scan a food barcode</h3><span>Food log · ${openedToday?"Today · ":""}${esc(day)}</span></div><span class="cam-top-end" aria-hidden="true"></span></header>
         <section class="card stack barcode-capture" aria-label="Barcode capture">
           ${canScanLive?`<div class="barcode-stage" id="rwBarcodeStage" hidden>
             <video id="rwBarcodeView" aria-label="Live barcode camera" playsinline muted hidden></video>
-            <div class="barcode-aim" aria-hidden="true"><span></span></div>
+            <div class="barcode-aim" aria-hidden="true"><span></span><b class="barcode-laser"></b></div>
             <p>Fit the entire barcode inside the frame</p>
           </div>`:""}
+          <div class="barcode-idle" aria-hidden="true"><svg viewBox="0 0 64 40" width="96" height="60"><g fill="currentColor"><rect x="2" y="2" width="3" height="36"/><rect x="8" y="2" width="1.5" height="36"/><rect x="12" y="2" width="4" height="36"/><rect x="19" y="2" width="1.5" height="36"/><rect x="23" y="2" width="2.5" height="36"/><rect x="29" y="2" width="1.5" height="36"/><rect x="33" y="2" width="4" height="36"/><rect x="40" y="2" width="1.5" height="36"/><rect x="44" y="2" width="3" height="36"/><rect x="50" y="2" width="1.5" height="36"/><rect x="54" y="2" width="2.5" height="36"/><rect x="59" y="2" width="3" height="36"/></g></svg>
+            <p>Scan the barcode on the package for its label values</p></div>
           <div class="barcode-actions">
             ${canScanLive?`<button type="button" class="btn pri" id="rwBarcodeLive">Use live camera</button>
             <button type="button" class="btn" id="rwBarcodeStop" hidden>Stop camera</button>
@@ -2244,7 +2330,7 @@ window.RWPremium = (() => {
       const panel = $("#rwBarcodeResult", dialog), status = $("#rwBarcodeStatus",dialog);
       const lookup=$("#rwBarcodeLookup",dialog);
       const currentDay=()=>dialog.isConnected&&route()==="fuel"&&state().S.settings.nutritionOn&&state().fuelDate===day&&(!openedToday||ymd()===day);
-      let version=0, request=null, reading=false,camera=null;
+      let version=0, request=null, reading=false,camera=null,photoPicker=null;
       const startCamera=$("#rwBarcodeLive",dialog),stopCameraButton=$("#rwBarcodeStop",dialog),view=$("#rwBarcodeView",dialog);
       const stage=$("#rwBarcodeStage",dialog),torch=$("#rwBarcodeTorch",dialog);
       const barcodeNumber=()=>input.value.replace(/[\s-]+/g,"");
@@ -2278,6 +2364,10 @@ window.RWPremium = (() => {
         input.value="";
         return stamp;
       };
+      // Once a number is in the box (found or typed), Look up product becomes the primary action.
+      const markReady=()=>lookup.classList.toggle("pri",/^(?:\d{8}|\d{12,14})$/.test(barcodeNumber()));
+      input.addEventListener("input",markReady);
+      new MutationObserver(markReady).observe(status,{childList:true,characterData:true,subtree:true});
       input.oninput=invalidate;
       input.onkeydown=event=>{
         if(event.key==="Enter"){event.preventDefault();lookup.click();}
@@ -2323,6 +2413,7 @@ window.RWPremium = (() => {
         stopCameraButton.onclick=()=>{if(camera)finishCamera("Camera off. Use a photo or enter the barcode.");};
         startCamera.onclick=async()=>{
           if(!refresh()||document.hidden||camera)return;
+          const automatic=startCamera.dataset.auto==="1";delete startCamera.dataset.auto;
           const stamp=startReplacement(),running=camera={stamp};
           const current=()=>camera===running&&version===stamp&&currentDay()&&!document.hidden;
           startCamera.disabled=true;stopCameraButton.hidden=false;reading=true;lookup.disabled=true;
@@ -2393,20 +2484,37 @@ window.RWPremium = (() => {
             scan();
           }catch(error){
             if(camera!==running)return;
+            // An automatic start on a device without a usable camera falls back quietly to photo or typed entry.
+            if(automatic&&error?.name!=="NotAllowedError"){finishCamera();if(currentDay())status.textContent="";return;}
             finishCamera(error?.name==="NotAllowedError"
               ?"Camera access was not granted. Take or choose a photo, or type the number."
               :"Live camera is unavailable. Take or choose a photo, or type the number.");
           }
         };
+        // Opening the scanner starts scanning straight away (this runs inside the tap on Scan barcode). If the
+        // camera is denied or unavailable, the message says so and photo or typed entry still work.
+        if(!document.hidden){startCamera.dataset.auto="1";startCamera.click();}
       }
       for (const key of ["rwBarcodeCapture","rwBarcodeFile"]) {
-        const picker=$(`#${key}`,dialog),button=$(`#${key}Button`,dialog);
-        button.onclick=()=>{if(refresh())picker.click();};
-        picker.onchange=readSelectedBarcodePhoto;
+        const button=$(`#${key}Button`,dialog);
+        button.onclick=()=>{
+          if(!refresh())return;
+          // Give each native chooser its own input: a late return from an
+          // earlier camera/library sheet must not belong to the current one.
+          const previous=$(`#${key}`,dialog),picker=previous.cloneNode();
+          previous.replaceWith(picker);
+          const lease={picker,version};
+          photoPicker=lease;
+          picker.oncancel=()=>{if(photoPicker===lease)photoPicker=null;};
+          picker.onchange=event=>void readSelectedBarcodePhoto(event,lease);
+          picker.click();
+        };
       }
-      async function readSelectedBarcodePhoto(e) {
-        const file = e.target.files?.[0];e.target.value="";
-        if(!file||!refresh())return;
+      async function readSelectedBarcodePhoto(e,lease) {
+        const file=e.target.files?.[0];e.target.value="";
+        if(photoPicker!==lease)return;
+        photoPicker=null;
+        if(!file||!lease.picker.isConnected||lease.version!==version||!refresh())return;
         const stamp=startReplacement();
         if(!file.size||file.size>sizeLimit){
           status.textContent="Choose a nonempty photo up to 25 MB, try a new photo, or type the number.";
@@ -2432,17 +2540,24 @@ window.RWPremium = (() => {
         const code = barcodeNumber();
         const stamp=invalidate();
         if (!accepted.test(code)) { status.textContent = "Enter an 8-, 12-, 13-, or 14-digit product barcode."; return; }
-        if(!navigator.onLine){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
+        const remembered=barcodeCacheGet(code);
+        if(!navigator.onLine&&!remembered){status.textContent="Product lookup needs a connection. You can enter the label manually while offline.";return;}
         status.textContent = "Looking up this barcode…";lookup.disabled=true;
         const controller=new AbortController();
         request=controller;
         const timeout=setTimeout(()=>controller.abort(),12000);
         const isCurrent=()=>stamp===version&&barcodeNumber()===code&&currentDay();
         try {
-          const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
-          const product = await response.json();
+          // A product looked up on this device before opens instantly, even offline (30-day device cache).
+          let product=remembered;
+          if(!product){
+            const response = await fetch("/api/barcode/" + code, {signal:controller.signal});
+            product = await response.json();
+            if(!isCurrent())return;
+            if (!response.ok) throw new Error(product.error || "Lookup failed.");
+            if(typeof product?.name==="string"&&product.name.trim())barcodeCachePut(code,product);
+          }
           if(!isCurrent())return;
-          if (!response.ok) throw new Error(product.error || "Lookup failed.");
           if(typeof product.name!=="string"||!product.name.trim())throw new Error("Product details are missing.");
           const nutrients={...(product.nutrition || {})};
           const corrected=new Map();
@@ -2458,6 +2573,7 @@ window.RWPremium = (() => {
             <div class="grid2"><label class="f"><span id="rwBarcodeAmountLabel">Amount eaten (grams)</span><input id="rwBarcodeGrams" type="number" inputmode="decimal" min="1" max="5000" step="any" value="${base}"></label>
             <label class="f">Amount unit<select id="rwBarcodeUnit"><option value="g">Grams (g)</option><option value="oz">Ounces (oz)</option></select></label></div>
             ${base?`<div class="barcode-actions barcode-servings">${[[0.5,"½ serving"],[1,"1 serving"],[2,"2 servings"]].filter(([factor])=>base*factor>=1&&base*factor<=5000).map(([factor,label])=>`<button type="button" class="btn sm" data-barcode-portion="${factor}" aria-pressed="${factor===1}">${label}</button>`).join("")}</div>`:""}
+            <p class="small mute" id="rwBarcodeExtra" ${product.extra&&typeof product.extra==="object"?"":"hidden"}></p>
             <div class="barcode-nutrients">${nutritionFields.map(k => `<label class="f">${esc(nutrientLabel(k))}<input id="rwBarcode_${k}" type="number" inputmode="decimal" min="0" step="any" ${listed(k) ? "" : "placeholder='Not listed'"}></label>`).join("")}</div>
             <p class="small mute">Compare these values with the package. Changing the amount scales your label corrections or the original values from <a href="https://world.openfoodfacts.org/product/${esc(code)}" rel="noreferrer" target="_blank">Open Food Facts</a>.</p>
             <footer class="barcode-actions"><button type="button" class="btn pri" id="rwBarcodeLog">Log reviewed serving</button><button type="button" class="btn ghost" id="rwBarcodeAnother">Scan another</button></footer>
@@ -2469,8 +2585,15 @@ window.RWPremium = (() => {
           const factor=()=>unit==="oz"?gramsPerOunce:1;
           const amountInGrams=()=>Number((Number(amountInput.value)*factor()).toFixed(6));
           const displayAmount=grams=>String(Number((grams/factor()).toFixed(8)));
+          // Fiber, sugar and sodium from the label, per 100 g, scaled to the amount eaten (read-only, saved with the entry).
+          const extraFacts=product.extra&&typeof product.extra==="object"?Object.fromEntries(["fiber","sugar","sodium"]
+            .filter(k=>finite(Number(product.extra[k]),0,k==="sodium"?40000:150)).map(k=>[k,Number(product.extra[k])])):{};
+          const extraFor=amount=>Object.fromEntries(Object.entries(extraFacts).map(([k,v])=>[k,k==="sodium"?Math.round(v*amount/100):Math.round(v*amount/100*10)/10]));
+          const showExtra=amount=>{const el=$("#rwBarcodeExtra",panel);if(!el)return;const x=extraFor(amount);const parts=[x.fiber!=null&&`fiber ${x.fiber} g`,x.sugar!=null&&`sugar ${x.sugar} g`,x.sodium!=null&&`sodium ${x.sodium} mg`].filter(Boolean);
+            el.hidden=!parts.length||!finite(amount,1,5000);el.textContent=parts.length?"Also on the label for this amount: "+parts.join(" · ")+".":"";};
           const setValues=()=>{
             const amount=amountInGrams(),ready=finite(amount,1,5000);
+            showExtra(amount);
             log.disabled=!ready||logging;
             for(const k of nutritionFields){
               const edit=corrected.get(k);
@@ -2526,7 +2649,7 @@ window.RWPremium = (() => {
             }
             logging=amountInput.disabled=unitInput.disabled=log.disabled=true;
             try{
-              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,src:"Open Food Facts (reviewed)"};
+              const item={id:uid(),name:`${product.name} (${Number(amountInput.value)} ${unit})`,...values,...extraFor(quantity),src:"Open Food Facts (reviewed)"};
               const items=await RWDB.appendFoodEntry(day,item);
               state().FOOD[day]=items;
               if(isCurrent())closeSheet();
@@ -2592,11 +2715,42 @@ window.RWPremium = (() => {
       save.onclick=()=>void logReviewedMealPreset(save,dialog,scope,meal,Number(pick.value));
       preview();
     }
+    function openSavedMealManagement(scope,meal,operation){
+      if(typeof RWDB.updateReviewedMealPreset!=="function")
+        return toast("Reload BeyondRep before managing a saved meal.");
+      const remove=operation==="remove";
+      const dialog=sheet(`<h3>${remove?"Remove saved meal":"Rename saved meal"}</h3><p><b>${esc(meal.name)}</b> · ${remove?"Only the reusable meal will be removed.":"Only the reusable meal’s name will change."} Previously logged foods stay in your diary.</p>
+        ${remove?"":`<label class="f">Meal name<input id="rwRenameMeal" maxlength="60" value="${esc(meal.name)}"></label>`}
+        <div class="row"><button class="btn" id="rwManageMealCancel">Cancel</button><button class="btn pri" id="rwManageMealConfirm">${remove?"Remove saved meal":"Save name"}</button></div>`);
+      const current=()=>currentSavedMealSheet(dialog,scope);
+      const confirm=dialog.querySelector("#rwManageMealConfirm");
+      const field=dialog.querySelector("#rwRenameMeal");
+      if(field){
+        const check=()=>{confirm.disabled=!field.value.trim()||field.value.trim()===meal.name;};
+        field.oninput=check;
+        check();
+      }
+      dialog.querySelector("#rwManageMealCancel").onclick=()=>{if(current()&&!savedMealLogBusy)savedMealsDialog();};
+      confirm.onclick=async()=>{
+        if(!current()||savedMealLogBusy||confirm.disabled)return;
+        savedMealLogBusy=confirm.disabled=true;
+        try{
+          const result=await RWDB.updateReviewedMealPreset({id:meal.id,expected:JSON.stringify(meal),operation,name:field?.value,stillCurrent:current});
+          if(!result.saved){
+            if(current())toast(result.reason==="preset"?"The saved meal changed. Reload before trying again.":"This change couldn’t be saved. Reopen Saved meals.");
+            return;
+          }
+          state().S.savedMeals=result.savedMeals;
+          if(current()){savedMealsDialog();toast(remove?"Saved meal removed.":"Meal renamed.");}
+        }catch{if(current())toast("This change couldn’t be saved. Try again.");}
+        finally{savedMealLogBusy=confirm.disabled=false;}
+      };
+    }
     function savedMealsDialog() {
       const {S, FOOD, fuelDate} = state();
       const today = FOOD[fuelDate] || [];
       const dialog=sheet(`<h3>Saved meals</h3><p class="small mute">Save selected foods as a reusable meal. Logging a saved meal adds new entries without editing the original.</p>
-        <div class="list">${(S.savedMeals || []).map(m => `<div class="li"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${mealItemsHTML(m.items)}</span></span>${btn("logSavedMeal","Log",`data-id="${esc(m.id)}"`)}${RWNutritionReview.savedMealAmounts?btn("reviewSavedMealPortion","Review portion",`data-id="${esc(m.id)}"`):""}${btn("deleteSavedMeal","Delete",`data-id="${esc(m.id)}"`)}</div>`).join("") || "<p class='small mute'>No reusable meals yet.</p>"}</div>
+        <div class="list">${(S.savedMeals || []).map(m => `<div class="li"><span class="grow"><b>${esc(m.name)}</b><span class="small mute">${mealItemsHTML(m.items)}</span></span>${btn("logSavedMeal","Log",`data-id="${esc(m.id)}"`)}${RWNutritionReview.savedMealAmounts?btn("reviewSavedMealPortion","Review portion",`data-id="${esc(m.id)}"`):""}${btn("renameSavedMeal","Rename",`data-id="${esc(m.id)}"`)}${btn("deleteSavedMeal","Remove",`data-id="${esc(m.id)}"`)}</div>`).join("") || "<p class='small mute'>No reusable meals yet.</p>"}</div>
         ${today.length ? `<label class="f">New meal name<input id="rwMealName" maxlength="60"></label><div class="list">${today.map((f,i) => `<label class="li"><input type="checkbox" data-rw-meal-index value="${i}" checked> ${esc(f.name)}</label>`).join("")}</div>${btn("saveMeal","Save selected foods")}` : "<p class='small mute'>Log food on the selected day to save it as a reusable meal.</p>"}`);
       dialog.savedMealScope={day:fuelDate,wasToday:fuelDate===ymd(),expectedDiary:JSON.stringify(today),expectedPresets:JSON.stringify(S.savedMeals||[])};
     }
@@ -2623,15 +2777,13 @@ window.RWPremium = (() => {
           if(current()){savedMealsDialog();toast("Meal saved.");}
         }catch{if(current())toast("Couldn’t save this meal. Try again.");}
         finally{savedMealLogBusy=button.disabled=false;}
-      } else if (action === "deleteSavedMeal") {
-        S.savedMeals = S.savedMeals.filter(m => m.id !== button.dataset.id);
-        await saveState(); savedMealsDialog();
       } else {
         const meal=S.savedMeals.find(x=>x.id===button.dataset.id),dialog=button.closest("#sheet");
         if(!meal||savedMealLogBusy||!dialog?.isConnected)return;
         const scope=dialog.savedMealScope;
         if(!currentSavedMealSheet(dialog,scope))return toast("The journal day changed. Reopen Saved meals.");
-        if(action==="reviewSavedMealPortion")openSavedMealPortion(scope,copy(meal));
+        if(action==="deleteSavedMeal"||action==="renameSavedMeal")openSavedMealManagement(scope,copy(meal),action==="deleteSavedMeal"?"remove":"rename");
+        else if(action==="reviewSavedMealPortion")openSavedMealPortion(scope,copy(meal));
         else await logReviewedMealPreset(button,dialog,scope,copy(meal),1);
       }
     }
@@ -3176,7 +3328,12 @@ window.RWPremium = (() => {
     }
     function appleMusicMessage(result,action){
       if(!result?.ok)return ({
-        permission:"Allow Apple Music access in Workout music first.",
+        // iPhone asks only once. After a "Don't Allow" (or with Screen Time limits) it never asks again, so the switch
+        // has to be turned on in iPhone Settings.
+        permission:action==="authorize"?"iPhone didn’t allow BeyondRep to use Apple Music, and it won’t ask again from here. Open iPhone Settings → Apps → BeyondRep and turn on Media & Apple Music, then come back and tap Play music.":
+          "BeyondRep doesn’t have Apple Music access yet. Tap Allow Apple Music access; if nothing pops up, turn on Media & Apple Music in iPhone Settings → Apps → BeyondRep.",
+        restricted:"iPhone limits are blocking Apple Music for apps. Open Settings → Screen Time → Content & Privacy Restrictions → Media & Apple Music and choose Allow. If Screen Time is off, open Settings → Apps → Music and turn on Show Apple Music.",
+        "not-asked":"iPhone didn’t show the Apple Music permission. Close BeyondRep completely, reopen it and tap Allow Apple Music access again.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
         "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
@@ -3338,6 +3495,7 @@ window.RWPremium = (() => {
           <div class="list" id="rwPlaylistList" hidden></div>
         </div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        ${window.RW_NATIVE?.openSettings===true?`<button class="btn" id="rwAppleSettings" hidden>Open iPhone Settings</button>`:""}
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
         <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
@@ -3370,6 +3528,8 @@ window.RWPremium = (() => {
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
+              const settingsButton=$("#rwAppleSettings",dialog);
+              if(settingsButton)settingsButton.hidden=!["permission","restricted"].includes(result?.reason);
             }
           }finally{
             pending=false;
@@ -3377,14 +3537,19 @@ window.RWPremium = (() => {
           }
         };
         authorizer.onclick=()=>run("authorize");
+        const settingsButton=$("#rwAppleSettings",dialog);
+        if(settingsButton)settingsButton.onclick=()=>{try{window.ReactNativeWebView?.postMessage(JSON.stringify({type:"openSettings"}));}catch{}};
         // Now playing, like a music app: cover, song, position you can drag, play/pause, previous/next, shuffle,
         // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
         const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
         let now=null,dragging=false,busy=false;
+        // Nothing playing yet still opens the controls (with Play and Playlists) instead of silently doing nothing.
         const show=r=>{
-          if(!r?.ok||!dialog.isConnected||r.title===undefined)return;
+          if(!r?.ok||!dialog.isConnected)return;
+          const idle=!r.title;
           now=r;player.hidden=false;$("#rwNowOpen",dialog).hidden=true;
-          $("#rwNowTitle",dialog).textContent=r.title||"";$("#rwNowArtist",dialog).textContent=[r.artist,r.album].filter(Boolean).join(" · ");
+          $("#rwNowTitle",dialog).textContent=idle?"Nothing playing":r.title;
+          $("#rwNowArtist",dialog).textContent=idle?"Tap Play to continue your Apple Music queue, or choose one of your playlists.":[r.artist,r.album].filter(Boolean).join(" · ");
           const art=$("#rwNowArt",dialog);if(typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,")){art.src=r.artwork;art.hidden=false;}else art.hidden=true;
           if(!dragging){seek.max=String(Math.max(1,Math.round(r.duration||0)));seek.value=String(Math.round(r.position||0));}
           $("#rwNowPos",dialog).textContent=clock(dragging?seek.value:r.position);$("#rwNowDur",dialog).textContent=clock(r.duration);
@@ -3411,13 +3576,21 @@ window.RWPremium = (() => {
             const r=await requestAppleMusic(action,{term},panelLife.signal);
             if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
             if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
-            if(r?.ok&&action!=="playlists")show(r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r);
+            if(r?.ok&&action!=="playlists"){const st=r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r;show(st?.ok?{...st,title:st.title||""}:st);}
             return r;
           }finally{busy=false;}
         };
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
-          if(a==="open"){startPolling();return act("status");}
+          if(a==="open"){
+            appleStatus.textContent="Checking Apple Music…";
+            startPolling();
+            const r=await act("status");
+            // A failed first check says why (permission, no response, not available) instead of leaving the button dead.
+            appleStatus.textContent=r?.ok?"":appleMusicMessage(r||{ok:false,reason:"timeout"},"status");
+            if(r?.ok&&r.title===undefined)show({...r,title:""});
+            return r;
+          }
           if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
           if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
           if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
@@ -3558,8 +3731,9 @@ window.RWPremium = (() => {
           if(!p||route()!=="build"||routeArg()==="manual")return;
           const cfg=readBuilder();
           const days=String(p.days);
-          builder={...cfg,goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
-            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]]};
+          builder={...cfg,goal:Object.hasOwn(metricLabels,p.goal)?p.goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
+            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]],...(blockWeeks.includes(p.weeks)?{weeks:String(p.weeks)}:{}),
+            ...(typeof p.prefer==="string"&&p.prefer.trim()?{prefer:p.prefer.trim().slice(0,180)}:{})};
           pendingFitnessSetup=null;planDraft=manualDays=null;draftPhaseValues={};render();return;
         }
         if (action === "reviewActivityGoal") {
@@ -3654,7 +3828,7 @@ window.RWPremium = (() => {
         }
         if (action === "barcode") return barcodeDialog();
         if (action === "savedMeals") return savedMealsDialog();
-        if (["saveMeal","deleteSavedMeal","logSavedMeal","reviewSavedMealPortion"].includes(action)) await savedMealAction(action, button);
+        if (["saveMeal","deleteSavedMeal","renameSavedMeal","logSavedMeal","reviewSavedMealPortion"].includes(action)) await savedMealAction(action, button);
       } catch (error) { toast(error.message || "BeyondRep couldn’t finish that change."); }
     });
     // Read playback only. A loaded or deliberately paused file doesn't

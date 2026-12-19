@@ -224,3 +224,27 @@ test('a reviewed reminder update replaces only the exact saved copy',()=>{
  const damaged={presets:[...original.presets,{name:'Broken',schedule:{}}]};
  assert.throws(()=>R.replacePreset(damaged,'Day',day),/Existing reminder presets need review/);
 });
+
+// Phone notifications (owner report 2026-12-18: reminders never arrived while the app was closed).
+test('upcoming reminder times for phone notifications follow the schedule, quiet hours, snooze, skips and logged workouts', () => {
+  const R = require('../public/workout-reminders.js');
+  const base = {enabled:true,mode:'custom',days:[1,3,5],start:'18:00',end:'22:00',quietFrom:'',quietUntil:'',snoozeMinutes:30,maxSnoozes:2};
+  const mon = new Date(2027,0,4,12,0), hm = t => new Date(t).toTimeString().slice(0,5);
+  const list = R.upcoming({settings:base}, mon, {days:8});
+  assert.deepEqual(list.map(x => x.date), ['2027-01-04','2027-01-06','2027-01-08','2027-01-11']);
+  assert.ok(list.every(x => hm(x.at) === '18:00'));
+  assert.deepEqual(R.upcoming({settings:base}, new Date(2027,0,4,19,0), {days:3}).map(x => x.date), ['2027-01-06'], 'a window already open is not re-sent');
+  assert.equal(hm(R.upcoming({settings:{...base,quietFrom:'17:00',quietUntil:'19:00'}}, mon, {days:1})[0].at), '19:00');
+  assert.deepEqual(R.upcoming({settings:{...base,quietFrom:'17:00',quietUntil:'23:00'}}, mon, {days:1}), [], 'quiet hours covering the window send nothing');
+  assert.deepEqual(R.upcoming({settings:base}, mon, {days:3, starts:[mon.getTime() - 3600e3]}).map(x => x.date), ['2027-01-06'], 'already trained today');
+  assert.deepEqual(R.upcoming({settings:base}, mon, {days:3, completedDates:['2027-01-04']}).map(x => x.date), ['2027-01-06']);
+  assert.deepEqual(R.upcoming({settings:base, action:{date:'2027-01-04', skipped:true}}, mon, {days:3}).map(x => x.date), ['2027-01-06']);
+  const snoozed = R.upcoming({settings:base, action:{date:'2027-01-04', used:1, until:new Date(2027,0,4,19,30).getTime()}}, new Date(2027,0,4,19,0), {days:1});
+  assert.equal(hm(snoozed[0].at), '19:30');
+  assert.deepEqual(R.upcoming({settings:{...base,pauseThrough:'2027-01-06'}}, mon, {days:5}).map(x => x.date), ['2027-01-08']);
+  assert.deepEqual(R.upcoming({settings:base}, mon, {days:5, isRest:d => d === '2027-01-06'}).map(x => x.date), ['2027-01-04','2027-01-08']);
+  const prog = R.upcoming({settings:{...base,mode:'program'}}, mon, {days:7, isPlanned:d => d.getDay() === 2});
+  assert.deepEqual(prog.map(x => x.date), ['2027-01-05']);
+  assert.deepEqual(R.upcoming({settings:{...base,enabled:false}}, mon), []);
+  assert.deepEqual(R.upcoming({settings:base}, mon, {paused:true}), []);
+});

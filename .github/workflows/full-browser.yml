@@ -106,6 +106,9 @@ jobs:
             test/train_fold_resume_accept.py \
             test/new_user_calm_accept.py \
             test/nutrition_accept.py \
+            test/nutrition_premium_accept.py \
+            test/nutrition_meals_accept.py \
+            test/sw_auto_version_accept.py \
             test/premium.py \
             test/problem_report_accept.py \
             test/private_feedback_csv_accept.py \
@@ -166,6 +169,7 @@ jobs:
             test/plan_tempo_accept.py \
             test/builder_history_accept.py \
             test/foldable_layout_accept.py \
+            test/ui_polish_accept.py \
             test/builder_leg_recovery_accept.py \
             test/plan_day_swap_accept.py \
             test/plan_finished_accept.py \
@@ -180,6 +184,12 @@ jobs:
             test/coach_review_accept.py \
             test/coach_phase_accept.py \
             test/coach_compound_five_accept.py \
+            test/coach_redesign_accept.py \
+            test/coach_schedule_words_accept.py \
+            test/coach_ai_today_accept.py \
+            test/coach_tools_accept.py \
+            test/coach_safety_hold_accept.py \
+            test/coach_tool_commands_accept.py \
             test/native_passcode_accept.py \
             test/coach_memory_words_accept.py \
             test/coach_checkin_reference_accept.py \
