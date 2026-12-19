@@ -142,7 +142,10 @@ async def main():
             for code in ("health.save_failed", "watch.update_failed", "notifications.denied"):
                 check(code in events, f"diagnostic {code} recorded")
             blob = json.dumps(queued) + json.dumps(sent)
-            check("w-h1" not in blob and KEY not in blob and "185" not in blob, "diagnostics hold no workout ids, weights or keys")
+            # A bare "185" can appear inside a timestamp or random id, so look for weight data itself.
+            import re
+            weights = re.search(r'"(w|weight|r|reps|load)"\s*:|185 ?lb', blob)
+            check("w-h1" not in blob and KEY not in blob and not weights, "diagnostics hold no workout ids, weights or keys")
 
             # 8. Owner iPhone & Watch checks from the fake phone's report.
             await pg.evaluate("""()=>{window.fake.notif='ok';window.fake.status={version:'1.4.0',build:'34',watchApp:true,widget:true,
