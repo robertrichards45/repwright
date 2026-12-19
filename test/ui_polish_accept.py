@@ -133,13 +133,15 @@ async def main():
         await page.evaluate("async()=>{const st=await RWDB.get('kv','state');st.settings.readinessCheckIn=true;await RWDB.put('kv','state',st)}")
         await page.reload(); await page.wait_for_function(READY); await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
         await page.get_by_role("button", name="Start workout").first.click()
+        await expect(page.locator("#sheet .chips").nth(1)).to_be_visible()
         gap = await page.evaluate("""()=>{const g=[...document.querySelectorAll('#sheet .chips')];if(g.length<2)return null;
           const lab=g[1].previousElementSibling.getBoundingClientRect(), prev=g[0].getBoundingClientRect();return lab.top-prev.bottom}""")
         assert gap is not None and gap >= 12, f"check-in groups run together ({gap})"
         await page.get_by_role("button", name="Skip", exact=True).click(); await page.wait_for_timeout(300)
         await expect(page).to_have_url(BASE + "/#train")
         await page.locator('[data-act="doneSet"]').first.click(); await page.wait_for_timeout(200)
-        await page.get_by_role("button", name="Finish", exact=True).first.click(); await page.wait_for_timeout(500)
+        await page.get_by_role("button", name="Finish", exact=True).first.click()
+        await expect(page.locator("#sheet .grid2 > .kpi").nth(1)).to_be_visible()
         tops = await page.evaluate("()=>[...document.querySelectorAll('#sheet .grid2 > .kpi')].map(k=>Math.round(k.getBoundingClientRect().top))")
         assert len(tops) >= 2 and len(set(tops)) == 1, f"recap tiles should sit side by side {tops}"
         print(f"  ok check-in groups spaced ({round(gap)} px); recap tiles side by side")
