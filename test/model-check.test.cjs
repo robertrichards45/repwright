@@ -34,7 +34,10 @@ global.fetch=async (url, init)=>{
 };
 require(${JSON.stringify(path.join(__dirname, "..", "server.js"))});`;
 
-test("model-check endpoint: catalog, passcode, exact model per side, friendly rejection", async () => {
+// Model check compares the outgoing text model with its replacement. After gpt-4.1-mini's shutdown (Jan 14, 2027) the
+// server swaps it for the replacement on every request (model-lifecycle.js), so there is nothing left to compare.
+const TEXT_MODEL_GONE = Date.now() >= Date.parse("2027-01-14T00:00:00Z");
+test("model-check endpoint: catalog, passcode, exact model per side, friendly rejection", {skip:TEXT_MODEL_GONE && "gpt-4.1-mini retired; comparison no longer applies"}, async () => {
   const child = spawn(process.execPath, ["-e", FIXTURE], {env:{...process.env, PORT:"0", APP_PASSCODE:"pw", OPENAI_API_KEY:"sk-test-not-real", RW_USAGE_LEDGER_FILE:""}, stdio:["ignore", "pipe", "pipe"]});
   let out = ""; child.stdout.on("data", d => out += d);
   try {
