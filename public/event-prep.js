@@ -133,6 +133,16 @@
         : "No recent logged distance yet, so this starts from a conservative estimate. Log your sessions with distance and it will adjust."};
   }
 
+  // Training paces from the athlete's own best recent effort, via Riegel-equivalent 5K, 10K and half
+  // marathon paces. Easy and long runs are deliberately slow; seconds per km, as [fast, slow] ranges.
+  function paceGuide(effort) {
+    if (!(effort?.km >= 1 && effort.seconds > 0)) return null;
+    const p = km => predictTime(effort.seconds, effort.km, km).seconds / km;
+    const p5 = p(5), p10 = p(10), p21 = p(21.1);
+    const r = (a, b) => [round(a), round(b)];
+    return {easy:r(p5 * 1.25, p5 * 1.4), long:r(p5 * 1.28, p5 * 1.45), threshold:r(p10, p21), interval:r(p5 * .96, p5), from:{km:effort.km, seconds:effort.seconds}};
+  }
+
   // ---- Heart-rate zones ----
   // Karvonen (heart-rate reserve) when resting HR is known; otherwise percent of max. Max HR from a
   // measured value if given, else 208 - 0.7 x age (Tanaka) as an estimate.
@@ -317,7 +327,7 @@
       warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
   }
 
-  const api = Object.freeze({normLevel, suggestEvents, eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({paceGuide, normLevel, suggestEvents, eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

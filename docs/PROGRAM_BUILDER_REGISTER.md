@@ -205,4 +205,8 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
     - a walk-run 5K for general or fat-loss goals.
     - "Use" fills in the form only; nothing is saved until Save.
   - **Fixed:** profile experience values were never mapped, so everyone scaled as intermediate. `normLevel` now maps new and returning to beginner, intermediate and experienced to intermediate, and advanced, competitive and professional to advanced.
-- Next: polish of the Builder UI for event weeks, and a long-run session preview with pace guidance from the athlete's own data. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+- Batch 10 done: **pace guide** (`RWEventPrep.paceGuide`). It gives easy, long, threshold and interval pace ranges from the athlete's best logged run, using Riegel-equivalent 5K, 10K and half marathon paces. It's shown under "Your paces" in this week's running, with a note to go by effort or heart rate if a pace feels wrong.
+
+### Continuation checkpoint (latest)
+- Branch `main`. Event prep batches 1–10 are pushed, with tests green (npm test about 1,073; event Chromium suites: `event_prep_accept`, `event_today_lighter_accept`, `event_strength_goal_accept`).
+- Remaining: event weeks shown inside the Program Builder itself, so a generated program can align its cardio days to the event plan. This needs care with `RWBuilderQuality` and the Builder scenarios. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.

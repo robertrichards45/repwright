@@ -38,6 +38,9 @@ async def main():
         tw = pg.locator("[aria-label=\"This week's targets\"]")
         await expect(tw).to_contain_text("Based on your last")
         await expect(tw).to_contain_text("sessions")
+        await tw.locator("summary", has_text="Your paces").click()
+        await expect(tw).to_contain_text("Easy runs:"); await expect(tw).to_contain_text("Threshold intervals:")
+        await expect(tw).to_contain_text("From your 3.1 mi in 27:00")
         await expect(pg.locator("[aria-label='Weekly run history']")).to_contain_text("1 session")
         await expect(pg.locator("[aria-label='Event countdown']")).to_contain_text("Record a test result")
         hz = pg.locator("[aria-label='Heart-rate zones']")
@@ -62,5 +65,5 @@ async def main():
         await expect(pg.locator("[aria-label='Event countdown on Today']")).to_have_count(0)
         assert not errors, errors
         await b.close()
-    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning")
+    print("PASS Chromium 390px: event plan with countdown, prediction, 12-week timeline with taper and baseline, military standard note, persistence, removal, weekly targets from logged runs, 8-week history, test-result link, Today countdown shown and removed, Progress weekly cardio, zone minutes and easy-share warning, pace guide")
 asyncio.run(main())

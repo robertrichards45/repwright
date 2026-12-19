@@ -197,3 +197,11 @@ test('event suggestions follow logged history and goals', () => {
   assert.deepEqual(multi.map(x => x.event), ['10k', 'cycling-century', 'strength-milestone']);
   assert.ok(multi.every(x => x.date > now));
 });
+
+test('pace guide orders paces from fast to slow and uses the athlete effort', () => {
+  const g = E.paceGuide({km:5, seconds:1500});
+  assert.deepEqual(g.interval, [288, 300]);
+  assert.ok(g.interval[1] <= g.threshold[0] && g.threshold[0] <= g.threshold[1] && g.threshold[1] < g.easy[0] && g.easy[0] <= g.long[0]);
+  assert.equal(g.easy[0], 375);
+  assert.equal(E.paceGuide(null), null); assert.equal(E.paceGuide({km:.5, seconds:200}), null);
+});
