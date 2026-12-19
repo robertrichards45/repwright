@@ -15,9 +15,9 @@ Reviewed: 2026-12-18 by Claude (UI lane), frame-by-frame contact sheets.
 
 | Status | Catalog exercises |
 | --- | --- |
-| Verified exact picture | 183 |
+| Verified exact picture | 186 |
 | Close match, labelled with what is shown | 61 |
-| No picture (marked unavailable) | 52 |
+| No picture (marked unavailable) | 49 |
 | Removed as incorrect | 5 |
 | Catalog total | 296 |
 
@@ -105,8 +105,10 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | --- | --- |
 | Back squat | squat |
 | Front squat | front-squat |
+| Box squat | box-squat |
 | Pause squat | squat |
 | Goblet squat | goblet-squat |
+| Dumbbell squat (dumbbells at sides) | dumbbell-squat |
 | Smith machine squat | smith-machine-squat |
 | Belt squat | belt-squat |
 | Hack squat (machine) | hack-squat |
@@ -239,6 +241,7 @@ A further 875 reference entries (`public/exercise-reference.js`) carry written i
 | Reverse curl | reverse-curl |
 | Cable triceps pressdown (bar) | tricep-pushdown |
 | Cable triceps pressdown (rope) | rope-tricep-pushdown |
+| Single-arm cable pressdown | single-arm-cable-pressdown |
 | Overhead cable triceps extension | overhead-tricep-extension |
 | Lying dumbbell triceps extension | dumbbell-skull-crusher |
 | Dumbbell overhead triceps extension (seated) | dumbbell-overhead-tricep-extension |
@@ -294,8 +297,6 @@ two-sided versions, and different equipment shown as exact, are treated as incor
 
 | Exercise | Primary muscle | Equipment |
 | --- | --- | --- |
-| Box squat | quads | bb+rk+bn |
-| Dumbbell squat (dumbbells at sides) | quads | db |
 | Single-leg leg press | quads | lp |
 | Leg extension (cable or ankle strap) | quads | cb |
 | Single-leg leg extension | quads | mc|cb |
@@ -317,7 +318,6 @@ two-sided versions, and different equipment shown as exact, are treated as incor
 | Single-arm lat pulldown | lats | cb |
 | Half-kneeling single-arm pulldown | lats | cb |
 | Bayesian cable curl | biceps | cb |
-| Single-arm cable pressdown | triceps | cb |
 | Cross-body cable extension | triceps | cb |
 | Plate pinch | forearms | bb |
 | Suitcase carry (one dumbbell) | core | db|kb |

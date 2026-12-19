@@ -102,6 +102,10 @@ Known limits:
 | UI-23 | Confirmations | Final action buttons in sheets were sized to their labels | A closing row of 2–3 buttons splits the width evenly; stacks at large text | screenshot review |
 | UI-24 | Charts | Consistency was all crimson, Weekly volume all silver, Training load silver with crimson | Every weekly bar chart uses silver past weeks, crimson current week and a hairline baseline | screenshot review |
 
+| UI-25 | Exercise demos | Three missing pictures had accurate CC BY-SA art available in Everkinetic | Box squat (barbell squat to a bench), Dumbbell squat (dumbbells at sides), Single-arm cable pressdown (one arm, high pulley). Converted with the new `tools/everkinetic_import.py` (same treatment as the existing Everkinetic folders), visually reviewed and credited to Everkinetic | coverage register: 186 exact, 61 labelled, 49 without a picture |
+
+The other 49 have no accurate match in Everkinetic. Workout Guide has no further folders. Free Exercise DB (public domain) uses photographs, which would clash with the line-art style. Remaining options are original line art (owner decision if it costs money) or leaving them clearly marked unavailable, as they are now.
+
 Light-theme review (Today, Train, active workout, Plan, Progress, Library, Coach, More, Settings, History, Check-in, Build, Profile, Body, Connections): no other contrast or depth defects found. The axe AA sweep in light passes on 24 screens.
 
 Reported to Dot (not changed; workout execution belongs to that lane): tapping **Finish** with unlogged sets goes straight to "Workout complete" with no confirmation. In the test, a workout with 1 of 5 sets logged finished in one tap. If accidental taps are a concern, a confirmation like the Discard sheet would match.
