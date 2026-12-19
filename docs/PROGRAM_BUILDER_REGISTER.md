@@ -217,4 +217,9 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
   - The fitness-test handoff still passes, and the deterministic Builder is unchanged (19 scenarios and quick build pass).
 - Batch 12 done: **Event taper in the on-device Builder.** `withEventTaper()` (premium.js) applies when the Builder's event date falls in or within a week after the program's last week and the program is 4 weeks or longer. The final week is split into an "Event taper" block that uses the existing `recoveryPrescription` (half the sets, easy effort, shorter cardio), with a note naming the event date. It doesn't apply when there's no event date or when the last block is already a recovery block. AI-built plans are unchanged (they already receive `eventDate`).
   - Verified: `test/event_builder_taper_accept.py` (an 8-week block from the event page ends in week 8 at half the sets; none without an event date), 19 Builder scenarios, quick build, programming quality, fitness handoff, and the profile matrix (1,004 profiles: 1,000 valid, 4 explained refusals, no problems).
+- Batch 13 done: the event handoff now fills the Builder's existing "Exercises you want to prioritize".
+  - Run, military, tactical and obstacle events get Outdoor run, Treadmill run and Treadmill sprints.
+  - Ride events get Outdoor cycling and Spin bike (steady and intervals).
+  - Equipment and limits still filter these.
+  - Before this, a 10K program got an interval circuit, a brisk walk and jump rope; it now includes running.
 - Remaining: placing cardio days in the program to match weekly run targets is still deferred; the event page holds those targets. The Apple Watch app is not started. Still needs checking on the phone: the widget, the Health save and the event screens. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.

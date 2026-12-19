@@ -11594,7 +11594,10 @@ VIEWS.event.after = () => {
     if (!plan.ok) return toast("Choose a future event date first.");
     const weeks = [4, 6, 8, 12, 16, 24].filter(w => w <= Math.max(4, plan.weeks)).at(-1);
     const goal = ev.kind === "strength" ? "strength" : ["general", "consistency"].includes(ev.kind) ? (pr.goals?.[0] || "general") : "conditioning";
-    premiumBridge.openFitnessBuilder({source:"event", label:plan.label, goal, weeks,
+    // Event-specific cardio gets priority in the Builder (it still respects equipment and limits).
+    const prefer = ev.kind === "ride" ? "Outdoor cycling, Spin bike — steady, Spin bike — intervals"
+      : ["run", "military", "tactical", "ocr"].includes(ev.kind) ? "Outdoor run, Treadmill run, Treadmill sprints" : "";
+    premiumBridge.openFitnessBuilder({source:"event", label:plan.label, goal, weeks, prefer,
       days:Math.max(1, Math.min(6, +pr.daysPerWeek || 3)), minutes:Math.max(10, Math.min(120, Math.floor((+pr.sessionMin || 45) / 5) * 5)),
       experience:RW.TRAINING_LEVELS[pr.experience] ? pr.experience : "new", gear:[...(pr.equipment || [])], unsupported:[],
       eventDate:g.date, outcome:`Prepare for ${plan.label} on ${new Date(g.date + "T12:00").toLocaleDateString()}${g.liftId && g.targetLb ? `: ${exOf(g.liftId).n} goal ${g.targetLb} lb` : ""}`, adjusted:false});

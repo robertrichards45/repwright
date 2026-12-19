@@ -30,6 +30,8 @@ async def main():
         lift = lambda blk: [i for d in blk["days"] for i in d["items"] if i["kind"] == "strength"]
         assert lift(taper) and all(t["sets"] <= max(1, -(-f["sets"] // 2)) for t, f in zip(lift(taper), lift(blocks[0]))), "taper halves sets"
         assert "event" in taper["note"].lower()
+        cardio = [i.get("ex") or i.get("exId") for d in blocks[0]["days"] for i in d["items"] if i["kind"] == "cardio"]
+        assert any("run" in c.lower() for c in cardio), f"a running event gets running cardio: {cardio}"
         # Same setup with no event date: no taper block.
         await pg.goto(BASE + "/#build"); await pg.wait_for_selector("#rwBuildCustomize")
         await pg.evaluate("()=>{const d=document.querySelector('#rwBuildCustomize');if(!d.open)d.querySelector('summary').click()}")
@@ -39,5 +41,5 @@ async def main():
         await expect(pg.locator(".builder-preview")).not_to_contain_text("Event taper")
         assert not errors, errors
         await b.close()
-    print("PASS event-built program: 8-week block ends with an Event taper week at half the sets; none without an event date")
+    print("PASS event-built program: 8-week block ends with an Event taper week at half the sets; running cardio prioritized; none without an event date")
 asyncio.run(main())

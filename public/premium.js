@@ -3408,7 +3408,8 @@ window.RWPremium = (() => {
           const cfg=readBuilder();
           const days=String(p.days);
           builder={...cfg,goal:Object.hasOwn(metricLabels,p.goal)?p.goal:"conditioning",experience:p.experience,days,minutes:String(p.minutes),gear:[...p.gear],
-            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]],...(blockWeeks.includes(p.weeks)?{weeks:String(p.weeks)}:{})};
+            outcome:p.outcome,eventDate:p.eventDate,weekdays:[...plansByDay[p.days]],...(blockWeeks.includes(p.weeks)?{weeks:String(p.weeks)}:{}),
+            ...(typeof p.prefer==="string"&&p.prefer.trim()?{prefer:p.prefer.trim().slice(0,180)}:{})};
           pendingFitnessSetup=null;planDraft=manualDays=null;draftPhaseValues={};render();return;
         }
         if (action === "reviewActivityGoal") {
