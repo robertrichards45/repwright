@@ -24133,6 +24133,8 @@ async function coachRelativeLoad(q,request){
   if(!(weight>0&&weight<=2000))return coachPost(q,`That would take ${name} to ${weight} ${units}, which I can’t plan. Nothing changed.`);
   const load=`${weight} ${units}`, changes={load};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`${source}. Should I change it to ${load} for your next workout only, or in every workout from now on?`,
@@ -24160,6 +24162,8 @@ async function coachRelativeReps(q,request,program,exId,name){
   if(low<1||(high??low)>100)return coachPost(q,`That would take ${name} to ${high==null?low:`${low}-${high}`} reps, which I can’t plan. Nothing changed.`);
   const before=from.high==null?`${from.low}`:`${from.low}-${from.high}`, reps=high==null?`${low}`:`${low}-${high}`, changes={reps};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${before} reps. Should I change it to ${reps} reps for your next workout only, or in every workout from now on?`,
@@ -24186,6 +24190,8 @@ async function coachRelativeSets(q,request,program,exId,name){
   if(sets<1||sets>10)return coachPost(q,`That would take ${name} to ${sets} ${sets===1?"set":"sets"}, which I can’t plan. Nothing changed.`);
   const changes={sets};
   if(request.scope==="occurrence")return coachScopedPrescription(q,{exercise:name,exId,changes,dow:null,scope:"occurrence"});
+  // "Add a set of curls on Monday": next Monday only or every Monday, asked as a bare weekday is.
+  if(!request.scope&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:null});
   if(request.scope==="program"&&Number.isInteger(request.dow))return coachScopedPrescription(q,{exercise:name,exId,changes,dow:request.dow,scope:"program"});
   if(request.scope==="program")return coachFutureLiftTargets(q,{name,changes,reviewContext:{exerciseId:exId}});
   await coachAsk(q,`Your next ${name} is planned for ${from} ${from===1?"set":"sets"}. Should I change it to ${sets} ${sets===1?"set":"sets"} for your next workout only, or in every workout from now on?`,
