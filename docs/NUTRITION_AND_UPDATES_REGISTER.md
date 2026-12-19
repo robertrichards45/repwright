@@ -205,6 +205,51 @@ Display only: no saved field, data key or action changed.
   workflow). Not physically verified.
 - Tests: npm test; nutrition_premium, nutrition, nutrition_review and coach_manual_food_sync browser suites, plus 29
   other food-related suites. Not physically verified.
+### Meal plan: swaps and meal prep (branch claude/meal-swaps-prep)
+
+- Each planned meal lists up to two swaps: meals from the person's own filtered list (diet, allergens, foods to
+  avoid) closest in estimated calories and protein. Meals with no estimate, or far off (combined difference over
+  60%), are never offered.
+- Meals that repeat in the plan get a Meal prep card: cook once for N meals, refrigerate portions 3–4 days or freeze.
+- Tests: unit (mealSwaps, prepPlan) and browser (swap line shown, never names the same meal). Not physically verified.
+## Batch 4 · restaurant nutrition · branch `claude/restaurant-nutrition` (stacked on batch 3)
+
+Owner approved official, public restaurant nutrition with no paid services (2026-12-19).
+
+- `public/restaurants.js`: chains with source URL and read date; rows hold serving, calories, fat, carbs, protein,
+  sodium, fiber and sugar exactly as published, plus a meat/meatless/sharing-size flag taken from the menu
+  description. A unit test checks every row's macros against its calories (within 15%).
+- Chick-fil-A: 76 items (entrées with cheese customizations, salads by protein choice, sides by size,
+  breakfast, sauces, dressings) from chick-fil-a.com/nutrition-allergens, read 2026-12-18.
+- Taco Bell: 30 items (tacos, chalupas, Crunchwraps, Mexican Pizza, burritos, Cantina Chicken bowl, quesadillas,
+  chicken strips, Nachos BellGrande, sides, Cinnamon Twists) from tacobell.com/nutrition/info (table "Last Updated:
+  12/18/2026"), read 2026-12-19 in a browser. Meatless flags only where Taco Bell marks the item (V). Where the table
+  says "<1 g" for fiber or sugar, 0 is recorded. Items without a (V) mark are never offered to vegetarians.
+- Nutrition → Restaurants: pick a chain, search the menu, see published values with source and date, log with Undo.
+  Entries say "Chick-fil-A published nutrition (read 2026-12-18)", which tells them apart from estimates.
+- Coach, on the device: "What can I order at Chick-fil-A?" gives up to three main + side ideas that fit the
+  calories left. Mains are ranked by protein per calorie, or by protein when a lot is still needed. Sharing sizes are
+  never suggested; vegetarians only see items flagged meatless; vegans get none (no verified vegan details); foods to
+  avoid are respected; allergens are always referred to the restaurant. Restaurants not added yet are named as not
+  available, never guessed.
+- Cloud Coach: new `restaurant` read tool in the capability registry (`nutrition.restaurant`) returns the same
+  published rows, so AI answers use verified numbers.
+- Pending chains: McDonald's, Subway, Wendy's, Chipotle, Starbucks, Burger King, Popeyes, Panera Bread,
+  Panda Express, Texas Roadhouse, Olive Garden, Buffalo Wild Wings, Dunkin'.
+
+### Adding the remaining chains (procedure)
+
+Only the chain's own published nutrition counts; third-party sites (fatsecret, fastfoodnutrition, Fitbit, Scribd
+copies) are never used. For each chain: open the official source below, copy the rows into a CSV (format in
+`tools/restaurant_import.py`), run `python3 tools/restaurant_import.py chain.csv` (it refuses any row whose macros
+don't add up to its calories), add a meat/meatless flag from the menu description, run `npm test`, open a small PR.
+
+| Chain | Official source to read | Note |
+| --- | --- | --- |
+| McDonald's | mcdonalds.com/us/en-us/product/<item>.html → Nutrition Summary | JavaScript-rendered; each product page hides values behind its "Nutrition Summary" button (the calculator shows only 4 nutrients). McDonald's says it promotes no US item as vegetarian, so every row is flagged m. Item links: full-menu.html. Big Mac read 2026-12-19: 580 kcal, 34 g fat, 45 g carbs, 25 g protein, 1,060 mg sodium, 3 g fiber, 7 g sugar |
+| Taco Bell | tacobell.com/nutrition/info (Full Nutrition Info table) | done 2026-12-19 (30 items); JavaScript-rendered, read in a browser |
+| Wendy's, Burger King, Popeyes, Subway, Panera, Panda Express, Starbucks, Dunkin', Chipotle | each brand's own nutrition page or PDF | to locate; current official PDFs did not surface in search |
+| Texas Roadhouse, Olive Garden, Buffalo Wild Wings | each brand's own nutrition PDF | to locate |
 
 ## Outstanding backlog (priority order)
 

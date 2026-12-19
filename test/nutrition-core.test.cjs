@@ -153,3 +153,13 @@ test("groupByMeal keeps each food's day position, subtotals each meal and can sh
   assert.deepEqual(g.map(x=>[x.key,x.rows.map(r=>r.i),x.cal,x.protein]),[["breakfast",[0,2],150,10],["lunch",[1],200,5],["",[3],20,0]]);
   assert.deepEqual(N.groupByMeal([],map,d,{showEmpty:true}).map(x=>x.key),["breakfast","lunch","dinner","snack"]);
 });
+test("meal swaps are the closest allowed meals by calories and protein, never the same meal",()=>{
+  const opts=[{id:"a",name:"A",cal:500,protein:40},{id:"b",name:"B",cal:520,protein:38},{id:"c",name:"C",cal:900,protein:10},{id:"d",name:"D",cal:480,protein:30},{id:"e",name:"E"}];
+  assert.deepEqual(N.mealSwaps({id:"a",cal:500,protein:40},opts).map(o=>o.id),["b","d"]);
+  assert.deepEqual(N.mealSwaps({id:"a",cal:500,protein:40},opts,5).map(o=>o.id),["b","d"],"far-off and unestimated meals are not offered");
+  assert.deepEqual(N.mealSwaps(null,opts),[]);assert.deepEqual(N.mealSwaps({id:"x",cal:0,protein:0},opts),[]);
+});
+test("meal prep lists meals that repeat across the plan",()=>{
+  assert.deepEqual(N.prepPlan([["a","b"],["a","c"],["a","b"]]),[{id:"a",count:3},{id:"b",count:2}]);
+  assert.deepEqual(N.prepPlan([["a"],["b"]]),[]);assert.deepEqual(N.prepPlan(null),[]);
+});

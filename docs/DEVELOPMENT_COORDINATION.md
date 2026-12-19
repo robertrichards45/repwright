@@ -2,6 +2,23 @@
 
 Use this log to reserve overlapping changes and hand off verified work. Keep it free of credentials, customer information, private checklist contents, billing details, and raw logs.
 
+## Release versioning and offline cache (all agents) · 2026-12-19
+
+Parallel branches kept conflicting on `public/sw.js`: each release bumped `const V` and edited the `SHELL` lists.
+From this change on:
+
+- **Do not bump `const V`.** The server serves `sw.js` with `V` set to `rw-<web build fingerprint>`
+  (`web-build.js` → `stampServiceWorker`). Any change to an app file (`public/*.js|mjs|css|html|webmanifest`)
+  changes the fingerprint, so browsers install the new worker by themselves.
+- **Do not add new app files to `SHELL`.** The server adds `self.RW_AUTO_SHELL` with every app file in
+  `public/`, cached at install (best effort). Keep `SHELL` for fonts, artwork and anything that must be
+  precached atomically.
+- `/api/health` reports the same fingerprint as `web`. Open copies notice it and reload at a safe moment
+  (`public/app-update.js`): never during a workout, sheet, Coach request, voice, media, food draft or unsaved typing.
+- Native iPhone/Watch binaries are separate: set `RW_MIN_NATIVE_VERSION` on the server only when the web app
+  needs a newer shell; the app then shows a single TestFlight/App Store notice.
+- Tests that need the cache name should match `rw-` excluding `rw-vendor` and `rw-exercise-art`, not `rw-v`.
+
 ## Responsibilities
 
 - **Dot** leads feature development, integration, checklist evidence, and release readiness.
@@ -382,6 +399,15 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 
 - Scope: date-only strength evidence in `public/records.js` and Progress chart/summary display in `public/app.js`, with records regressions. A verified entered date takes precedence over a placeholder clock for date-only records. Actual future timestamps and future entered dates stay excluded. No changes to saved history, movement recommendations, Coach, or native code.
 
+### Dot · foreground reminder synchronization · 2026-12-18
+
+- Scope: Today's workout reminder card and the existing reminder browser fixture. A snooze in another window is reflected on Today without reloading or using a stale button. Only the reminder card refreshes; the Settings draft, other reminders, workout plan/history, and existing durable write guards are unchanged. No notifications, native code or Coach changes.
+### Dot · workout dates in Progress milestones · 2026-12-18
+
+- Scope: the Progress milestones date adapter, its read-only record list in `public/records.js`, and existing records fixtures. Rank and label recent personal records by verified workout day, not synthetic timestamps on date-only imports. Invalid entered dates are not milestone evidence. No rewriting workout history, recalculating earned records, changing sharing contents, or modifying Coach.
+
+- The same verified workout-day logic orders and dates the Progress machine-distance history, excluding invalid, future and out-of-window date-only records. It reuses the existing verified odometer counter calculations unchanged; source workouts and machine readings remain untouched.
+
 ## Claude (Builder) · event preparation available to Coach, read-only · 2026-12-18
 - New in `public/event-prep.js` (`RWEventPrep`): `eventSummary(S.eventGoal, cardioEfforts(), Date.now(), {level})`. It returns the event, days left, week and phase, the week's focus, whether this is a test week, the predicted time, this week's distance target against distance done, the key session format, and warnings. It's pure and changes nothing.
 - Also callable: `planEvent`, `weekTargets`, `weeklyHistory`, `hrZones`, `intervals`, `predictTime`.
@@ -401,6 +427,14 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
   - "New chat" clears them (`RWLiveCoach.forgetRecent`).
 - Tests: `test/live_coach_plan_confirm_accept.py` (mocked peer and AI: panel shows, nothing saved before Confirm, Confirm saves, Cancel leaves it, model told), lifecycle unit test for ordering, carry and forget, and a server session transcription test. Existing live and voice suites pass. `coach_spoken_rest_accept` fails identically without these changes (pre-existing).
 - For Dot and the Coach session: I didn't touch your uncommitted `COACH_CLAIMED_CHANGE` / `coach_change_accept.py` edits in the shared working tree.
+
+## Dot · page History by the workout day shown · 2026-12-18
+
+- Scope: History search and pagination in `public/app.js` and the existing long-history browser fixture. A date-only import uses the entered workout day before picking the newest page. Same-day order, full-history search, keyboard focus on the next page, and stored workouts remain unchanged. No Nutrition, Watch or Coach changes.
+
+## Dot · keep peer reminder edits in sync with iPhone scheduling · 2026-12-18
+
+- Scope: the existing foreground reminder refresh and simulated-bridge acceptance. When a peer window changes the verified settings on this device, refresh Today and reuse the existing deduplicated schedule. Turning reminders off clears a previously scheduled list without reloading. No changes to the native scheduler, notification permissions, Coach, or Watch.
 
 ## Claude (Builder) · Coach sees the saved event (read-only context line) · 2026-12-18
 - `coachEventLine()` in app.js adds one line to `coachAppSnapshot()` when `S.eventGoal` is set. It covers the event, days left, week and phase, focus, this week's distance against the target, the key session, the lift goal, the predicted time, notes and the standards note. After the event date it says the event has passed and suggests asking how it went. Capped at 900 characters and wrapped in try/catch.

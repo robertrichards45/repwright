@@ -160,10 +160,15 @@ async def older_history_is_searchable(browser):
           await RWDB.put('kv','state',{...__rw.state.S,volumeBasisVersion:1});
           for(let i=0;i<=301;i++){
             const id="long-history-"+i, start=Date.UTC(2026,11,12-i,12);
-            await RWDB.put('sessions',id,{id,name:i===301?'Original foundation workout':'Training session '+i,start,end:start+60000,prs:[],exercises:[]});
+            const dateOnly=i===301?{dateOnly:true,recordedDate:"2026-01-01",start:Date.UTC(2026,11,11,14),end:Date.UTC(2026,11,11,14)}:{};
+            await RWDB.put('sessions',id,{id,name:i===301?'Original foundation workout':'Training session '+i,start,end:start+60000,prs:[],exercises:[],...dateOnly});
           }
+          const start=Date.UTC(2025,0,1,12);
+          await RWDB.put('sessions','recent-date-only',{id:'recent-date-only',name:'Recently entered travel lift',
+            start,end:start,recordedDate:"2026-12-11",dateOnly:true,prs:[],exercises:[]});
         }""")
         await pg.reload()
+        await expect(pg.locator('section[aria-labelledby="history-day-2026-12-11"]')).to_contain_text("Recently entered travel lift")
         search=pg.get_by_role("searchbox",name="Find a workout")
         await expect(search).to_be_visible()
         await search.fill("foundation original")
@@ -177,8 +182,8 @@ async def older_history_is_searchable(browser):
         await expect(pg.get_by_role("link",name="Original foundation workout")).to_have_count(0)
         await pg.get_by_role("button",name="Show older workouts").click()
         await expect(pg.get_by_role("link",name="Original foundation workout")).to_be_visible()
-        await expect(pg.get_by_role("link",name="Training session 300")).to_be_focused()
-        assert await pg.evaluate("async()=> (await RWDB.all('sessions')).length")==302
+        await expect(pg.get_by_role("link",name="Training session 299")).to_be_focused()
+        assert await pg.evaluate("async()=> (await RWDB.all('sessions')).length")==303
     finally:
         await c.close()
 
@@ -208,6 +213,49 @@ async def progress_distinguishes_logged_workouts(browser):
         marker=page.get_by_role("link",name=re.compile("2026-12-10: Marked workout"))
         await marker.click()
         await expect(page.get_by_text("Completion only",exact=True)).to_be_visible()
+        assert await page.evaluate("()=>RWDB.all('sessions')")==saved
+    finally:
+        await context.close()
+
+
+async def progress_milestones_show_verified_dates(browser):
+    context=await browser.new_context(locale="en-US",timezone_id="UTC",service_workers="block")
+    try:
+        await context.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and r.request.method=="GET" else r.abort())
+        page=await context.new_page()
+        await page.clock.set_fixed_time(datetime(2026,12,12,15,tzinfo=timezone.utc))
+        await page.goto(BASE+"/#progress")
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        saved=await page.evaluate("""async()=>{
+          const make=(id,name,placeholder,entered,dist)=>({id,name,start:Date.UTC(2026,11,placeholder,12),
+            exercises:[{uid:'bike',kind:'cardio',exId:'spin-bike-steady',name:'Spin bike',distanceMode:'cumulative',
+              distanceUnit:'mi',odometerStart:'1 mi',sets:[{id:'round-1',t:'n',done:true,min:15,dist}]}],
+            ...(entered==null?{}:{dateOnly:true,recordedDate:entered}),prs:[{name,text:'New best'}]});
+          for(const s of [make('old','Earlier record',20,'2026-12-07','2.6'),make('new','Latest record',2,'2026-12-10','4.2'),
+             make('timed','Timed record',9,null,'3.5'),make('invalid','Unverified date',11,'2026-12-99','6'),
+             make('future','Future date',6,'2026-12-18','7'),make('aged','Outside range',5,'2026-08-21','8')])
+            await RWDB.put('sessions',s.id,s.id==='aged'?{...s,prs:[]}:s);
+          const legacy=Date.UTC(2026,7,20,12);
+          await RWDB.put('sessions','legacy-date-only',{id:'legacy-date-only',name:'Legacy date only',start:legacy,
+            dateOnly:true,exercises:[],prs:[]});
+          return RWDB.all('sessions');
+        }""")
+        await page.reload()
+        totals=page.get_by_role("region",name="Training totals").locator(".fp-tile")
+        await expect(totals.filter(has_text="All workouts")).to_have_text(re.compile(r"5\s*All workouts"))
+        await expect(totals.filter(has_text="This month")).to_have_text(re.compile(r"3\s*This month"))
+        await expect(totals.filter(has_text="Records set")).to_have_text(re.compile(r"3\s*Records set"))
+        await expect(page.locator("#consFig .bv").last).to_have_attribute("title",re.compile(r": 3 workouts$"))
+        milestones=page.get_by_role("region",name="Milestones")
+        await expect(milestones.locator(".li b")).to_have_text(["Latest record","Timed record","Earlier record"])
+        for name,date in [("Latest record","Dec 10"),("Timed record","Dec 9"),("Earlier record","Dec 7")]:
+            await expect(milestones.locator(".li").filter(has_text=name)).to_contain_text(date)
+        await expect(milestones).to_contain_text("3 records this month")
+        machine=page.get_by_role("region",name="Machine distance history")
+        await expect(machine.locator("strong")).to_have_text(["3.2 mi","2.5 mi","1.6 mi"])
+        await expect(machine.get_by_role("link")).to_have_text([re.compile("Dec 10"),re.compile("Dec 9"),re.compile("Dec 7")])
+        await machine.get_by_role("link").first.click()
+        await expect(page.get_by_role("heading",name="Latest record",exact=True)).to_be_visible()
         assert await page.evaluate("()=>RWDB.all('sessions')")==saved
     finally:
         await context.close()
@@ -370,6 +418,7 @@ async def main():
         assert await shift.evaluate("async()=> (await RWDB.get('sessions','overnight-shift')).start")==int(datetime(2026,6,1,5,tzinfo=timezone.utc).timestamp()*1000)
         await overnight.close()
         await older_history_is_searchable(browser)
+        await progress_milestones_show_verified_dates(browser)
         await progress_uses_entered_calendar_day(browser)
         await strength_trend_evidence(browser)
         await date_only_travel(browser)

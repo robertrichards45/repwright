@@ -945,6 +945,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
   }
+  if(event?.store==="kv")void syncTodayWorkoutReminder();
   // Diary writes in another window refresh the Nutrition journal here right away (workout data reloads below).
   if(event?.store==="meals"&&typeof refreshFuelDay==="function")void refreshFuelDay();
   queueOtherWindowRefresh();
@@ -1446,6 +1447,28 @@ function refreshWorkoutReminder(){
   const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
+// A snooze or skip in another window is device-local, but applies to Today
+// here as well. Do not rebuild Settings or adopt a read that predates a local save.
+let reminderReadRun=0;
+async function syncTodayWorkoutReminder(){
+  const canRead=()=>appLoaded&&route()==="today"&&!document.hidden&&!workoutReminderSaving;
+  if(!canRead())return;
+  const before=workoutReminders,run=++reminderReadRun;
+  let stored;
+  try{stored=await RWDB.get("kv","workoutReminders");}catch{return;}
+  if(run!==reminderReadRun||!canRead()||workoutReminders!==before)return;
+  const next=stored??null;
+  if(!sameJson(next,before)){
+    workoutReminders=next;
+    // Updating the visible card alone leaves previously scheduled iPhone
+    // notifications intact. Reuse the bridge's deduplicated scheduler.
+    syncNativeWorkoutReminders();
+  }
+  refreshWorkoutReminder();
+}
+window.addEventListener("focus",()=>void syncTodayWorkoutReminder());
+window.addEventListener("hashchange",()=>void syncTodayWorkoutReminder());
+document.addEventListener("visibilitychange",()=>void syncTodayWorkoutReminder());
 // Connection/health redraws must not replace the local reminder form before an explicit Save.
 const workoutReminderDraftBaselines=new WeakMap();
 function workoutReminderDraftStamp(form){
@@ -9805,8 +9828,15 @@ function milestonesCard() {
 let progressMachineKey="";
 function machineDistanceSeries(now=Date.now()){
   const grouped=new Map(),cutoff=now-84*864e5;
-  for(const s of SESS){
-    if(s.completionOnly||!s.id||!Number.isFinite(s.start)||s.start<cutoff||s.start>now)continue;
+  const today=trainingDate(new Date(now)),first=new Date(today);
+  first.setDate(first.getDate()-84);
+  const dated=SESS.flatMap(s=>{
+    if(s.completionOnly||!s.id||!Number.isFinite(s.start))return [];
+    const date=progressWorkoutDay(s),dateOnly=s.dateOnly===true;
+    if(!Number.isFinite(date)||(dateOnly?(date<+first||date>+today):(s.start<cutoff||s.start>now)))return [];
+    return [{s,date,time:dateOnly?-Infinity:s.start}];
+  }).sort((a,b)=>b.date-a.date||b.time-a.time||String(a.s.id).localeCompare(String(b.s.id)));
+  for(const {s,date} of dated){
     const machines=s.exercises.filter(e=>e.kind==="cardio"&&e.exId);
     for(const e of machines){
       if(e.skipped||machines.filter(other=>other.exId===e.exId).length!==1)continue;
@@ -9816,7 +9846,7 @@ function machineDistanceSeries(now=Date.now()){
       const key=JSON.stringify([e.exId,total.unit]);
       if(!grouped.has(key)&&grouped.size<20)grouped.set(key,{key,name:e.name||exOf(e.exId).n,unit:total.unit,records:[]});
       const group=grouped.get(key);
-      if(group&&group.records.length<12)group.records.push({id:s.id,start:s.start,value:total.reading});
+      if(group&&group.records.length<12)group.records.push({id:s.id,start:date,value:total.reading});
     }
   }
   return [...grouped.values()];
@@ -9935,17 +9965,20 @@ function workoutCivilDate(session) {
   return new Date(session.start);
 }
 const workoutRecordDay = session => session.dateOnly === true ? ymd(workoutCivilDate(session)) : trainingDay(new Date(session.start));
+const verifiedProgressDateOnlyDay=({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
+  ?historicalDate(recordedDate)?.getTime():NaN;
+// Older records may only carry their original date-only timestamp.
+// Preserve that legacy fallback, but do not mask a supplied invalid day.
+const progressWorkoutDay=session=>session.dateOnly===true && session.recordedDate != null
+  ?verifiedProgressDateOnlyDay(session):+parseYmd(workoutRecordDay(session));
 function progressMilestones(now=Date.now()){
   return RWRecords.milestones(SESS,now,8,sessionStrengthVolumeLb,{
-    calendarDate:+trainingDate(new Date(now)),
-    sessionDay:session=>+parseYmd(workoutRecordDay(session))
+    calendarDate:+trainingDate(new Date(now)),sessionDay:progressWorkoutDay
   });
 }
 function progressStrengthGroups(id) {
   return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,
-    day:session=>+parseYmd(workoutRecordDay(session)),
-    dateOnlyDay:({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
-      ?historicalDate(recordedDate)?.getTime():NaN});
+    day:session=>+parseYmd(workoutRecordDay(session)),dateOnlyDay:verifiedProgressDateOnlyDay});
 }
 function progressEstimatedBests(ids) {
   const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
@@ -9960,8 +9993,16 @@ function progressEstimatedBests(ids) {
     return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(loggedLiftName(id))}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
-// Calendar and History retain completion markers, but they are not logged workouts.
-const progressLoggedSessions=()=>SESS.filter(session=>!session.completionOnly);
+// Calendar and History keep saved rows for review. Training totals only
+// use completed logs with a valid day that has actually happened.
+function progressLoggedSessions(now=Date.now()){
+  const today=+trainingDate(new Date(now));
+  return SESS.filter(session=>{
+    if(!session||session.completionOnly||!Number.isFinite(session.start))return false;
+    const day=progressWorkoutDay(session);
+    return Number.isFinite(day)&&day<=today&&(session.dateOnly===true||session.start<=now);
+  });
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -10063,12 +10104,16 @@ VIEWS.history.after = () => {
   const field = $("#historySearch");
   if (!field) return;
   const status = $("#historyMatches"), results = $("#historyResults"), more = $("#historyMore");
+  // Page by the date shown in History, not an import's placeholder clock.
+  // The stable sort preserves the existing session order within that day.
+  const ordered = SESS.map(session=>({session,day:workoutRecordDay(session)}))
+    .sort((a,b)=>b.day.localeCompare(a.day)).map(row=>row.session);
   let index;
   const renderResults = () => {
     const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    let matches = SESS;
+    let matches = ordered;
     if (terms.length) {
-      index ??= SESS.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
+      index ??= ordered.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
       matches = index.filter(row=>terms.every(term=>row.text.includes(term))).map(row=>row.session);
     }
     status.hidden = !terms.length;
@@ -10321,8 +10366,11 @@ function savedTrainingFeedbackRows(sessions) {
   const describe = f => [Object.hasOwn(EFFORTS,f?.effort) ? EFFORTS[f.effort] : "",
     f?.stoppedEarly === true ? "yes" : "", Object.hasOwn(ENJOYMENT,f?.enjoyment)?ENJOYMENT[f.enjoyment]:"",
     typeof f?.note==="string"?f.note:""];
-  for(const workout of sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises)).sort((a,b)=>a.start-b.start)){
-    const base=[ymd(new Date(workout.start)),workout.name||"Workout"];
+  const datedWorkouts=sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises))
+    .map(workout=>({workout,date:workoutCivilDate(workout)}))
+    .sort((a,b)=>a.date.getTime()-b.date.getTime());
+  for(const {workout,date} of datedWorkouts){
+    const base=[ymd(date),workout.name||"Workout"];
     if(typeof workout.workoutNote==="string"&&workout.workoutNote.trim())
       rows.push([...base,"workout","","","","","",workout.workoutNote]);
     for(const exercise of workout.exercises){
@@ -10724,32 +10772,72 @@ const PATTERN_NOTES = {
   olympic:{breath:"Breathe in and brace before each rep.",tempo:"Explosive and technical.",safety:["Learn the technique with a qualified coach and an empty bar first."]},
   mobility:{breath:"Breathe slowly and relax further on each breath out.",tempo:"Hold 20–45 seconds or move slowly.",safety:["Stretch to mild tension, never pain."]}
 };
+// Guide readback never guesses a unit for a legacy or damaged weight.
+function guideRecordedWeight(set) {
+  const value = typeof set.w === "number" || (typeof set.w === "string" && set.w.trim()) ? Number(set.w) : NaN;
+  return Number.isFinite(value) && value >= 0 && ["lb","kg"].includes(set.u) ? value : null;
+}
+function guideSetReadback(row,unit) {
+  const set = row.top, weight = guideRecordedWeight(set), reps = set.r || "—";
+  if (weight > 0) {
+    const basisLabel = {each:" per dumbbell",total:" total",unknown:" (entry mode unknown)"}[row.basis] || "";
+    const convention = row.assisted ? " assistance" : basisLabel;
+    return `${fmtW(weight,set.u)} × ${reps} · ${unit}${convention}`;
+  }
+  const hasUnusableLoad = weight === null && hasEnteredLoad(set) && !(/^0(?:\.0+)?$/.test(String(set.w).trim()));
+  return `${reps} reps${hasUnusableLoad ? " · load unavailable" : ""}`;
+}
 // The athlete's own record on one exercise: how often, how recently, and the top set of recent sessions.
 function exerciseHistory(exId) {
   const rows = [];
-  for (const s of SESS) for (const e of s.exercises || []) {
-    if (e.exId !== exId) continue;
-    const done = (e.sets || []).filter(z => z.done && z.t !== "w");
-    if (!done.length) continue;
-    let top = null;
-    for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
-    rows.push({start: s.start, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+  for (const s of SESS) {
+    if (s.completionOnly || !Number.isFinite(s.start)) continue;
+    const day = progressWorkoutDay(s);
+    if (!Number.isFinite(day)) continue;
+    for (const e of s.exercises || []) {
+      if (e.exId !== exId) continue;
+      const done = (e.sets || []).filter(z => z.done && z.t !== "w");
+      if (!done.length) continue;
+      let top = null;
+      for (const z of done) {
+        const weight = guideRecordedWeight(z), reps = Number(z.r);
+        const estimate = weight > 0 && Number.isSafeInteger(reps) && reps > 0 ? e1rm(toLb(weight,z.u),reps) : 0;
+        const v = Number.isFinite(estimate) ? estimate : 0;
+        if (!top || v > top.v || (!top.v && reps > +top.z.r)) top = {v, z};
+      }
+      rows.push({start: s.start, day, sid: s.id, sets: done.length, top: top.z,
+        basis: recordedLoadBasis(e), assisted: !!e.assisted});
+    }
   }
-  rows.sort((a, b) => b.start - a.start);
+  rows.sort((a, b) => b.day - a.day || b.start - a.start);
   return rows;
 }
 function exerciseHistorySection(x) {
   if (x.timed) return "";
   const rows = exerciseHistory(x.id);
   if (!rows.length) return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3><p class="mute">You haven't logged this exercise yet. Your sets and best lifts will show here.</p></section>`;
-  const unit = S.settings.units, conv = v => Math.round(unit === "kg" ? v * KG : v);
-  const recent = rows.slice(0, 6).reverse(), max = Math.max(...recent.map(r => r.e1), 1), min = Math.min(...recent.map(r => r.e1 || max));
-  const barH = v => !v ? 8 : max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
-  const best = rows.reduce((a, b) => (b.e1 > a.e1 ? b : a), rows[0]);
+  const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
+  // Use the same completed-set checks and load conventions as Progress.
+  // The history list still shows actual logged sets, including bodyweight.
+  const estimates = RWRecords.strengthEstimateSeries(SESS, x.id, {basis:recordedLoadBasis,
+    day:progressWorkoutDay, dateOnlyDay:progressWorkoutDay});
+  const charts = estimates.map(({basis,points})=>{
+    const label = {each:"Per dumbbell",total:"Total weight","":"Logged weight"}[basis];
+    const recent = points.slice(-6), values = recent.map(p=>p.estimate);
+    const max = Math.max(...values), min = Math.min(...values);
+    const height = v => max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
+    const best = points.reduce((a,p)=>p.estimate >= a.estimate ? p : a);
+    const amount = Math.round(best.loadLb * factor * 10) / 10;
+    return `<div class="ex-history-estimate">
+      <p class="small mute"><b>${label}</b> · Estimated 1RM (not a tested max)</p>
+      <div class="ex-history-chart" role="img" aria-label="${label}: estimated one-rep max for ${recent.length} logged session${recent.length === 1 ? "" : "s"}">${recent.map(p=>`<span class="ex-bar${p === best ? " best" : ""}" style="--h:${height(p.estimate)}%"><i>${Math.round(p.estimate * factor)}</i></span>`).join("")}</div>
+      <p class="small mute">Best: ~${Math.round(best.estimate * factor)} ${unit} from ${amount} ${unit} × ${best.reps} on ${esc(fmtDate(best.date))}.</p>
+    </div>`;
+  }).join("");
   return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
-    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].start).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
-    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.start))}.</p>` : ""}
-    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.start))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
+    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].day).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
+    ${charts}
+    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${esc(guideSetReadback(r,unit))}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
 }
 const guideWorkoutContext=new WeakMap();
 function activeWrittenGuideContext(button){
@@ -13047,7 +13135,7 @@ VIEWS.body.after = () => {
   for (const key of RWBody.trendKeys(S.body)) {
     const graph=$("#bodyChart_"+key);
     if(!graph) continue;
-    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.trend(S.body,key,unit);
+    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.dashboardTrend(S.body,key,unit,ymd());
     const points=t.points.filter(p=>p.method===t.latest.method);
     const compare=t.latest.method!=="unspecified";
     lineChart(graph,points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(compare?"":" reported; method unknown"),connect:compare});
@@ -13908,6 +13996,60 @@ function mealTimingAnswer(when){
 ${ideas.map(i=>`• ${i.name}: about ${i.cal} kcal, ${i.protein} g protein, ${i.carbs} g carbs`).join("\n")}
 Typical values; your portions may differ.${prefs.diet&&prefs.diet!=="any"||prefs.exclusions?.length||prefs.avoid?" These follow the food choices in your fitness profile.":""}${prefs.exclusions?.length?" Check labels for allergens.":""}`;
 }
+// "What can I order at Chick-fil-A?": ideas from the chain's own published nutrition that fit what's left today and
+// the profile's diet and foods to avoid. Read-only; a chain without published data in BeyondRep is said plainly.
+function restaurantRemaining(){
+  const items=FOOD[ymd()]||[], t=targets(), eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
+  return {cal:t.cal?Math.max(0,t.cal-eaten("cal")):NaN,protein:t.protein?Math.max(0,t.protein-eaten("protein")):NaN};
+}
+function restaurantAnswer(question){
+  const R=window.RWRestaurants;
+  if(question.pending)return `I don’t have published nutrition for ${question.pending} in BeyondRep yet, so I won’t guess. Their official nutrition guide has the numbers; tell me what you’re considering and I can log it as an estimate.`;
+  const prefs=S.profile.foodPreferences||{}, remaining=restaurantRemaining(), r=R.orderIdeas(question.chain,remaining,prefs,3);
+  if(!r)return "I don’t have that restaurant’s published nutrition yet.";
+  const left=[Number.isFinite(remaining.cal)?`${Math.round(remaining.cal).toLocaleString()} calories`:"",Number.isFinite(remaining.protein)?`${Math.round(remaining.protein)} g protein`:""].filter(Boolean).join(" and ");
+  if(!r.ideas.length)return prefs.diet==="vegan"?`I don’t have verified vegan details for ${r.chain.name}’s menu, so I won’t suggest anything. Check their allergen and ingredient guide.`:
+    `Nothing on ${r.chain.name}’s menu in BeyondRep fits your food choices, so I won’t guess. Their nutrition guide lists everything.`;
+  return `At ${r.chain.name}${left?`, with ${left} left today`:""}:${r.overBudget?" nothing fits what’s left, so these are the lightest options.":""}
+${r.ideas.map(x=>`• ${x.parts.map(p=>p.name).join(" + ")}: ${x.cal} kcal, ${x.protein} g protein, ${x.carbs} g carbs, ${x.fat} g fat, ${Math.round(x.sodium).toLocaleString()} mg sodium`).join("\n")}
+Published by ${r.chain.name}, read ${r.chain.retrieved}; sauces and dressings are extra. Confirm allergens with the restaurant. Log any of these from Nutrition → Restaurants.`;
+}
+function restaurantMenuSheet(){
+  const R=window.RWRestaurants, day=fuelDate;
+  const ui=sheet(`<h3>Restaurants</h3><p class="small mute">Nutrition published by each restaurant, with the date BeyondRep read it. Values can change; customizations may differ.</p>
+    <div class="seg" role="group" aria-label="Restaurant">${R.CHAINS.map((c,i)=>`<button type="button" data-chain="${esc(c.id)}" aria-pressed="${i===0}">${esc(c.name)}</button>`).join("")}</div>
+    <label class="f">Search the menu<input type="search" id="rmSearch" autocomplete="off" placeholder="e.g. grilled nuggets"></label>
+    <div id="rmResults" class="stack" aria-live="polite"></div>
+    <p class="small mute">Coming next: ${esc(R.PENDING.slice(0,6).join(", "))} and more. Until then, log those with Manual entry or a description.</p>
+    <button class="btn ghost" type="button" data-act="close">Close</button>`);
+  let chain=R.CHAINS[0].id, rows=[];
+  const draw=()=>{
+    const q=$("#rmSearch",ui).value.trim();
+    rows=q?R.search(q,chain,40):R.CHAINS.find(c=>c.id===chain).items.slice(0,40).map(r=>R.search(r[0],chain,1)[0]).filter(Boolean);
+    const c=R.CHAINS.find(x=>x.id===chain);
+    $("#rmResults",ui).innerHTML=rows.length?rows.map((it,i)=>`<div class="li"><span class="grow"><b>${esc(it.name)}</b><span class="small mute">${esc(it.category)} · ${esc(it.serving)} · ${Math.round(it.protein)}P · ${Math.round(it.carbs)}C · ${Math.round(it.fat)}F · ${Math.round(it.sodium).toLocaleString()} mg sodium</span></span>
+      <span class="num">${Math.round(it.cal)}</span><button type="button" class="btn sm" data-rm-log="${i}" aria-label="Log ${esc(it.name)}">Log</button></div>`).join("")+
+      `<p class="small mute">Source: <a href="${esc(c.source)}" target="_blank" rel="noopener">${esc(c.name)} nutrition</a>, read ${esc(c.retrieved)}.</p>`:
+      `<p class="small mute">No match on ${esc(c.name)}’s menu in BeyondRep.</p>`;
+  };
+  for(const b of $$("[data-chain]",ui))b.onclick=()=>{chain=b.dataset.chain;for(const x of $$("[data-chain]",ui))x.setAttribute("aria-pressed",String(x===b));draw();};
+  $("#rmSearch",ui).oninput=draw;
+  $("#rmResults",ui).onclick=async e=>{
+    const btn=e.target.closest("[data-rm-log]");if(!btn||btn.disabled)return;
+    const it=rows[+btn.dataset.rmLog];if(!it)return;
+    if(route()!=="fuel"||fuelDate!==day){toast("The journal day changed. Open Restaurants again.");return;}
+    const entry={id:uid(),name:`${it.chainName} ${it.name}`.slice(0,120),cal:it.cal,protein:it.protein,carbs:it.carbs,fat:it.fat,sodium:it.sodium,fiber:it.fiber,sugar:it.sugar,
+      src:`${it.chainName} published nutrition (read ${it.retrieved})`};
+    btn.disabled=true;
+    try{
+      FOOD[day]=await RWDB.appendFoodEntries(day,[entry]);
+      const saved=(await RWDB.get("meals",day))?.find?.(x=>x?.id===entry.id);
+      if(!saved){toast("Couldn’t verify that entry. Check your journal.");btn.disabled=false;return;}
+      closeSheet();render();toast(`Logged ${entry.name}`,()=>undoFoodAdds(day,[saved]));
+    }catch{toast("Couldn’t log that. Try again.");btn.disabled=false;}
+  };
+  draw();
+}
 // Undo for one-tap food adds: removes exactly those entries while they are unchanged.
 async function undoFoodAdds(day,entries){
   try{
@@ -14184,7 +14326,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     `<button type="button" class="fuel-chip" data-act="logFavorite" data-name="${esc(f.name)}" aria-label="Log favorite ${esc(f.name)}, ${Math.round(f.cal)} calories"><b>★ ${esc(f.name.length>34?f.name.slice(0,33)+"…":f.name)}<small> · ${Math.round(f.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   ${recent.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
     `<button type="button" class="fuel-chip" data-act="relogFood" data-day="${esc(day)}" data-id="${esc(entry.id||"")}" aria-label="Log ${esc(entry.name)} again, ${Math.round(entry.cal)} calories"><b>${esc(entry.name.length>34?entry.name.slice(0,33)+"…":entry.name)}<small> · ${Math.round(entry.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
-  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button><input type="file" accept="image/*" id="labelPhoto" hidden></div>
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button>${window.RWRestaurants?`<button type="button" class="fp-tool" data-act="restaurantMenu">${ic("fuel",20)}<b>Restaurants</b></button>`:""}<input type="file" accept="image/*" id="labelPhoto" hidden></div>
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
   <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
@@ -18617,6 +18759,14 @@ const COACH_READS={
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
       dailyTargets:S.nutritionTargets||null};
   },
+  restaurant(a){
+    const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
+    const chain=R.findChain(String(a?.chain||""));
+    if(!chain)return {error:"no published nutrition in BeyondRep for that restaurant",available:R.CHAINS.map(c=>c.name)};
+    const items=(a?.query?R.search(String(a.query),chain.id,25):chain.items.map(r=>R.search(r[0],chain.id,1)[0]).filter(Boolean)).slice(0,40);
+    return {restaurant:chain.name,source:chain.source,retrieved:chain.retrieved,note:"published values; allergens not included",
+      items:items.map(i=>({name:i.name,category:i.category,serving:i.serving,cal:i.cal,protein:i.protein,carbs:i.carbs,fat:i.fat,sodium:i.sodium,meatless:i.meatless||undefined}))};
+  },
   body(){return {units:S.settings.units,profileWeightLb:S.profile?.weightLb||null,measurements:(Array.isArray(S.body)?S.body:[]).slice(-12)};},
   plan(a){
     const p=prog();if(!p)return {error:"no saved plan"};
@@ -22171,6 +22321,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (nutritionQuestion) { await coachPost(q, nutritionStatusAnswer(nutritionQuestion)); return true; }
   const timingQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWNutrition?.parseMealTimingQuestion?.(q) : null;
   if (timingQuestion) { await coachPost(q, mealTimingAnswer(timingQuestion.when)); return true; }
+  const restaurantQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWRestaurants?.parseRestaurantQuestion?.(q) : null;
+  if (restaurantQuestion) { await coachPost(q, restaurantAnswer(restaurantQuestion)); return true; }
   const liftRevision=coachLiftReviewRevision(q);
   if(liftRevision){await reviseCoachFutureLift(q,liftRevision);return true;}
   const equipmentCap=C.parseEquipmentCap(q);
@@ -27935,6 +28087,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "fuelTrendSpan": fuelTrendSpan=b.dataset.span==="30"?30:7; if(route()==="fuel")render(); break;
+    case "restaurantMenu": if(route()==="fuel"&&window.RWRestaurants)restaurantMenuSheet();break;
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;
     case "waterSettings": if(route()==="fuel"&&window.RWHydration)waterSettingsSheet();break;
     case "relogFood": {
