@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-43 application functions: 34 supported, 5 partial, 1 missing, 3 excluded on purpose.
+44 application functions: 35 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
