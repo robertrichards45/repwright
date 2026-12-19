@@ -207,7 +207,7 @@ don't add up to its calories), add a meat/meatless flag from the menu descriptio
 
 | Chain | Official source to read | Note |
 | --- | --- | --- |
-| McDonald's | mcdonalds.com/us/en-us/product/<item>.html → Nutrition Summary | JavaScript-rendered; needs a browser. Big Mac read 2026-12-19: 580 kcal, 34 g fat, 45 g carbs, 25 g protein, 1,060 mg sodium, 3 g fiber, 7 g sugar |
+| McDonald's | mcdonalds.com/us/en-us/product/<item>.html → Nutrition Summary | JavaScript-rendered; each product page hides values behind its "Nutrition Summary" button (the calculator shows only 4 nutrients). McDonald's says it promotes no US item as vegetarian, so every row is flagged m. Item links: full-menu.html. Big Mac read 2026-12-19: 580 kcal, 34 g fat, 45 g carbs, 25 g protein, 1,060 mg sodium, 3 g fiber, 7 g sugar |
 | Taco Bell | tacobell.com/nutrition/info (Full Nutrition Info table) | done 2026-12-19 (30 items); JavaScript-rendered, read in a browser |
 | Wendy's, Burger King, Popeyes, Subway, Panera, Panda Express, Starbucks, Dunkin', Chipotle | each brand's own nutrition page or PDF | to locate; current official PDFs did not surface in search |
 | Texas Roadhouse, Olive Garden, Buffalo Wild Wings | each brand's own nutrition PDF | to locate |
