@@ -104,7 +104,15 @@ How it works:
   today?", "how much water have I had?" answer from today's diary, targets and water log, and say when some foods
   don't record that nutrient. Questions about what to eat, other days or weeks still go to the usual Coach.
 
-Evidence: `npm test` 1,104 pass (new `hydration`, more `nutrition-core`). Browser: `nutrition_premium_accept.py`
+- Last 7 days card: calorie bars against the goal line, average calories over logged days, days at the protein
+  goal, days within 10% of the calorie goal and days at the water target. Days with nothing logged are shown as
+  not logged, never zero; today is excluded from averages while it is still counting (`RWNutrition.weekTrend`).
+
+Also on #927: the pre-existing `nutrition_accept.py` failure is fixed. "I might eat…" stays local, a superseded
+portion is saved before the AI-trainer path (that path refused with "changed in another tab"), and only an
+unknown food goes to the AI trainer. The test now covers that fallback and passes end to end.
+
+Evidence: `npm test` 1,106 pass (new `hydration`, more `nutrition-core`). Browser: `nutrition_premium_accept.py`
 extended (copy and undo, fiber kept or dropped, water add/undo/settings/reload, Coach answers without writes);
 `premium.py`, `accept.py`, `accessibility_accept.py`, `coach_food_log`, `coach_manual_food_sync`,
 `reviewed_food_entry_db`, `coach_local_math/read/reference/schedule/set`, `coach_progress` pass.
@@ -116,8 +124,7 @@ through Settings backup.
 ## Outstanding backlog (priority order)
 
 1. Sugar and sodium from barcode labels and AI estimates; dashboard customization (choose which cards show).
-2. Weekly and monthly trends with adherence and protein consistency (extend `nutrition-review.js`); hydration
-   consistency.
+2. Monthly view and macro-split trends (the 7-day card is done).
 3. Favorites and a food search over the local table plus the diary history.
 4. Nutrition label photo scanning.
 5. Fasting timer with night-shift rollover and safety safeguards; optional hydration reminders.
@@ -129,5 +136,5 @@ through Settings backup.
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: backlog item 2, weekly nutrition trends (calorie average, protein consistency, hydration
-consistency) in the Nutrition screen, using recorded days only.
+Next development: backlog item 1 (sugar and sodium from barcode labels and AI estimates, dashboard card
+choice), then favorites and food search.

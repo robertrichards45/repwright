@@ -13721,6 +13721,28 @@ async function undoFoodAdds(day,entries){
     toast(removed?"Removed.":"Those entries changed, so nothing was removed.");
   }catch{toast("Couldn’t undo. Remove the entries from the journal.");}
 }
+/* ---- This week: calories and protein from recorded days, water days, for the 7 days ending on the journal day. ---- */
+function nutritionWeekCard(){
+  const NC=window.RWNutrition, H=window.RWHydration;
+  if(!NC?.weekTrend)return "";
+  const t=targets(), waterByDay=H?Object.fromEntries(Object.keys(H.clean(WATER).days).map(d=>[d,H.total(WATER,d)])):null;
+  const w=NC.weekTrend(FOOD,fuelDate,t,waterByDay,H?H.targetOf(WATER):0);
+  if(!w.loggedDays&&!w.days.some(d=>d.logged))return "";
+  const peak=Math.max(t.cal||0,...w.days.map(d=>d.cal||0),1);
+  const facts=[
+    w.avgCal!=null?`<div><strong>${w.avgCal.toLocaleString()}</strong><span>avg kcal · ${w.loggedDays} logged ${w.loggedDays===1?"day":"days"}</span></div>`:"",
+    w.proteinHit!=null&&w.proteinDays?`<div><strong>${w.proteinHit}/${w.proteinDays}</strong><span>days at protein goal</span></div>`:"",
+    w.calInRange!=null&&w.loggedDays?`<div><strong>${w.calInRange}/${w.loggedDays}</strong><span>days within 10% of calories</span></div>`:"",
+    w.waterHit!=null&&Object.keys(waterByDay||{}).length?`<div><strong>${w.waterHit}/${w.pastDays}</strong><span>days at water target</span></div>`:""].join("");
+  const label=w.days.map(d=>`${fmtDate(parseYmd(d.day))}: ${d.logged?(d.cal!=null?Math.round(d.cal)+" kcal":"calories not recorded"):"not logged"}`).join(", ");
+  return `<section class="card stack fuel-week" aria-label="Last 7 days">
+    <div class="row between"><h2>Last 7 days</h2><span class="small mute">Recorded amounts only${w.days.at(-1).today?"; today still counting":""}</span></div>
+    <div class="fuel-week-bars" role="img" aria-label="${esc(label)}">${t.cal?`<i class="fuel-week-goal" style="bottom:calc(22px + (100% - 24px) * ${(t.cal/peak).toFixed(3)})" title="Calorie goal"></i>`:""}
+      ${w.days.map(d=>`<span class="${d.logged?"":"unlogged"}${d.today?" today":""}"><i class="${d.cal!=null?"":"none"}" style="height:${d.cal!=null?Math.max(3,Math.round(d.cal/peak*100)):2}%"></i><b>${esc(parseYmd(d.day).toLocaleDateString(undefined,{weekday:"narrow"}))}</b></span>`).join("")}</div>
+    ${facts?`<div class="fuel-week-facts">${facts}</div>`:""}
+    <p class="small mute">Days with nothing logged aren’t counted as zero. These are patterns to review, not medical conclusions.</p>
+  </section>`;
+}
 /* ---- Hydration (see hydration.js): water per journal day, on this device. ---- */
 const waterMetric=()=>S.settings.units==="kg";
 function hydrationCard(){
@@ -13835,6 +13857,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
   ${hydrationCard()}
+  ${nutritionWeekCard()}
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
   <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button></div>
   ${recent.length?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>

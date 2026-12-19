@@ -357,6 +357,27 @@
     return null;
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, table:T, key};
+  // The last 7 days ending yesterday plus today, from recorded amounts only. A day with nothing logged is "not
+  // logged", never zero eaten. Averages use logged days; target hits count only days with that nutrient recorded.
+  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0) {
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const day = new Date(Date.parse(today + "T00:00:00Z") - i * 86400e3).toISOString().slice(0, 10);
+      const rows = Array.isArray(food?.[day]) ? food[day].filter(r => r && typeof r === "object") : [];
+      const sum = k => { const known = rows.filter(r => typeof r[k] === "number" && Number.isFinite(r[k]) && r[k] >= 0); return known.length ? known.reduce((t, r) => t + r[k], 0) : null; };
+      days.push({day, logged:rows.length > 0, cal:rows.length ? sum("cal") : null, protein:rows.length ? sum("protein") : null,
+        water:waterMlByDay ? (waterMlByDay[day] || 0) : null, today:day === today});
+    }
+    const past = days.filter(d => !d.today);                 // today is still in progress
+    const logged = past.filter(d => d.logged && d.cal != null);
+    const avg = logged.length ? Math.round(logged.reduce((t, d) => t + d.cal, 0) / logged.length) : null;
+    const proteinDays = past.filter(d => d.protein != null);
+    const proteinHit = targets.protein > 0 ? proteinDays.filter(d => d.protein >= targets.protein * .95).length : null;
+    const waterHit = waterMlByDay && waterTarget > 0 ? past.filter(d => d.water >= waterTarget).length : null;
+    const calInRange = targets.cal > 0 ? logged.filter(d => Math.abs(d.cal - targets.cal) <= targets.cal * .1).length : null;
+    return {days, loggedDays:logged.length, avgCal:avg, proteinHit, proteinDays:proteinDays.length, waterHit, calInRange, pastDays:past.length};
+  }
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

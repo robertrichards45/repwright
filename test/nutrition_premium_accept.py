@@ -116,6 +116,13 @@ async def nutrition(browser):
     assert round(stored["targetMl"]) == 2957 and len(stored["days"]["2026-12-18"]) == 1, stored
     ok("water quick add, custom amount, undo, target and bottles saved on the device")
 
+    # Last 7 days: yesterday's oatmeal is a logged day; empty days are not zeros; today is still counting.
+    week = page.get_by_role("region", name="Last 7 days")
+    await expect(week).to_contain_text("166")
+    await expect(week).to_contain_text("1 logged day")
+    await expect(week.get_by_role("img")).to_have_attribute("aria-label", re.compile(r"not logged"))
+    ok("last 7 days shows recorded days only")
+
     # Coach answers today's totals from the diary on the device, read-only, with no AI.
     before = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
     await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...(S.profile.foodPreferences||{}), protein:160}; }")

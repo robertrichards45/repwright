@@ -578,3 +578,21 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-water-week span.today b{color:var(--pv-acc-text)}
 .fuel-water-week b{font-size:calc(11px * var(--ts,1));font-weight:600;color:var(--pv-mute2)}
 .fuel-fiber{margin:0}
+
+/* ---------- last 7 days ---------- */
+.fuel-week-bars{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:8px;height:110px;align-items:end;padding-bottom:2px}
+.fuel-week-bars>span{display:grid;grid-template-rows:1fr auto;height:100%;gap:5px;justify-items:center}
+.fuel-week-bars>span>i{align-self:end;width:100%;max-width:28px;border-radius:6px 6px 2px 2px;background:light-dark(linear-gradient(180deg,#d8203a,#a90d22),linear-gradient(180deg,#ff4a60,#b80f27));animation:fuelBarIn .7s var(--pv-ease) both}
+.fuel-week-bars>span>i,.fuel-water-week i{display:block;padding:0;margin:0;border:0;min-width:0;min-height:0;box-shadow:none;filter:none;aspect-ratio:auto}
+.fuel-week-bars>span>i.none{background:light-dark(rgba(20,21,24,.12),rgba(255,255,255,.12));animation:none}
+.fuel-week-bars>span.today>i{opacity:.55}
+.fuel-week-bars>span.unlogged>b{opacity:.45}
+.fuel-week-bars b{font-size:calc(11px * var(--ts,1));font-weight:600;color:var(--pv-mute2)}
+.fuel-week-bars>span.today b{color:var(--pv-acc-text)}
+.fuel-week-goal{position:absolute;left:0;right:0;height:0;border-top:1.5px dashed light-dark(rgba(20,21,24,.35),rgba(255,255,255,.35));pointer-events:none}
+@keyframes fuelBarIn{from{transform:scaleY(0);transform-origin:bottom}}
+@media (prefers-reduced-motion:reduce){.fuel-week-bars>span>i{animation:none}}
+.fuel-week-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.fuel-week-facts>div{display:grid;gap:2px;padding:10px 12px;border-radius:var(--r-sm);background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.035));border:1px solid var(--pv-hair)}
+.fuel-week-facts strong{font:700 calc(20px * var(--ts,1))/1.1 var(--ft);font-variant-numeric:tabular-nums}
+.fuel-week-facts span{font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
