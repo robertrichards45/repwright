@@ -5,6 +5,7 @@ import WatchConnectivity
 // always shows the newest state even if it was asleep while the phone sent updates.
 final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   static let shared = BeyondRepWatchLink()
+  weak var module: BeyondRepWatchModule?
   private var pending: String?
 
   func start() {
@@ -32,6 +33,13 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
     if activationState == .activated, let json = pending { pending = nil; _ = send(json) }
   }
+  // "Log set" from the watch. Only a known action and a short set key are passed on; the web app checks the
+  // key against the workout before logging anything.
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+    guard let action = message["action"] as? String, action == "logSet",
+          let key = message["key"] as? String, key.count <= 130 else { return }
+    DispatchQueue.main.async { self.module?.sendEvent("onWatchAction", ["action": action, "key": key]) }
+  }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 }
@@ -39,7 +47,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 public class BeyondRepWatchModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepWatch")
-    OnCreate { BeyondRepWatchLink.shared.start() }
+    Events("onWatchAction")
+    OnCreate {
+      BeyondRepWatchLink.shared.module = self
+      BeyondRepWatchLink.shared.start()
+    }
     Function("update") { (json: String) -> Bool in
       guard json.count <= 4000 else { return false }
       return BeyondRepWatchLink.shared.send(json)
