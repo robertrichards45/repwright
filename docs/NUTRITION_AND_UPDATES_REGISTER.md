@@ -194,6 +194,20 @@ Owner approved official, public restaurant nutrition with no paid services (2026
 - Pending chains: McDonald's, Subway, Wendy's, Taco Bell, Chipotle, Starbucks, Burger King, Popeyes, Panera Bread,
   Panda Express, Texas Roadhouse, Olive Garden, Buffalo Wild Wings, Dunkin'.
 
+### Adding the remaining chains (procedure)
+
+Only the chain's own published nutrition counts; third-party sites (fatsecret, fastfoodnutrition, Fitbit, Scribd
+copies) are never used. For each chain: open the official source below, copy the rows into a CSV (format in
+`tools/restaurant_import.py`), run `python3 tools/restaurant_import.py chain.csv` (it refuses any row whose macros
+don't add up to its calories), add a meat/meatless flag from the menu description, run `npm test`, open a small PR.
+
+| Chain | Official source to read | Note |
+| --- | --- | --- |
+| McDonald's | mcdonalds.com/us/en-us/product/<item>.html → Nutrition Summary | JavaScript-rendered; needs a browser. Big Mac read 2026-12-19: 580 kcal, 34 g fat, 45 g carbs, 25 g protein, 1,060 mg sodium, 3 g fiber, 7 g sugar |
+| Taco Bell | tacobell.com/nutrition/info (Full Nutrition Info table) | fetch needs owner permission in this environment |
+| Wendy's, Burger King, Popeyes, Subway, Panera, Panda Express, Starbucks, Dunkin', Chipotle | each brand's own nutrition page or PDF | to locate; current official PDFs did not surface in search |
+| Texas Roadhouse, Olive Garden, Buffalo Wild Wings | each brand's own nutrition PDF | to locate |
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
