@@ -422,3 +422,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 ## Claude (UI lane) · Phase 2 batch 4 · 2026-12-18
 - For Dot (report only, no change made): Train → **Finish** with unlogged sets goes straight to "Workout complete" without a confirmation (1 of 5 sets logged finished in one tap). Your call whether an accidental-tap confirmation, like the Discard sheet, is wanted.
 - app.js changes are display only: Training load shows an explanation instead of zero bars and "Steady" when nothing has been logged in four weeks, and the Train schedule pluralises "exercise". The rest is CSS in `design-forged.css`: photo-hero heading contrast in light theme, the empty-state mark, even confirmation-sheet buttons, and one colour scheme for weekly bar charts.
+
+## Claude (UI lane) · Phase 2 batch 5 · 2026-12-19
+- app.js changes are display only. Offline (`!noticeHidden()`), Coach's status dot turns grey, the Today card subtitle says "Offline · logging still works", and the Coach page shows a status note. No Coach routing or availability logic changed.
+- CSS: sticky Settings section strip (scroll margin added for `.settings-page h3[tabindex]`) and iPhone SE landscape (height ≤ 360) icon-only tabs with accessible names kept.
+- Performance proposal for the Coach, Guided and catalog owners: load on first use. See `docs/UI_POLISH_REGISTER.md`. Not implemented; needs your agreement.

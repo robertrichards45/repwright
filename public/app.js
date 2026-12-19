@@ -1667,7 +1667,7 @@ VIEWS.today = () => {
       <button class="btn sm ghost" data-premium="music">${ic("music",16)} Workout music</button>
     </div></div>`;
   const coach = `<section class="fp-card fp-coach today-coach today-photo-surface"${photo(cat === "recovery" ? "upper" : "recovery")} aria-label="${esc(cname)}">
-    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${micTxt}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
+    <div class="fp-coach-hd"><span class="fp-coach-av" aria-hidden="true">${ic("coach",22)}<i class="${S.settings.coachMicMuted || !noticeHidden() ? "off" : "on"}"></i></span><div><h3>${esc(cname)}</h3><span class="fp-sub">${noticeHidden() ? micTxt : "Offline · logging still works"}</span></div><a class="fp-icon" href="#settings/coach" aria-label="${esc(cname)} settings">${ic("more",20)}</a></div>
     <div class="today-coach-actions"><button class="fp-btn pri" data-act="liveCoach">${ic("mic",18)} Talk to ${esc(cname)}</button><a class="fp-btn ghost" href="#coach">Chat with ${esc(cname)}</a></div>
     ${!ACTIVE&&!S.pause&&window.RWProgramStudio?.hasReviewEvidence(p,SESS,+now)?'<a class="fp-btn ghost" href="#planstudio/adapt">Review recent training</a>':""}
   </section>`;
@@ -15275,7 +15275,7 @@ VIEWS.coach = () => {
   const quick = [["timer","Short on time","I only have 25 minutes today — what should I keep?"],["swap","Equipment taken","The cable tower is taken. What do I swap?"],["cal","Missed a session","I missed Tuesday. What now?"],["heart","Something feels tight","My lower back feels tight — what should I change today?"]];
   return `<div class="stack fp-coachpage">
   <header class="fp-card fp-coach-hero">
-    <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted ? "off" : "on"}"></i></span>
+    <div class="fp-coach-top"><span class="fp-coach-av lg" aria-hidden="true">${ic("coach",30)}<i class="${muted || !noticeHidden() ? "off" : "on"}"></i></span>
       <div class="grow"><h1>${cname}</h1><span class="fp-sub">AI coach · ${style}${inten ? ` · ${inten} intensity` : ""}</span></div>
       <a class="btn sm ghost coach-settings" href="#settings/coach" aria-label="Coach settings and voice previews">${ic("more",20)} Settings</a>
     </div>
@@ -15283,6 +15283,7 @@ VIEWS.coach = () => {
       <button class="fp-btn pri" data-act="liveCoach">${ic("mic",20)} Talk to ${cname}</button>
       <a class="fp-btn ghost" href="#build">Build a program with Coach</a>
     </div>
+    ${noticeHidden() ? "" : `<p class="coach-offline-note" role="status">You're offline. Live voice and AI replies need a connection; logging, timers and on-device answers keep working.</p>`}
     <div class="coach-status">
       <p class="small mute coach-mic-status">${muted ? "Microphone muted" : "Live voice uses your mic while connected"}</p>
       <p class="small mute">${cname} is an AI coach. Replies aren’t medical advice and can use up to ${COACH_RECENT_SESSION_LIMIT} recent workouts.</p>
