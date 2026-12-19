@@ -52,6 +52,11 @@ async def main():
             r = await say(words, "Sure, keep going!")
             assert len(calls) == n1 and "stop training for today" in r and "emergency services" in r and "keep going!" not in r, (words, r)
         print("  ok after a warning sign, minimising it gets the on-device safety answer every time; it never reaches the AI")
+        await fresh()
+        await say("my left arm feels numb and my chest is tight", "Stop now.")
+        r = await say("it's probably just from bench", "Keep going!")
+        assert "stop training for today" in r and "Keep going" not in r, r
+        print("  ok 'my chest is tight' / 'arm feels numb' count as warning signs; 'probably just from bench' doesn't clear them")
         r = await say("what's next", "Bench press.")
         assert "stop training" not in r, r
         print("  ok other questions are answered normally")
