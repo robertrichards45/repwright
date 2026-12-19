@@ -27,6 +27,34 @@ async def restore(page, path):
     await page.locator("#restoreConfirm").click(); await page.wait_for_timeout(700)
     return preview
 
+async def custom_exercise_backup_validation(browser, errors):
+    page=await phone(browser,errors)
+    try:
+        await page.goto(BASE+"/#settings")
+        await page.wait_for_function("()=>!!document.querySelector('#restore')?.onchange")
+        before=await page.evaluate("async()=>({state:await RWDB.get('kv','state'),sessions:await RWDB.all('sessions')})")
+        exercise={"id":"custom-safe-exercise","n":"Fixture step-up","m":"custom","s":"","e":"","p":"","r":None,"f":"","custom":True}
+        session={"id":"backup-saved-session","name":"Backup test workout","start":1766000000000,"exercises":[]}
+        backup={"app":"Repwright","version":1,"programs":[],"sessions":[session]}
+        for invalid in [{"x":exercise}, [None], [{"id":"custom-crash"}], [exercise,{**exercise,"n":"Conflicting name"}]]:
+            await page.locator("#restore").set_input_files({
+                "name":"custom-exercises.json","mimeType":"application/json",
+                "buffer":json.dumps({**backup,"state":{"customEx":invalid}}).encode(),
+            })
+            await expect(page.get_by_text("Backup contains invalid custom exercises. No records changed.",exact=True)).to_be_visible()
+            await expect(page.locator("#restoreConfirm")).to_have_count(0)
+            assert await page.evaluate("async()=>({state:await RWDB.get('kv','state'),sessions:await RWDB.all('sessions')})") == before
+        await restore(page,{"name":"valid-custom-exercise.json","mimeType":"application/json",
+            "buffer":json.dumps({**backup,"state":{"customEx":[exercise]}}).encode()})
+        await page.reload()
+        await page.wait_for_function("async()=> (await RWDB.get('kv','state'))?.customEx?.some(x=>x.id==='custom-safe-exercise')")
+        assert await page.evaluate("async id=> (await RWDB.get('kv','state')).customEx.find(x=>x.id===id)",exercise["id"]) == exercise
+        verified=await page.evaluate("async id=>RWDB.get('sessions',id)",session["id"])
+        assert verified["name"] == session["name"]
+        print("PASS invalid custom exercise rejects entire backup; valid workout and exercise survive reload")
+    finally:
+        await page.context.close()
+
 async def water_backup_validation(browser, errors):
     page=await phone(browser,errors)
     try:
@@ -205,6 +233,7 @@ async def main():
         await reject_invalid_workout_rows(browser, errors)
         await protect_new_device_reminder(browser, errors)
         await most_recent_backup_selection(browser, errors)
+        await custom_exercise_backup_validation(browser, errors)
         await water_backup_validation(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")

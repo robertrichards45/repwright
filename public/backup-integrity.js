@@ -62,6 +62,14 @@
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Restore registers custom exercise names in the picker after the
+    // transaction. Refuse unreadable or ambiguous rows before preview so
+    // an imported workout cannot be saved with a broken exercise library.
+    const customEx=payload.state?.customEx;
+    if(customEx!=null&&(!Array.isArray(customEx)||customEx.some(row=>
+      !recordRow(row)||typeof row.id!=="string"||!row.id.trim()||
+      typeof row.n!=="string"||!row.n.trim())||hasRepeatedIdentity(customEx,"id")))
+      throw Error("Backup contains invalid custom exercises. No records changed.");
     // Plan, Today and Progress traverse these rows directly. A damaged
     // phase must not be written alongside otherwise valid records.
     if(Array.isArray(payload.programs)&&payload.programs.some(hasUnreadablePlanRows))
