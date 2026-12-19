@@ -1895,6 +1895,12 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseDayRemove("drop push day every week"), {fromName:"push", remove:true, scope:"program"});
     for (const q of ["skip leg day", "remove chest from my plan", "drop chest"]) assert.equal(C.parseDayRemove(q), null, q);
   });
+  test("an exercise's place said as the first or last exercise, or the start or end of a day's workout, reorders it", () => {
+    assert.deepEqual(C.parseExerciseOrder("make bench the first exercise on Monday"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move bench to the start of my Monday workout"), {exercise:"bench", where:"first", dow:1, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
+    assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});

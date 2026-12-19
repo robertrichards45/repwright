@@ -1217,7 +1217,7 @@ async function handleWatchAction(detail) {
   if (!shown?.canLog || shown.key !== detail.key || si < 0) {
     integrationResult({op:"watch.command", ok:false, cause:"workout-changed"});
     diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"stale-set", class:"recovered"});
-    if (queued) toast("A set you tapped on your watch while your phone was away wasn't added: the workout had moved on.");
+    if (queued) toast("A set you tapped on your watch while your phone was away or locked wasn't added: the workout had moved on.");
     lastWatchSummary = ""; pushWatchSummary(); return;
   }
   watchLogBusy = true;
@@ -1225,7 +1225,7 @@ async function handleWatchAction(detail) {
     const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
     if (!r) return;
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
-    if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away." : "Set logged from your watch.");
+    if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
