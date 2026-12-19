@@ -62,6 +62,20 @@
     // Restore uses IDs as database keys. Reject ambiguity before preview or writes.
     requireUniqueIds(payload.programs,"plan");
     requireUniqueIds(payload.sessions,"workout");
+    // Time values can be finite numbers yet lie outside the Date range.
+    // The restore screen already handles missing/non-numeric start values.
+    if(Array.isArray(payload.sessions)&&payload.sessions.some(row=>
+      Number.isFinite(row?.start)&&Math.abs(row.start)>8640000000000000))
+      throw Error("Backup contains an invalid workout timestamp. No records changed.");
+    // A date-only log with an explicitly supplied invalid date must not
+    // fall back to its placeholder timestamp. Older undated rows still can.
+    if(Array.isArray(payload.sessions)&&payload.sessions.some(row=>{
+      if(row?.dateOnly!==true||row.recordedDate==null)return false;
+      const day=row.recordedDate;
+      if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day))return true;
+      const date=new Date(day+"T00:00:00.000Z");
+      return !Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==day;
+    }))throw Error("Backup contains an invalid recorded workout date. No records changed.");
     // Restore registers custom exercise names in the picker after the
     // transaction. Refuse unreadable or ambiguous rows before preview so
     // an imported workout cannot be saved with a broken exercise library.
