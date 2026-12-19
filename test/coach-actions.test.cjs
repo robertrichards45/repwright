@@ -1853,6 +1853,23 @@ test("a typed body measurement parses only one named reading with its own unit",
     for (const q of ["add another serving of oatmeal on Saturday", "should I add a training day on Saturday", "add a training day on Saturday?", "add bench on Saturday"])
       assert.equal(C.parseAddTrainingDay(q), null, q);
   });
+  test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
+    assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
+    assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
+    assert.deepEqual(C.parseDayRename("rename Upper A to Push Day in my plan"), {fromName:"upper a", name:"Push Day"});
+    assert.deepEqual(C.parseDayRename("rename Monday's workout to Push Day in my plan"), {dow:1, name:"Push Day"});
+    assert.equal(C.scopeOf("rename Monday's workout to Push Day in my plan"), "program");
+    assert.equal(C.scopeOf("rename Monday's workout to Push Day"), "history");
+    for (const q of ["rename Monday's workout to Push Day", "rename yesterday's workout to Leg Day", "rename Monday's squats to front squats", "what should I rename my Monday workout to?"])
+      assert.equal(C.parseDayRename(q), null, q);
+    const program = {blocks:[{weeks:[1, 2], days:[{dow:1, name:"Upper A", items:[]}, {dow:3, name:"Lower A", items:[]}]}, {weeks:[3, 4], days:[{dow:1, name:"Upper A", items:[]}]}]};
+    const r = C.planDayRename(program, {fromName:"upper a", name:"Push Day"});
+    assert.equal(r.count, 2);
+    assert.deepEqual(r.next.blocks.map(b => b.days.map(d => d.name)), [["Push Day", "Lower A"], ["Push Day"]]);
+    assert.equal(program.blocks[0].days[0].name, "Upper A");
+    assert.equal(C.planDayRename(program, {dow:5, name:"Push Day"}).reason, "missing");
+    assert.equal(C.planDayRename(program, {dow:3, name:"Lower A"}).reason, "same");
+  });
   test("natural set-level requests are parsed with their scope; advice and compound requests are not", () => {
     assert.deepEqual(C.parseRelativeLoad("add 2 sets to bench every Friday"), {exercise:"bench", setDelta:2, scope:"program", dow:5});
     assert.deepEqual(C.parseRelativeLoad("add 2 reps to squats on Fridays"), {exercise:"squats", repDelta:2, scope:"program", dow:5});
