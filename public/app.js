@@ -21762,6 +21762,8 @@ async function coachChangeTurnInner(q, stage = "all") {
     await coachDayMove(q,{...rest,from:hit.dow});return true;
   }
   if(dayMove){await coachDayMove(q,dayMove);return true;}
+  const bulkLoad=C.parseBulkLoad(q);
+  if(bulkLoad){await coachBulkLoad(q,bulkLoad);return true;}
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
@@ -21977,7 +21979,7 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (asked && asked.kind !== "scopedDuration") {
     // A complete new request ("change my entire program to four days a week") is not an answer to the waiting
     // question just because it contains a word like "entire" or "program"; only an exact choice counts then.
-    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseDayRename","parseCardioSplit","parseExerciseListChange"]
+    const freshRequest=["parseDays","parseTime","parseReplace","parseEquipmentCap","parseIntensity","parseDeload","parseDayMove","parseDayRemove","parseDayRename","parseBulkLoad","parseCardioSplit","parseExerciseListChange"]
       .some(f=>{try{const r=C[f]?.(q);return !!r&&!(f==="parseReplace"&&/^(?:it|that|this|them)$/.test(String(r.from||"").trim()));}catch{return false;}});
     const choice = asked.choices?.find(([value, label]) => text === C.normalize(label) || text === value) ||
       !freshRequest&&asked.choices?.find(([value]) => value === C.scopeOf(q) || (value === "current" && /\b(?:today|just this|this workout|this time)\b/.test(text)) ||
@@ -22293,6 +22295,7 @@ async function coachResume(q, asked, scope) {
   if (asked.kind === "setTarget") return coachSetTarget(q, {...asked.request, scope});
   if (asked.kind === "exerciseList") return coachExerciseList(q, {...asked.request, scope});
   if (asked.kind === "exerciseMove") return coachExerciseMove(q, {...asked.request, scope});
+  if (asked.kind === "bulkLoad") return coachBulkLoad(q, {...asked.request, scope});
   if (asked.kind === "addTrainingDay") return coachDayMove(q, {from:Number(String(scope).slice(3)), to:asked.request.dow, copy:true, scope:asked.request.scope || null, ...(asked.request.nextWeek ? {nextWeek:true} : {})});
   if (asked.kind === "dayMove") return scope === "cancel" ? coachPost(q, "OK, nothing changed.") : coachDayMove(q, {...asked.request, scope});
   if (asked.kind === "skipDayPick") return coachDayTurnCanonical(q, `skip ${scope}'s workout this week`);
@@ -23041,6 +23044,25 @@ async function coachDayRemove(q,request){
     confirm:`Make ${name} a rest day in ${plan.count||0} ${plan.count===1?"week":"weeks"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`,
     revalidate:()=>RWDB.scheduleStamp(S)===stamp&&SESS.length===done&&!!ACTIVE===running,
     revalidateFailure:"Your schedule changed since I made this. Ask me again. Nothing changed."});
+}
+// "Increase all my weights by 5 lb", "lower all my main lifts by 10%": every planned weight at once, this week or
+// every week, through the usual plan review with undo.
+async function coachBulkLoad(q,request){
+  const p=prog();
+  if(!p)return coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+  if(request.invalid)return coachPost(q,request.percent?"I can change all your planned weights by up to 25% at once. Nothing changed.":"I can change all your planned weights by up to 100 at once. Nothing changed.");
+  const units=S.settings.units==="kg"?"kg":"lb",unit=request.percent?null:request.unit||units;
+  const amount=request.percent?`${Math.abs(request.delta)}%`:`${Math.abs(request.delta)} ${unit}`;
+  const which=request.kind==="main"?"main lifts":request.kind==="acc"?"accessory lifts":"planned weights";
+  const what=`${request.delta>0?"increase":"lower"} all your ${which} by ${amount}`;
+  if(!request.scope)return coachAsk(q,`Should I ${what} this week only, or every week in this program?`,
+    {kind:"bulkLoad",request},[["week","This week"],["program","Every week"]]);
+  const target=coachPlanTarget(request.scope==="week"?"week":"program",request.nextWeek?"next week":q);
+  const plan=RWCoachActions.planBulkLoad(p,{delta:request.delta,unit,percent:!!request.percent,kind:request.kind||null,scope:target.scope,currentWeek:curWeek(),week:target.week},coachKnownExercises());
+  const title=what[0].toUpperCase()+what.slice(1);
+  return offerProgramPlan(q,plan,{title,label:target.label,major:target.scope!=="week",
+    reason:`Each planned weight changes by ${amount}${request.percent?", rounded to the nearest "+(units==="kg"?"2.5 kg":"5 lb"):""}, and per-set targets move with it. Exercises without a set weight (RPE, percent or bodyweight), warm-ups and completed workouts stay as they are.${plan.skipped?` ${plan.skipped} ${plan.skipped===1?"weight stays":"weights stay"} as they are because the change would take them to zero.`:""}`,
+    confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"exercise":"exercises"} (${scopeInSentence(target.label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // "Rename my Monday workout to Push Day", "rename Upper A to Push Day": a planned day's name, every week it appears.
 // A name that isn't a planned workout ("rename my oatmeal to porridge") is left for the food diary.

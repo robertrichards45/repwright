@@ -1853,6 +1853,32 @@ test("a typed body measurement parses only one named reading with its own unit",
     for (const q of ["add another serving of oatmeal on Saturday", "should I add a training day on Saturday", "add a training day on Saturday?", "add bench on Saturday"])
       assert.equal(C.parseAddTrainingDay(q), null, q);
   });
+  test("changing every planned weight at once moves each plain weight and its per-set targets", () => {
+    assert.deepEqual(C.parseBulkLoad("increase all my weights by 5 lb"), {delta:5, scope:null, unit:"lb"});
+    assert.deepEqual(C.parseBulkLoad("add 10 pounds to every lift from now on"), {delta:10, scope:"program", unit:"lb"});
+    assert.deepEqual(C.parseBulkLoad("lower all my main lifts by 10%"), {delta:-10, scope:null, percent:true, kind:"main"});
+    assert.deepEqual(C.parseBulkLoad("take 5 kg off all my accessory lifts this week"), {delta:-5, scope:"week", unit:"kg", kind:"acc"});
+    assert.deepEqual(C.parseBulkLoad("drop all my weights by 10 lb next week"), {delta:-10, scope:"week", unit:"lb", nextWeek:true});
+    assert.deepEqual(C.parseBulkLoad("increase all my weights by 50%"), {invalid:true, percent:true});
+    for (const q of ["increase bench by 5 lb", "should I increase all my weights by 5 lb", "increase all my sets by 2"]) assert.equal(C.parseBulkLoad(q), null, q);
+    const program = {weeksTotal:4, blocks:[{weeks:[1, 2, 3, 4], days:[{dow:1, name:"Upper", items:[
+      {exId:"bench", ex:"Bench press", kind:"main", sets:2, reps:"8", load:"185 lb", setTargets:{version:1, base:{exId:"bench", reps:"8", load:"185 lb"}, rows:[{t:"n", r:"", w:"185", u:"lb"}, {t:"n", r:"", w:"195", u:"lb"}]}},
+      {exId:"row", ex:"Cable row", kind:"acc", sets:3, reps:"10", load:"40 kg"},
+      {exId:"plank", ex:"Plank", kind:"acc", sets:3, reps:"30 sec", load:"bodyweight"},
+      {exId:"bike", ex:"Bike", kind:"warmup", sets:1, reps:"5 min", load:"10 lb"}]}]}]};
+    const r = C.planBulkLoad(program, {delta:5, unit:"lb", scope:"program", currentWeek:2});
+    const items = r.next.blocks.find(b => b.weeks.includes(3)).days[0].items;
+    assert.equal(items[0].load, "190 lb");
+    assert.deepEqual(items[0].setTargets.rows.map(x => x.w), ["190", "200"]);
+    assert.equal(items[0].setTargets.base.load, "190 lb");
+    assert.equal(items[1].load, "42.5 kg");
+    assert.equal(items[2].load, "bodyweight");
+    assert.equal(items[3].load, "10 lb");
+    assert.equal(r.next.blocks.find(b => b.weeks.includes(1)).days[0].items[0].load, "185 lb");
+    assert.equal(r.count, 2);
+    assert.equal(C.planBulkLoad(program, {delta:-10, percent:true, kind:"main", scope:"week", currentWeek:1, week:1}).rows[0].after, "165 lb");
+    assert.equal(C.planBulkLoad(program, {delta:-500, unit:"lb", kind:"main", scope:"program", currentWeek:1}).reason, "zero");
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
