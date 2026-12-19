@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Compile without signing, or compile and upload an internal beta
+        description: Compile without signing, or compile and upload an external-compatible beta
         type: choice
         options: [verify, upload]
         default: verify
@@ -141,7 +141,7 @@ jobs:
           key=$(curl -fsS -X POST -H "Authorization: Bearer $token" https://repwright-production.up.railway.app/api/app-build-key | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key||""))') || key=""
           if [ -n "$key" ]; then echo "::add-mask::$key"; echo "BEYONDREP_APP_PASSCODE=$key" >> "$GITHUB_ENV"; echo "Built-in AI key fetched."
           else echo "::warning::No built-in AI key; the app will ask for the passcode."; fi
-      - name: Sign, verify and upload for internal TestFlight
+      - name: Sign, verify and upload for TestFlight
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
