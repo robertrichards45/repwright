@@ -10,8 +10,11 @@ on:
         description: "Most AI requests this run"
         default: "40"
       budget_usd:
-        description: "Cumulative real-AI test budget in USD (owner approved $10 on 2026-12-18)"
-        default: "10"
+        description: "Cumulative real-AI test budget in USD (owner approved $15 on 2026-12-19)"
+        default: "15"
+      price_multiplier:
+        description: "Cost estimate multiplier for the server's Coach model (1 = gpt-4.1-mini, 5 = gpt-4.1)"
+        default: "5"
       suite:
         description: "conversation (short rounds) or dialogues (multi-turn conversations)"
         default: "conversation"
@@ -41,7 +44,8 @@ jobs:
       # A tag such as real-ai-dialogues-all-<n> runs the dialogue suite (all / app / core conversations) without the form.
       SUITE: ${{ github.event.inputs.suite || (contains(github.ref_name, 'dialogues') && 'dialogues') || 'conversation' }}
       DIALOGUE_SET: ${{ github.event.inputs.dialogue_set || (contains(github.ref_name, '-all-') && 'all') || (contains(github.ref_name, '-app-') && 'app') || 'core' }}
-      REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '10' }}
+      REPWRIGHT_LIVE_BUDGET_USD: ${{ github.event.inputs.budget_usd || '15' }}
+      REPWRIGHT_PRICE_MULTIPLIER: ${{ github.event.inputs.price_multiplier || '5' }}
       REPWRIGHT_LIVE_LEDGER: ${{ github.workspace }}/ledger/real-ai-ledger.json
       REPWRIGHT_LIVE_REPORT: ${{ github.workspace }}/report/real-ai-report.json
     steps:
