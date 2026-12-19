@@ -3278,10 +3278,13 @@ window.RWPremium = (() => {
         // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
         const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
         let now=null,dragging=false,busy=false;
+        // Nothing playing yet still opens the controls (with Play and Playlists) instead of silently doing nothing.
         const show=r=>{
-          if(!r?.ok||!dialog.isConnected||r.title===undefined)return;
+          if(!r?.ok||!dialog.isConnected)return;
+          const idle=!r.title;
           now=r;player.hidden=false;$("#rwNowOpen",dialog).hidden=true;
-          $("#rwNowTitle",dialog).textContent=r.title||"";$("#rwNowArtist",dialog).textContent=[r.artist,r.album].filter(Boolean).join(" · ");
+          $("#rwNowTitle",dialog).textContent=idle?"Nothing playing":r.title;
+          $("#rwNowArtist",dialog).textContent=idle?"Tap Play to continue your Apple Music queue, or choose one of your playlists.":[r.artist,r.album].filter(Boolean).join(" · ");
           const art=$("#rwNowArt",dialog);if(typeof r.artwork==="string"&&r.artwork.startsWith("data:image/jpeg;base64,")){art.src=r.artwork;art.hidden=false;}else art.hidden=true;
           if(!dragging){seek.max=String(Math.max(1,Math.round(r.duration||0)));seek.value=String(Math.round(r.position||0));}
           $("#rwNowPos",dialog).textContent=clock(dragging?seek.value:r.position);$("#rwNowDur",dialog).textContent=clock(r.duration);
@@ -3308,13 +3311,21 @@ window.RWPremium = (() => {
             const r=await requestAppleMusic(action,{term},panelLife.signal);
             if(r?.ok&&["play","resume","next","previous","playlist"].includes(action)){appleMusicSelected=true;if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();}
             if(!r?.ok&&action!=="status")appleStatus.textContent=appleMusicMessage(r,action);
-            if(r?.ok&&action!=="playlists")show(r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r);
+            if(r?.ok&&action!=="playlists"){const st=r.title===undefined?await requestAppleMusic("status",{},panelLife.signal):r;show(st?.ok?{...st,title:st.title||""}:st);}
             return r;
           }finally{busy=false;}
         };
         for(const button of dialog.querySelectorAll("[data-apple-player]"))button.onclick=async()=>{
           const a=button.dataset.applePlayer;
-          if(a==="open"){startPolling();return act("status");}
+          if(a==="open"){
+            appleStatus.textContent="Checking Apple Music…";
+            startPolling();
+            const r=await act("status");
+            // A failed first check says why (permission, no response, not available) instead of leaving the button dead.
+            appleStatus.textContent=r?.ok?"":appleMusicMessage(r||{ok:false,reason:"timeout"},"status");
+            if(r?.ok&&r.title===undefined)show({...r,title:""});
+            return r;
+          }
           if(a==="toggle")return act(()=>now?.state==="playing"?"pause":"resume");
           if(a==="shuffle")return act("shuffle",()=>now?.shuffle==="on"?"off":"on");
           if(a==="repeat")return act("repeat",()=>({off:"all",all:"one",one:"off"})[now?.repeat||"off"]);
