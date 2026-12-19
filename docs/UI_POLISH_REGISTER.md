@@ -141,6 +141,17 @@ Startup parses about 1.1 MB of compressed JavaScript (`tools/perf_probe.py`, 4×
 
 Proposal: load `coach-actions.js` and `guided-session.js` on first use behind a small loader with an offline-safe fallback, and the reference catalog after first paint. Expected saving is about 30% of startup parse. This changes shared script order and runtime assumptions in those owners' code, so it needs their agreement. This lane will measure before and after with `tools/perf_probe.py`.
 
+## Batch 7 · 2026-12-19 · iPhone Duo (owner's device)
+
+The owner uses an iPhone Duo. At 3× its displays are about 466 × 678 points closed (5.4-inch, 1398 × 2034 px), 890 × 626 open (7.6-inch, 2670 × 1878 px, wider than tall), and 626 × 890 when held upright open. All three were added to `tools/ui_audit.py` and `ui_polish_accept`.
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-31 | Active workout, Duo open | The stacked bottom dock took a third of the 626 px height | On wide, short rail screens (≥ 860 px wide, ≤ 700 px tall) the dock is a full-height right column, and the rest timer is laid out as label, time and four buttons | ui_polish_accept: column ≥ 80% height, exercise fully left of it, all controls reachable |
+| UI-32 | Workout dock, all phones | Coach, Music and How the set felt were 40 px tall (small button style) when no rest timer was running | 44 px minimum | ui_polish_accept (Duo closed found it) |
+
+Device checklist rows U13–U16 cover folding and unfolding mid-workout (state preserved, timers not duplicated).
+
 ## Owner decisions · 2026-12-19
 
 - Exercise pictures: the 49 catalog exercises without an accurate free picture **stay marked "no verified demonstration"**. No paid artwork. Add a picture only when an accurate, properly licensed source turns up, and record it in the review lock.

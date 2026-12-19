@@ -1175,10 +1175,14 @@ function watchSummary() {
         key:loggable ? watchSetKey(e, z, planReps) : null, canLog:loggable,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
         restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
-        next:list[at + 1]?.name || "", completed, total};
-    } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone"};
+        next:list[at + 1]?.name || "", completed, total, workoutId:String(ACTIVE.id)};
+    } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone", workoutId:String(ACTIVE.id)};
   }
-  return {today, live};
+  // Watch workout sessions: whether the watch should save the workout to Apple Health itself, and whether
+  // today's planned workout can be started from the watch.
+  const extra = window.RW_NATIVE?.watchHealth ? {healthSave:S.settings.saveWorkoutsToHealth === true,
+    canStart:!ACTIVE && !!day && nx?.inDays === 0} : {};
+  return {today, live, ...extra};
 }
 // The key names one set and, on newer iPhone builds, fingerprints what the watch shows for it (exercise, weight,
 // unit, reps). A swap keeps the exercise and set ids, so without the fingerprint a tap queued before a swap or a
@@ -1194,10 +1198,93 @@ function watchSetKey(e, z, planReps) {
 // "Log set" from the watch: logs exactly the set the watch was showing, with its planned values, through the
 // same path as tapping the set's check mark (rest timer, records, guide). Anything changed means nothing logged.
 let watchLogBusy = false;
+// ---- Watch workout sessions: start from the watch, live heart rate, Apple Health saved by the watch ----
+// Builds whose watch profile has HealthKit (RW_NATIVE.watchHealth). The watch records heart rate during the
+// workout; at the finish BeyondRep adds each set's average heart rate and a workout summary. When the person saves
+// workouts to Apple Health, the watch saves the richer workout itself and the phone skips its copy unless the
+// watch reports it couldn't.
+const WATCH_HR_KEY = "watchHr";
+let watchHr = null, watchHrDirty = false, watchStartSent = new Set();
+async function startWorkoutFromWatch(detail) {
+  if (ACTIVE) return;
+  const age = Date.now() - (Number(detail.at) || Date.now());
+  if (age > 30 * 6e4) { toast("A workout start from your watch was more than 30 minutes ago, so it wasn't started."); return; }
+  const p = prog(), nx = p && nextPlanned(p);
+  if (!nx || nx.inDays !== 0) { toast("There's no planned workout today to start from your watch."); return; }
+  integrationResult({op:"watch.start", ok:true});
+  toast(`Starting ${nx.day.name} from your watch.`);
+  watchStartSent.add("pending");
+  await startDay(nx.wk, nx.day.dow);
+}
+async function watchWorkoutEnded(detail) {
+  const id = detail.key;
+  if (detail.saved === true) {
+    // The watch saved it to Apple Health (with heart rate and calories): drop the phone's waiting copy.
+    await healthQueueUpdate(q => q.filter(x => !(x.id === id && x.op !== "delete")));
+    integrationResult({op:"health.save", ok:true});
+  } else {
+    // The watch didn't save it: let the phone's copy go now.
+    await healthQueueUpdate(q => q.map(x => x.id === id && x.op !== "delete" ? {...x, notBefore:0, waitWatch:false} : x));
+    void retryHealthSaves();
+  }
+}
+// Heart rate samples for the workout in progress, saved every 30 seconds so a restart keeps them.
+window.addEventListener("rw-watch-hr", e => {
+  const d = e.detail; if (!d || !ACTIVE || !(d.bpm > 30 && d.bpm < 230)) return;
+  const id = String(ACTIVE.id);
+  if (!watchHr || watchHr.id !== id) watchHr = {id, samples:[]};
+  watchHr.samples.push([Math.round(Number(d.at) || Date.now()), Math.round(d.bpm)]);
+  if (watchHr.samples.length > 2400) watchHr.samples = watchHr.samples.filter((_, i) => i % 2 === 0);
+  if (!watchHrDirty) { watchHrDirty = true; setTimeout(() => { watchHrDirty = false; RWDB.put("kv", WATCH_HR_KEY, watchHr).catch(() => {}); }, 30000); }
+  integrationResult({op:"watch.hr", ok:true});
+});
+// Average heart rate per set (from the end of the previous set, at most 5 minutes back) and for the workout.
+function heartRateSummary(session, samples) {
+  if (!samples?.length) return null;
+  const avg = list => list.length ? Math.round(list.reduce((n, x) => n + x[1], 0) / list.length) : null;
+  const sets = [];
+  const times = session.exercises.flatMap(e => e.sets.filter(z => z.done && Number.isFinite(z.at)).map(z => z.at)).sort((a, b) => a - b);
+  for (const e of session.exercises) for (const z of e.sets) {
+    if (!z.done || !Number.isFinite(z.at)) continue;
+    const prev = times.filter(t => t < z.at).at(-1) ?? session.start;
+    const from = Math.max(prev, z.at - 5 * 6e4);
+    const a = avg(samples.filter(([t]) => t >= from && t <= z.at));
+    if (a) sets.push([z, a]);
+  }
+  const inWorkout = samples.filter(([t]) => t >= session.start && t <= (session.end || Date.now()));
+  return inWorkout.length ? {sets, avg:avg(inWorkout), max:Math.max(...inWorkout.map(x => x[1])), samples:inWorkout.length} : null;
+}
+async function attachWatchHeartRate() {
+  if (ACTIVE) return;
+  const hr = watchHr || await RWDB.get("kv", WATCH_HR_KEY).catch(() => null);
+  if (!hr?.id) return;
+  const sess = SESS.find(x => String(x.id) === hr.id);
+  if (!sess) { if (!SESS.length || (hr.samples.at(-1)?.[0] || 0) < Date.now() - 864e5) await RWDB.del("kv", WATCH_HR_KEY).catch(() => {}); return; }
+  const sum = heartRateSummary(sess, hr.samples);
+  if (sum) {
+    for (const [z, a] of sum.sets) if (!z.hr) z.hr = String(a);
+    sess.heartRate = {avg:sum.avg, max:sum.max, samples:sum.samples, source:"Apple Watch"};
+    await saveSession(sess);
+  }
+  watchHr = null;
+  await RWDB.del("kv", WATCH_HR_KEY).catch(() => {});
+}
+// A workout just started on the phone: open the watch app into its workout session.
+function startWatchSessionFor(id) {
+  if (!window.RW_NATIVE?.watchHealth || !id || watchStartSent.has(id)) return;
+  if (Date.now() - (ACTIVE?.start || 0) > 2 * 6e4 && !watchStartSent.has("pending")) return;
+  watchStartSent.delete("pending"); watchStartSent.add(id);
+  native({type:"watchStartWorkout"});
+}
 // Taps the watch queued while the phone was away can arrive before the saved workout has loaded; hold them.
 const watchHeld = [];
 async function handleWatchAction(detail) {
-  if (!window.RW_NATIVE?.watch || detail?.action !== "logSet" || typeof detail.key !== "string") return;
+  if (!window.RW_NATIVE?.watch || typeof detail?.key !== "string") return;
+  if (detail.action === "startWorkout" || detail.action === "workoutEnded") {
+    if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
+    return detail.action === "startWorkout" ? startWorkoutFromWatch(detail) : watchWorkoutEnded(detail);
+  }
+  if (detail.action !== "logSet") return;
   if (!appLoaded) { if (watchHeld.length < 10) watchHeld.push(detail); return; }
   const queued = detail.queued === true;
   if (!ACTIVE) {
@@ -1275,6 +1362,7 @@ const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "wa
   "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
   "liveActivity":"Workout shown on the Lock Screen",
   "health.import":"Workouts from other apps read from Apple Health",
+  "watch.start":"Workout started on the watch", "watch.hr":"Heart rate received from the watch",
   "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
@@ -1327,10 +1415,15 @@ function render() {
   if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) {
     deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000);
     setTimeout(() => void importHealthWorkouts(), 4000);
+    // Heart rate recorded before a restart mid-workout.
+    if (window.RW_NATIVE?.watchHealth) RWDB.get("kv", WATCH_HR_KEY).then(v => {
+      if (v?.id && Array.isArray(v.samples) && (!watchHr || watchHr.id !== v.id)) watchHr = v;
+    }).catch(() => {});
     if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
   }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.liveActivity) Promise.resolve().then(pushLiveActivity);
+  if (window.RW_NATIVE?.watchHealth && appLoaded) Promise.resolve().then(() => { if (ACTIVE) startWatchSessionFor(String(ACTIVE.id)); else void attachWatchHeartRate(); });
   if (appLoaded && S.settings.healthImport === true && window.RW_NATIVE?.healthWorkoutImport) Promise.resolve().then(() => importHealthWorkouts());
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
@@ -8195,7 +8288,15 @@ function healthQueueUpdate(fn) {
 function saveWorkoutToHealth(sess) {
   if (S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave || !sess?.id || !(sess.end > sess.start)) return;
   const kinds = new Set((sess.exercises || []).filter(e => !e.skipped).map(e => e.kind));
-  healthSaveAttempt({id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0});
+  const item = {id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0};
+  // The watch recorded this workout: it saves it to Health itself. The phone's copy waits 10 minutes and is
+  // dropped when the watch confirms, or sent if the watch says it couldn't (or never answers).
+  if (window.RW_NATIVE?.watchHealth && watchHr?.id === item.id) {
+    void healthQueueUpdate(q => [...q.filter(x => !(x.id === item.id && x.op !== "delete")), {...item, notBefore:Date.now() + 10 * 6e4, waitWatch:true}]);
+    setTimeout(() => void retryHealthSaves(), 10 * 6e4 + 2000);
+    return;
+  }
+  healthSaveAttempt(item);
 }
 function healthSaveAttempt(item) {
   let settled = false;
@@ -8308,7 +8409,8 @@ async function retryHealthSaves() {
     await healthQueueWrite;
     const now = Date.now();
     for (const item of (await healthQueueRead()).filter(x => x.tries < HEALTH_MAX_TRIES)) {
-      if (item.op === "delete") { if (!(item.notBefore > now)) healthDeleteAttempt(item); }
+      if (item.notBefore > now) continue;
+      if (item.op === "delete") healthDeleteAttempt(item);
       else healthSaveAttempt(item);
     }
   } finally { healthRetrying = false; }
@@ -12392,7 +12494,7 @@ async function runDeviceChecks() {
     const [status, log, queue, backend] = await Promise.all([
       requestNativeStatus(),
       RWDB.get("kv", "integrationLog").catch(() => []),
-      healthQueueRead().then(q => q.filter(x => x.op !== "delete" || !(x.notBefore > Date.now()))),
+      healthQueueRead().then(q => q.filter(x => !(x.notBefore > Date.now()))),
       readServerHealth().then(j => ({ok:true, commit:/^[0-9a-f]{7}$/.test(j?.commit || "") ? j.commit : null})).catch(() => ({ok:false})),
     ]);
     deviceChecks = {status, statusError:status || !window.RW_NATIVE?.deviceChecks ? "" : "The iPhone app didn't answer within 4 seconds",

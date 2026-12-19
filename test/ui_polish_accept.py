@@ -190,6 +190,21 @@ async def main():
         print("  ok offline Coach messaging; Settings section strip sticky and jumps land below it")
         await ctx.close()
 
+        # iPhone Duo: closed (466 × 678) and upright-open (626 × 890) keep the bottom dock; open (890 × 626) puts the dock
+        # in a full-height right column so the exercise keeps the screen height. Every dock control stays reachable.
+        for (w, h, column) in ((466, 678, False), (626, 890, False), (890, 626, True)):
+            ctx, page, errors = await boot(browser, w, h)
+            await start_active(page)
+            r = await page.evaluate("""()=>{const d=document.querySelector('.train-dock').getBoundingClientRect(),c=document.querySelector('.exc-current').getBoundingClientRect();
+              const blocked=[...document.querySelectorAll('.train-dock button')].filter(x=>x.getBoundingClientRect().height>0).flatMap(x=>{const q=x.getBoundingClientRect();x.scrollIntoView({block:'nearest'});const q2=x.getBoundingClientRect();
+                return q2.height<43.5||q2.right>innerWidth+1||!x.contains(document.elementFromPoint(q2.left+q2.width/2,q2.top+q2.height/2))?[x.textContent.trim()]:[]});
+              return {dl:d.left,dt:d.top,dh:d.height,cr:c.right,doc:document.documentElement.scrollWidth,vw:innerWidth,vh:innerHeight,blocked}}""")
+            assert r["doc"] <= r["vw"] + 1 and not r["blocked"], f"Duo {w}x{h}: {r}"
+            if column: assert r["dl"] > w / 2 and r["dh"] >= r["vh"] * .8 and r["cr"] <= r["dl"] + 1, f"Duo open: dock should be a right column {r}"
+            else: assert r["dt"] > h / 2, f"Duo {w}x{h}: dock should stay at the bottom {r}"
+            print(f"  ok iPhone Duo {w}x{h}: {'right-hand dock column' if column else 'bottom dock'}, all controls reachable")
+            await ctx.close()
+
         # Landscape phones: the workout dock leaves room for the set table and keeps every control reachable.
         for (w, h, share) in ((844, 390, .4), (667, 375, .4), (568, 320, .38)):
             ctx, page, errors = await boot(browser, w, h)

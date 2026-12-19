@@ -295,3 +295,11 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - App: Settings switch (off by default) and Import now; runs on launch, on return and on enable (throttled to every 10 minutes); not during a workout. Imported sessions don't count as doing the plan for reminders, and deleting one never touches Apple Health.
 - Coach, event prep, progress and the widget see imported workouts through the normal history. The Coach session could additionally use `imported.app` and `imported.note` (strength from other apps has no sets).
 - Tests: `test/health-import.test.cjs` (8), `test/health_import_accept.py` (11); bridge source checks 88. Simulated only.
+
+## Batch 22: watch heart rate and start from the watch (owner choice, 2026-12-19)
+- Watch: `targets/watch/WorkoutTracker.swift` (HKWorkoutSession + live builder; strength, indoor). Heart rate on the Today and Live pages, sent to the phone every 5 s. Ends when the phone workout ends: it saves to Health under `beyondrep:<id>` (version 100) when the person saves workouts, otherwise it discards. A start from the watch not picked up within 30 minutes ends unsaved. `WatchAppDelegate` handles `startWatchApp`. Start button on Today when `canStart`.
+- Phone module: `hr` → `onWatchHeartRate` (not stored); `startWorkout` and `workoutEnded` are queued like taps; `startWatchWorkout` (HKHealthStore.startWatchApp).
+- Web: payload `live.workoutId`, `healthSave`, `canStart`; `startWorkoutFromWatch` (today's plan, ignored when older than 30 minutes); heart-rate samples (kv `watchHr`) become per-set `z.hr` and `session.heartRate` at the finish (Coach already reads `z.hr`); the phone's Health save waits for the watch (`waitWatch`, 10 minutes) and is dropped or sent on `workoutEnded`.
+- Build: the watch HealthKit entitlement and Info.plist keys only with `BEYONDREP_WATCH_HEALTH=1`. The upload sets it when the watch profile contains HealthKit; the profile check requires it then; the unsigned compile always builds it. Bridge checks: 95.
+- Owner step needed before it reaches the watch: enable HealthKit on App ID `com.robert.repwright.watchkitapp`, regenerate "BeyondRep Watch TestFlight", update `IOS_WATCH_PROVISIONING_PROFILE_BASE64`.
+- Tests: `test/watch_health_accept.py` (17). Simulated only.

@@ -48,6 +48,8 @@ def check_watch(watch, team, now):
         raise ValueError("Use an App Store Connect distribution profile for the watch app")
     if team not in watch.get("TeamIdentifier", []) or entitlement.get("application-identifier") != team + "." + WATCH:
         raise ValueError("The watch provisioning profile must match the watch app and team")
+    if os.environ.get("BEYONDREP_WATCH_HEALTH") == "1" and entitlement.get("com.apple.developer.healthkit") is not True:
+        raise ValueError("Watch workout sessions need HealthKit in the watch provisioning profile")
     return uuid
 
 

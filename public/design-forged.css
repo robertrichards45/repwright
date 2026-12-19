@@ -181,3 +181,22 @@ main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradien
    below the fold. Number tiles sit side by side whenever they fit; at large text they stack as before. */
 .sheet .grid2:has(>.kpi){grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
 :root[data-ts-large] .sheet .grid2:has(>.kpi){grid-template-columns:1fr}
+
+/* UI-31 · iPhone Duo open (890 × 626 points, passport-shaped) and similar wide, short screens with the side rail:
+   the stacked workout dock took the bottom third, leaving about 400 px for the exercise. The dock becomes a right-hand
+   column the height of the screen, so the current exercise and its set table get the full height. Taller tablets
+   and phones keep the bottom dock. */
+@media (min-width:860px) and (max-height:700px) and (min-aspect-ratio:5/4) and (not ((orientation:landscape) and (max-height:500px))){
+  .thumbbar.train-dock{left:auto;right:0;bottom:0;top:var(--hdr-h,64px);width:310px;max-width:none;margin:0;
+    grid-template-columns:minmax(0,1fr)!important;grid-template-areas:none!important;align-content:start;overflow-y:auto;
+    border-top:0;border-left:1px solid var(--pv-hair,var(--line));padding:14px 14px max(14px,env(safe-area-inset-bottom))}
+  .thumbbar.train-dock>*{grid-column:1/-1!important;grid-area:auto!important}
+  main:has(.thumbbar.train-dock){padding-right:322px;max-width:none}
+  .thumbbar.train-dock #timer{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .thumbbar.train-dock #timer .t-wrap{grid-column:1/-1}
+  .thumbbar.train-dock #timer button{min-width:0;padding-inline:4px}
+}
+
+/* UI-32 · Workout dock tool buttons (Coach, Music, How the set felt) used the small 40 px button style, under the
+   44 px touch-target minimum, on every phone when no rest timer was running. */
+.thumbbar.train-dock .train-dock-tools .btn{min-height:44px}
