@@ -128,6 +128,23 @@ async def main():
         print("  ok new install: Training load empty state, no zero bars or verdict")
         await ctx.close()
 
+        # Readiness check-in groups are spaced; the workout recap puts its number tiles side by side.
+        ctx, page, errors = await boot(browser, 390, 844)
+        await page.evaluate("async()=>{const st=await RWDB.get('kv','state');st.settings.readinessCheckIn=true;await RWDB.put('kv','state',st)}")
+        await page.reload(); await page.wait_for_function(READY); await page.goto(BASE + "/#today"); await page.wait_for_timeout(300)
+        await page.get_by_role("button", name="Start workout").first.click()
+        gap = await page.evaluate("""()=>{const g=[...document.querySelectorAll('#sheet .chips')];if(g.length<2)return null;
+          const lab=g[1].previousElementSibling.getBoundingClientRect(), prev=g[0].getBoundingClientRect();return lab.top-prev.bottom}""")
+        assert gap is not None and gap >= 12, f"check-in groups run together ({gap})"
+        await page.get_by_role("button", name="Skip", exact=True).click(); await page.wait_for_timeout(300)
+        await expect(page).to_have_url(BASE + "/#train")
+        await page.locator('[data-act="doneSet"]').first.click(); await page.wait_for_timeout(200)
+        await page.get_by_role("button", name="Finish", exact=True).first.click(); await page.wait_for_timeout(500)
+        tops = await page.evaluate("()=>[...document.querySelectorAll('#sheet .grid2 > .kpi')].map(k=>Math.round(k.getBoundingClientRect().top))")
+        assert len(tops) >= 2 and len(set(tops)) == 1, f"recap tiles should sit side by side {tops}"
+        print(f"  ok check-in groups spaced ({round(gap)} px); recap tiles side by side")
+        await ctx.close()
+
         # Offline: Coach says what still works; Settings keeps its section strip in reach while scrolling.
         ctx, page, errors = await boot(browser, 390, 844)
         await ctx.set_offline(True); await page.goto(BASE + "/#coach"); await page.wait_for_timeout(400)
