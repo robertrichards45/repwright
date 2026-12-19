@@ -173,6 +173,27 @@ Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_pre
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
+## Batch 4 · restaurant nutrition · branch `claude/restaurant-nutrition` (stacked on batch 3)
+
+Owner approved official, public restaurant nutrition with no paid services (2026-12-19).
+
+- `public/restaurants.js`: chains with source URL and read date; rows hold serving, calories, fat, carbs, protein,
+  sodium, fiber and sugar exactly as published, plus a meat/meatless/sharing-size flag taken from the menu
+  description. A unit test checks every row's macros against its calories (within 15%).
+- Chick-fil-A: 76 items (entrées with cheese customizations, salads by protein choice, sides by size,
+  breakfast, sauces, dressings) from chick-fil-a.com/nutrition-allergens, read 2026-12-18.
+- Nutrition → Restaurants: pick a chain, search the menu, see published values with source and date, log with Undo.
+  Entries say "Chick-fil-A published nutrition (read 2026-12-18)", which tells them apart from estimates.
+- Coach, on the device: "What can I order at Chick-fil-A?" gives up to three main + side ideas that fit the
+  calories left. Mains are ranked by protein per calorie, or by protein when a lot is still needed. Sharing sizes are
+  never suggested; vegetarians only see items flagged meatless; vegans get none (no verified vegan details); foods to
+  avoid are respected; allergens are always referred to the restaurant. Restaurants not added yet are named as not
+  available, never guessed.
+- Cloud Coach: new `restaurant` read tool in the capability registry (`nutrition.restaurant`) returns the same
+  published rows, so AI answers use verified numbers.
+- Pending chains: McDonald's, Subway, Wendy's, Taco Bell, Chipotle, Starbucks, Burger King, Popeyes, Panera Bread,
+  Panda Express, Texas Roadhouse, Olive Garden, Buffalo Wild Wings, Dunkin'.
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
