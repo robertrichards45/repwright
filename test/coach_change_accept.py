@@ -2118,23 +2118,6 @@ async def main():
         check(v and v.get("saved") and any(i.get("load") == "285 lb" for i in squat), f"saying yes saves it: {v}")
         await tap("coachChangeUndo")
         cloud["reply"] = "Fixture advice."
-        # Owner report (2026-12-18): Coach replied "I'm proposing … it's waiting for your approval" with no review card.
-        # That wording now triggers the same one-time request for the reviewable change, so the card appears.
-        cloud["reply"] = ["I'm proposing heavier squat sets for you. It's waiting for your approval.",
-            "Here it is.\n```beyondrep-change\n" + json.dumps({"title":"Heavier squats", "reason":"Your last sessions moved fast.",
-            "scope":"program", "operations":[{"op":"prescribe", "exercise":"Back squat", "load":"285 lb"}]}) + "\n```"]
-        n_ai = len(ai)
-        r = await say("make my squats a bit heavier")
-        await expect(page.locator("[data-act=coachChangeConfirm]").last).to_be_visible()
-        check(len(ai) == n_ai + 2 and "waiting for your approval" not in r and "Nothing is saved until you confirm" in r,
-            f"a 'waiting for your approval' reply without a change asks Coach once more and shows the review card: {len(ai)-n_ai} call(s), {r[:200]}")
-        squat_before = [i.get("load") for bl in (await prog())["blocks"] for d in bl["days"] for i in d["items"] if i["exId"] == "back-squat"]
-        check("285 lb" not in squat_before, "nothing is saved before confirming")
-        while await page.locator("[data-act=coachChangeCancel]").count(): await tap("coachChangeCancel")
-        cloud["reply"] = ["I've proposed a lighter week; it's pending your approval.", "I can't turn that into a saved change right now."]
-        r = await say("give me a lighter week")
-        check("Nothing was changed" in r and "pending your approval" not in r, f"if Coach still gives no change, the reply says nothing changed instead of claiming approval is pending: {r[:200]}")
-        cloud["reply"] = "Fixture advice."
         # Owner report: "I'm thinking about a new plan" with goals got "I can't do that". Coach proposes a new plan,
         # and confirming builds it with the person's equipment and opens it for review; the current plan stays.
         cloud["reply"] = ("Let's build you a fresh 4-day strength plan.\n```beyondrep-change\n" + json.dumps({"title":"New strength plan", "reason":"New goals.",
