@@ -31,6 +31,15 @@ How to record:
 - [ ] Force-quit BeyondRep mid-workout and reopen it: the workout is intact and the watch returns to the right set.
 - [ ] Owner checks: the Apple Watch connection, watch updates and Log set rows show Pass.
 
+## 2b. Watch heart rate and start from the watch (needs HealthKit in the watch profile)
+- [ ] Owner step done first: HealthKit enabled on the watch App ID, profile regenerated, and the watch secret updated (Claude can prepare this).
+- [ ] Today page on the watch, with a workout planned today: tap **Start workout**. The watch asks for Health access once (allow heart rate and workouts). The heart rate appears on the watch; the iPhone (BeyondRep open) shows the optional check-in, then the workout.
+- [ ] Start a workout on the iPhone instead: the watch app opens into the workout by itself, with live heart rate.
+- [ ] Log sets (from the watch or the phone), finish on the phone: the workout in History shows each set's average heart rate and an overall average and max.
+- [ ] With "Save finished workouts to Apple Health" on: Health → Workouts shows ONE workout for it, with heart rate and calories, and the Activity rings move.
+- [ ] Start from the watch with the iPhone locked: the watch says to open BeyondRep; heart rate keeps recording; opening BeyondRep (within 30 minutes) starts the workout.
+- [ ] Known limit: while the iPhone stays locked, heart rate isn't recorded against sets (the phone records it while BeyondRep is open); the watch's own Health workout still has all of it.
+
 ## 3. Watch face complication
 - [ ] Add a BeyondRep complication (circular, rectangular, inline or corner) to a watch face.
 - [ ] It shows the week ring when idle, the set gauge during a workout, and the rest countdown after a set.
