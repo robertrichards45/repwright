@@ -107,8 +107,8 @@ function usageSummary() {
   } catch { return null; }
 }
 const recordUsage = createUsageLedger(process.env.RW_USAGE_LEDGER_FILE, {publicDir:PUB, warn:console.warn});
-function completeAi(feature, options, imageCount = 0) {
-  return completeForFeature(PROVIDER, feature, {...options,
+function completeAi(feature, options, imageCount = 0, modelFeature = feature) {
+  return completeForFeature(PROVIDER, modelFeature, {...options,
     onUsage: process.env.RW_USAGE_LEDGER_FILE ? event => recordUsage({...event, feature, provider:PROVIDER.name, imageCount}) : undefined
   });
 }
@@ -216,7 +216,9 @@ async function aiTask(b) {
       const messages = b.messages.slice(-14).filter(m => m && typeof m.content === "string")
         .map(m => ({role:m.role === "assistant" ? "assistant" : "user", content:m.content.slice(0, 6000)}));
       if (!messages.length) throw new ProviderError("Send at least one coach message.", 400);
-      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500})};
+      // Hybrid routing: the app marks complex or ambiguous turns "strong"; usage is still recorded as dialogue.
+      const strong = b.tier === "strong";
+      return {text: await completeAi("dialogue", {system:sys, messages, maxTokens:1500}, 0, strong ? "dialogue-strong" : "dialogue"), tier:strong ? "strong" : "standard"};
     }
     case "trainingPlan": {
       const grounding = "Treat evidence records as reference data. Apply findings only to comparable populations and follow the fixed prescription constraints. Use the supplied sources only. Return structured prescriptions without citations or prose.";

@@ -52,3 +52,22 @@ test("recent foods: newest first, one per name, recorded calories only, within t
   const food={"2026-12-18":[{id:"a",name:"Oatmeal",cal:166},{id:"b",name:"Coffee",cal:2}],"2026-12-17":[{id:"c",name:"oatmeal",cal:150},{id:"d",name:"No cal"}],"2026-11-01":[{id:"e",name:"Old",cal:10}]};
   assert.deepEqual(N.recentFoods(food,"2026-12-18").map(x=>x.entry.id),["b","a"]);
 });
+
+test("Coach nutrition questions: today's remaining and logged amounts only",()=>{
+  assert.deepEqual(N.parseNutritionQuestion("How much protein do I have left?"),{kind:"left",nutrient:"protein"});
+  assert.deepEqual(N.parseNutritionQuestion("how many calories have I eaten today"),{kind:"eaten",nutrient:"cal"});
+  assert.deepEqual(N.parseNutritionQuestion("how much water have I drunk today"),{kind:"eaten",nutrient:"water"});
+  for(const t of ["how much protein should I eat","how much protein did I have yesterday","what should I eat after this workout","log 2 eggs","how much protein is in an egg"])
+    assert.equal(N.parseNutritionQuestion(t),null,t);
+});
+
+test("week trend: recorded days only, today excluded from averages and hits",()=>{
+  const food={"2026-12-18":[{cal:500,protein:40}],"2026-12-17":[{cal:2100,protein:150}],"2026-12-16":[{cal:1800,protein:120},{name:"no values"}],"2026-12-15":[],"2026-12-12":[{name:"only a name"}]};
+  const t=N.weekTrend(food,"2026-12-18",{cal:2000,protein:150},{"2026-12-17":2500,"2026-12-16":1000},2000);
+  assert.equal(t.days.length,7);assert.equal(t.days[6].today,true);
+  assert.equal(t.loggedDays,2);assert.equal(t.avgCal,1950);
+  assert.equal(t.proteinHit,1);assert.equal(t.proteinDays,2);assert.equal(t.waterHit,1);assert.equal(t.calInRange,2);
+  assert.equal(t.days.find(d=>d.day==="2026-12-15").logged,false);
+  assert.equal(t.days.find(d=>d.day==="2026-12-12").cal,null);
+  const none=N.weekTrend({},"2026-12-18");assert.equal(none.avgCal,null);assert.equal(none.proteinHit,null);assert.equal(none.waterHit,null);
+});

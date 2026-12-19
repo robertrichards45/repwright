@@ -33,6 +33,15 @@ async def nutrition(browser):
     await page.evaluate("""async () => { await RWDB.put('meals','2026-12-17',[{id:'y1',name:'Oatmeal, cooked (1 cup)',cal:166,protein:5.9,carbs:28,fat:3.6,src:'manual'}]); }""")
     await page.goto(BASE + "/#fuel"); await page.reload(); await page.wait_for_timeout(300)
 
+    # An empty day offers yesterday's food in one tap, with undo.
+    await page.get_by_role("button", name="Copy yesterday’s food").click()
+    await expect(page.get_by_text("Oatmeal, cooked (1 cup)", exact=True)).to_be_visible()
+    assert len(await page.evaluate("() => RWDB.get('meals','2026-12-18')")) == 1
+    await page.locator(".toast .tbtn").click()
+    await expect(page.get_by_role("button", name="Copy yesterday’s food")).to_be_visible()
+    assert (await page.evaluate("() => RWDB.get('meals','2026-12-18')")) == []
+    ok("yesterday copied in one tap and undone")
+
     # The directive's example is estimated on this device: no AI request, every food itemized for review.
     await page.locator("#mealText").fill("I had two scrambled eggs, three pieces of bacon, two slices of toast and a cup of coffee")
     await page.get_by_role("button", name="Estimate", exact=True).click()
@@ -48,7 +57,8 @@ async def nutrition(browser):
     await expect(page.get_by_text("Bacon (3 slices)", exact=True)).to_be_visible()
     saved = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
     assert [round(x["cal"]) for x in saved] == [144, 129, 150, 2] and all(x["src"] == "food table estimate (reviewed)" for x in saved), saved
-    ok("reviewed estimate saved with its source")
+    assert [x.get("fiber") for x in saved] == [0, 0, 1.6, 0], [x.get("fiber") for x in saved]
+    ok("reviewed estimate saved with its source and table fiber")
 
     # Dashboard: calories eaten (no goal set) and where calories came from.
     totals = page.get_by_role("region", name="Nutrition totals")
@@ -70,6 +80,67 @@ async def nutrition(browser):
         await page.screenshot(path=os.environ["REPWRIGHT_SHOTS"] + "/fuel-dark.png")
         await page.emulate_media(color_scheme="light"); await page.screenshot(path=os.environ["REPWRIGHT_SHOTS"] + "/fuel-light.png")
         await page.emulate_media(color_scheme="dark")
+
+    # An edited row keeps the person's values and drops the table's fiber, which no longer matches.
+    await page.locator("#mealText").fill("a banana")
+    await page.get_by_role("button", name="Estimate", exact=True).click()
+    await draft.locator("[data-k=cal]").fill("90")
+    await draft.get_by_role("button", name="Save 1 item").click()
+    await expect(page.get_by_text("Banana (1)", exact=True)).to_be_visible()
+    banana = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
+    assert banana["cal"] == 90 and "fiber" not in banana, banana
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("recorded for 4 of 6 foods")
+    ok("edited estimate drops table fiber; dashboard says how many foods record fiber")
+
+    # Water: quick add, other amount, undo, custom target and bottles, kept on reload.
+    water = page.get_by_role("region", name="Water")
+    await expect(water).to_contain_text("0 fl oz")
+    await expect(water).to_contain_text("(default target)")
+    await water.get_by_role("button", name="+ 17 fl oz").click()
+    await expect(water.locator(".fuel-water-total")).to_contain_text("17 fl oz")
+    await water.get_by_role("button", name="Other amount").click()
+    await page.locator("#sheet input[name=amount]").fill("12")
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(water.locator(".fuel-water-total")).to_contain_text("29 fl oz")
+    await water.get_by_role("button", name="Undo last").click()
+    await expect(water.locator(".fuel-water-total")).to_contain_text("17 fl oz")
+    await water.get_by_role("button", name="Target & bottles").click()
+    await page.locator("#sheet input[name=target]").fill("100")
+    await page.locator("#sheet input[name=bottles]").fill("12, 32")
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(water).to_contain_text("of 100 fl oz")
+    await expect(water.get_by_role("button", name="+ 32 fl oz")).to_be_visible()
+    await page.reload()
+    await expect(page.get_by_role("region", name="Water").locator(".fuel-water-total")).to_contain_text("17 fl oz")
+    stored = await page.evaluate("() => RWDB.get('kv','hydration')")
+    assert round(stored["targetMl"]) == 2957 and len(stored["days"]["2026-12-18"]) == 1, stored
+    ok("water quick add, custom amount, undo, target and bottles saved on the device")
+
+    # Last 7 days: yesterday's oatmeal is a logged day; empty days are not zeros; today is still counting.
+    week = page.get_by_role("region", name="Last 7 days")
+    await expect(week).to_contain_text("166")
+    await expect(week).to_contain_text("1 logged day")
+    await expect(week.get_by_role("img")).to_have_attribute("aria-label", re.compile(r"not logged"))
+    ok("last 7 days shows recorded days only")
+
+    # Coach answers today's totals from the diary on the device, read-only, with no AI.
+    before = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...(S.profile.foodPreferences||{}), protein:160}; }")
+    await page.goto(BASE + "/#coach")
+    async def ask(text):
+        await page.locator("#coachIn").fill(text)
+        await page.locator("#coachForm").get_by_role("button", name="Send", exact=True).click()
+        return page.locator("#chat .msg.a").last
+    reply = await ask("How much protein do I have left?")
+    await expect(reply).to_contain_text("left to reach your target of 160 g")
+    reply = await ask("how many calories have I eaten today")
+    await expect(reply).to_contain_text("calories")
+    reply = await ask("how much water have I had today")
+    await expect(reply).to_contain_text("17 fl oz")
+    assert await page.evaluate("() => RWDB.get('meals','2026-12-18')") == before
+    assert posts == [], posts
+    ok("Coach answers protein left, calories eaten and water from the device without changing anything")
+    await page.goto(BASE + "/#fuel")
 
     # A mixed dish is not guessed; with AI unavailable, the recognized part is offered and the rest named.
     await page.locator("#mealText").fill("2 eggs and a chicken sandwich")

@@ -7,7 +7,7 @@ const dir = path.join(__dirname, "..", "public");
 const src = fs.readdirSync(dir).filter(f => f.endsWith(".js")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
 const app = fs.readFileSync(path.join(dir, "app.js"), "utf8"), db = fs.readFileSync(path.join(dir, "db.js"), "utf8");
 
-const IN_BACKUP = new Set(["state", "active", "fitnessTests", "gymProfiles", "workoutTargets", "workoutReminderPresets", "chat", "workoutReminders", "bodyReminder"]);
+const IN_BACKUP = new Set(["state", "active", "fitnessTests", "gymProfiles", "workoutTargets", "workoutReminderPresets", "chat", "workoutReminders", "bodyReminder", "hydration"]);
 const DEVICE_ONLY = {
   diagQueue: "diagnostics waiting to upload; technical, not personal data",
   diagTester: "this device's tester flag for diagnostics",
@@ -27,6 +27,9 @@ const LOCAL_STORAGE_OK = {
   "br-browser-music-priority-v1": "browser-only music setting",
   "br-launch-reported-v1": "diagnostics launch marker",
   "br-wake-consent-v1": "microphone consent is asked again on a new install",
+  "br-auto-update-v1": "automatic update attempt record for this install",
+  "br-native-update-notice-v1": "whether this install already saw the iPhone app update notice",
+  "br-barcode-cache-v1": "barcode lookups remembered on this device; looked up again when missing",
 };
 
 test("every saved key-value record is in the backup or documented as device-only", () => {

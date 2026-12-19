@@ -186,6 +186,7 @@ jobs:
             test/coach_schedule_words_accept.py \
             test/coach_ai_today_accept.py \
             test/coach_tools_accept.py \
+            test/coach_safety_hold_accept.py \
             test/coach_tool_commands_accept.py \
             test/native_passcode_accept.py \
             test/coach_memory_words_accept.py \

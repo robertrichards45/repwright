@@ -341,6 +341,43 @@
     return out;
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, table:T, key};
+  // Coach questions about today's diary that can be answered on the device, read-only:
+  // "how much protein do I have left?", "how many calories have I eaten today?", "how much water have I had?".
+  // Anything about what someone should eat, or another day, is not matched and goes to the usual Coach.
+  const NUTRIENT = {protein:"protein", calories:"cal", calorie:"cal", kcal:"cal", cals:"cal", carbs:"carbs", carb:"carbs",
+    carbohydrates:"carbs", fat:"fat", fats:"fat", water:"water", fiber:"fiber", fibre:"fiber"};
+  function parseNutritionQuestion(text) {
+    const q = String(text || "").toLowerCase().replace(/[’']/g, "").replace(/[?.!]+/g, " ").replace(/\s+/g, " ").trim();
+    if (q.length > 90 || /\b(should|could|would|need to|supposed|yesterday|week|tomorrow|last|ago|for (breakfast|lunch|dinner))\b/.test(q)) return null;
+    let m = /^(?:hey coach )?(?:how (?:much|many)(?: grams of)? |what(?:s| is| are) my )(protein|calories|calorie|kcal|cals|carbs|carb|carbohydrates|fats?|water|fiber|fibre)(?: do i have| have i got| is| are| i have)? (?:left|remaining)(?: for| today| for today)?$/.exec(q)
+      || /^(protein|calories|carbs|fat|water) (?:left|remaining)(?: today)?$/.exec(q);
+    if (m) return {kind:"left", nutrient:NUTRIENT[m[1]]};
+    m = /^(?:hey coach )?how (?:much|many)(?: grams of)? (protein|calories|calorie|kcal|cals|carbs|carb|carbohydrates|fats?|water|fiber|fibre) (?:have i|did i|i)(?: had| have| eaten| eat| ate| logged| drunk| drank| drink| had so far)(?: so far)?(?: today)?$/.exec(q);
+    if (m) return {kind:"eaten", nutrient:NUTRIENT[m[1]]};
+    return null;
+  }
+
+  // The last 7 days ending yesterday plus today, from recorded amounts only. A day with nothing logged is "not
+  // logged", never zero eaten. Averages use logged days; target hits count only days with that nutrient recorded.
+  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0) {
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const day = new Date(Date.parse(today + "T00:00:00Z") - i * 86400e3).toISOString().slice(0, 10);
+      const rows = Array.isArray(food?.[day]) ? food[day].filter(r => r && typeof r === "object") : [];
+      const sum = k => { const known = rows.filter(r => typeof r[k] === "number" && Number.isFinite(r[k]) && r[k] >= 0); return known.length ? known.reduce((t, r) => t + r[k], 0) : null; };
+      days.push({day, logged:rows.length > 0, cal:rows.length ? sum("cal") : null, protein:rows.length ? sum("protein") : null,
+        water:waterMlByDay ? (waterMlByDay[day] || 0) : null, today:day === today});
+    }
+    const past = days.filter(d => !d.today);                 // today is still in progress
+    const logged = past.filter(d => d.logged && d.cal != null);
+    const avg = logged.length ? Math.round(logged.reduce((t, d) => t + d.cal, 0) / logged.length) : null;
+    const proteinDays = past.filter(d => d.protein != null);
+    const proteinHit = targets.protein > 0 ? proteinDays.filter(d => d.protein >= targets.protein * .95).length : null;
+    const waterHit = waterMlByDay && waterTarget > 0 ? past.filter(d => d.water >= waterTarget).length : null;
+    const calInRange = targets.cal > 0 ? logged.filter(d => Math.abs(d.cal - targets.cal) <= targets.cal * .1).length : null;
+    return {days, loggedDays:logged.length, avgCal:avg, proteinHit, proteinDays:proteinDays.length, waterHit, calInRange, pastDays:past.length};
+  }
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

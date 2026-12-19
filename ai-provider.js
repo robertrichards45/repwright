@@ -92,12 +92,15 @@ async function requestCompletion(provider, {system, messages, maxTokens, json = 
 // owner sets <PROVIDER>_MODEL_<ROLE> (for example OPENAI_MODEL_VISION). Defaults never change on their own;
 // removing the variable is the rollback. If an override fails for any reason other than rate limiting, the
 // request is retried once on the main model, and both attempts are recorded in the usage ledger.
-const MODEL_ROLES = Object.freeze({dialogue:"DIALOGUE", text:"TEXT", "training-plan":"PLANNING", structured:"STRUCTURED", vision:"VISION", "workout-screenshot":"VISION"});
+// "dialogue-strong" is the Coach's stronger model for complex or ambiguous turns (hybrid routing, 2026-12-19); without
+// its own override it uses whatever "dialogue" uses, so nothing changes until an owner sets <PROVIDER>_MODEL_DIALOGUE_STRONG.
+const MODEL_ROLES = Object.freeze({dialogue:"DIALOGUE", "dialogue-strong":"DIALOGUE_STRONG", text:"TEXT", "training-plan":"PLANNING", structured:"STRUCTURED", vision:"VISION", "workout-screenshot":"VISION"});
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/;
 function modelFor(provider, feature, env = process.env) {
   const role = MODEL_ROLES[feature];
   if (!provider || !role) return provider?.model;
   const override = String(env[`${provider.name.toUpperCase()}_MODEL_${role}`] || "").trim();
+  if (!MODEL_NAME.test(override) && feature === "dialogue-strong") return modelFor(provider, "dialogue", env);
   return MODEL_NAME.test(override) ? override : provider.model;
 }
 function modelRegistry(provider, env = process.env) {
