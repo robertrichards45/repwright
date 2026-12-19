@@ -456,6 +456,7 @@ struct LogSetButton: View {
 
 struct LiveNowView: View {
   @EnvironmentObject var link: PhoneLink
+  @Environment(\.scenePhase) private var scenePhase
   let live: WatchLive
   let updated: Double?
   @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
@@ -537,6 +538,13 @@ struct LiveNowView: View {
     }
     .onChange(of: assistedRepCounting) { _, enabled in
       if enabled, let exercise = live.exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active, assistedRepCounting, let exercise = live.exercise {
+        repMotion.start(for: exercise)
+      } else if phase != .active {
+        repMotion.stop()
+      }
     }
     .onDisappear { repMotion.stop() }
   }
