@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-43 application functions: 34 supported, 5 partial, 1 missing, 3 excluded on purpose.
+44 application functions: 35 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -40,6 +40,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | Profile | Change goals or exercises to avoid | yes | yes | yes | yes | command | confirm | supported |
 | Preferences | Coach memory notes | yes | — | — | — | read:memory | routine | supported |
 | Preferences | Remember or forget a preference | yes | yes | yes | — | command | confirm | supported |
+| Preferences | Remember something for a limited time (it stops applying after the date) | yes | yes | yes | — | command | confirm | supported |
 | Settings | App settings | yes | — | — | — | read:settings | routine | supported |
 | Settings | Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features | yes | yes | yes | yes | tool:setting | confirm | supported |
 | Settings | Coach voice and personality | — | — | — | — | ui | routine | partial (chosen with previews in Settings) |

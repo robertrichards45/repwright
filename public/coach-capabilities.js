@@ -56,6 +56,7 @@
     C("profile.edit", "Profile", "Change goals or exercises to avoid", {read:true, write:true, verify:true, undo:true, via:"command", risk:"confirm", example:"my main goal is fat loss now"}),
     C("memory.view", "Preferences", "Coach memory notes", {read:true, via:"read:memory"}),
     C("memory.edit", "Preferences", "Remember or forget a preference", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"remember that I hate lunges"}),
+    C("memory.temporary", "Preferences", "Remember something for a limited time (it stops applying after the date)", {read:true, write:true, verify:true, via:"command", risk:"confirm", example:"remember that I'm traveling until the 28th"}),
     // Settings
     C("settings.view", "Settings", "App settings", {read:true, via:"read:settings"}),
     C("settings.edit", "Settings", "Units, default rest, RPE, sounds, vibration, voice cues, workout-day start, auto-apply, features", {read:true, write:true, verify:true, undo:true, via:"tool:setting", risk:"confirm"}),

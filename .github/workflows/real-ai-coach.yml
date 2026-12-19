@@ -22,7 +22,7 @@ on:
         description: "For the dialogues suite: ids or ranges, e.g. d001-d050 or a001-a040 (empty = all)"
         default: ""
       dialogue_set:
-        description: "Which conversations: core (d001-d100), app (a001-a040), new (b001-b040, held-out set 3), all (core+app) or everything"
+        description: "Which conversations: core (d001-d100), app (a001-a040), new (b001-b040, held-out set 3), set4 (c001-c040, held-out set 4), all (core+app) or everything"
         default: "core"
   push:
     tags: ['real-ai-*']

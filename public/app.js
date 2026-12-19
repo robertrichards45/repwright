@@ -1229,6 +1229,30 @@ async function handleWatchAction(detail) {
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
+// Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
+// watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.
+let lastLiveActivity = "";
+function liveActivityState() {
+  if (!ACTIVE || S.settings.liveActivity === false) return {active:false};
+  const live = watchSummary().live;
+  if (!live) return {active:false};
+  const done = !live.sets && live.exercise === "All sets done";
+  return {active:true, workoutId:String(ACTIVE.id), workout:ACTIVE.name || "Workout", state:{
+    exercise:live.exercise || "", detail:done ? "" : [`Set ${live.set} of ${live.sets}`, live.target].filter(Boolean).join(" · "),
+    next:live.next || "", completed:live.completed || 0, total:live.total || 0,
+    ...(live.restStart ? {restStart:live.restStart} : {}), ...(live.restEnd ? {restEnd:live.restEnd} : {}), done}};
+}
+function pushLiveActivity() {
+  if (!window.RW_NATIVE?.liveActivity || !appLoaded) return;
+  try {
+    const state = liveActivityState(), text = JSON.stringify(state);
+    if (text === lastLiveActivity) return;
+    // Nothing to end on a fresh launch with no workout and nothing shown yet, except leftovers after a crash,
+    // which the first {active:false} clears.
+    lastLiveActivity = text;
+    native({type:"liveActivity", ...state});
+  } catch {}
+}
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   try {
@@ -1245,6 +1269,7 @@ const integrationState = {};
 const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "watch.command":"Set logged from the watch",
   "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
   "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
+  "liveActivity":"Workout shown on the Lock Screen",
   "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
@@ -1280,9 +1305,10 @@ window.addEventListener("rw-native-result", event => integrationResult(event.det
 // reminders even if it looks unchanged (the phone may have restarted or the watch reconnected), and retry Health.
 function resyncDeviceIntegrations() {
   if (!appLoaded) return;
-  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = "";
+  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = ""; lastLiveActivity = "";
   if (window.RW_NATIVE?.watch) pushWatchSummary();
   if (window.RW_NATIVE?.widget) pushWidgetSummary();
+  if (window.RW_NATIVE?.liveActivity) pushLiveActivity();
   if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
   void retryHealthSaves();
 }
@@ -1297,6 +1323,7 @@ function render() {
     if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
   }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
+  if (window.RW_NATIVE?.liveActivity) Promise.resolve().then(pushLiveActivity);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
@@ -1601,11 +1628,14 @@ async function changeWorkoutReminder(action,expectedDate){
 const NATIVE_FEATURES = [
   {flag:"deviceChecks", what:"automatic Apple Health retries and the device checks"},
   {flag:"watchKeyV2", what:"safer Log set from your Apple Watch, including while your phone is away", needs:"watch"},
+  {flag:"liveActivity", what:"your workout on the Lock Screen and in the Dynamic Island"},
 ];
 function nativeUpdateMissing() {
   const n = window.RW_NATIVE;
   if (!n || n.platform !== "ios") return [];
-  return NATIVE_FEATURES.filter(f => !n[f.flag] && (!f.needs || n[f.needs]));
+  // A flag set to false means this build knows the feature but can't offer it (e.g. built without the widget):
+  // only a missing flag means an older build.
+  return NATIVE_FEATURES.filter(f => !(f.flag in n) && (!f.needs || n[f.needs]));
 }
 function nativeUpdateCard() {
   const missing = nativeUpdateMissing();
@@ -12135,7 +12165,7 @@ VIEWS.coachmemory = () => {
   return `<div class="stack"><h1>What Coach knows about me</h1>
   <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers. Everything stays in this app’s storage on your device and goes to the AI provider only when AI features are allowed. Deleting items here doesn’t delete workout history.</p>
   <div class="card stack"><div class="row between"><h3>Your notes for Coach</h3><span class="small mute">${mem.length}/40</span></div>
-    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}</span></span>
+    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}${e.until?` · ${e.until<ymd()?"ended":"until"} ${esc(parseYmd(e.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}`:""}</span></span>
       <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
     <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
@@ -12430,6 +12460,7 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
+    ${window.RW_NATIVE?.liveActivity ? `<label class="switch"><input type="checkbox" data-set="liveActivity" ${st.liveActivity !== false ? "checked" : ""}> Show the active workout on the Lock Screen and in the Dynamic Island</label>` : ""}
     <label class="switch"><input type="checkbox" data-set="saveWorkoutsToHealth" ${st.saveWorkoutsToHealth === true ? "checked" : ""} ${window.RW_NATIVE?.healthWorkoutSave ? "" : "disabled"}> Save finished workouts to Apple Health</label>
     <p class="small mute" style="margin:0">${window.RW_NATIVE?.healthWorkoutSave ? "Each workout you finish appears in Apple Health and Fitness and counts toward your Activity rings. Only the workout type and its start and end times are saved." : "Needs the latest installed BeyondRep iPhone app."}</p>
   </div>
@@ -16481,15 +16512,16 @@ async function coachMemoryTurn(q,text,parsed){
     const entries=RWMemory.normalize(S.coachMemory);
     if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
     if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
-    await offerCoachChange(q,{title:"Save to Coach memory",scopeLabel:"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text}],
+    const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
+    await offerCoachChange(q,{title:parsed.until?"Save to Coach memory until "+parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Save to Coach memory",scopeLabel:parsed.until?"Coach memory · temporary":"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text+untilLabel}],
       reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
       confirm:`Save “${parsed.text}” to Coach memory?`},
       async()=>{
-        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach"});
+        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
       });
     return true;
   }
@@ -18455,7 +18487,7 @@ const COACH_READS={
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
     return {plan:p.name,days:out};
   },
-  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind}));},
+  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));},
   settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);

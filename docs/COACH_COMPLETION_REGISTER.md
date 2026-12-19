@@ -377,6 +377,12 @@ permanent switch — economical model for everyday turns, stronger model for tur
   180, easy" wasn't logged, and "make it shorter" after asking about tomorrow cut today's workout. B29 fixes all six
   (mocked/on-device tests: `coach_safety_hold_accept`, `coach_matrix_accept` 102/102). Not re-measured: no budget.
   One test defect noted, not relabelled: b015 assumes lunges in the starter plan (they aren't).
+- B30 (no paid runs; budget used up): **temporary versus permanent preferences** — a Coach memory note can carry an
+  end date taken from the words ("until the 28th", "this week", "for 3 days", "until Sunday"); the review says
+  "until Dec 28", Settings shows it, and the note stops reaching the AI after that date (`coach-memory.test.cjs`,
+  `coach_tools_accept`). Registry: `memory.temporary`. **Held-out set 4** (`test/coach_dialogues_set4.py`, c001–c040,
+  151 turns: beginners, terse lifters, people in a hurry, chatty users; workout, plan, nutrition, settings, memory,
+  safety) committed before any run, for the next measurement.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:

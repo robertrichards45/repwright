@@ -111,3 +111,18 @@ test("spoken text replies save both turns, reuse durable context and exclude pri
   await assert.rejects(ask("Keep this away from my newer chat"),/chat changed/);
   assert.deepEqual(durable,[{role:"user",content:"New conversation from another tab"}]);
 });
+
+test("temporary notes carry an end date and stop reaching Coach after it", () => {
+  const M = require("../public/coach-memory.js"), today = new Date(2026, 11, 19);
+  assert.strictEqual(M.expiryFrom("I'm traveling til the 28th", today), "2026-12-28");
+  assert.strictEqual(M.expiryFrom("only dumbbells this week", today), "2026-12-20");
+  assert.strictEqual(M.expiryFrom("go easy for 3 days, I have a cold", today), "2026-12-22");
+  assert.strictEqual(M.expiryFrom("away until the 3rd", today), "2027-01-03");
+  assert.strictEqual(M.expiryFrom("I hate lunges", today), null);
+  assert.strictEqual(M.parse("remember that I'm away until the 28th").until !== undefined, true);
+  let list = M.add([], {text:"traveling", kind:"note", source:"coach", until:"2026-12-18"}).list;
+  list = M.add(list, {text:"hates lunges", kind:"dislike", source:"you"}).list;
+  assert.deepStrictEqual(M.activeEntries(list, today).map(e => e.text), ["hates lunges"]);
+  assert.ok(!M.promptBlock(list, "traveling lunges").includes("traveling"));
+  assert.strictEqual(M.normalize(list)[0].until, "2026-12-18", "the end date is kept on the saved note");
+});
