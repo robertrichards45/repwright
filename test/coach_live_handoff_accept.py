@@ -6,6 +6,15 @@ import os
 import wave
 from playwright.async_api import async_playwright, expect
 
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 
@@ -338,7 +347,7 @@ async def live_emergency_pause(browser,mode):
             await expect(resume).to_be_visible()
             assert await page.evaluate("()=>RWDB.get('kv','active')")==before
             if mode=="music-route-finished":
-                await page.get_by_role("button",name="Finish",exact=True).first.click()
+                await _finish_tap(page, page.get_by_role("button",name="Finish",exact=True).first)
                 await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
                 assert not await page.evaluate("()=>RWDB.get('kv','active')")
                 await page.get_by_role("dialog").get_by_role("button",name="Done",exact=True).click()
@@ -1405,7 +1414,7 @@ async def main():
         await page.evaluate("entry=>RWDB.put('kv','active',entry)", saved_workout)
         await page.reload()
         await page.goto(BASE+"/#train")
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
         await expect(page.get_by_text("You logged 1 working set",exact=False)).to_be_visible()
         await expect(page.get_by_text("1 of 2 planned sets logged",exact=False)).to_be_visible()
@@ -1826,7 +1835,7 @@ async def disconnected_typed_assisted_set(browser, spoken=False):
     await panel.get_by_role("button",name="Close",exact=True).click()
     await page.reload()
     assert await read()==logged
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     await expect(page.get_by_role("heading",name="Workout complete",exact=True)).to_be_visible()
     saved=await page.evaluate("()=>RWDB.get('sessions','typed-assistance')")
     assert saved["volumeLb"]==0 and saved["prs"]==[] and saved["exercises"][0]["sets"]==[row]
@@ -2036,7 +2045,7 @@ async def recover_explicit_live_set_feedback(browser,mode):
     if mode=="held":
         # No synthetic callback or second Save can release the held writer.
         # Reload abandons it; the explicitly staged private answer remains local.
-        await page.locator('[data-act="finishW"]').first.click()
+        await _finish_tap(page, page.locator('[data-act="finishW"]').first)
         await expect(page.locator(".toast")).to_contain_text("Finish the current save first.")
         await expect(page.locator("#discardSetFeedbackDraft")).to_have_count(0)
         assert await read()==before and note in (await private_draft() or "")
@@ -2045,7 +2054,7 @@ async def recover_explicit_live_set_feedback(browser,mode):
     pending=page.get_by_role("button",name="Review Barbell bench press · Set 1",exact=True)
     await expect(pending).to_be_visible()
     assert await read()==before
-    await page.locator('[data-act="finishW"]').first.click()
+    await _finish_tap(page, page.locator('[data-act="finishW"]').first)
     editor=page.locator("#exerciseFeedbackForm")
     await expect(editor.locator("textarea")).to_have_value(note)
     assert await read()==before

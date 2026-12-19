@@ -44,7 +44,23 @@ has(app, "value: 'beyondrep:' + m.id", "Health delete targets BeyondRep's own sy
   has(wn, "sig !== lastComplication", "complication update only when the face would change");
   has(wm, "remainingComplicationUserInfoTransfers > 3", "complication budget reserve");
   has(wm, "didReceiveUserInfo", "phone receives taps queued on the watch");
-  has(app, "deliverWatchQueue();", "queued watch taps delivered once the web app is ready"); }
+  has(app, "deliverWatchQueue();", "queued watch taps delivered once the web app is ready");
+  has(app, "AppState.currentState !== 'active') return;\n    for (const a of takePendingWatchActions())", "watch taps handed to the web app only while BeyondRep is in front");
+  has(wm, "replyHandler([\"received\": keepTap(message, via: \"message\")])", "live watch taps saved on the phone before the receipt");
+  has(read("mobile/targets/watch/BeyondRepWatchApp.swift"), "Saved on your iPhone. It logs when you open BeyondRep.", "watch says when a tap is safe on a locked phone"); }
+// Live Activity: the attributes type is declared twice (app module and widget extension); ActivityKit pairs them by
+// name, so the fields must match exactly or updates silently stop.
+{ const fields = src => { const m = src.match(/struct BeyondRepWorkoutAttributes: ActivityAttributes \{([\s\S]*?)\n\}/);
+    return m ? m[1].split("\n").map(l => l.replace(/\/\/.*$/, "").trim()).filter(l => l.startsWith("var ")).join(";") : ""; };
+  const mod = fields(read("mobile/modules/beyondrep-live-activity/ios/BeyondRepLiveActivityModule.swift"));
+  const wid = fields(read("mobile/targets/widget/WorkoutActivity.swift"));
+  check(mod.length > 0 && mod === wid, "Live Activity attributes match between the app module and the widget");
+  has(read("mobile/app.config.js"), "NSSupportsLiveActivities: true", "Live Activities declared in Info.plist with the widget");
+  has(read("mobile/targets/widget/index.swift"), "WorkoutLiveActivity()", "Live Activity registered in the widget bundle"); }
+// Health import: read-only, never re-imports BeyondRep's own workouts, bounded window.
+has(app, "requestAuthorization({ toRead: ['HKWorkoutTypeIdentifier', 'HKQuantityTypeIdentifierHeartRate'] })", "Health import asks only to read workouts and heart rate");
+has(app, "if (sync.startsWith('beyondrep:') || bundle === 'com.robert.repwright') continue;", "Health import skips BeyondRep's own workouts");
+has(app, "to - from > 400 * 864e5", "Health import window is bounded");
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
 has(native, "requiresOnDeviceRecognition: true", "require on-device recognition");
 has(native, "continuous: false", "one-shot recognition");

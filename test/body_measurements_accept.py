@@ -130,6 +130,26 @@ async def main():
         await expect(right).to_contain_text("No comparable previous reading")
         await expect(left.get_by_role("img",name="Left upper arm (in) trend")).to_be_visible()
         assert (await state(restored))["body"][0]["measurementMeta"]["rightArm"]["method"]=="clinical"
+        # Legacy data can contain duplicate readings or dates entered in the future.
+        before=await restored.evaluate("""async()=>{
+          const cfg=await RWDB.get('kv','state');
+          const day=n=>{const d=new Date();d.setDate(d.getDate()+n);
+            return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+          const rows=[[-6,205],[-4,300],[-4,350],[-1,200],[2,900]].map(([n,weight])=>({
+            date:day(n),weight,measurementMeta:{weight:{original:weight,unit:'lb',method:'scale',source:'manual'}}}));
+          await RWDB.put('kv','state',{...cfg,settings:{...cfg.settings,bodyWeightUnit:'lb'},body:rows});
+          return rows;
+        }""")
+        await restored.reload()
+        trend=restored.get_by_role("region",name="Weight",exact=True)
+        await expect(trend).to_contain_text("Latest: 200 lb")
+        await expect(trend).to_contain_text("-5 lb since previous matching-method reading")
+        await expect(trend).to_contain_text("Future or duplicate readings")
+        for excluded in ("300 lb","350 lb","900 lb"):
+            await expect(trend).not_to_contain_text(excluded)
+        await expect(trend.locator("#bodyChart_weight circle")).to_have_count(2)
+        await expect(restored.get_by_text("Weight: 900 lb",exact=True)).to_be_visible()
+        assert (await state(restored))["body"]==before
         assert not errors,errors
         await browser.close()
     print("PASS real app: Body UI, partial saves, units, trend math, failed write, cross-tab conflict, undo, offline, backup roundtrip")

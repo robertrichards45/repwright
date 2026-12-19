@@ -944,6 +944,7 @@ if (typeof RWDB !== "undefined") RWDB.onOtherWindowWrite?.(event=>{
     closePrivatePhysicalReadback();
     window.dispatchEvent(new Event("rw-private-physical-readback-revoke"));
   }
+  if(event?.store==="kv")void syncTodayWorkoutReminder();
   // Diary writes in another window refresh the Nutrition journal here right away (workout data reloads below).
   if(event?.store==="meals"&&typeof refreshFuelDay==="function")void refreshFuelDay();
   queueOtherWindowRefresh();
@@ -1216,7 +1217,7 @@ async function handleWatchAction(detail) {
   if (!shown?.canLog || shown.key !== detail.key || si < 0) {
     integrationResult({op:"watch.command", ok:false, cause:"workout-changed"});
     diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"stale-set", class:"recovered"});
-    if (queued) toast("A set you tapped on your watch while your phone was away wasn't added: the workout had moved on.");
+    if (queued) toast("A set you tapped on your watch while your phone was away or locked wasn't added: the workout had moved on.");
     lastWatchSummary = ""; pushWatchSummary(); return;
   }
   watchLogBusy = true;
@@ -1224,11 +1225,35 @@ async function handleWatchAction(detail) {
     const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
     if (!r) return;
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
-    if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away." : "Set logged from your watch.");
+    if (ok) toast(queued ? "Logged the set you tapped on your watch while your phone was away or locked." : "Set logged from your watch.");
     integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
+// Lock Screen and Dynamic Island card (Live Activity) for the active workout, built from the same live state as the
+// watch. Sent only when it changes; ends when the workout ends or the person turns it off in Settings.
+let lastLiveActivity = "";
+function liveActivityState() {
+  if (!ACTIVE || S.settings.liveActivity === false) return {active:false};
+  const live = watchSummary().live;
+  if (!live) return {active:false};
+  const done = !live.sets && live.exercise === "All sets done";
+  return {active:true, workoutId:String(ACTIVE.id), workout:ACTIVE.name || "Workout", state:{
+    exercise:live.exercise || "", detail:done ? "" : [`Set ${live.set} of ${live.sets}`, live.target].filter(Boolean).join(" · "),
+    next:live.next || "", completed:live.completed || 0, total:live.total || 0,
+    ...(live.restStart ? {restStart:live.restStart} : {}), ...(live.restEnd ? {restEnd:live.restEnd} : {}), done}};
+}
+function pushLiveActivity() {
+  if (!window.RW_NATIVE?.liveActivity || !appLoaded) return;
+  try {
+    const state = liveActivityState(), text = JSON.stringify(state);
+    if (text === lastLiveActivity) return;
+    // Nothing to end on a fresh launch with no workout and nothing shown yet, except leftovers after a crash,
+    // which the first {active:false} clears.
+    lastLiveActivity = text;
+    native({type:"liveActivity", ...state});
+  } catch {}
+}
 function pushWatchSummary() {
   if (!window.RW_NATIVE?.watch || !appLoaded) return;
   try {
@@ -1245,6 +1270,8 @@ const integrationState = {};
 const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "watch.command":"Set logged from the watch",
   "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
   "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
+  "liveActivity":"Workout shown on the Lock Screen",
+  "health.import":"Workouts from other apps read from Apple Health",
   "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
@@ -1280,11 +1307,13 @@ window.addEventListener("rw-native-result", event => integrationResult(event.det
 // reminders even if it looks unchanged (the phone may have restarted or the watch reconnected), and retry Health.
 function resyncDeviceIntegrations() {
   if (!appLoaded) return;
-  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = "";
+  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = ""; lastLiveActivity = "";
   if (window.RW_NATIVE?.watch) pushWatchSummary();
   if (window.RW_NATIVE?.widget) pushWidgetSummary();
+  if (window.RW_NATIVE?.liveActivity) pushLiveActivity();
   if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
   void retryHealthSaves();
+  void importHealthWorkouts();
 }
 window.addEventListener("rw-health-resume", resyncDeviceIntegrations);
 // The iPhone app says it went to the background: a safe moment for the automatic updater (app-update.js).
@@ -1294,9 +1323,12 @@ let deviceIntegrationsStarted = false;
 function render() {
   if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) {
     deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000);
+    setTimeout(() => void importHealthWorkouts(), 4000);
     if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
   }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
+  if (window.RW_NATIVE?.liveActivity) Promise.resolve().then(pushLiveActivity);
+  if (appLoaded && S.settings.healthImport === true && window.RW_NATIVE?.healthWorkoutImport) Promise.resolve().then(() => importHealthWorkouts());
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
@@ -1367,7 +1399,7 @@ function workoutReminderDue(now=new Date()){
   if(!workoutReminders?.settings?.enabled||typeof RWWorkoutReminders==="undefined")return null;
   return RWWorkoutReminders.decide(workoutReminders,now,{active:!!ACTIVE,paused:!!S.pause,
     isRest:d=>S.dayOverrides?.[d]?.type==="rest",isPlanned:plannedReminderDate,
-    starts:SESS.filter(s=>s?.dateOnly!==true).map(s=>s?.start),
+    starts:SESS.filter(s=>s?.dateOnly!==true&&s?.source!=="health").map(s=>s?.start),
     completedDates:SESS.filter(s=>s?.dateOnly===true).map(s=>s.recordedDate)});
 }
 // Phone notifications for workout reminders: the iPhone app schedules the next two weeks of reminder
@@ -1377,7 +1409,7 @@ function nativeWorkoutReminders(now = new Date()) {
   if (typeof RWWorkoutReminders === "undefined" || !workoutReminders?.settings?.enabled) return [];
   const list = RWWorkoutReminders.upcoming(workoutReminders, now, {days:14, paused:!!S.pause,
     isRest:d => S.dayOverrides?.[d]?.type === "rest", isPlanned:plannedReminderDate,
-    starts:SESS.filter(s => s?.dateOnly !== true).map(s => s?.start),
+    starts:SESS.filter(s => s?.dateOnly !== true && s?.source !== "health").map(s => s?.start),
     completedDates:SESS.filter(s => s?.dateOnly === true).map(s => s.recordedDate)});
   const body = (RWWorkoutReminders.message?.(workoutReminders.settings.tone, S.voiceStyle) || "Your workout window is open.") + " A rest day is okay too.";
   const p = prog();
@@ -1414,6 +1446,28 @@ function refreshWorkoutReminder(){
   const due=workoutReminderDue(),tag=due?JSON.stringify([due,workoutReminders?.settings?.tone,S.voiceStyle]):"";
   if(host.dataset&&host.dataset.rendered!==tag){host.dataset.rendered=tag;host.innerHTML=workoutReminderCard(due);}
 }
+// A snooze or skip in another window is device-local, but applies to Today
+// here as well. Do not rebuild Settings or adopt a read that predates a local save.
+let reminderReadRun=0;
+async function syncTodayWorkoutReminder(){
+  const canRead=()=>appLoaded&&route()==="today"&&!document.hidden&&!workoutReminderSaving;
+  if(!canRead())return;
+  const before=workoutReminders,run=++reminderReadRun;
+  let stored;
+  try{stored=await RWDB.get("kv","workoutReminders");}catch{return;}
+  if(run!==reminderReadRun||!canRead()||workoutReminders!==before)return;
+  const next=stored??null;
+  if(!sameJson(next,before)){
+    workoutReminders=next;
+    // Updating the visible card alone leaves previously scheduled iPhone
+    // notifications intact. Reuse the bridge's deduplicated scheduler.
+    syncNativeWorkoutReminders();
+  }
+  refreshWorkoutReminder();
+}
+window.addEventListener("focus",()=>void syncTodayWorkoutReminder());
+window.addEventListener("hashchange",()=>void syncTodayWorkoutReminder());
+document.addEventListener("visibilitychange",()=>void syncTodayWorkoutReminder());
 // Connection/health redraws must not replace the local reminder form before an explicit Save.
 const workoutReminderDraftBaselines=new WeakMap();
 function workoutReminderDraftStamp(form){
@@ -1601,11 +1655,14 @@ async function changeWorkoutReminder(action,expectedDate){
 const NATIVE_FEATURES = [
   {flag:"deviceChecks", what:"automatic Apple Health retries and the device checks"},
   {flag:"watchKeyV2", what:"safer Log set from your Apple Watch, including while your phone is away", needs:"watch"},
+  {flag:"liveActivity", what:"your workout on the Lock Screen and in the Dynamic Island"},
 ];
 function nativeUpdateMissing() {
   const n = window.RW_NATIVE;
   if (!n || n.platform !== "ios") return [];
-  return NATIVE_FEATURES.filter(f => !n[f.flag] && (!f.needs || n[f.needs]));
+  // A flag set to false means this build knows the feature but can't offer it (e.g. built without the widget):
+  // only a missing flag means an older build.
+  return NATIVE_FEATURES.filter(f => !(f.flag in n) && (!f.needs || n[f.needs]));
 }
 function nativeUpdateCard() {
   const missing = nativeUpdateMissing();
@@ -8187,6 +8244,57 @@ function healthDeleteAttempt(item) {
   const timer = setTimeout(() => finish(null), 30000);
   native({type:"deleteWorkout", id:item.id});
 }
+// ---- Workouts from other apps, read from Apple Health (owner choice, Dec 19) ----
+// Off until the person turns it on in Settings. Reads on launch, on return to the app (at most every 10
+// minutes) and on Import now; adds new workouts to history (see health-import.js for the rules).
+let healthImporting = false, healthImportLast = 0;
+const healthImportSeen = async () => { try { const v = await RWDB.get("kv", "healthImportSeen"); return Array.isArray(v) ? v : []; } catch { return []; } };
+async function rememberHealthImportDeleted(s) {
+  const uuid = s?.imported?.uuid; if (!uuid) return;
+  const seen = await healthImportSeen();
+  if (!seen.includes(uuid)) await RWDB.put("kv", "healthImportSeen", [...seen, uuid].slice(-3000)).catch(() => {});
+}
+async function forgetHealthImportDeleted(s) {
+  const uuid = s?.imported?.uuid; if (!uuid) return;
+  await RWDB.put("kv", "healthImportSeen", (await healthImportSeen()).filter(x => x !== uuid)).catch(() => {});
+}
+function readHealthWorkouts(from, to) {
+  const request = "hi" + Math.random().toString(36).slice(2, 10);
+  return new Promise(resolve => {
+    const done = v => { window.removeEventListener("rw-health-workouts", on); clearTimeout(t); resolve(v); };
+    const on = e => { if (e.detail?.request === request) done(e.detail); };
+    const t = setTimeout(() => done({error:"no-reply", cause:"no-reply"}), 45000);
+    window.addEventListener("rw-health-workouts", on);
+    native({type:"importWorkouts", request, from, to});
+  });
+}
+async function importHealthWorkouts(manual = false) {
+  const H = window.RWHealthImport;
+  // Not during a workout: it isn't in history yet, so a watch workout recorded alongside it couldn't be matched.
+  if (!H || !window.RW_NATIVE?.healthWorkoutImport || S.settings.healthImport !== true || healthImporting || ACTIVE) return null;
+  if (!manual && Date.now() - healthImportLast < 10 * 6e4) return null;
+  healthImporting = true; healthImportLast = Date.now();
+  try {
+    const state = await RWDB.get("kv", "healthImportState").catch(() => null);
+    const now = Date.now(), win = H.window(state, now);
+    let from = win.from, added = [], pages = 0, failed = null;
+    while (pages++ < 5) {
+      const r = await readHealthWorkouts(from, win.to);
+      if (r?.error) { failed = r.cause || "failed"; break; }
+      const result = H.plan(r.workouts || [], SESS, await healthImportSeen(), {units:S.settings.units});
+      for (const sess of result.add) { await saveSession(sess); SESS.push(sess); added.push(sess); }
+      const last = (r.workouts || []).at(-1);
+      if (!r.more || !last) break;
+      from = last.start + 1;
+    }
+    if (added.length) SESS.sort((x, y) => y.start - x.start);
+    integrationResult({op:"health.import", ok:!failed, ...(failed ? {cause:failed} : {})});
+    if (!failed) await RWDB.put("kv", "healthImportState", {to:win.to, at:Date.now(), added:added.length}).catch(() => {});
+    if (added.length) { render(); toast(`Added ${added.length} workout${added.length === 1 ? "" : "s"} from Apple Health.`); }
+    else if (manual) toast(failed ? "Couldn't read Apple Health. Check BeyondRep's Health permissions." : "No new workouts from other apps.");
+    return {added:added.length, failed};
+  } finally { healthImporting = false; }
+}
 let healthRetrying = false;
 async function retryHealthSaves() {
   if (healthRetrying || S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave) return;
@@ -9719,8 +9827,15 @@ function milestonesCard() {
 let progressMachineKey="";
 function machineDistanceSeries(now=Date.now()){
   const grouped=new Map(),cutoff=now-84*864e5;
-  for(const s of SESS){
-    if(s.completionOnly||!s.id||!Number.isFinite(s.start)||s.start<cutoff||s.start>now)continue;
+  const today=trainingDate(new Date(now)),first=new Date(today);
+  first.setDate(first.getDate()-84);
+  const dated=SESS.flatMap(s=>{
+    if(s.completionOnly||!s.id||!Number.isFinite(s.start))return [];
+    const date=progressWorkoutDay(s),dateOnly=s.dateOnly===true;
+    if(!Number.isFinite(date)||(dateOnly?(date<+first||date>+today):(s.start<cutoff||s.start>now)))return [];
+    return [{s,date,time:dateOnly?-Infinity:s.start}];
+  }).sort((a,b)=>b.date-a.date||b.time-a.time||String(a.s.id).localeCompare(String(b.s.id)));
+  for(const {s,date} of dated){
     const machines=s.exercises.filter(e=>e.kind==="cardio"&&e.exId);
     for(const e of machines){
       if(e.skipped||machines.filter(other=>other.exId===e.exId).length!==1)continue;
@@ -9730,7 +9845,7 @@ function machineDistanceSeries(now=Date.now()){
       const key=JSON.stringify([e.exId,total.unit]);
       if(!grouped.has(key)&&grouped.size<20)grouped.set(key,{key,name:e.name||exOf(e.exId).n,unit:total.unit,records:[]});
       const group=grouped.get(key);
-      if(group&&group.records.length<12)group.records.push({id:s.id,start:s.start,value:total.reading});
+      if(group&&group.records.length<12)group.records.push({id:s.id,start:date,value:total.reading});
     }
   }
   return [...grouped.values()];
@@ -9849,17 +9964,20 @@ function workoutCivilDate(session) {
   return new Date(session.start);
 }
 const workoutRecordDay = session => session.dateOnly === true ? ymd(workoutCivilDate(session)) : trainingDay(new Date(session.start));
+const verifiedProgressDateOnlyDay=({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
+  ?historicalDate(recordedDate)?.getTime():NaN;
+// Older records may only carry their original date-only timestamp.
+// Preserve that legacy fallback, but do not mask a supplied invalid day.
+const progressWorkoutDay=session=>session.dateOnly===true && session.recordedDate != null
+  ?verifiedProgressDateOnlyDay(session):+parseYmd(workoutRecordDay(session));
 function progressMilestones(now=Date.now()){
   return RWRecords.milestones(SESS,now,8,sessionStrengthVolumeLb,{
-    calendarDate:+trainingDate(new Date(now)),
-    sessionDay:session=>+parseYmd(workoutRecordDay(session))
+    calendarDate:+trainingDate(new Date(now)),sessionDay:progressWorkoutDay
   });
 }
 function progressStrengthGroups(id) {
   return RWRecords.strengthEstimateSeries(SESS,id,{basis:recordedLoadBasis,
-    day:session=>+parseYmd(workoutRecordDay(session)),
-    dateOnlyDay:({recordedDate})=>typeof recordedDate==="string" && /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
-      ?historicalDate(recordedDate)?.getTime():NaN});
+    day:session=>+parseYmd(workoutRecordDay(session)),dateOnlyDay:verifiedProgressDateOnlyDay});
 }
 function progressEstimatedBests(ids) {
   const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
@@ -9874,8 +9992,16 @@ function progressEstimatedBests(ids) {
     return `<a class="li" href="#session/${esc(encodeURIComponent(best.sessionId))}" style="color:inherit;text-decoration:none"><span class="grow"><b>${esc(loggedLiftName(id))}${suffix}</b><span class="small mute">${amount} ${unit} × ${best.reps} · ${esc(fmtDate(best.date))}</span></span><span class="num">~${Math.round(best.estimate*factor)} ${unit}</span></a>`;
   }).join("") || '<div class="empty">No comparable completed sets yet.</div>'}</div></div>`;
 }
-// Calendar and History retain completion markers, but they are not logged workouts.
-const progressLoggedSessions=()=>SESS.filter(session=>!session.completionOnly);
+// Calendar and History keep saved rows for review. Training totals only
+// use completed logs with a valid day that has actually happened.
+function progressLoggedSessions(now=Date.now()){
+  const today=+trainingDate(new Date(now));
+  return SESS.filter(session=>{
+    if(!session||session.completionOnly||!Number.isFinite(session.start))return false;
+    const day=progressWorkoutDay(session);
+    return Number.isFinite(day)&&day<=today&&(session.dateOnly===true||session.start<=now);
+  });
+}
 VIEWS.progress = () => {
   const now = trainingDate(); const m = calMonth || new Date(now.getFullYear(), now.getMonth(), 1);
   const first = new Date(m); const startPad = (first.getDay() + 6) % 7; const daysIn = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
@@ -9977,12 +10103,16 @@ VIEWS.history.after = () => {
   const field = $("#historySearch");
   if (!field) return;
   const status = $("#historyMatches"), results = $("#historyResults"), more = $("#historyMore");
+  // Page by the date shown in History, not an import's placeholder clock.
+  // The stable sort preserves the existing session order within that day.
+  const ordered = SESS.map(session=>({session,day:workoutRecordDay(session)}))
+    .sort((a,b)=>b.day.localeCompare(a.day)).map(row=>row.session);
   let index;
   const renderResults = () => {
     const terms = historyQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    let matches = SESS;
+    let matches = ordered;
     if (terms.length) {
-      index ??= SESS.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
+      index ??= ordered.map(session=>({session,text:[session.name,...(session.exercises||[]).map(exercise=>exercise.name)].join(" ").toLowerCase()}));
       matches = index.filter(row=>terms.every(term=>row.text.includes(term))).map(row=>row.session);
     }
     status.hidden = !terms.length;
@@ -10235,8 +10365,11 @@ function savedTrainingFeedbackRows(sessions) {
   const describe = f => [Object.hasOwn(EFFORTS,f?.effort) ? EFFORTS[f.effort] : "",
     f?.stoppedEarly === true ? "yes" : "", Object.hasOwn(ENJOYMENT,f?.enjoyment)?ENJOYMENT[f.enjoyment]:"",
     typeof f?.note==="string"?f.note:""];
-  for(const workout of sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises)).sort((a,b)=>a.start-b.start)){
-    const base=[ymd(new Date(workout.start)),workout.name||"Workout"];
+  const datedWorkouts=sessions.filter(s=>Number.isFinite(s?.start)&&Array.isArray(s.exercises))
+    .map(workout=>({workout,date:workoutCivilDate(workout)}))
+    .sort((a,b)=>a.date.getTime()-b.date.getTime());
+  for(const {workout,date} of datedWorkouts){
+    const base=[ymd(date),workout.name||"Workout"];
     if(typeof workout.workoutNote==="string"&&workout.workoutNote.trim())
       rows.push([...base,"workout","","","","","",workout.workoutNote]);
     for(const exercise of workout.exercises){
@@ -10638,32 +10771,72 @@ const PATTERN_NOTES = {
   olympic:{breath:"Breathe in and brace before each rep.",tempo:"Explosive and technical.",safety:["Learn the technique with a qualified coach and an empty bar first."]},
   mobility:{breath:"Breathe slowly and relax further on each breath out.",tempo:"Hold 20–45 seconds or move slowly.",safety:["Stretch to mild tension, never pain."]}
 };
+// Guide readback never guesses a unit for a legacy or damaged weight.
+function guideRecordedWeight(set) {
+  const value = typeof set.w === "number" || (typeof set.w === "string" && set.w.trim()) ? Number(set.w) : NaN;
+  return Number.isFinite(value) && value >= 0 && ["lb","kg"].includes(set.u) ? value : null;
+}
+function guideSetReadback(row,unit) {
+  const set = row.top, weight = guideRecordedWeight(set), reps = set.r || "—";
+  if (weight > 0) {
+    const basisLabel = {each:" per dumbbell",total:" total",unknown:" (entry mode unknown)"}[row.basis] || "";
+    const convention = row.assisted ? " assistance" : basisLabel;
+    return `${fmtW(weight,set.u)} × ${reps} · ${unit}${convention}`;
+  }
+  const hasUnusableLoad = weight === null && hasEnteredLoad(set) && !(/^0(?:\.0+)?$/.test(String(set.w).trim()));
+  return `${reps} reps${hasUnusableLoad ? " · load unavailable" : ""}`;
+}
 // The athlete's own record on one exercise: how often, how recently, and the top set of recent sessions.
 function exerciseHistory(exId) {
   const rows = [];
-  for (const s of SESS) for (const e of s.exercises || []) {
-    if (e.exId !== exId) continue;
-    const done = (e.sets || []).filter(z => z.done && z.t !== "w");
-    if (!done.length) continue;
-    let top = null;
-    for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
-    rows.push({start: s.start, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+  for (const s of SESS) {
+    if (s.completionOnly || !Number.isFinite(s.start)) continue;
+    const day = progressWorkoutDay(s);
+    if (!Number.isFinite(day)) continue;
+    for (const e of s.exercises || []) {
+      if (e.exId !== exId) continue;
+      const done = (e.sets || []).filter(z => z.done && z.t !== "w");
+      if (!done.length) continue;
+      let top = null;
+      for (const z of done) {
+        const weight = guideRecordedWeight(z), reps = Number(z.r);
+        const estimate = weight > 0 && Number.isSafeInteger(reps) && reps > 0 ? e1rm(toLb(weight,z.u),reps) : 0;
+        const v = Number.isFinite(estimate) ? estimate : 0;
+        if (!top || v > top.v || (!top.v && reps > +top.z.r)) top = {v, z};
+      }
+      rows.push({start: s.start, day, sid: s.id, sets: done.length, top: top.z,
+        basis: recordedLoadBasis(e), assisted: !!e.assisted});
+    }
   }
-  rows.sort((a, b) => b.start - a.start);
+  rows.sort((a, b) => b.day - a.day || b.start - a.start);
   return rows;
 }
 function exerciseHistorySection(x) {
   if (x.timed) return "";
   const rows = exerciseHistory(x.id);
   if (!rows.length) return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3><p class="mute">You haven't logged this exercise yet. Your sets and best lifts will show here.</p></section>`;
-  const unit = S.settings.units, conv = v => Math.round(unit === "kg" ? v * KG : v);
-  const recent = rows.slice(0, 6).reverse(), max = Math.max(...recent.map(r => r.e1), 1), min = Math.min(...recent.map(r => r.e1 || max));
-  const barH = v => !v ? 8 : max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
-  const best = rows.reduce((a, b) => (b.e1 > a.e1 ? b : a), rows[0]);
+  const unit = S.settings.units === "kg" ? "kg" : "lb", factor = unit === "kg" ? KG : 1;
+  // Use the same completed-set checks and load conventions as Progress.
+  // The history list still shows actual logged sets, including bodyweight.
+  const estimates = RWRecords.strengthEstimateSeries(SESS, x.id, {basis:recordedLoadBasis,
+    day:progressWorkoutDay, dateOnlyDay:progressWorkoutDay});
+  const charts = estimates.map(({basis,points})=>{
+    const label = {each:"Per dumbbell",total:"Total weight","":"Logged weight"}[basis];
+    const recent = points.slice(-6), values = recent.map(p=>p.estimate);
+    const max = Math.max(...values), min = Math.min(...values);
+    const height = v => max === min ? 80 : Math.round(24 + 76 * (v - min) / (max - min));
+    const best = points.reduce((a,p)=>p.estimate >= a.estimate ? p : a);
+    const amount = Math.round(best.loadLb * factor * 10) / 10;
+    return `<div class="ex-history-estimate">
+      <p class="small mute"><b>${label}</b> · Estimated 1RM (not a tested max)</p>
+      <div class="ex-history-chart" role="img" aria-label="${label}: estimated one-rep max for ${recent.length} logged session${recent.length === 1 ? "" : "s"}">${recent.map(p=>`<span class="ex-bar${p === best ? " best" : ""}" style="--h:${height(p.estimate)}%"><i>${Math.round(p.estimate * factor)}</i></span>`).join("")}</div>
+      <p class="small mute">Best: ~${Math.round(best.estimate * factor)} ${unit} from ${amount} ${unit} × ${best.reps} on ${esc(fmtDate(best.date))}.</p>
+    </div>`;
+  }).join("");
   return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
-    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].start).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
-    ${best.e1 ? `<div class="ex-history-chart" role="img" aria-label="Estimated one-rep max over your last ${recent.length} sessions">${recent.map(r => `<span class="ex-bar${r === best ? " best" : ""}" style="--h:${barH(r.e1)}%"><i>${r.e1 ? conv(r.e1) : ""}</i></span>`).join("")}</div><p class="small mute">Estimated 1RM per session, ${esc(unit)}. Best: ~${conv(best.e1)} ${esc(unit)} from ${esc(fmtW(best.top.w, best.top.u))} × ${esc(best.top.r)} on ${esc(fmtDate(best.start))}.</p>` : ""}
-    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.start))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
+    <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].day).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
+    ${charts}
+    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${esc(guideSetReadback(r,unit))}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
 }
 const guideWorkoutContext=new WeakMap();
 function activeWrittenGuideContext(button){
@@ -12135,7 +12308,7 @@ VIEWS.coachmemory = () => {
   return `<div class="stack"><h1>What Coach knows about me</h1>
   <p class="small mute" style="margin:0">Coach uses these details for workout guidance and AI answers. Everything stays in this app’s storage on your device and goes to the AI provider only when AI features are allowed. Deleting items here doesn’t delete workout history.</p>
   <div class="card stack"><div class="row between"><h3>Your notes for Coach</h3><span class="small mute">${mem.length}/40</span></div>
-    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}</span></span>
+    ${mem.length ? `<div class="list">${mem.map(e => `<div class="li"><span class="grow"><b>${esc(e.text)}</b><span class="small mute">${esc(RWMemory.KINDS[e.kind])} · ${esc(RWMemory.SOURCES[e.source])} · updated ${esc(when(e.updated))}${e.until?` · ${e.until<ymd()?"ended":"until"} ${esc(parseYmd(e.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}`:""}</span></span>
       <button class="btn sm" data-act="memEdit" data-id="${esc(e.id)}">Edit</button><button class="btn sm ghost" data-act="memDel" data-id="${esc(e.id)}" aria-label="Delete ${esc(e.text)}">Delete</button></div>`).join("")}</div>`
       : `<p class="small mute" style="margin:0">Nothing yet. Add a note, or tell Coach during a workout, e.g. “I hate burpees” or “remember that I prefer machines”.</p>`}
     <form id="memAdd" class="stack" style="gap:6px"><label class="f">Add a note<input type="text" id="memText" maxlength="${RWMemory.MAX_TEXT}" placeholder="e.g. I like the bike for cardio"></label>
@@ -12430,6 +12603,9 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
       : window.RW_NATIVE?.platform === "ios"
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
+    ${window.RW_NATIVE?.liveActivity ? `<label class="switch"><input type="checkbox" data-set="liveActivity" ${st.liveActivity !== false ? "checked" : ""}> Show the active workout on the Lock Screen and in the Dynamic Island</label>` : ""}
+    ${window.RW_NATIVE?.healthWorkoutImport ? `<label class="switch"><input type="checkbox" data-set="healthImport" ${st.healthImport === true ? "checked" : ""}> Add workouts from other apps (Apple Workout, Strava and others) from Apple Health to your history, so Coach sees all your training</label>
+    ${st.healthImport === true ? `<div class="row wrap" style="gap:.5rem;align-items:center"><button class="btn sm" data-act="healthImportNow">Import now</button><span class="small mute">Workouts BeyondRep saved itself, and ones recorded during a BeyondRep workout, are skipped.</span></div>` : ""}` : ""}
     <label class="switch"><input type="checkbox" data-set="saveWorkoutsToHealth" ${st.saveWorkoutsToHealth === true ? "checked" : ""} ${window.RW_NATIVE?.healthWorkoutSave ? "" : "disabled"}> Save finished workouts to Apple Health</label>
     <p class="small mute" style="margin:0">${window.RW_NATIVE?.healthWorkoutSave ? "Each workout you finish appears in Apple Health and Fitness and counts toward your Activity rings. Only the workout type and its start and end times are saved." : "Needs the latest installed BeyondRep iPhone app."}</p>
   </div>
@@ -12958,7 +13134,7 @@ VIEWS.body.after = () => {
   for (const key of RWBody.trendKeys(S.body)) {
     const graph=$("#bodyChart_"+key);
     if(!graph) continue;
-    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.trend(S.body,key,unit);
+    const unit=RWBody.displayUnit(key,S.settings), t=RWBody.dashboardTrend(S.body,key,unit,ymd());
     const points=t.points.filter(p=>p.method===t.latest.method);
     const compare=t.latest.method!=="unspecified";
     lineChart(graph,points.map(p=>[parseYmd(p.date).getTime(),p.value]),{yLabel:RWBody.fields[key][0]+" ("+unit+")"+(compare?"":" reported; method unknown"),connect:compare});
@@ -16535,15 +16711,16 @@ async function coachMemoryTurn(q,text,parsed){
     const entries=RWMemory.normalize(S.coachMemory);
     if(entries.some(e=>e.text.toLowerCase()===parsed.text.toLowerCase())){await coachPost(q,`I already have “${parsed.text}” in Coach memory.`);return true;}
     if(entries.length>=40){await coachPost(q,"Coach memory is full (40 notes). Delete one in Settings → Coach memory first. Nothing was saved.");return true;}
-    await offerCoachChange(q,{title:"Save to Coach memory",scopeLabel:"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text}],
+    const untilLabel=parsed.until?` (until ${parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"})})`:"";
+    await offerCoachChange(q,{title:parsed.until?"Save to Coach memory until "+parseYmd(parsed.until).toLocaleDateString(undefined,{month:"short",day:"numeric"}):"Save to Coach memory",scopeLabel:parsed.until?"Coach memory · temporary":"Coach memory",rows:[{label:RWMemory.KINDS[parsed.kind]||"Note",before:"",after:parsed.text+untilLabel}],
       reason:"Kept on this device. Coach uses it to tailor advice; you can edit or delete it in Settings → Coach memory.",
       confirm:`Save “${parsed.text}” to Coach memory?`},
       async()=>{
-        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach"});
+        const r=RWMemory.add(S.coachMemory,{text:parsed.text,kind:parsed.kind,source:"coach",until:parsed.until});
         if(!r.ok)return {ok:false,message:r.reason==="duplicate"?"That note is already saved.":"Coach memory couldn’t take that note."};
         const before=S.coachMemory;S.coachMemory=r.list;
         try{await saveState(true);}catch(error){S.coachMemory=before;warnSave(error);return {ok:false,message:"That note couldn’t be saved."};}
-        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”.`};
+        return {ok:true,message:`Saved to Coach memory: “${r.entry.text}”${untilLabel?`. Coach will stop using it after ${untilLabel.slice(8,-1)}`:""}.`};
       });
     return true;
   }
@@ -16639,7 +16816,7 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
     await offerCoachChange(q,{title:"Finish today’s workout",scopeLabel:"This workout",
       rows:[{label:"Working sets logged",before:"",after:`${done} of ${total}`}],reason:"Unfinished sets aren’t saved. You’ll see the workout summary next.",
       confirm:`Finish the workout now? ${done} of ${total} working sets are logged.`},
-      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>document.querySelector('[data-act="finishW"]')?.click(),60);}}
+      async()=>ACTIVE===workout?{ok:true,message:"Finishing the workout.",after:()=>{location.hash="#train";setTimeout(()=>{const f=document.querySelector('[data-act="finishW"]');if(!f)return;f.dataset.confirmed="1";f.click();delete f.dataset.confirmed;},60);}}
         :{ok:false,stale:true,message:"The workout changed. Ask again."});
     return true;
   }
@@ -18517,7 +18694,7 @@ const COACH_READS={
         exercises:o?.day?o.day.items.filter(it=>it.kind!=="warmup").map(it=>exOf(it.exId)?.n||it.ex).slice(0,12):undefined});}
     return {plan:p.name,days:out};
   },
-  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind}));},
+  memory(){return RWMemory.normalize(S.coachMemory).map(e=>({text:e.text,kind:e.kind,...(e.until?{until:e.until,ended:e.until<ymd()||undefined}:{})}));},
   settings(){return Object.fromEntries(Object.keys(COACH_SETTING_KEYS).map(k=>[k,k==="workoutDayStart"?RWDB.workoutDayStart(S):S.settings[k]]));},
   async tests(){
     const st=await RWDB.get("kv","fitnessTests").catch(()=>null);
@@ -22120,6 +22297,16 @@ async function coachChangeTurnInner(q, stage = "all") {
   const dayRename=C.parseDayRename(q);
   if(dayRename&&await coachDayRename(q,dayRename))return true;
   const dayRemove=C.parseDayRemove(q);
+  // "Skip leg day this week": the planned day named by what it trains, found on its weekday in the plan.
+  if(dayRemove?.fromName){
+    const p=prog();
+    if(!p){await coachPost(q,"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");return true;}
+    const hit=C.namedPlanDay(p,dayRemove.fromName,curWeek()),kind=dayRemove.fromName.replace(/s$/,"");
+    if(!hit){await coachPost(q,`I couldn’t find ${/^[aeiou]/.test(kind)?"an":"a"} ${kind} day in this part of your plan. Say which weekday it’s on, for example “skip my Tuesday workout this week.” Nothing changed.`);return true;}
+    if(hit.ambiguous){await coachPost(q,`You have more than one ${kind} day: ${hit.ambiguous.map(d=>`${d.name} on ${DOWL[d.dow]}`).join(", ")}. Say which weekday, for example “skip my ${DOWL[hit.ambiguous[0].dow]} workout this week.” Nothing changed.`);return true;}
+    const {fromName,...rest}=dayRemove;
+    await coachDayRemove(q,{...rest,dow:hit.dow});return true;
+  }
   if(dayRemove){await coachDayRemove(q,dayRemove);return true;}
   // Adding or removing a set or exercise in a past workout, or fixing its time, date or exercise, changes the record, not the program.
   const pastRead=C.scopeOf(q)==="history"&&C.parseHistoryCorrection(q);
@@ -23106,11 +23293,13 @@ async function coachReplace(q, request, scope) {
   if (scope === "current" && inActive) return offerActiveSwap(q, inActive, to, `You asked for ${to.n} instead of ${from.n}.`,typedCurrent);
   if (!p) return coachPost(q, "You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const target = coachPlanTarget(scope, q);
+  // "…on Fridays", "…every Friday": that weekday in every week of the program.
+  if (scope === "program" && Number.isInteger(request.dow)) Object.assign(target, {dow:request.dow, label:`Every ${DOWL[request.dow]} in this program`});
   const plan = RWCoachActions.planReplace(p, {fromId:from.id, toId:to.id, scope:target.scope, currentWeek:curWeek(), week:target.week, dow:target.dow}, lib);
   if (plan.invalid && target.dow != null) {
     const day = blockFor(p, target.week)?.days.find(d => d.dow === target.dow);
     const elsewhere = [...new Set((blockFor(p, target.week)?.days || []).filter(d => d.items.some(i => i.exId === from.id)).map(d => `${d.name} (${DOWL[d.dow]})`))];
-    return coachPost(q, day ? `${coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
+    return coachPost(q, day ? `${scope === "program" && Number.isInteger(request.dow) ? `Your ${DOWL[request.dow]} workout` : coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : scope === "program" && Number.isInteger(request.dow) ? `There’s no workout planned on ${DOWL[request.dow]}s in this program. Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
   }
   return offerProgramPlan(q, plan, {title:`Replace ${from.n} with ${to.n}`, label:target.label, major:target.scope !== "week",
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
@@ -26963,6 +27152,7 @@ document.addEventListener("click", async e => {
     case "quickIssue": quickIssueSheet(); break;
     case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
+    case "healthImportNow": await importHealthWorkouts(true); break;
     case "deviceChecksCopy": {
       const r = RWDeviceChecks.evaluate({native:window.RW_NATIVE || null, status:deviceChecks.status, statusError:deviceChecks.statusError,
         log:deviceChecks.log, state:integrationState, queue:deviceChecks.queue, backend:deviceChecks.backend, web:WEB_BUILD});
@@ -27400,6 +27590,14 @@ document.addEventListener("click", async e => {
         sheet(`<h3>No sets logged yet</h3><p class="mute">Finish anyway? An empty session won't be saved.</p><div class="row"><button class="btn" data-act="discardActive">Discard workout</button><button class="btn pri" data-act="close">Keep going</button></div>`);
         break;
       }
+      // Owner decision 2026-12-19 (#942): finishing with working sets still unlogged asks first, so an
+      // accidental tap can't end the session. Everything logged still finishes in one tap.
+      const unloggedSets=A.exercises.filter(ex=>!ex.skipped).reduce((n,ex)=>n+(ex.sets||[]).filter(z=>!z.done&&z.t!=="w").length,0);
+      if(unloggedSets&&b.dataset.confirmed!=="1"){
+        sheet(`<h3>Finish with ${unloggedSets} set${unloggedSets===1?"":"s"} not logged?</h3><p class="mute">Unlogged sets aren’t saved. Everything you logged is kept.</p><div class="row"><button class="btn pri" data-act="finishW" data-confirmed="1">Finish workout</button><button class="btn" data-act="close">Keep going</button></div>`);
+        break;
+      }
+      if(b.dataset.confirmed==="1")closeSheet();
       finishingWorkout = true;
       try {
         await waitForLocalActiveWrites();
@@ -27538,7 +27736,7 @@ document.addEventListener("click", async e => {
     case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || trainingDay()); break;
     case "shareRecord": { const r = progressMilestones().recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
-    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); queueHealthDelete(s.id); go("history"); toast("Session deleted", async () => { cancelHealthDelete(s.id); SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
+    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); if (s.source === "health") rememberHealthImportDeleted(s); else queueHealthDelete(s.id); go("history"); toast("Session deleted", async () => { if (s.source === "health") forgetHealthImportDeleted(s); else cancelHealthDelete(s.id); SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
     case "mcAsk": void modelCheckAsk(+b.dataset.i); break;
     case "mcPick": {

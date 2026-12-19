@@ -141,9 +141,16 @@ Startup parses about 1.1 MB of compressed JavaScript (`tools/perf_probe.py`, 4×
 
 Proposal: load `coach-actions.js` and `guided-session.js` on first use behind a small loader with an offline-safe fallback, and the reference catalog after first paint. Expected saving is about 30% of startup parse. This changes shared script order and runtime assumptions in those owners' code, so it needs their agreement. This lane will measure before and after with `tools/perf_probe.py`.
 
+## Owner decisions · 2026-12-19
+
+- Exercise pictures: the 49 catalog exercises without an accurate free picture **stay marked "no verified demonstration"**. No paid artwork. Add a picture only when an accurate, properly licensed source turns up, and record it in the review lock.
+- Finish with unlogged sets: **ask for confirmation first**. [#942](https://github.com/robertrichards45/repwright/issues/942): the owner then asked the UI lane to build it. Done in `case "finishW"`; covered by `ui_polish_accept` and the 26 updated Finish suites.
+- Startup speed: **coordinate first-use loading** of the Coach and Guided modules. Proposal and measurements in [#943](https://github.com/robertrichards45/repwright/issues/943), waiting on the module owners.
+- Physical iPhone check (Gate U): the owner will run it and report findings.
+
 ## Queue (next batches, in order)
 
 1. Physical iPhone run of Gate U (owner). Fix whatever it finds.
-2. Exercise art: 49 catalog exercises without a picture need original line art (owner decision if it costs money). Until then they're clearly marked unavailable.
-3. Performance proposal above (needs the Coach, Guided and catalog owners).
+2. Exercise art: decided. They stay marked unavailable (see owner decisions).
+3. Performance: #943. Measure before and after once an owner takes it.
 4. Keep `ui_polish_accept` and the WebKit job green as other lanes ship. Re-run `tools/ui_audit.py --shots` after large feature merges and fix regressions.

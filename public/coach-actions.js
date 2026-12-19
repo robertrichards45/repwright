@@ -3028,7 +3028,18 @@
           (m = new RegExp(`^(?:make|turn) ${own}(${WD})${thing}? (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) ${own}(${WD}) off$`).exec(body)) ||
           (m = new RegExp(`^(?:take|have) (?:a )?(?:rest|off) day on ${own}(${WD})$`).exec(body)) ||
-          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) return null;
+          (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(${WD})${thing}?$`).exec(body))))) {
+      // "Skip leg day this week", "drop my upper body workout", "make leg day a rest day": a planned day named by
+      // what it trains. The caller finds its weekday in the plan.
+      const K = `(${DAY_KIND_WORDS})(?: day| workout| session| training)`;
+      const named = (m = new RegExp(`^(?:remove|drop|delete|cut|cancel|get rid of|clear) ${own}${K}${where}$`).exec(body)) ||
+        (m = new RegExp(`^(?:make|turn) ${own}${K} (?:into )?(?:a )?(?:rest|off|recovery) days?$`).exec(body)) ||
+        (m = new RegExp(`^(?:take|have) ${own}${K} off$`).exec(body)) ||
+        (tail && /week/.test(tail) && (m = new RegExp(`^skip ${own}(?:${K}|(${DAY_KIND_WORDS}))$`).exec(body)));
+      if (!named) return null;
+      const scope = tail ? (/week/.test(tail) && !/every|each/.test(tail) ? "week" : "program") : null;
+      return {fromName:m[1] || m[2], remove:true, scope, ...(/^next week/.test(tail || "") ? {nextWeek:true} : {})};
+    }
     const d = listDayRef(m[1]);
     if (!d || typeof d.dow !== "number") return null;
     const every = d.scope === "program" || /s$/.test(m[1]) && !/'s$/.test(m[1]), dated = d.scope === "date";
@@ -3206,8 +3217,14 @@
     let tail = null, day = null, body = t, m;
     const s = / (from now on|going forward|permanently|for good|every week|each week|this week only|this week|next week)$/.exec(body);
     if (s) { tail = s[1]; body = body.slice(0, s.index); }
+    // "Move curls to the end of Friday's workout": the day said inside the position is the same day said after it.
+    if ((m = /^(.+?) (?:to )?(?:the )?(start|beginning|end|top|bottom) of (?:my |the )?((?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:'s)?) (?:workouts?|sessions?)$/.exec(body)))
+      body = `${m[1]} to the ${m[2]} on ${m[3].replace(/'s$/, "")}`;
     const d = / (?:on|for|in) ((?:my |the |every |each |next |this )?(?:today|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?:s|'s)?(?: workouts?| sessions?)?)$/.exec(body);
     if (d) { day = listDayRef(d[1]); if (!day) return null; body = body.slice(0, d.index); }
+    // "Make bench the first exercise", "make deadlifts my last lift": the same as "do bench first".
+    if ((m = /^make (.+?) (?:the|my) (first|last|final) (?:exercise|lift|movement|thing)(?: (?:of|in) the (?:day|workout|session))?$/.exec(body)))
+      body = `do ${m[1]} ${m[2] === "first" ? "first" : "last"}`;
     let exercise, where, other = null;
     if ((m = /^(?:move|put|do|have|place) (.+?) (before|after|ahead of|right before|right after) (.+)$/.exec(body))) {
       exercise = listName(m[1]); other = listName(m[3]); where = /after/.test(m[2]) ? "after" : "before";
@@ -3804,6 +3821,13 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
+    // on that weekday when one is named; the tail isn't part of the exercise name.
+    const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
+    if (tail && !/\b(?:today|tomorrow|this|next)\b/.test(t)) {
+      const dow = tail[2] || tail[3];
+      return {from:from.trim(), to:to.trim().slice(0, tail.index).trim(), scope:"program", ...(dow ? {dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(dow)} : {})};
+    }
     return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
   }
   function parseEquipmentCap(text) {

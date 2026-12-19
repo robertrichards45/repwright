@@ -1,6 +1,15 @@
 """Chromium acceptance for one-tap Coach feedback (RW-P50.05). Synthetic data."""
 import asyncio, os, re
 from playwright.async_api import async_playwright, expect
+
+async def _finish_tap(pg, button):
+    """Tap Finish; if the early-finish confirmation (#942) opens, confirm it. Otherwise behaves as before."""
+    await button.click()
+    confirm = pg.locator('#sheet [data-act="finishW"][data-confirmed="1"]')
+    try: await confirm.wait_for(state="visible", timeout=1200)
+    except Exception: return
+    await confirm.click()
+
 BASE = os.environ.get("REPWRIGHT_TEST_URL", "http://127.0.0.1:3187").rstrip("/")
 CHROMIUM = os.environ.get("REPWRIGHT_CHROMIUM")
 FREQ = "async () => (await RWDB.get('kv','state')).settings.coachFrequency"
@@ -76,7 +85,7 @@ async def actual_rir(browser):
     await expect(reply).to_contain_text("Saved 0 reps in reserve for Barbell bench press, set 1.")
     await exact_save(before,0)
     await page.goto(BASE+"/#train")
-    await page.locator("[data-act=finishW]").first.click()
+    await _finish_tap(page, page.locator("[data-act=finishW]").first)
     await expect(page.get_by_role("dialog")).to_contain_text("Workout complete")
     await page.goto(BASE+"/#session/rir-typed")
     await page.reload()

@@ -37,10 +37,11 @@ The authoritative text is in the owner's private checklists. The Checklist 1 rec
 - **RW-35.01 (native entitlements and signed build):** partly addressed. CI now checks the bundle ID, build number, arm64 architecture, that the watch app and complication are embedded, and that each bundle has a privacy manifest. A full signed-entitlement listing still needs the archive's log or the owner's device.
 - **RW-35.02 (iPhone and Watch HR, workout sync, duplicates, lock screen, Live Activities, App Intents):**
   - Built and simulated: workout save with sync identifiers and no duplicates, the watch app, the complication, the widget and Log set.
-  - Genuinely unfinished: Live Activities (a lock-screen workout card) and App Intents (Siri and Shortcuts). The checklist asks to test what's supported; these are new native features, so they were not built without the owner deciding they're wanted.
+  - Live Activities: built after the owner chose them (2026-12-19). Simulated and compiled; not yet seen on a device.
+  - Genuinely unfinished: App Intents (Siri and Shortcuts). This is a new native feature, held for the owner's decision.
 - **RW-P56.05 (reconcile Apple Health, Watch and other data by source IDs):**
   - Done: BeyondRep's own workouts carry the source ID `beyondrep:<id>`, and imported heart rate is labelled as measured.
-  - Unfinished: merging workouts recorded by other apps. Blocked on owner scope.
+  - Workouts recorded by other apps: built after the owner chose it (2026-12-19). They're imported from Health into history and skipped when already imported, deleted on this phone, BeyondRep's own, or recorded during a BeyondRep workout. Simulated only.
 - **RW-P58.02 (reminders):** done, as iPhone notifications (TestFlight run #28).
 
 Still blocked, unchanged:
@@ -71,7 +72,7 @@ the AI providers that the BeyondRep server forwards to.
 | Apple category | Collected? | Why / where | Linked to the person? | Tracking? |
 |---|---|---|---|---|
 | Health & Fitness: Fitness | Yes, when AI features are on | Workout context sent to the Coach via the server to OpenAI or Anthropic (`/api/ai`, `/api/live-coach`) | Not linked: there are no accounts. A device access token exists for AI access, so confirm. | No |
-| Health & Fitness: Health | Only if heart rate imported from Apple Health is included in Coach context. Confirm with the Coach lane. | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
+| Health & Fitness: Health | Yes, when AI features are on and the person turned on the import from Health: workouts from other apps (type, times, distance, energy, average heart rate) are in history and so in the Coach's context | HealthKit data must not be used for advertising, and isn't. | Not linked | No |
 | Audio Data | Yes, during Live Coach and voice check-ins | Microphone audio streamed to the voice provider | Not linked | No |
 | User Content: Other user content | Yes | Coach chat messages and in-app feedback text (`feedback.js` stores reports) | Not linked | No |
 | Diagnostics: Crash Data, Performance Data, Other Diagnostic Data | Yes, when diagnostics are on | `/api/diagnostics` (technical events only; no health values, workout IDs or credentials) | Not linked (random tester pseudonym) | No |

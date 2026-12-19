@@ -36,7 +36,9 @@ async def main():
         await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.ACTIVE"); await pg.wait_for_timeout(400)
         await expect(pg.locator("#nativeUpdate")).to_have_count(0)
         assert not errors, errors; await ctx.close()
-        for native in ("{platform:'ios',version:'1.6.0',watch:true,deviceChecks:true,watchKeyV2:true}", None):
+        # The latest build, a latest build made without the widget (flag present but false), and the browser.
+        for native in ("{platform:'ios',version:'1.7.0',watch:true,deviceChecks:true,watchKeyV2:true,liveActivity:true}",
+                       "{platform:'ios',version:'1.7.0',watch:true,deviceChecks:true,watchKeyV2:true,liveActivity:false}", None):
             ctx, pg, errors = await page_for(b, native)
             await expect(pg.locator("#nativeUpdate")).to_have_count(0)
             assert not errors, errors; await ctx.close()
