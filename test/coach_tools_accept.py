@@ -163,6 +163,13 @@ async def main():
         await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(500)
         print("  ok a tool written as a key ({\"food_log\":{…}}) is read the same way")
 
+        r = await say("remember that I'm traveling until the 28th")
+        assert "until" in r.lower() and "temporary" in r.lower(), r
+        await confirm()
+        mem = await page.evaluate("async()=>(await RWDB.get('kv','state')).coachMemory")
+        assert any("traveling" in m["text"] and m.get("until", "").endswith("-28") for m in mem), mem
+        print("  ok a temporary note is saved with its end date (and stops reaching Coach after it)")
+
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
         assert (await state())["rest"] == 120 and "Nothing changed" in r, r
         print("  ok an out-of-range setting is refused by the app")
