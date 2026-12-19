@@ -245,3 +245,13 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Still needs checking on the device: the widget content, the Health save, reminders arriving, Log set from the watch, the complication.
 - Known pre-existing failure: `coach_spoken_rest_accept` scenario `peer-unrelated-held-read`. It's in Dot's audio area, fails the same way without these changes, and is noted for Dot.
 - Deferred: making the Builder's program generator event-aware, i.e. placing cardio days by the weekly targets. Today the event page and the Today card hold the schedule.
+
+## Batch 15: device integration reliability (NEXT DEVELOPMENT PHASE, 2026-12-19)
+- The iPhone app now reports the result of every watch send, widget write, reminder schedule and Health save (`rw-native-result`), answers a device report (`nativeStatus`) and can send a test notification. Native build.
+- Recovery: Health saves that fail or get no answer retry on foreground, at most 6 tries, without duplicates. The watch, widget and reminders re-sync on foreground. Duplicate and stale watch taps change nothing.
+- Diagnostics: 8 new integration codes. A local `integrationLog` records failures and recoveries only, never steady success.
+- Owner Center → **iPhone & Watch checks** (`public/device-checks.js`): pass, fail or not checked, with test buttons.
+- Privacy manifests for the app's App Group storage and the watch, complication and widget targets.
+- Audit: `docs/TESTFLIGHT_READINESS_AUDIT.md`, including which items need a native build and the physical checks still open.
+- Tests: `test/device-checks.test.cjs` (10), `test/device_integration_sim_accept.py` (25 simulated scenarios). Fixed a midnight flake in `workout_reminder_notifications_accept.py`. `data-coverage` lists both new records as device-only.
+- Verification: automated and simulated only. Nothing in this batch has been seen on a device yet.

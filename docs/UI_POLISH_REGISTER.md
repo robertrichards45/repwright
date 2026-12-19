@@ -92,12 +92,28 @@ Known limits:
 - Not verified on a physical iPhone.
 - Deployment: batches 1–2 (#928, aa4901d) deployed to Railway production successfully on 2026-12-19 03:29 UTC. The live `https://repwright-production.up.railway.app/design-forged.css` serves UI-01…UI-15 (checked 2026-12-18 22:55 ET).
 
+## Batch 4 · 2026-12-18 · branch `claude/ui-phase2-b4`
+
+| ID | Area | Finding | Change | Evidence |
+| --- | --- | --- | --- | --- |
+| UI-21 | Light theme | Photo-hero titles (Build, Plan studio) used the light-mode dark-ink gradient, so they were dark on dark over the photograph | Photo-hero headings always use silver on dark | ui_polish_accept (light sweep) |
+| UI-21b | Train | "1 exercises · about 22 min" | Singular and plural | ui_polish_accept |
+| UI-22 | Empty states | New users saw zero bars marked "Steady" in Training load; the empty-state graphic was a plain red blob | Training load explains what it will show once workouts are logged; empty states use the barbell mark in a silver ring | ui_polish_accept (fresh install), recovery_check_accept, training-load unit test |
+| UI-23 | Confirmations | Final action buttons in sheets were sized to their labels | A closing row of 2–3 buttons splits the width evenly; stacks at large text | screenshot review |
+| UI-24 | Charts | Consistency was all crimson, Weekly volume all silver, Training load silver with crimson | Every weekly bar chart uses silver past weeks, crimson current week and a hairline baseline | screenshot review |
+
+| UI-25 | Exercise demos | Three missing pictures had accurate CC BY-SA art available in Everkinetic | Box squat (barbell squat to a bench), Dumbbell squat (dumbbells at sides), Single-arm cable pressdown (one arm, high pulley). Converted with the new `tools/everkinetic_import.py` (same treatment as the existing Everkinetic folders), visually reviewed and credited to Everkinetic | coverage register: 186 exact, 61 labelled, 49 without a picture |
+
+The other 49 have no accurate match in Everkinetic. Workout Guide has no further folders. Free Exercise DB (public domain) uses photographs, which would clash with the line-art style. Remaining options are original line art (owner decision if it costs money) or leaving them clearly marked unavailable, as they are now.
+
+Light-theme review (Today, Train, active workout, Plan, Progress, Library, Coach, More, Settings, History, Check-in, Build, Profile, Body, Connections): no other contrast or depth defects found. The axe AA sweep in light passes on 24 screens.
+
+Reported to Dot (not changed; workout execution belongs to that lane): tapping **Finish** with unlogged sets goes straight to "Workout complete" with no confirmation. In the test, a workout with 1 of 5 sets logged finished in one tap. If accidental taps are a concern, a confirmation like the Discard sheet would match.
+
 ## Queue (next batches, in order)
 
-1. Light-theme pass on every screen, with screenshots reviewed; fix contrast and depth issues.
-2. Empty, loading and error states: Progress, History, Library and Coach with no data or offline. Make confirmation dialogs consistent (sheet layout, button order, destructive styling).
-3. Progress and analytics: chart styling consistency (axes, gridlines, labels, colours) across Training load, Consistency, Weekly volume and Strength trend.
-4. Exercise art backlog: 52 catalog exercises have no picture (listed in the coverage register). Look for CC-licensed sources (Everkinetic and Workout Guide have no more matching folders) or commission original line art. Needs owner approval if it costs money.
-5. Settings and More at largest text: sticky section navigation.
-6. iPhone SE landscape side rail (coordinate with the foldable layout owners).
-7. Performance proposal above (needs agreement from the Coach and Guided owners).
+1. Exercise art backlog: 52 catalog exercises have no picture (coverage register). Look for CC-licensed sources or original line art; ask the owner first if it costs money.
+2. Settings and More at largest text: sticky section navigation like the Fitness profile.
+3. Error presentation: offline and AI-unavailable messages on Coach, Build and Nutrition entry points. Nutrition screens are owned by another session; coordinate shared styles only.
+4. iPhone SE landscape side rail (coordinate with the foldable layout owners).
+5. Performance proposal for the Coach and Guided owners (load on first use).

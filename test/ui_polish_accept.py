@@ -117,6 +117,17 @@ async def main():
         assert not errors, errors
         await ctx.close()
 
+        # A brand-new install: Training load explains itself instead of showing zero bars marked "Steady".
+        kw = {"is_mobile": True, "has_touch": True}
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block", **kw)
+        await ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE + "/") and "/api/" not in r.request.url else (r.fulfill(json={"ok": True, "ai": False, "passcode": False}) if r.request.url.endswith("/api/health") else r.abort()))
+        page = await ctx.new_page(); await page.goto(BASE + "/#progress"); await page.wait_for_function(READY)
+        load = page.get_by_role("region", name="Training load")
+        await expect(load).to_contain_text("After a few logged workouts"); await expect(load).not_to_contain_text("Steady")
+        await expect(load.locator(".load-bar")).to_have_count(0)
+        print("  ok new install: Training load empty state, no zero bars or verdict")
+        await ctx.close()
+
         # Landscape phones: the workout dock leaves room for the set table and keeps every control reachable.
         for (w, h) in ((844, 390), (667, 375)):
             ctx, page, errors = await boot(browser, w, h)
@@ -143,6 +154,12 @@ async def main():
                     await page.evaluate(axe)
                     res = await page.evaluate("async () => (await axe.run(document, {runOnly:{type:'tag', values:['wcag2a','wcag2aa']}})).violations.map(x => x.id)")
                     bad += [f"{v}: axe {r}" for r in res]
+            if theme == "light":
+                await page.goto(BASE + "/#build"); await page.wait_for_timeout(250)
+                bg = await page.evaluate("()=>{const h=document.querySelector('.studio-hero h1');return h?getComputedStyle(h).backgroundImage:'none'}")
+                assert bg == "none" or "255, 255, 255" in bg, f"light theme: photo hero title must stay light {bg}"
+            await page.goto(BASE + "/#train"); await page.wait_for_timeout(250)
+            assert not await page.locator(".train-schedule", has_text="1 exercises").count(), "singular exercise count"
             assert not bad and not errors, (theme, bad, errors)
             print(f"  ok {len(SCREENS)} screens open cleanly in {theme}{' (axe AA)' if axe else ''}")
             await ctx.close()

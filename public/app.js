@@ -1127,16 +1127,25 @@ let watchLogBusy = false;
 async function handleWatchAction(detail) {
   if (!window.RW_NATIVE?.watch || !ACTIVE || detail?.action !== "logSet" || typeof detail.key !== "string" || watchLogBusy) return;
   const shown = watchSummary().live;
-  if (!shown?.canLog || shown.key !== detail.key) { lastWatchSummary = ""; pushWatchSummary(); return; }
   const [euid, sid] = detail.key.split(":");
   const ei = ACTIVE.exercises.findIndex(x => x.uid === euid), si = ei >= 0 ? ACTIVE.exercises[ei].sets.findIndex(z => z.id === sid) : -1;
-  if (si < 0 || ACTIVE.exercises[ei].sets[si].done) return;
+  if (si >= 0 && ACTIVE.exercises[ei].sets[si].done) {
+    // The same tap arrived twice (or after the set was logged on the phone): nothing more to do.
+    diagRecord("watch.command_duplicate", {op:"watch.command", outcome:"ignored", cause:"already-logged", class:"recovered"});
+    lastWatchSummary = ""; pushWatchSummary(); return;
+  }
+  if (!shown?.canLog || shown.key !== detail.key || si < 0) {
+    integrationResult({op:"watch.command", ok:false, cause:"workout-changed"});
+    diagRecord("watch.command_rejected", {op:"watch.command", outcome:"ignored", cause:"stale-set", class:"recovered"});
+    lastWatchSummary = ""; pushWatchSummary(); return;
+  }
   watchLogBusy = true;
   try {
     const e = ACTIVE.exercises[ei], z = e.sets[si], r = watchPlanReps(e, z);
     if (!r) return;
     const ok = await completeManualSet(ei, si, {usePlaceholders:false, values:{r}, suppressZeroRestCue:quietManualFinalSet(ei, si)});
     if (ok) toast("Set logged from your watch.");
+    integrationResult({op:"watch.command", ok:!!ok, ...(ok ? {} : {cause:"set-not-saved"})});
   } finally { watchLogBusy = false; lastWatchSummary = ""; render(); }
 }
 window.addEventListener("rw-watch-action", event => { void handleWatchAction(event.detail); });
@@ -1149,7 +1158,58 @@ function pushWatchSummary() {
     native({type:"watchSummary", ...summary});
   } catch {}
 }
+// ---- Device integrations: result reporting, a local log for the owner's testing center, and re-sync ----
+// Results come from the iPhone app ("rw-native-result") or from web-side checks. Only changes are logged
+// (a failure, or a recovery after a failure), so a working watch or widget doesn't fill the log.
+const integrationState = {};
+const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "watch.command":"Set logged from the watch",
+  "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
+  "health.save":"Workout saved to Apple Health", "notification.test":"Test notification scheduled"};
+const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
+  "reminders.schedule":"notifications.schedule_failed"};
+const ENVIRONMENT_CAUSES = new Set(["not-paired", "watch-app-not-installed", "unsupported", "notifications-denied", "denied", "unavailable", "phone-unreachable"]);
+let integrationLogWrite = Promise.resolve();
+function integrationLogAdd(row) {
+  integrationLogWrite = integrationLogWrite.then(async () => {
+    let log = []; try { log = (await RWDB.get("kv", "integrationLog")) || []; } catch {}
+    try { await RWDB.put("kv", "integrationLog", [...log, row].slice(-40)); } catch {}
+  }).catch(() => {});
+  return integrationLogWrite;
+}
+function integrationResult(d, extra = {}) {
+  if (!d || typeof d.op !== "string") return;
+  const op = d.op.slice(0, 40), ok = d.ok === true, cause = typeof d.cause === "string" ? d.cause.slice(0, 40) : null;
+  const prev = integrationState[op];
+  integrationState[op] = {ok, cause, at:Date.now(), ...(Number.isFinite(d.count) ? {count:d.count} : {})};
+  const recovered = extra.recovered === true || (!!prev && !prev.ok && ok);
+  if (prev && prev.ok === ok && prev.cause === cause && !recovered) return;
+  if (!prev && ok && !recovered) return;
+  void integrationLogAdd({at:Date.now(), op, ok, ...(cause ? {cause} : {}), expected:INTEGRATION_EXPECT[op] || op,
+    actual:ok ? (recovered ? "done after retry" : "done") : cause || "failed", ...(recovered ? {recovered:true} : {}),
+    app:window.RW_NATIVE?.version || "web", web:String(WEB_BUILD)});
+  const environment = cause && ENVIRONMENT_CAUSES.has(cause);
+  if (!ok) {
+    const code = op === "reminders.schedule" && cause === "notifications-denied" ? "notifications.denied"
+      : op === "health.save" && cause === "denied" ? "health.save_denied" : INTEGRATION_CODE[op];
+    if (code) diagRecord(code, {op, outcome:"failed", cause:cause || "failed", class:environment ? "environment" : "suspected"});
+  } else if (recovered) diagRecord("recovery.succeeded", {op, outcome:"recovered", strategy:"retry", recovered:true});
+}
+window.addEventListener("rw-native-result", event => integrationResult(event.detail));
+// Back in the foreground (or the iPhone app resumed): re-send the latest state to the watch, widget and
+// reminders even if it looks unchanged (the phone may have restarted or the watch reconnected), and retry Health.
+function resyncDeviceIntegrations() {
+  if (!appLoaded) return;
+  lastWatchSummary = ""; lastNativeReminders = ""; lastWidgetSummary = "";
+  if (window.RW_NATIVE?.watch) pushWatchSummary();
+  if (window.RW_NATIVE?.widget) pushWidgetSummary();
+  if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
+  void retryHealthSaves();
+}
+window.addEventListener("rw-health-resume", resyncDeviceIntegrations);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) resyncDeviceIntegrations(); });
+let deviceIntegrationsStarted = false;
 function render() {
+  if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) { deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000); }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
@@ -3811,7 +3871,7 @@ VIEWS.train = () => {
   if (!A) {
     const p = prog(); const wk = curWeek(); const b = p && blockFor(p, wk);
     return `<div class="stack train-ready"><h1>Train</h1>
-    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${d.items.filter(i => i.kind !== "warmup").length} exercises · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
+    ${b ? `<section class="card train-schedule" aria-label="Workout schedule"><div class="row between"><h2>Week ${wk} sessions</h2><a class="btn sm ghost" href="#plan">Full plan & switch</a></div><div class="list">${b.days.slice().sort((a,c) => (a.dow+6)%7 - (c.dow+6)%7).map(d => `<button class="li train-session" data-act="startDay" data-dow="${d.dow}" data-wk="${wk}"><span class="tag">${DOW[d.dow]}</span><span class="grow"><b>${esc(d.name)}</b><span class="small mute">${(n => `${n} exercise${n === 1 ? "" : "s"}`)(d.items.filter(i => i.kind !== "warmup").length)} · about ${estMinutes(d)} min</span></span>${ic("play",18)}</button>`).join("")}</div></section>`
     : `<section class="card train-schedule"><h2>No active plan</h2><p class="mute">Start a workout or choose a plan.</p><a class="btn" href="#plan">View plans</a></section>`}
     <div class="row train-tools"><button class="btn pri" data-act="startEmpty">${ic("plus",18)} Blank workout</button><button class="btn" data-act="todayWorkout">Workout for today</button><a class="btn" href="#build">New plan</a>${SESS.length ? '<a class="btn" href="#history">Repeat a past session</a>' : ""}<a class="btn" href="#tools">${ic("calc",18)} Plates</a></div></div>`;
   }
@@ -7954,18 +8014,50 @@ function heartRateRequest(message) {
 }
 // Optional: save the finished workout to Apple Health (type and times only). The native side
 // uses the session id as a sync identifier, so a repeat save never duplicates it.
+// Apple Health saves are retried: a failed or unanswered save waits in "healthSaveQueue" and is sent again when
+// the app returns to the foreground (at most 6 tries). The sync identifier makes a repeat replace, never duplicate.
+const HEALTH_MAX_TRIES = 6;
+const healthQueueRead = async () => { try { const q = await RWDB.get("kv", "healthSaveQueue"); return Array.isArray(q) ? q : []; } catch { return []; } };
+let healthQueueWrite = Promise.resolve();
+function healthQueueUpdate(fn) {
+  healthQueueWrite = healthQueueWrite.then(async () => { try { await RWDB.put("kv", "healthSaveQueue", fn(await healthQueueRead()).slice(-30)); } catch {} }).catch(() => {});
+  return healthQueueWrite;
+}
 function saveWorkoutToHealth(sess) {
   if (S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave || !sess?.id || !(sess.end > sess.start)) return;
   const kinds = new Set((sess.exercises || []).filter(e => !e.skipped).map(e => e.kind));
-  const kind = kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength";
-  const onResult = event => {
-    if (event.detail?.id !== sess.id) return;
-    window.removeEventListener("rw-health-save", onResult);
-    if (event.detail.error) toast(event.detail.error);
+  healthSaveAttempt({id:String(sess.id), start:sess.start, end:sess.end, kind:kinds.size === 1 && kinds.has("cardio") ? "cardio" : "strength", tries:0});
+}
+function healthSaveAttempt(item) {
+  let settled = false;
+  const finish = detail => {
+    if (settled) return; settled = true;
+    window.removeEventListener("rw-health-save", onResult); clearTimeout(timer);
+    const tries = item.tries + 1;
+    if (detail?.saved) {
+      void healthQueueUpdate(q => q.filter(x => x.id !== item.id));
+      integrationResult({op:"health.save", ok:true}, item.tries > 0 ? {recovered:true} : {});
+      return;
+    }
+    const cause = detail?.cause || (detail ? "failed" : "no-reply");
+    const permanent = cause === "invalid" || cause === "unavailable";
+    void healthQueueUpdate(q => [...q.filter(x => x.id !== item.id), ...(!permanent && tries < HEALTH_MAX_TRIES ? [{...item, tries, cause, at:Date.now()}] : [])]);
+    integrationResult({op:"health.save", ok:false, cause});
+    if (item.tries === 0 && detail?.error) toast(cause === "denied" ? detail.error : detail.error + " BeyondRep will try again later.");
   };
+  const onResult = event => { if (event.detail?.id === item.id) finish(event.detail); };
   window.addEventListener("rw-health-save", onResult);
-  setTimeout(() => window.removeEventListener("rw-health-save", onResult), 60000);
-  native({type:"saveWorkout", id:String(sess.id), start:sess.start, end:sess.end, kind});
+  const timer = setTimeout(() => finish(null), 60000);
+  native({type:"saveWorkout", id:item.id, start:item.start, end:item.end, kind:item.kind});
+}
+let healthRetrying = false;
+async function retryHealthSaves() {
+  if (healthRetrying || S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave) return;
+  healthRetrying = true;
+  try {
+    await healthQueueWrite;
+    for (const item of (await healthQueueRead()).filter(x => x.tries < HEALTH_MAX_TRIES)) healthSaveAttempt(item);
+  } finally { healthRetrying = false; }
 }
 const heartRateImports = new Set();
 async function importHeartRate(session, set, automatic = false) {
@@ -9542,6 +9634,9 @@ let savingWorkoutTarget=false;
    week, plus their own check-ins and set feedback. Suggestions go through Coach's reviewed deload change. */
 function trainingLoadCard(){
   const L = window.RWTrainingLoad?.trainingLoad(SESS, {now:Date.now()}); if (!L) return "";
+  // Nothing logged in the last four weeks: no zero bars and no "Steady" verdict, just what will appear (UI audit).
+  if (!L.usual && L.weeks.every(n => !n)) return `<section class="card stack training-load empty-load" aria-label="Training load"><h3>Training load</h3>
+    <p class="small mute">After a few logged workouts, this compares each week's hard sets with your usual week and flags when to take it lighter.</p></section>`;
   const max = Math.max(...L.weeks, L.usual || 0, 1), labels = ["This week", "1 week ago", "2 weeks ago", "3 weeks ago"];
   return `<section class="card stack training-load ${L.status}" aria-label="Training load"><div class="row between"><h3>Training load</h3><span class="tag ${L.status === "ok" ? "ok" : L.status === "watch" ? "" : "warn"}">${{ok:"Steady", watch:"Watch recovery", recover:"Take it lighter"}[L.status]}</span></div>
     <div class="load-bars" role="img" aria-label="Hard sets per week: ${L.weeks.map((n, i) => `${labels[i]} ${n}`).join(", ")}${L.usual ? `; usual ${L.usual}` : ""}">${L.weeks.slice().reverse().map((n, i) => `<span class="load-bar${i === 3 ? " now" : ""}" style="--h:${Math.max(4, Math.round(n / max * 100))}%"><i>${n}</i><em>${["3 wk","2 wk","1 wk","Now"][i]}</em></span>`).join("")}${L.usual ? `<span class="load-usual" style="--u:${Math.round(L.usual / max * 100)}%" aria-hidden="true"></span>` : ""}</div>
@@ -11959,6 +12054,59 @@ const moreGroups = () => [
 /* ---- Owner Center: live sandbox testing & reliability ----
    Reads the central diagnostics with the owner key (kept only on this device). Every number comes from recorded
    events; "Not measured yet" means no data, never zero. Automated test traffic is shown only when asked for. */
+// ---- Owner Device Testing Center: this phone's watch, Health, notification and widget checks ----
+let deviceChecks = {status:null, statusError:"", log:[], queue:[], backend:null, loading:false, at:0};
+function requestNativeStatus(timeout = 4000) {
+  if (!window.RW_NATIVE?.deviceChecks) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const done = v => { window.removeEventListener("rw-native-status", on); clearTimeout(t); resolve(v); };
+    const on = e => done(e.detail && typeof e.detail === "object" ? e.detail : null);
+    const t = setTimeout(() => done(null), timeout);
+    window.addEventListener("rw-native-status", on);
+    native({type:"nativeStatus"});
+  });
+}
+async function runDeviceChecks() {
+  if (deviceChecks.loading) return;
+  deviceChecks.loading = true; rerenderOwnerDevice();
+  try {
+    const [status, log, queue, backend] = await Promise.all([
+      requestNativeStatus(),
+      RWDB.get("kv", "integrationLog").catch(() => []),
+      healthQueueRead(),
+      readServerHealth().then(j => ({ok:true, commit:/^[0-9a-f]{7}$/.test(j?.commit || "") ? j.commit : null})).catch(() => ({ok:false})),
+    ]);
+    deviceChecks = {status, statusError:status || !window.RW_NATIVE?.deviceChecks ? "" : "The iPhone app didn't answer within 4 seconds",
+      log:Array.isArray(log) ? log : [], queue, backend, loading:false, at:Date.now()};
+  } catch { deviceChecks.loading = false; }
+  rerenderOwnerDevice();
+}
+function rerenderOwnerDevice() {
+  const el = $("#deviceChecks");
+  if (el) { el.outerHTML = deviceChecksCard(); }
+}
+function deviceChecksCard() {
+  const C = window.RWDeviceChecks;
+  if (!C) return "";
+  const r = C.evaluate({native:window.RW_NATIVE || null, status:deviceChecks.status, statusError:deviceChecks.statusError,
+    log:deviceChecks.log, state:integrationState, queue:deviceChecks.queue, backend:deviceChecks.backend, web:WEB_BUILD});
+  const label = {pass:"Pass", fail:"Fail", unverified:"Not checked"}, color = {pass:"var(--ok, #3fb67c)", fail:"var(--warn)", unverified:"var(--mute, #888)"};
+  const how = {automated:"checked by the app", physical:"needs your iPhone or watch"};
+  const rows = r.rows.map(x => `<li class="device-check" data-check="${esc(x.id)}" data-state="${x.state}"><span class="device-check-state" style="color:${color[x.state]};font-weight:700;min-width:6.5em;display:inline-block">${label[x.state]}</span><span><b>${esc(x.label)}</b><br><span class="small mute">${esc(x.detail)} · ${how[x.how] || ""}</span></span></li>`).join("");
+  const n = r.summary, recent = deviceChecks.log.slice(-5).reverse();
+  return `<section class="card stack" id="deviceChecks" aria-label="iPhone and Apple Watch checks">
+    <div class="row between"><h2>iPhone & Watch checks</h2><span class="small mute">${n.pass} pass · ${n.fail} fail · ${n.unverified} not checked</span></div>
+    <p class="small mute" style="margin:0">Results from this phone only. “Not checked” means nothing has proven it either way yet; a pass here is what the app saw, not a guarantee you saw it on the device.</p>
+    <ul class="device-checks" style="list-style:none;margin:0;padding:0;display:grid;gap:.6rem">${rows}</ul>
+    <div class="row" style="gap:.5rem;flex-wrap:wrap">
+      <button class="btn sm" data-act="deviceChecksRun" ${deviceChecks.loading ? "disabled" : ""}>${deviceChecks.loading ? "Checking…" : deviceChecks.at ? "Check again" : "Run checks"}</button>
+      ${window.RW_NATIVE?.deviceChecks ? `<button class="btn sm" data-act="deviceTestNotification">Send test notification</button>` : ""}
+      ${window.RW_NATIVE?.watch ? `<button class="btn sm" data-act="deviceWatchResend">Resend to watch</button>` : ""}
+      ${deviceChecks.queue.length ? `<button class="btn sm" data-act="deviceHealthRetry">Retry Apple Health now</button>` : ""}
+    </div>
+    ${recent.length ? `<details><summary class="small">Recent integration events</summary><ul class="small" style="margin:.4rem 0 0;padding-left:1.1rem">${recent.map(e => `<li>${esc(new Date(e.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}: ${esc(e.expected || e.op)}: ${e.ok ? (e.recovered ? "recovered" : "working") : esc(C.causeText(e.cause))}</li>`).join("")}</ul></details>` : ""}
+  </section>`;
+}
 let ownerData = null, ownerError = "", ownerLoadVersion = 0, ownerLoading = false, ownerFilters = {env:"", build:"", feature:"", severity:"", platform:""};
 const ownerKey = async () => (await RWDB.get("kv", "ownerKey").catch(() => null)) || "";
 async function ownerFetch(path, init = {}) {
@@ -12000,7 +12148,7 @@ VIEWS.owner = () => {
   const feats = Object.entries(d.features || {});
   const cmp = d.comparison;
   const usage = d.usage;
-  return `<div class="stack owner-center">${head}
+  return `<div class="stack owner-center">${head}${deviceChecksCard()}
     <section class="card stack"><div class="row between"><h2>Overview</h2><button class="btn sm" data-act="ownerRefresh">Refresh</button></div>
       <div class="owner-tiles">
         ${tile("Testers", ownerMetric(o.testers))}${tile("Active today", ownerMetric(o.activeTesters))}${tile("Sessions", ownerMetric(o.sessions))}${tile("Sessions today", ownerMetric(o.sessionsToday))}
@@ -12027,6 +12175,7 @@ VIEWS.owner = () => {
   </div>`;
 };
 VIEWS.owner.after = () => {
+  if (ownerData && !deviceChecks.at && !deviceChecks.loading) void runDeviceChecks();
   $("#ownerKeyForm")?.addEventListener("submit", async e => { e.preventDefault(); await RWDB.put("kv", "ownerKey", $("#ownerKeyIn").value.trim()); await ownerLoad(); });
   $$("[data-owner-filter]").forEach(el => el.onchange = () => { ownerFilters[el.dataset.ownerFilter] = el.value; void ownerLoad(); });
   $$("[data-owner-status]").forEach(el => el.onchange = async () => {
@@ -26224,6 +26373,19 @@ document.addEventListener("click", async e => {
     case "reportProblem": openReport(b.dataset.screen || routeName(), b.dataset.cat); break;
     case "quickIssue": quickIssueSheet(); break;
     case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
+    case "deviceChecksRun": await runDeviceChecks(); break;
+    case "deviceTestNotification": {
+      const r = await new Promise(resolve => {
+        const on = e => { if (e.detail?.op === "notification.test") { window.removeEventListener("rw-native-result", on); clearTimeout(t); resolve(e.detail); } };
+        const t = setTimeout(() => { window.removeEventListener("rw-native-result", on); resolve(null); }, 8000);
+        window.addEventListener("rw-native-result", on);
+        native({type:"testNotification"});
+      });
+      toast(!r ? "The iPhone app didn't answer." : r.ok ? "Test notification scheduled. Lock your phone; it should arrive in about 5 seconds." : RWDeviceChecks.causeText(r.cause) + ".");
+      await runDeviceChecks(); break;
+    }
+    case "deviceWatchResend": lastWatchSummary = ""; pushWatchSummary(); toast("Sent the latest workout to the watch."); setTimeout(() => void runDeviceChecks(), 800); break;
+    case "deviceHealthRetry": await retryHealthSaves(); toast("Retrying Apple Health saves."); setTimeout(() => void runDeviceChecks(), 3000); break;
     case "ownerForget": await RWDB.del("kv", "ownerKey").catch(() => {}); ownerData = null; ownerError = ""; render(); break;
     case "ownerExport": if (ownerData) download(`beyondrep-diagnostics-${ymd()}.json`, JSON.stringify({generated:ownerData.generated, overview:ownerData.overview, features:ownerData.features, comparison:ownerData.comparison, issues:ownerData.issues}, null, 2), "application/json"); break;
     case "ownerDirective": try { const {text} = await ownerFetch("api/owner/diagnostics/directive?id=" + encodeURIComponent(b.dataset.id)); sheet(`<h3>Repair directive</h3><p class="small mute" style="margin:0">Sanitized. Paste it into a GitHub issue or give it to the agent that owns this area.</p><textarea readonly rows="14" style="width:100%">${esc(text)}</textarea><div class="row"><button class="btn pri" data-act="ownerCopy">Copy</button><button class="btn ghost" data-act="close">Close</button></div>`); } catch (e) { toast(e.message); } break;

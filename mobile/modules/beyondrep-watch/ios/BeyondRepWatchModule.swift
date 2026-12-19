@@ -24,10 +24,11 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   }
 
   func status() -> [String: Bool] {
-    guard WCSession.isSupported() else { return ["supported": false, "paired": false, "installed": false] }
+    guard WCSession.isSupported() else { return ["supported": false, "activated": false, "paired": false, "installed": false, "reachable": false] }
     let session = WCSession.default
     let active = session.activationState == .activated
-    return ["supported": true, "paired": active && session.isPaired, "installed": active && session.isWatchAppInstalled]
+    return ["supported": true, "activated": active, "paired": active && session.isPaired,
+            "installed": active && session.isWatchAppInstalled, "reachable": active && session.isReachable]
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
