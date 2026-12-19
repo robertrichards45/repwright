@@ -27,6 +27,30 @@ async def restore(page, path):
     await page.locator("#restoreConfirm").click(); await page.wait_for_timeout(700)
     return preview
 
+async def water_backup_validation(browser, errors):
+    page=await phone(browser,errors)
+    try:
+        await page.goto(BASE+"/#settings")
+        await page.wait_for_function("()=>!!document.querySelector('#restore')?.onchange")
+        data={"app":"Repwright","version":1,"programs":[],"sessions":[],
+              "hydration":{"v":1,"days":{"2026-13-01":[{"id":"drink","ml":250,"at":1765195200000}]}}}
+        async def select(name):
+            await page.locator("#restore").set_input_files({"name":name,"mimeType":"application/json",
+                                                            "buffer":json.dumps(data).encode()})
+        await select("damaged-water.json")
+        await expect(page.locator(".toast")).to_contain_text("invalid water log date")
+        assert await page.locator("#restoreConfirm").count()==0
+        assert not await page.evaluate("async()=>await RWDB.get('kv','hydration')")
+        data["hydration"]["days"]["2028-02-29"]=data["hydration"]["days"].pop("2026-13-01")
+        await select("valid-water.json")
+        await page.locator("#restoreConfirm").click()
+        await expect(page.locator(".toast")).to_contain_text("Backup restored")
+        assert await page.evaluate("async()=>RWHydration.total(await RWDB.get('kv','hydration'),'2028-02-29')")==250
+    finally:
+        await page.context.close()
+    print("PASS invalid water log date refuses before preview; valid 250 mL leap-day entry restores exactly")
+
+
 async def most_recent_backup_selection(browser, errors):
     page = await phone(browser, errors)
     try:
@@ -181,6 +205,7 @@ async def main():
         await reject_invalid_workout_rows(browser, errors)
         await protect_new_device_reminder(browser, errors)
         await most_recent_backup_selection(browser, errors)
+        await water_backup_validation(browser, errors)
         a = await phone(browser, errors)
         await start(a, "Barbell bench press", "barbell-bench-press")
         await a.locator('input[data-ei="0"][data-si="0"][data-in="w"]').fill("135")

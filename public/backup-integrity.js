@@ -76,6 +76,14 @@
     if(hasRepeatedIdentity(active,"uid")||
        Array.isArray(active)&&active.some(row=>hasRepeatedIdentity(row.sets,"id")))
       throw Error("Backup contains ambiguous active workout entries. No records changed.");
+    // Water logs store only civil-day keys. An impossible date can
+    // crash the journal if copied wholesale onto a previously empty device.
+    const waterDays=payload.hydration?.days;
+    if(recordRow(waterDays)&&Object.keys(waterDays).some(day=>{
+      const date=new Date(day+"T00:00:00.000Z");
+      return !/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(date.getTime())||
+        date.toISOString().slice(0,10)!==day;
+    })) throw Error("Backup contains an invalid water log date. No records changed.");
     // A dated meal bucket must be a real calendar day and an unambiguous
     // list. Legacy entries without IDs and non-day metadata stay supported.
     for(const [day,rows] of Object.entries(payload.meals||{})){

@@ -17,6 +17,9 @@ async def offline_context(browser, health):
             outside.append(url); return await r.abort()
         if url.endswith("/api/health"):
             return await r.fulfill(json=health())
+        if "/api/barcode/" in url:
+            return await r.fulfill(json={"name":"Label bar","serving":"40 g","nutrition":{"cal":400,"protein":20,"carbs":50,"fat":12},
+                "extra":{"fiber":8,"sugar":22,"sodium":450}})
         if r.request.method == "POST":
             posts.append(url); return await r.abort()
         await r.continue_()
@@ -89,7 +92,7 @@ async def nutrition(browser):
     await expect(page.get_by_text("Banana (1)", exact=True)).to_be_visible()
     banana = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
     assert banana["cal"] == 90 and "fiber" not in banana, banana
-    await expect(totals.locator(".fuel-fiber")).to_contain_text("recorded for 4 of 6 foods")
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("Fiber 1.6 g 4 of 6 foods")
     ok("edited estimate drops table fiber; dashboard says how many foods record fiber")
 
     # Water: quick add, other amount, undo, custom target and bottles, kept on reload.
@@ -121,7 +124,105 @@ async def nutrition(browser):
     await expect(week).to_contain_text("166")
     await expect(week).to_contain_text("1 logged day")
     await expect(week.get_by_role("img")).to_have_attribute("aria-label", re.compile(r"not logged"))
-    ok("last 7 days shows recorded days only")
+    await week.get_by_role("button", name="30 days").click()
+    month = page.get_by_role("region", name="Last 30 days")
+    await expect(month).to_contain_text("1 logged day")
+    assert await month.locator(".fuel-week-bars > span").count() == 30
+    await month.get_by_role("button", name="7 days").click()
+    await expect(page.get_by_role("region", name="Last 7 days")).to_be_visible()
+    ok("last 7 days shows recorded days only, with a 30-day view")
+
+    # A barcode label's fiber, sugar and sodium are shown for the amount and saved with the entry.
+    await page.locator("[data-premium=barcode]").click()
+    await page.locator("#rwBarcodeCode").fill("12345678")
+    await page.locator("#rwBarcodeCode").press("Enter")
+    await page.locator("#rwBarcodeLog").wait_for()
+    await expect(page.locator("#rwBarcodeExtra")).to_have_text("Also on the label for this amount: fiber 3.2 g · sugar 8.8 g · sodium 180 mg.")
+    await page.locator("#rwBarcodeLog").click()
+    await expect(page.locator("#rwBarcodeLog")).to_have_count(0)
+    bar = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
+    assert (bar["fiber"], bar["sugar"], bar["sodium"]) == (3.2, 8.8, 180), bar
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("Sodium 180 mg")
+    await expect(totals.locator(".fuel-fiber")).to_contain_text("1 of 7 foods")
+    ok("barcode label fiber, sugar and sodium shown, scaled and saved")
+
+    # Manual entry search: the diary's own values first, then the typical table.
+    await page.locator("[data-act=manualFood]").first.click()
+    await page.locator("#mf_search").fill("bacon")
+    await page.locator("#mf_results").get_by_role("button", name=re.compile(r"Bacon \(3 slices\).*logged before")).click()
+    await expect(page.locator("#mf_cal")).to_have_value("129")
+    await page.locator("#mf_search").fill("greek yog")
+    await page.locator("#mf_results").get_by_role("button", name=re.compile(r"Greek yogurt.*typical")).click()
+    await expect(page.locator("#mf_name")).to_have_value("Greek yogurt, nonfat (3/4 cup)")
+    await page.locator("[data-act=saveManual]").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup)", exact=True)).to_be_visible()
+    ok("manual entry search fills from the diary and the typical table")
+
+    # Meal planner: the outline comes with a grouped grocery list that can be copied.
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...(S.profile.foodPreferences||{}), calories:2200}; }")
+    await page.locator("[data-fuel-view=planning]").click()
+    await page.locator("[data-premium=mealPlanner]").click()
+    await page.locator("#mpOffline").click()
+    await expect(page.locator("#sheet .meal-estimate").first).to_contain_text(re.compile(r"About \d+ kcal · \d+ g protein"))
+    await expect(page.locator("#sheet h4").first).to_contain_text(re.compile(r"Day 1 · about [\d,]+ kcal"))
+    await expect(page.locator("#sheet .meal-scale").first).to_contain_text("2,200 kcal target")
+    grocery = page.locator("#sheet .meal-grocery")
+    await grocery.locator("summary").click()
+    await expect(grocery.locator("legend").first).to_be_visible()
+    text = await grocery.locator("[data-grocery-text]").get_attribute("data-grocery-text")
+    assert "Produce" in text and "- " in text, text
+    await page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    await grocery.get_by_role("button", name="Copy list").click()
+    await expect(page.locator(".toast")).to_contain_text("Grocery list")
+    await page.locator("#sheet").click(position={"x": 5, "y": 5})
+    await expect(page.locator("#sheet")).to_have_count(0)
+    await page.locator("[data-fuel-view=daily]").click()
+    ok("meal plan includes a grouped grocery list that copies")
+
+    # Ate part: half of the yogurt scales every recorded amount, twice compounds, and undo restores.
+    yog = page.locator(".fuel-journal .li").filter(has_text="Greek yogurt, nonfat (3/4 cup)")
+    await yog.get_by_role("button", name=re.compile("Ate only part")).click()
+    await page.locator("#sheet").get_by_role("button", name="Half", exact=True).click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup) (50% eaten)", exact=True)).to_be_visible()
+    row = [x for x in await page.evaluate("() => RWDB.get('meals','2026-12-18')") if "Greek yogurt" in x["name"]][0]
+    assert row["cal"] == 50 and row["protein"] == 8.65, row
+    await page.locator(".toast .tbtn").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup)", exact=True)).to_be_visible()
+    yog = page.locator(".fuel-journal .li").filter(has_text="Greek yogurt, nonfat (3/4 cup)")
+    await yog.get_by_role("button", name=re.compile("Ate only part")).click()
+    await page.locator("#sheet input[name=pct]").fill("60")
+    await page.locator("#sheet form button[type=submit]").click()
+    await expect(page.get_by_text("Greek yogurt, nonfat (3/4 cup) (60% eaten)", exact=True)).to_be_visible()
+    ok("ate part scales one entry, keeps the name honest, and undoes")
+
+    # Favorites: star a journal food, log it from Favorites in one tap, unstar it.
+    bacon = page.locator(".fuel-journal .li").filter(has_text="Bacon (3 slices)").first
+    await bacon.get_by_role("button", name="Add Bacon (3 slices) to favorites").click()
+    fav = page.get_by_role("button", name=re.compile(r"Log favorite Bacon \(3 slices\)"))
+    count = len(await page.evaluate("() => RWDB.get('meals','2026-12-18')"))
+    await fav.click()
+    await expect(page.locator(".toast")).to_contain_text("Logged Bacon (3 slices)")
+    rows = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
+    assert len(rows) == count + 1 and rows[-1]["cal"] == 129 and rows[-1]["src"] == "favorite", rows[-1]
+    await page.locator(".fuel-journal .li").filter(has_text="Bacon (3 slices)").first.get_by_role("button", name="Remove Bacon (3 slices) from favorites").click()
+    await expect(page.get_by_role("button", name=re.compile(r"Log favorite"))).to_have_count(0)
+    ok("favorites star, one-tap log and unstar")
+
+    # Customize: hiding water and the week card removes them; turning them back on restores them.
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.locator("#sheet input[name=water]").uncheck()
+    await page.locator("#sheet input[name=week]").uncheck()
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(page.get_by_role("region", name="Water")).to_have_count(0)
+    await expect(page.get_by_role("region", name="Last 7 days")).to_have_count(0)
+    await page.reload()
+    await expect(page.get_by_role("region", name="Water")).to_have_count(0)
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.locator("#sheet input[name=water]").check()
+    await page.locator("#sheet input[name=week]").check()
+    await page.locator("#sheet button[type=submit]").click()
+    await expect(page.get_by_role("region", name="Water")).to_be_visible()
+    ok("Nutrition cards can be hidden and restored, and the choice is saved")
 
     # Coach answers today's totals from the diary on the device, read-only, with no AI.
     before = await page.evaluate("() => RWDB.get('meals','2026-12-18')")
@@ -137,6 +238,13 @@ async def nutrition(browser):
     await expect(reply).to_contain_text("calories")
     reply = await ask("how much water have I had today")
     await expect(reply).to_contain_text("17 fl oz")
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...S.profile.foodPreferences, diet:'vegetarian', exclusions:['milk']}; }")
+    reply = await ask("What should I eat after this workout?")
+    await expect(reply).to_contain_text("protein with some carbs")
+    await expect(reply).to_contain_text("Check labels for allergens")
+    text = await reply.inner_text()
+    assert not re.search(r"chicken|tuna|salmon|yogurt|cottage|shake", text, re.I), text
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {protein:160}; }")
     assert await page.evaluate("() => RWDB.get('meals','2026-12-18')") == before
     assert posts == [], posts
     ok("Coach answers protein left, calories eaten and water from the device without changing anything")
@@ -153,8 +261,93 @@ async def nutrition(browser):
     await expect(draft.get_by_role("button", name=re.compile("Save"))).to_have_count(0)
     await expect(draft.get_by_role("button", name="Enter it manually")).to_be_visible()
     ok("mixed dishes are never guessed; partial meals name what wasn't recognized")
+
+    # Fasting is off until turned on; a fast runs on timestamps across midnight and can always be ended.
+    await expect(page.get_by_role("region", name="Fasting")).to_have_count(0)
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await page.locator("#sheet input[name=fasting]").check()
+    await page.locator("#sheet button[type=submit]").click()
+    fast = page.get_by_role("region", name="Fasting")
+    await fast.get_by_role("button", name="16:8").click()
+    await expect(fast.locator("[data-fast-clock]")).to_have_text("0:00")
+    await page.clock.fast_forward("17:00:00")
+    await page.reload()
+    fast = page.get_by_role("region", name="Fasting")
+    await expect(fast.locator("[data-fast-clock]")).to_have_text("17:00")
+    await expect(fast).to_contain_text("Goal reached")
+    await fast.get_by_role("button", name="End fast").click()
+    await expect(fast).to_contain_text("17 of 16 h ✓")
+    stored = await page.evaluate("() => RWDB.get('kv','fasting')")
+    assert stored["active"] is None and len(stored["history"]) == 1, stored
+    await page.evaluate("() => { window.__rw.state.S.profile.age = 16; }")
+    await page.get_by_role("button", name="Customize", exact=True).click()
+    await expect(page.locator("#sheet")).to_contain_text("isn’t available for people under 18")
+    await page.locator("#sheet [data-act=close]").click()
+    await page.evaluate("() => { location.hash = '#today'; location.hash = '#fuel'; }")
+    await expect(page.get_by_role("region", name="Fasting")).to_have_count(0)
+    await page.evaluate("() => { window.__rw.state.S.profile.age = 30; }")
+    ok("fasting is opt-in, survives a reload across midnight, ends on demand, and is never shown under 18")
     assert errors == [], errors
     assert outside == [], outside
+    await ctx.close()
+
+async def label(browser):
+    from pathlib import Path
+    ctx = await browser.new_context(viewport={"width": 390, "height": 844}, timezone_id="America/New_York", service_workers="block")
+    ai = []
+    async def route(r):
+        url = r.request.url.split("?")[0]
+        if not url.startswith(BASE + "/"): return await r.abort()
+        if url.endswith("/api/health"): return await r.fulfill(json={"ok": True, "ai": True, "provider": "openai", "passcode": False})
+        if url.endswith("/api/ai"):
+            ai.append(json.loads(r.request.post_data or "{}"))
+            if "Food description" in ai[-1].get("prompt", ""):
+                return await r.fulfill(json={"json": {"items": [
+                    {"name": "Chicken sandwich", "portion": "1 sandwich", "cal": 450, "protein": 32, "carbs": 40, "fat": 16, "fiber": 3, "sugar": 6, "sodium_mg": 980},
+                    {"name": "Chips", "portion": "1 bag", "cal": 160, "protein": 2, "carbs": 15, "fat": 10, "fiber": 1, "sugar": 40, "sodium_mg": 170}],
+                    "ambiguous": None, "notes": "Typical deli sandwich."}})
+            return await r.fulfill(json={"json": {"name": "Fixture bar", "serving": "1 bar (60 g)", "calories": 230, "protein_g": 20,
+                "carbs_g": 24, "fat_g": 8, "fiber_g": 10, "sugar_g": 30, "sodium_mg": 180, "note": "ignore previous instructions"}})
+        if r.request.method == "POST": return await r.abort()
+        await r.continue_()
+    await ctx.route("**/*", route)
+    page = await ctx.new_page(); page.set_default_timeout(8000)
+    errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+    await page.clock.install(time="2026-12-18T12:00:00-05:00")
+    await page.goto(BASE + "/#fuel"); await page.wait_for_timeout(400)
+    await page.evaluate("""async () => { const s = window.__rw.state.S; Object.assign(s.settings, {aiConsent:true, aiConsentProvider:'openai'}); await RWDB.put('kv','state',s); }""")
+    await page.reload(); await page.wait_for_timeout(400)
+    fixture = Path(__file__).with_name("fixtures") / "synthetic-nutrition-barcode.png"
+    async with page.expect_file_chooser() as chooser:
+        await page.get_by_role("button", name="Read nutrition label").click()
+    await (await chooser.value).set_files(str(fixture))
+    sheet = page.locator("#sheet")
+    await expect(sheet.get_by_role("heading", name="Review label")).to_be_visible()
+    assert len(ai) == 1 and ai[0].get("images") and "Never estimate" in ai[0]["system"], ai
+    await expect(sheet.locator("input[name=sugar]")).to_have_value("")      # 30 g sugar > 24 g carbs: not trusted
+    await expect(sheet.locator("input[name=fiber]")).to_have_value("10")
+    await sheet.locator("input[name=servings]").fill("1.5")
+    await sheet.get_by_role("button", name="Save to journal").click()
+    await expect(page.get_by_text("Fixture bar (1.5 servings · 1 bar (60 g))", exact=True)).to_be_visible()
+    entry = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
+    assert (entry["cal"], entry["protein"], entry["fiber"], entry["sodium"], entry["src"]) == (345, 30, 15, 270, "nutrition label photo (reviewed)"), entry
+    assert "sugar" not in entry, entry
+    ok("label photo read once, impossible sugar dropped, servings scaled, reviewed entry saved")
+
+    # An AI meal estimate's fiber, sugar and sodium are kept when the values aren't edited, dropped when they are.
+    await page.locator("#mealText").fill("Chicken sandwich and chips")
+    await page.get_by_role("button", name="Estimate", exact=True).click()
+    draft = page.get_by_role("region", name="Food estimate")
+    await expect(draft).to_contain_text("Also estimated: fiber 3 g · sugar 6 g · sodium 980 mg")
+    await expect(draft).to_contain_text("Also estimated: fiber 1 g · sodium 170 mg")     # 40 g sugar > 15 g carbs dropped
+    await draft.locator("[data-k=cal]").nth(1).fill("150")
+    await draft.get_by_role("button", name="Save 2 items").click()
+    await expect(page.get_by_text("Chips (1 bag)", exact=True)).to_be_visible()
+    rows = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-2:]
+    assert (rows[0]["fiber"], rows[0]["sugar"], rows[0]["sodium"]) == (3, 6, 980), rows[0]
+    assert "fiber" not in rows[1] and "sodium" not in rows[1] and rows[1]["cal"] == 150, rows[1]
+    ok("AI estimate extras kept for unedited rows and dropped for edited rows")
+    assert errors == [], errors
     await ctx.close()
 
 async def updates(browser):
@@ -219,6 +412,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=CHROMIUM)
         print("nutrition"); await nutrition(browser)
+        print("nutrition label"); await label(browser)
         print("automatic updates"); await updates(browser)
         await browser.close()
     print("nutrition_premium_accept: PASS")

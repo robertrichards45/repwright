@@ -178,3 +178,13 @@ test('restore rejects unreadable saved plan phases before offering a write',asyn
   assert.equal(await verify(older,digest),'legacy');
   assert.equal(await verify(await add(older,digest),digest),'checked');
 });
+
+test('unreadable imported water dates fail before restore, while exact valid dates remain usable',async()=>{
+  const fixture={id:'drink',ml:250,at:1765195200000};
+  for(const day of ['2026-13-01','2026-02-30','not-a-date']){
+    const backup={...record(),hydration:{v:1,days:{[day]:[fixture]}}};
+    await assert.rejects(verify(backup,digest),/invalid water log date/);
+  }
+  const valid={...record(),hydration:{v:1,days:{'2028-02-29':[fixture]}}};
+  assert.equal(await verify(valid,digest),'legacy');
+});

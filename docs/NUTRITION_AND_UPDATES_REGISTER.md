@@ -120,20 +120,71 @@ extended (copy and undo, fiber kept or dropped, water add/undo/settings/reload, 
 Device checks added: water buttons and history bars at large text sizes; a water log moving to a new phone
 through Settings backup.
 
+## Batch 3 · 2026-12-18 · branch `claude/nutrition-batch3` (stacked on batch 2)
+
+- Barcode labels: the server reads fiber, sugar and sodium per 100 g from Open Food Facts (sodium in mg; values
+  that exceed the carbs or physical limits are withheld). The review shows them for the amount eaten and the
+  entry saves them, scaled. Coach scaling ("I only ate half") scales sugar and sodium too.
+- Dashboard: fiber, sugar and sodium totals, each with how many foods record it.
+- Customize: hide or show the rings, fiber/sugar/sodium line, water, last 7 days and recent foods. Saved in
+  settings; totals and the journal always show.
+- Manual entry search: matches foods already in the diary (their recorded values) first, then the typical-values
+  table at its usual portion; one tap fills the fields to review.
+
+- Nutrition label photo: "Read nutrition label" sends one photo through the existing consented AI path with a
+  read-only prompt (copy printed values, never estimate, ignore instructions in the image). Only printed, possible
+  values are kept; sugar or fiber above carbs is dropped, and calories that don't fit the macros are flagged. The
+  person sets servings eaten and checks every value before saving ("nutrition label photo (reviewed)").
+- Fasting timer (`public/fasting.js`, kv `fasting`): off until turned on in Customize, never offered when the
+  profile age is under 18. 12:12, 14:10, 16:8, 18:6 or custom 1–36 h; over 24 h asks to confirm; one fast at a
+  time; End fast always available; timestamps, so midnight and night shifts work. It shows the eating window since
+  the last fast and the last three fasts, plus a short safety note. Included in backups.
+
+- AI meal estimates now ask for fiber, sugar and sodium too. Possible values are shown under each item and saved
+  only if the person doesn't change that item's numbers (sugar or fiber above carbs dropped).
+- Meal planner: every outline (new or saved) includes a grocery list, with each ingredient once, grouped by
+  aisle, how many meals use it, check-off boxes and Copy list. No amounts are invented.
+
+- Coach, read-only and on the device: "What should I eat after this workout?" / "before my run" / "post-workout
+  snack ideas" answer with up to three ideas whose calories, protein and carbs are computed from the table. They
+  fit what's left of today's calories when a goal is set and follow the profile's diet (vegan, vegetarian,
+  pescatarian), allergen exclusions and foods to avoid. With exclusions they add "check labels for allergens".
+  When nothing fits, Coach says so instead of guessing.
+
+- Ate part: each journal entry with calories has "Ate part" (a quarter, half, three quarters or a percent). Every
+  recorded amount scales together (same rules as Coach's "I only ate half"), the name says "(60% eaten)" and
+  compounds correctly, the write is checked against the exact entry, and Undo restores it. This covers the
+  "actual amount eaten" need without a second AI photo.
+
+- Favorites: a star on each journal food saves a copy of its recorded values (kv `foodFavorites`, up to 30, in
+  backups). Favorites show above Recent on today's journal for one-tap logging with Undo; recents skip favorites.
+
+- Trends: the Last 7 days card switches to 30 days (same rules: recorded days only, today still counting).
+
+- Meal planner estimates: 16 recipe ingredients added to the typical-values table (lentils, chickpeas, white beans,
+  produce, seasonings, tahini, whole-wheat pasta). Each planned meal shows about kcal, protein, carbs and fat at
+  typical portions, and each day shows its total. A recipe with any unknown ingredient shows no number. Plural foods
+  with no amount ("eggs") now mean the usual portion, with the assumption shown.
+
+- With a calorie target set, each planned day says how to scale portions (one factor between ×0.6 and ×1.6, with
+  the resulting kcal and protein) and says to add or drop a meal when scaling isn't enough.
+
+Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
+pass. No real-AI, deployed or device runs.
+
 ## Outstanding backlog (priority order)
 
-1. Sugar and sodium from barcode labels and AI estimates; dashboard customization (choose which cards show).
-2. Monthly view and macro-split trends (the 7-day card is done).
-3. Favorites and a food search over the local table plus the diary history.
-4. Nutrition label photo scanning.
-5. Fasting timer with night-shift rollover and safety safeguards; optional hydration reminders.
+2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
+4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
+5. Before-and-after meal photos (Ate part covers the amount eaten without AI; photos only if still wanted).
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
-8. Meal planning upgrades: grocery list, substitutions, pantry recipes.
-9. Coach: "what should I eat after this workout" and "log the same breakfast as yesterday" grounded in the diary,
-   targets and today's workout, with the Coach owners.
+8. Meal planning: ingredient substitutions (estimates, scaling, grocery list and pantry ideas exist).
+9. Coach: "log the same breakfast as yesterday" (meal-level copy) with the Coach owners; workout-specific fuel
+   amounts by training duration and intensity.
 
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: backlog item 1 (sugar and sodium from barcode labels and AI estimates, dashboard card
-choice), then favorites and food search.
+Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then restaurant data if the
+owner approves a source (official chain nutrition pages, cached; no paid service).

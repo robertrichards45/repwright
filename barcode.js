@@ -50,10 +50,20 @@ function productDetails(code, payload) {
   if (macros.reduce((sum, key) => sum + (nutrition[key] ?? 0), 0) > limit.macros)
     for (const key of macros) if (key in nutrition) { delete nutrition[key]; withheld.push(key); }
   if (nutrition.cal == null) return null;
+  // Extra label facts per 100 g (sodium in mg). Shown and saved only when listed and physically possible.
+  const labelExtra = {};
+  for (const [key, field, scale, max] of [["fiber","fiber",1,limit.nutrient],["sugar","sugars",1,limit.nutrient],["sodium","sodium",1000,40000]]) {
+    const serving = validServing ? read(n[field+"_serving"]) : undefined;
+    const per100 = serving === undefined ? read(n[field+"_100g"]) : serving / grams * 100;
+    const value = Number.isFinite(per100) ? per100 * scale : undefined;
+    if (value !== undefined && value <= max) labelExtra[key] = Math.round(value * 100) / 100;
+  }
+  if (labelExtra.sugar != null && nutrition.carbs != null && labelExtra.sugar > nutrition.carbs + 1) delete labelExtra.sugar;   // sugar is part of carbs
+  if (labelExtra.fiber != null && nutrition.carbs != null && labelExtra.fiber > nutrition.carbs + 1) delete labelExtra.fiber;
   return {
     code, name:String(p.product_name_en || p.product_name || p.brands || "Packaged food").slice(0,140),
     serving:String(p.serving_size || "").slice(0,60),
-    nutrition, ...(withheld.length ? {withheld:macros.filter(key => withheld.includes(key))} : {}), source:"Open Food Facts"
+    nutrition, ...(Object.keys(labelExtra).length ? {extra:labelExtra} : {}), ...(withheld.length ? {withheld:macros.filter(key => withheld.includes(key))} : {}), source:"Open Food Facts"
   };
 }
 

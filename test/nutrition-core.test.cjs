@@ -71,3 +71,65 @@ test("week trend: recorded days only, today excluded from averages and hits",()=
   assert.equal(t.days.find(d=>d.day==="2026-12-12").cal,null);
   const none=N.weekTrend({},"2026-12-18");assert.equal(none.avgCal,null);assert.equal(none.proteinHit,null);assert.equal(none.waterHit,null);
 });
+
+test("label reader keeps printed, possible values only and flags a panel that doesn't add up",()=>{
+  const l=N.labelFromAi({name:"Protein bar",serving:"1 bar (60 g)",calories:230,protein_g:20,carbs_g:24,fat_g:8,fiber_g:"10",sugar_g:30,sodium_mg:180});
+  assert.deepEqual(l.per,{cal:230,protein:20,carbs:24,fat:8,fiber:10,sodium:180});
+  assert.equal(l.mismatch,false);assert.equal(l.serving,"1 bar (60 g)");
+  assert.equal(N.labelFromAi({protein_g:20}),null);
+  assert.equal(N.labelFromAi({calories:900,protein_g:5,carbs_g:5,fat_g:5}).mismatch,true);
+  assert.deepEqual(N.scaleLabel({cal:230,protein:20,sodium:180},1.5),{cal:345,protein:30,sodium:270});
+  assert.equal(N.scaleLabel({cal:1},0),null);
+});
+
+test("grocery list: each ingredient once per meal, counted across meals, grouped by aisle, no invented amounts",()=>{
+  const g=N.groceryList(["lentils, quinoa, spinach, olive oil","tofu, rice, spinach, olive oil, spinach"]);
+  const flat=Object.fromEntries(g.flatMap(x=>x.items.map(i=>[i.item,[x.aisle,i.count]])));
+  assert.deepEqual(flat.spinach,["Produce",2]);assert.deepEqual(flat["olive oil"],["Pantry",2]);assert.deepEqual(flat.lentils,["Beans, nuts and seeds",1]);
+  assert.match(N.groceryText(g),/- spinach \(2 meals\)/);assert.deepEqual(N.groceryList([]),[]);
+});
+
+test("meal ideas: computed totals, fit the calories left, and respect diet, exclusions and foods to avoid",()=>{
+  const post=N.mealIdeas("post",{cal:800,protein:60},{});
+  assert.equal(post.ideas.length,3);assert.ok(post.ideas.every(i=>i.cal<=900&&i.protein>0));
+  const vegan=N.mealIdeas("post",{cal:900},{diet:"vegan",exclusions:["soy"]}).ideas.map(i=>i.name);
+  assert.deepEqual(vegan,["Black beans and rice"]);
+  const pre=N.mealIdeas("pre",{cal:300},{exclusions:["peanuts","gluten"]}).ideas.map(i=>i.name);
+  assert.ok(!pre.some(n=>/peanut|oat|bagel|toast/i.test(n)),pre);
+  assert.ok(!N.mealIdeas("post",{},{avoid:"chicken, eggs"}).ideas.some(i=>/chicken|egg/i.test(i.name)));
+  const tight=N.mealIdeas("post",{cal:50},{});assert.equal(tight.overBudget,true);
+  assert.deepEqual(N.parseMealTimingQuestion("What should I eat after this workout?"),{when:"post"});
+  assert.deepEqual(N.parseMealTimingQuestion("what should i eat before my run"),{when:"pre"});
+  assert.equal(N.parseMealTimingQuestion("what should I eat"),null);
+});
+
+test("favorites: toggle by name, copy recorded values only, newest first, capped",()=>{
+  let f=N.toggleFavorite(null,{name:"Oatmeal",cal:166,protein:5.9,src:"manual",coachIntake:{}},"a");
+  assert.deepEqual(f,[{id:"a",name:"Oatmeal",cal:166,protein:5.9}]);
+  assert.equal(N.isFavorite(f,"oatmeal"),true);
+  f=N.toggleFavorite(f,{name:"oatmeal ",cal:1},"b");assert.deepEqual(f,[]);
+  assert.deepEqual(N.toggleFavorite([],{name:"No cal"},"c"),[]);
+  let many=[];for(let i=0;i<35;i++)many=N.toggleFavorite(many,{name:"F"+i,cal:i},"x"+i);
+  assert.equal(many.length,30);assert.equal(many[0].name,"F34");
+});
+
+test("trend spans 30 days when asked and only 7 or 30",()=>{
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,30).days.length,30);
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,12).days.length,7);
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,30).days[0].day,"2026-11-19");
+});
+
+test("recipe estimates need every ingredient known; plural names without an amount mean the usual portion",()=>{
+  const e=N.mealEstimate("lentils, quinoa, spinach, tomato, olive oil");
+  assert.ok(e&&e.cal>400&&e.protein>15,JSON.stringify(e));
+  assert.equal(N.mealEstimate("lentils, dragonfruit"),null);
+  assert.deepEqual(N.parseMeal("eggs").items[0].assumptions,["assumed 2"]);
+  assert.equal(N.parseMeal("egg").items[0].cal,72);
+});
+
+test("scaling a day toward the calorie target stays within 0.6 to 1.6 and says when that isn't enough",()=>{
+  assert.deepEqual(N.scaleDay({cal:1600,protein:100},2000),{factor:1.25,cal:2000,protein:125,fits:true,direction:null});
+  const short=N.scaleDay({cal:800,protein:50},2400);assert.equal(short.factor,1.6);assert.equal(short.fits,false);assert.equal(short.direction,"add");
+  assert.equal(N.scaleDay({cal:3000,protein:150},1500).direction,"remove");
+  assert.equal(N.scaleDay(null,2000),null);assert.equal(N.scaleDay({cal:1500,protein:1},0),null);
+});
