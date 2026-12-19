@@ -40,6 +40,14 @@ test('every event, lead time, level and history yields a valid plan and finite t
       if (best) assert.ok(t.km <= Math.max(best * 1.1, t.kind === 'ride' ? 15 : 5) + 1e-9, `${event} ${name} growth cap`);
       if (r.plan[i].recovery) assert.equal(t.keySession, null);
       if (t.keySession) assert.ok(t.keySession.totalSeconds > 0 && t.keySession.steps.every(s => s.seconds > 0));
+      for (const lifts of [[], [1, 3, 5], [1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 5, 6]]) {
+        const wk = E.weekSchedule(t, lifts);
+        assert.equal(wk.filter(d => d.kind === 'long').length, 1, `${event} one long session`);
+        const sum = wk.reduce((a, d) => a + (d.km || 0), 0);
+        assert.ok(wk.every(d => d.km === null || (Number.isFinite(d.km) && d.km > 0)), `${event} finite distances`);
+        assert.ok(sum <= t.km + 1 && sum >= t.km - Math.max(1, t.km * .45), `${event} ${name} schedule total ${sum} vs ${t.km}`);
+        assert.ok(wk.filter(d => d.kind).length <= Math.max(2, t.sessions));
+      }
     }
     const adj = E.adjustForMissed(r, 3, start + Math.floor(r.weeks / 2) * 7 * DAY);
     assert.equal(adj.eventDate, r.eventDate);

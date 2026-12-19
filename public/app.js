@@ -11580,6 +11580,22 @@ function cardioEfforts(now = Date.now()) {
   }
   return out;
 }
+// This week's runs/rides placed around this week's lifting days, with each day's logged distance.
+function eventWeekSchedule(tw, efforts) {
+  const E = window.RWEventPrep, p = prog();
+  if (!E?.weekSchedule || !tw) return null;
+  let lifts = [];
+  try { lifts = p ? blockFor(p, curWeek()).days.filter(isLift).map(d => d.dow) : []; } catch {}
+  const sched = E.weekSchedule(tw, lifts);
+  if (!sched) return null;
+  const monday = mondayOf(trainingDate()).getTime();
+  return sched.map(d => {
+    const date = new Date(monday + ((d.dow + 6) % 7) * 864e5), key = ymd(date);
+    const doneKm = efforts.filter(x => x.kind === tw.kind && ymd(new Date(x.date)) === key).reduce((a, x) => a + x.km, 0);
+    return {...d, date:key, doneKm:Math.round(doneKm * 10) / 10};
+  });
+}
+const EVENT_SESSION_LABEL = {long:"Long", key:"Key session", easy:"Easy"};
 // Compact event countdown for Today: shown only when an event is saved and still ahead.
 function eventTodayCard() {
   const E = window.RWEventPrep, g = S.eventGoal;
@@ -11592,8 +11608,14 @@ function eventTodayCard() {
   const hist = E.weeklyHistory(cardioEfforts(), kind, Date.now(), 8), tw = E.weekTargets(plan, hist, i, {level:S.profile?.experience});
   const miles = S.settings.units !== "kg", d = km => `${Math.round((miles ? km / 1.609344 : km) * 10) / 10} ${miles ? "mi" : "km"}`;
   const pctDone = tw ? Math.min(100, Math.round(hist[0].km / tw.km * 100)) : 0;
+  const todayKey = ymd(trainingDate()), plannedToday = tw ? eventWeekSchedule(tw, cardioEfforts())?.find(x => x.date === todayKey) : null;
+  const verb = kind === "ride" ? "Ride" : "Run";
+  const todayLine = plannedToday?.kind ? (plannedToday.doneKm > 0 ? `${verb} today done: ${d(plannedToday.doneKm)}.`
+    : `${verb} today: ${EVENT_SESSION_LABEL[plannedToday.kind]}${plannedToday.km ? ` ${d(plannedToday.km)}` : ""}${plannedToday.minutes ? `, about ${plannedToday.minutes} min` : ""}${plannedToday.afterLifting ? " (after lifting)" : ""}.`)
+    : tw ? `No ${kind === "ride" ? "ride" : "run"} planned today.` : "";
   return `<section class="fp-card" aria-label="Event countdown on Today"><div class="fp-card-hd"><h3>${ic("cal",18)} ${esc(plan.label)}</h3><a class="fp-link" href="#event">Plan ${ic("chev",14)}</a></div>
     <p class="fp-sub"><b>${days} day${days === 1 ? "" : "s"} to go</b> · Week ${i + 1} of ${plan.weeks}, ${esc(w.phase)}${w.recovery ? " (recovery)" : ""}${w.checkpoint ? " · test week" : ""}</p>
+    ${todayLine ? `<p class="fp-sub" style="margin:4px 0"><b>${esc(todayLine)}</b></p>` : ""}
     ${tw ? `<div class="fp-prog-txt"><span>${d(hist[0].km)} of ${d(tw.km)} this week</span><div class="fp-bar"><i style="width:${pctDone}%"></i></div></div>` : ""}
     ${next && (next.recovery || next.phase === "taper") && prog() ? `<p class="fp-sub" style="margin-top:8px">Next week is a ${next.recovery ? "recovery" : "taper"} week for your event. Lighter lifting helps you arrive fresh.</p><div class="fp-row"><button class="fp-btn sm" data-act="lighterWeek">Make next week lighter</button></div>` : ""}</section>`;
 }
@@ -11652,6 +11674,10 @@ VIEWS.event = () => {
   ${tw ? `<section class="card stack" aria-label="This week's targets"><h3 style="margin:0">This week's ${kind === "ride" ? "riding" : "running"}</h3>
     <p style="margin:0"><b>${dshow(tw.km)}</b> over ${tw.sessions} sessions · longest ${dshow(tw.longKm)}</p>
     ${tw.keySession ? `<p style="margin:0">Key session: <b>${esc({sprint:"Sprints", pyramid:"Pyramid intervals", threshold:"Threshold intervals", aerobic:"Long easy aerobic", tabata:"Tabata", variable:"Variable intervals"}[tw.keySession.format] || tw.keySession.format)}</b>, about ${Math.round(tw.keySession.totalSeconds / 60)} min (${tw.keySession.rounds} work ${tw.keySession.rounds === 1 ? "block" : "rounds"}). Keep the other sessions easy.</p>` : `<p style="margin:0">Recovery week: all sessions easy, no hard intervals.</p>`}
+    ${(() => { const wk = eventWeekSchedule(tw, efforts); if (!wk) return "";
+      return `<div class="list" aria-label="This week's schedule">${wk.map(x => `<div class="li"><span class="grow"><b>${DOWL[x.dow]}</b><span class="small mute">${x.kind
+        ? `${EVENT_SESSION_LABEL[x.kind]}${x.km ? ` · ${dshow(x.km)}` : ""}${x.minutes ? ` · about ${x.minutes} min` : ""}${x.afterLifting ? " · after lifting" : ""}`
+        : x.lift ? "Lifting" : "Rest"}</span></span>${x.kind && x.doneKm > 0 ? `<span class="tag">✓ ${dshow(x.doneKm)}</span>` : ""}</div>`).join("")}</div>`; })()}
     ${tw.reachWarning ? `<p class="small" style="margin:0;color:var(--warn)">${esc(tw.reachWarning)}</p>` : ""}
     ${kind === "run" && effort ? (() => { const pg = E.paceGuide(effort), rng = ([a, b]) => `${pshow(a).split(" per")[0]}–${pshow(b)}`;
       return `<details><summary>Your paces</summary><div class="stack" style="gap:4px;margin-top:6px">
