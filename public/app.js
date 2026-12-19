@@ -11518,6 +11518,17 @@ VIEWS.event = () => {
     <label class="f">Its time (minutes)<input type="number" step="any" min="0" id="evMin" value="${esc(g.recentMin || "")}"></label></div>
     ${effort && !g.recentKm ? `<p class="small mute" style="margin:0">Your best logged run in 90 days: ${dshow(effort.km)} in ${E.formatTime(effort.seconds)}. <button type="button" class="btn sm" id="evUseLog">Use it</button></p>` : ""}
     <div class="row"><button class="btn pri">Save event</button>${g.event ? `<button type="button" class="btn ghost" id="evClear">Remove event</button>` : ""}</div></form>
+  ${!g.event ? (() => {
+    let topLift = null;
+    for (const id of [...new Set(SESS.filter(x => !x.completionOnly && x.start > Date.now() - 84 * 864e5).flatMap(x => (x.exercises || []).filter(e => e.kind === "strength" && !e.skipped && e.exId).map(e => e.exId)))]) {
+      const grp = progressStrengthGroups(id).filter(x => x.basis !== "each").sort((a, b) => b.points.length - a.points.length)[0];
+      if (grp && grp.points.length >= 4 && (!topLift || grp.points.length > topLift.n)) topLift = {id, name:exOf(id).n, n:grp.points.length, current:Math.max(...grp.points.slice(-3).map(p => p.estimate))};
+    }
+    const ideas = E.suggestEvents({goals:S.profile?.goals || [], efforts, topLift, level:S.profile?.experience});
+    const kg = S.settings.units === "kg";
+    return ideas.length ? `<section class="card stack" aria-label="Event ideas"><h3 style="margin:0">Ideas for you</h3>${ideas.map(x => `<div class="li"><span class="grow"><b>${esc(x.label)}${x.targetLb ? ` · ${Math.round((kg ? x.targetLb * KG : x.targetLb) * 10) / 10} ${kg ? "kg" : "lb"}` : ""}</b><span class="small mute">${esc(x.why)} In ${x.weeks} weeks.</span></span>
+      <button type="button" class="btn sm" data-ev-idea="${esc(x.event)}" data-ev-date="${ymd(x.date)}" data-ev-lift="${esc(x.liftId || "")}" data-ev-target="${x.targetLb ? Math.round((kg ? x.targetLb * KG : x.targetLb) * 10) / 10 : ""}">Use</button></div>`).join("")}
+      <p class="small mute" style="margin:0">Choosing one fills in the form. Nothing is saved until you press Save event.</p></section>` : ""; })() : ""}
   ${plan && !plan.ok ? (plan.reason === "date-passed" && g.saved ? `<section class="card stack" aria-label="Event finished"><h2 style="margin:0">How did your ${esc(E.EVENTS[g.event]?.label || "event")} go?</h2>
     <p style="margin:0">Record your result so your next plan starts from it, then pick your next goal. An easy week before hard training again helps you recover.</p>
     <div class="row"><a class="btn" href="#fitnesstests">Record my result</a><button type="button" class="btn ghost" id="evNext">Set my next event</button></div></section>`
@@ -11571,6 +11582,12 @@ VIEWS.event.after = () => {
     await saveState(); render(); toast("Event saved");
   };
   $("#evType").addEventListener("change", () => { $("#evLiftRow").hidden = $("#evType").value !== "strength-milestone"; });
+  document.querySelectorAll("[data-ev-idea]").forEach(btn => btn.addEventListener("click", () => {
+    $("#evType").value = btn.dataset.evIdea; $("#evDate").value = btn.dataset.evDate;
+    $("#evLiftRow").hidden = btn.dataset.evIdea !== "strength-milestone";
+    if (btn.dataset.evLift) { $("#evLift").value = btn.dataset.evLift; $("#evTarget").value = btn.dataset.evTarget; }
+    $("#evType").scrollIntoView({block:"center"}); toast("Filled in. Check the date, then save.");
+  }));
   $("#evNext")?.addEventListener("click", () => { $("#evDate").value = ""; $("#evDate").focus(); toast("Choose your next event and date."); });
   $("#evClear")?.addEventListener("click", async () => { delete S.eventGoal; await saveState(); render(); });
   $("#evUseLog")?.addEventListener("click", () => { const b = window.RWEventPrep.bestRecentEffort(cardioEfforts(), "run"); if (b) { const mi = $("#evKm").dataset.unit === "mi"; $("#evKm").value = Math.round((mi ? b.km / 1.609344 : b.km) * 100) / 100; $("#evMin").value = Math.round(b.seconds / 6) / 10; } });

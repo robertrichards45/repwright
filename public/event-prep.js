@@ -32,6 +32,9 @@
     ocr: {minWeeks:4, taper:() => 1}, strength: {minWeeks:4, taper:() => 1}, general: {minWeeks:2, taper:() => 1},
   };
 
+  // Profile experience values (program.js TRAINING_LEVELS) mapped onto three scaling levels.
+  const normLevel = l => ["new", "returning", "beginner"].includes(l) ? "beginner"
+    : ["advanced", "competitive", "professional"].includes(l) ? "advanced" : "intermediate";
   const round = (n, p = 0) => { const f = 10 ** p; return Math.round(n * f) / f; };
   const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
@@ -105,7 +108,7 @@
     const recent = done.length ? done.reduce((a, h) => a + h.km, 0) / done.length : 0;
     const bestWeek = done.reduce((a, h) => Math.max(a, h.km), 0);
     const peakKm = ev.kind === "ride" ? Math.max(100, (dist || 60) * 1.6)
-      : Object.entries(PEAK_KM).reduce((a, [d, k]) => dist >= Number(d) - .5 ? k : a, Math.max(15, dist * 4)) * ({beginner:.7, advanced:1.25}[opts.level] || 1);
+      : Object.entries(PEAK_KM).reduce((a, [d, k]) => dist >= Number(d) - .5 ? k : a, Math.max(15, dist * 4)) * ({beginner:.7, advanced:1.25}[normLevel(opts.level)] || 1);
     const startKm = recent || (ev.kind === "ride" ? 30 : Math.max(8, dist * 1.5));
     let km = startKm + (peakKm - startKm) * Math.max(0, Math.min(1, (w.volume - .7) / .3));
     if (bestWeek) km = Math.min(km, bestWeek * 1.1);
@@ -172,7 +175,7 @@
   // Each returns explicit work/recovery steps so cardio is never squeezed into strength sets.
   const step = (type, seconds, effort, extra = {}) => ({type, seconds:round(seconds), effort, ...extra});
   function intervals(format, opts = {}) {
-    const lvl = ["beginner", "intermediate", "advanced"].includes(opts.level) ? opts.level : "intermediate";
+    const lvl = normLevel(opts.level);
     const scale = {beginner:.75, intermediate:1, advanced:1.2}[lvl];
     const warm = [step("warmup", 300, "easy")], cool = [step("cooldown", 300, "easy")];
     let main;
@@ -277,6 +280,27 @@
     return {status, current:round(current, 1), target:targetLb, projected, weeksLeft:round(weeksLeft, 1), slope:round(slope, 2), neededPerWeek:round(needed, 2), weeksLogged:n};
   }
 
+  // Event ideas when none is set, from the athlete's goals and what they actually log. Suggestions only;
+  // nothing is saved until the athlete picks one and presses Save.
+  function suggestEvents({goals = [], efforts = [], topLift = null, now = Date.now(), level} = {}) {
+    const out = [], add = (event, weeks, why, extra = {}) => { if (!out.some(x => x.event === event)) out.push({event, label:EVENTS[event].label, weeks, date:new Date(startOfDay(now) + weeks * 7 * DAY), why, ...extra}); };
+    const recent = efforts.filter(e => e.date > now - 90 * DAY && e.date <= now);
+    const longest = kind => recent.filter(e => e.kind === kind).reduce((a, e) => Math.max(a, e.km), 0);
+    const run = longest("run"), ride = longest("ride"), beginner = normLevel(level) === "beginner";
+    if (run >= 10) add("half-marathon", 14, `Your longest recent run is ${round(run, 1)} km, a solid base for a half marathon.`);
+    else if (run >= 5) add("10k", 10, `You've run ${round(run, 1)} km recently; a 10K is a natural next step.`);
+    else if (run > 0) add("5k", 8, "You're already running; a 5K gives those runs a target.");
+    if (ride >= 20) add(ride >= 60 ? "cycling-century" : "cycling-event", ride >= 60 ? 16 : 10, `Your longest recent ride is ${round(ride)} km.`);
+    if (topLift && (goals.includes("strength") || goals.includes("powerlifting")) && topLift.current > 0) {
+      const target = Math.ceil(topLift.current * (beginner ? 1.1 : 1.05) / 5 - 1e-9) * 5;
+      add("strength-milestone", 12, `A 12-week goal for ${topLift.name}: about ${beginner ? 10 : 5}% above your current estimate.`, {liftId:topLift.id, targetLb:target});
+    }
+    if (goals.includes("conditioning") && !run) add("5k", 10, "A 5K is a clear, measurable endurance goal.");
+    if (!out.length && (goals.includes("fatloss") || goals.includes("general") || goals.includes("consistency") || !goals.length))
+      add("5k", beginner ? 10 : 8, beginner ? "A walk-run 5K is a friendly first event and builds a steady routine." : "A 5K gives regular cardio a clear target date.");
+    return out.slice(0, 3);
+  }
+
   // One read-only summary for Coach and other agents: what the athlete is training for, where they are,
   // and this week's targets. Pure; the caller passes the saved goal and normalized efforts.
   function eventSummary(goal, efforts, now = Date.now(), opts = {}) {
@@ -293,7 +317,7 @@
       warnings:[...plan.warnings, ...(t?.reachWarning ? [t.reachWarning] : [])], standardNote:plan.standardNote};
   }
 
-  const api = Object.freeze({eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
+  const api = Object.freeze({normLevel, suggestEvents, eventSummary, strengthForecast, zoneMinutes, intensityBalance, EVENTS, pacePerKm, predictTime, formatTime, estimateDuration, toKm, cardioKind, bestRecentEffort, weeklyHistory, weekTargets, hrZones, intervals, planEvent, adjustForMissed});
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RWEventPrep = api;
 })(typeof window !== "undefined" ? window : globalThis);

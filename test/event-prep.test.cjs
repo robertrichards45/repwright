@@ -173,3 +173,27 @@ test('zone minutes by set average and intensity balance', () => {
   assert.equal(E.intensityBalance(E.zoneMinutes([{bpm:135, minutes:30}], z), 'base'), null);
   assert.equal(E.zoneMinutes([], null), null);
 });
+
+test('profile experience levels map to scaling levels', () => {
+  assert.equal(E.normLevel('new'), 'beginner'); assert.equal(E.normLevel('returning'), 'beginner');
+  assert.equal(E.normLevel('experienced'), 'intermediate'); assert.equal(E.normLevel('competitive'), 'advanced');
+  assert.equal(E.normLevel(undefined), 'intermediate');
+  assert.ok(E.intervals('sprint', {level:'new'}).rounds < E.intervals('sprint', {level:'professional'}).rounds);
+});
+
+test('event suggestions follow logged history and goals', () => {
+  const now = start + 50 * DAY;
+  const runs = km => [{kind:'run', km, seconds:km * 330, date:now - 5 * DAY}];
+  assert.equal(E.suggestEvents({efforts:runs(12), now})[0].event, 'half-marathon');
+  assert.equal(E.suggestEvents({efforts:runs(6), now})[0].event, '10k');
+  assert.equal(E.suggestEvents({efforts:runs(3), now})[0].event, '5k');
+  assert.equal(E.suggestEvents({efforts:[{kind:'run', km:12, date:now - 200 * DAY}], goals:['muscle'], now}).length, 0);
+  const st = E.suggestEvents({goals:['strength'], topLift:{id:'back-squat', name:'Back squat', current:301}, now});
+  assert.equal(st[0].event, 'strength-milestone'); assert.equal(st[0].targetLb, 320); assert.equal(st[0].liftId, 'back-squat');
+  assert.equal(E.suggestEvents({goals:['strength'], topLift:{id:'x', name:'X', current:200}, level:'new', now})[0].targetLb, 220);
+  const fresh = E.suggestEvents({goals:['general'], level:'new', now});
+  assert.equal(fresh[0].event, '5k'); assert.match(fresh[0].why, /walk-run/); assert.equal(fresh[0].weeks, 10);
+  const multi = E.suggestEvents({goals:['strength', 'conditioning'], efforts:[...runs(6), {kind:'ride', km:70, date:now - DAY}], topLift:{id:'b', name:'Bench', current:200}, now});
+  assert.deepEqual(multi.map(x => x.event), ['10k', 'cycling-century', 'strength-milestone']);
+  assert.ok(multi.every(x => x.date > now));
+});

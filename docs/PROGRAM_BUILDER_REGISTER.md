@@ -197,4 +197,12 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
   - **Stress tests** in `test/event-prep-matrix.test.cjs`, part of `npm test`. They cover every event, 1–52 week lead times, three levels, four histories and missed-week adjustment, over 500 plans and 1,000 weekly targets. Checks: phase order, taper last, volume bounds, long ≤ total, the 10% cap, no key session in recovery weeks, interval validity, HR-zone and prediction sanity, and a fuzzed strength forecast with no NaN.
   - **After the event:** Today hides the card, and Train for an event asks how it went. It links to Fitness tests to record the result and offers to set the next event, with a reminder to take an easy week first.
 - Batch 8 done: **time in each heart-rate zone** for the last 7 days, from the average heart rate already stored on each cardio set (entered by hand or imported from Apple Health by `syncHeartRate`). `RWEventPrep.zoneMinutes` assigns each set to the zone of its average and is labeled an estimate. `intensityBalance` compares the easy share (Zone 2 or below) with the phase's target (base 80%, build and peak 75%, taper 70%). It flags "too hard" or "no intensity", and only when at least 60 minutes have heart rate logged.
-- Next: priority 4 personalized recommendations (suggest an event type from goals and history when none is set). For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.
+- Batch 9 done:
+  - **Event ideas** (`RWEventPrep.suggestEvents`). With no event set, up to three ideas come from the profile goals and real logs:
+    - run distance ladder: 5K, then 10K, then half marathon;
+    - a ride-based cycling event;
+    - a strength milestone about 5% (beginners 10%) above the most-logged lift's current estimate, rounded up to 5 lb;
+    - a walk-run 5K for general or fat-loss goals.
+    - "Use" fills in the form only; nothing is saved until Save.
+  - **Fixed:** profile experience values were never mapped, so everyone scaled as intermediate. `normLevel` now maps new and returning to beginner, intermediate and experienced to intermediate, and advanced, competitive and professional to advanced.
+- Next: polish of the Builder UI for event weeks, and a long-run session preview with pace guidance from the athlete's own data. For Coach (other session): `strengthForecast` can be called with `progressStrengthGroups(id)` points. The Apple Watch app is not started. The widget and the Health save are not yet verified on the device.

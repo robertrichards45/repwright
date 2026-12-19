@@ -13,7 +13,16 @@ async def main():
           for(let i=0;i<6;i++){const t=n-(6-i)*7*d+3600e3, w=225+i*5;
             await RWDB.put('sessions','sq'+i,{id:'sq'+i,name:'Lower',start:t,end:t+2400e3,setCount:3,volumeLb:w*15,source:'repwright',
               exercises:[{exId:'back-squat',name:'Back squat',kind:'strength',sets:[0,1,2].map(()=>({t:'n',w:String(w),u:'lb',r:'5',done:true}))}]});}}""")
+        await pg.evaluate("async()=>{const s=window.__rw.state.S;await RWDB.put('kv','state',{...s,profile:{...s.profile,goals:['strength'],experience:'intermediate'}});}")
         await pg.reload()
+        await expect(pg.locator("#evLiftRow")).to_be_hidden()
+        ideas = pg.locator("[aria-label='Event ideas']")
+        await expect(ideas).to_contain_text("Strength milestone")
+        await ideas.locator("[data-ev-idea='strength-milestone']").click()
+        assert await pg.input_value("#evType") == "strength-milestone" and await pg.input_value("#evLift") == "back-squat"
+        assert float(await pg.input_value("#evTarget")) == 310.0, await pg.input_value("#evTarget")
+        assert (await pg.evaluate("async()=>(await RWDB.get('kv','state')).eventGoal")) is None  # nothing saved yet
+        await pg.select_option("#evType", "5k")
         await expect(pg.locator("#evLiftRow")).to_be_hidden()
         await pg.select_option("#evType", "strength-milestone")
         await expect(pg.locator("#evLiftRow")).to_be_visible()
@@ -33,5 +42,5 @@ async def main():
         assert saved["liftId"] == "back-squat" and saved["targetLb"] == 400, saved
         assert not errors, errors
         await b.close()
-    print("PASS strength goal: lift row toggles, required fields, reached, on-track and unlikely forecasts from logged squats, saved goal")
+    print("PASS strength goal: idea fills form without saving, lift row toggles, required fields, reached, on-track and unlikely forecasts from logged squats, saved goal")
 asyncio.run(main())
