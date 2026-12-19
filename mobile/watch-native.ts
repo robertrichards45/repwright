@@ -16,11 +16,12 @@ export function watchPayload(message: unknown): string | null {
   const l = m.live && typeof m.live === 'object' ? m.live : null;
   const now = Date.now();
   const restEnd = Number.isFinite(l?.restEnd) && l.restEnd > now && l.restEnd < now + 3 * 3600e3 ? Math.round(l.restEnd) : undefined;
+  const restStart = restEnd && Number.isFinite(l?.restStart) && l.restStart < restEnd && restEnd - l.restStart <= 2 * 3600e3 ? Math.round(l.restStart) : undefined;
   const payload = {
     today: t ? { name: text(t.name, 60), when: text(t.when, 20), minutes: num(t.minutes), exercises: num(t.exercises),
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
-      target: text(l.target, 60), restEnd, next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000) } : undefined,
+      target: text(l.target, 60), restEnd, restStart, next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000) } : undefined,
     updated: now,
   };
   const json = JSON.stringify(payload);

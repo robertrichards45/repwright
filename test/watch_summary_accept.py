@@ -39,11 +39,17 @@ async def main():
             assert live["exercise"] == "Barbell bench press" and live["set"] == 2 and live["sets"] == 3, live
             assert live["target"] == "185 lb × 8" and live["next"] == "Seated cable row" and live["completed"] == 1 and live["total"] == 5, live
             assert (await msgs())[-1]["today"]["when"] == "Now"
+            assert live["restEnd"] is None and live["restStart"] is None, live
+            rest_at = await pg.evaluate("""async()=>{const a=await RWDB.get('kv','active');const at=Date.now()-20000;a.exercises[0].sets[0].at=at;a.restEnd=at+90000;a.restFor='Barbell bench press';
+              await RWDB.put('kv','active',a);return at;}""")
+            await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.ACTIVE"); await pg.wait_for_timeout(800)
+            resting = (await msgs())[-1]["live"]
+            assert resting["restStart"] == rest_at and resting["restEnd"] == rest_at + 90000, resting
             count = len(await msgs())
             await pg.wait_for_timeout(1500)
             assert len(await msgs()) == count, "unchanged state is not re-sent"
             assert not errors, errors
             await ctx.close()
         await b.close()
-    print("PASS watch summary: today's plan when idle, live exercise/set/target/next/progress in a workout, deduplicated, nothing without the watch flag")
+    print("PASS watch summary: today's plan when idle, live exercise/set/target/next/progress in a workout, rest start and end for the countdown ring, deduplicated, nothing without the watch flag")
 asyncio.run(main())

@@ -1085,6 +1085,9 @@ function watchSummary() {
         minutes:estMinutes(day), exercises:day.items.filter(i => i.kind !== "warmup").length, done, planned}
     : {name:p ? "Rest day" : "No program yet", when:"Today", done, planned};
   let live = null;
+  // Rest is timed from the last logged set (see the rest timer), so the watch can draw how much is left.
+  const lastAt = list => { const at = Math.max(0, ...list.flatMap(e => (e.sets || []).filter(z => z.done && Number.isFinite(z.at)).map(z => z.at)));
+    return at && at < restEnd && restEnd - at <= 2 * 3600e3 ? at : null; };
   if (ACTIVE) {
     const list = ACTIVE.exercises.filter(e => !e.skipped), work = e => (e.sets || []).filter(z => z.t !== "w");
     const at = list.findIndex(e => work(e).some(z => !z.done));
@@ -1096,7 +1099,8 @@ function watchSummary() {
       const reps = e.kind === "cardio" ? (z?.min ? `${z.min} min` : e.target?.reps || "") : (z?.r || e.target?.reps || "");
       live = {workout:ACTIVE.name, exercise:e.name || exOf(e.exId)?.n, set:si + 1, sets:sets.length,
         target:[weight, reps && (weight ? `× ${reps}` : String(reps))].filter(Boolean).join(" "),
-        restEnd:restEnd > Date.now() ? restEnd : null, next:list[at + 1]?.name || "", completed, total};
+        restEnd:restEnd > Date.now() ? restEnd : null, restStart:restEnd > Date.now() ? lastAt(list) : null,
+        next:list[at + 1]?.name || "", completed, total};
     } else live = {workout:ACTIVE.name, exercise:"All sets done", completed, total, next:"Finish on your iPhone"};
   }
   return {today, live};
