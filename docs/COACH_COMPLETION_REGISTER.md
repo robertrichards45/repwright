@@ -335,6 +335,32 @@ no false completion claims).
   (currently the server's "dialogue" model). Next lever needs the owner: try a stronger model for the Coach task
   (model switch + cost per request), then re-measure with new budget.
 
+### Model evaluation and hybrid routing (owner directive 2026-12-19; budget $15)
+| | gpt-4.1-mini (run 6, B25) | gpt-4.1 (run 8, B27) |
+|---|---|---|
+| Whole-app conversations a001–a040, turns correct | 157/172 (91.3%) | 161/172 (93.6%) |
+| … excluding verified AI-service outages | 157/172 | 161/169 (95.3%) — 3 outage turns |
+| Conversations fully correct | 31/40 | 33/40 |
+| Requests / estimated cost (harness, 2x margin) | 194 / $0.67 | 188 / $3.35 |
+| Estimated cost per conversation | ~$0.017 | ~$0.084 |
+Code differed slightly (B26–B27 landed between the runs), so the gain is partly the fixes. Latency wasn't measured
+reliably in these runs (log lines are printed in batches); the harness now records seconds per turn.
+Remaining gpt-4.1 failures were mostly the app's: a tool written as `{"food_log":{…}}`, a combined weight+waist
+command the device doesn't parse, a forget command for a note that doesn't exist. Decision: **hybrid**, not a
+permanent switch — economical model for everyday turns, stronger model for turns that lean on context or reasoning.
+
+- B28: **hybrid model routing** — the app marks complex turns `tier:"strong"` (corrections, references, several
+  instructions, plan/schedule talk, a waiting review or queued actions, warning signs, long messages, and every
+  block retry); the server routes them to `<PROVIDER>_MODEL_DIALOGUE_STRONG` (falls back to the dialogue model when
+  unset; usage still recorded as dialogue). **Structured conversation state** sent with every AI turn: lift in the
+  conversation, lift being done, waiting review, recent changes and their status, queued actions, warning signs.
+  **Safety hold**: after a warning sign (chest pain/tightness, shortness of breath, dizziness, fainting, arm/jaw
+  numbness, palpitations) any minimising reply ("it's probably nothing", "I feel better, can I keep going") gets the
+  on-device stop-and-get-checked answer and never reaches the AI (`coach_safety_hold_accept`). Tools written as keys
+  are read; body measurements are logged one per command. Harness: seconds and cost per turn, outage turns counted
+  separately, safety-critical turns flagged; five expectations corrected where the app was right (documented inline in
+  `test/coach_dialogues.py`); new held-out set 3 (`test/coach_dialogues_new.py`, b001–b040, committed before any run).
+
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
   * **Dot (reminders):** Coach can read workout reminders but not change them. Please expose one verified writer
