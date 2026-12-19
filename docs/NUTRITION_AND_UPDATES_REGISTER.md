@@ -173,6 +173,23 @@ Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_pre
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
+### Nutrition screen redesign, pass 1 (branch claude/nutrition-premium-ui)
+
+Display only: no saved field, data key or action changed.
+- Totals card: when a calorie goal is set, a Goal − Food = Left strip under the ring; macro tiles colour-matched to
+  the split bar (protein amber, carbs blue, fat purple); carbs and fat show their share of calories; goals use
+  thousands separators.
+- Add food moved directly under the totals (was below water, fasting and the week chart). Estimate is the primary
+  button, favorites and recent foods come first, and the five tools are one scrollable row of pills. The AI photo
+  disclosure stays visible before any photo is taken, as a compact note.
+- Food journal: header shows the day's calories; each row is name and macros with calories on the right, and the
+  actions (edit, favorite, ate part, remove) are quiet 44 px icon buttons with their full spoken labels.
+- Water, fasting and the 7/30-day trend now follow the journal.
+- Next pass (needs a data change and the migration gate): group the journal by meal (breakfast, lunch, dinner,
+  snacks), which needs a meal or time field on new entries.
+- Tests: npm test; nutrition_premium, nutrition, nutrition_review and coach_manual_food_sync browser suites, plus 29
+  other food-related suites. Not physically verified.
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).

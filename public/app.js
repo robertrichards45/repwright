@@ -14110,13 +14110,13 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
     return missing && missing === items.length ? "Not recorded" : Math.round(sum).toLocaleString() + unit;
   };
   const incomplete = Object.values(tot).some(row => row.missing);
-  const metric = (key, label, target, unit) => {
+  const metric = (key, label, target, unit, note = "") => {
     const {sum,missing} = tot[key];
     const known = !items.length || missing < items.length;
     const pct = target && known ? Math.max(0,Math.min(100,Math.round(sum / target * 100))) : 0;
     return `<div class="fuel-metric">
       <span>${label}</span><strong>${labelForTotal(key,unit)}</strong>
-      ${target ? `<small>Goal ${target}${unit}${missing && known ? " · recorded only" : ""}</small>` : ""}
+      ${target ? `<small>Goal ${Number(target).toLocaleString()}${unit}${missing && known ? " · recorded only" : ""}</small>` : note ? `<small>${note}</small>` : ""}
       ${target && known ? `<progress value="${pct}" max="100" aria-label="${label} goal progress"></progress>` : ""}
     </div>`;
   };
@@ -14152,7 +14152,8 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
           <div class="fuel-split-key"><span><i class="p"></i>Protein ${split.protein}%</span><span><i class="c"></i>Carbs ${split.carbs}%</span><span><i class="f"></i>Fat ${split.fat}%</span></div></div>`:""}
         ${!t.cal&&!t.protein?'<a class="small fuel-goal-link" href="#profile">Set calorie and protein goals</a>':""}</div>
     </div>`:"";
-  return `<div class="stack fuel-view">
+  const eatenCal=Math.round(tot.cal.sum), journalCal=items.length&&calKnown?`${eatenCal.toLocaleString()} kcal · `:"";
+  return `<div class="stack fuel-view fuel-v2">
   <header class="fuel-heading"><h1>Nutrition</h1><div class="fuel-date" aria-label="Journal date">
     <button class="btn sm" data-act="fuelDay" data-d="-1" aria-label="Previous day">‹</button>
     <b>${fuelDate === ymd() ? "Today" : esc(fmtDate(parseYmd(fuelDate)))}</b>
@@ -14160,30 +14161,33 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   </div></header>
   <div class="fuel-nav" role="group" aria-label="Nutrition views"><button type="button" data-fuel-view="daily" aria-pressed="true">Daily log</button><button type="button" data-fuel-view="planning" aria-pressed="false">Meal planning</button></div>
   <section class="stack fuel-panel" data-fuel-panel="daily" aria-label="Daily log">
-  <div class="row"><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button><button class="btn sm ghost" data-act="customizeFuel" type="button">Customize</button></div>
   <section class="card fuel-dashboard" aria-label="Nutrition totals">
     ${fuelCardHidden("rings")?"":dashboard}
+    ${t.cal&&calKnown?`<div class="fuel-budget" role="img" aria-label="Goal ${t.cal.toLocaleString()} minus food ${eatenCal.toLocaleString()} equals ${t.cal-eatenCal>=0?(t.cal-eatenCal).toLocaleString()+" kcal left":(eatenCal-t.cal).toLocaleString()+" kcal over"}">
+      <div><b>${t.cal.toLocaleString()}</b><span>Goal</span></div><i aria-hidden="true">−</i><div><b>${eatenCal.toLocaleString()}</b><span>Food</span></div><i aria-hidden="true">=</i>
+      <div class="${eatenCal>t.cal?"over":"left"}"><b>${Math.abs(t.cal-eatenCal).toLocaleString()}</b><span>${eatenCal>t.cal?"Over":"Left"}</span></div></div>`:""}
     ${metric("cal","Calories",t.cal," kcal")}
     <div class="fuel-macro-grid">
-      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g")}${metric("fat","Fat",null," g")}
+      ${metric("protein","Protein",t.protein," g")}${metric("carbs","Carbs",null," g",split?`${split.carbs}% of kcal`:"")}${metric("fat","Fat",null," g",split?`${split.fat}% of kcal`:"")}
     </div>
     ${fuelCardHidden("extras")?"":fiberLine}
     ${incomplete ? '<p class="small mute">Some foods are missing nutrition values. Totals include only recorded amounts.</p>' : ""}
   </section>
-  ${fuelCardHidden("water")?"":hydrationCard()}
-  ${fuelCardHidden("week")?"":nutritionWeekCard()}
-  ${fastingCard()}
-  <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button><input type="file" accept="image/*" id="labelPhoto" hidden></div>
+  <section class="card stack fuel-entry" aria-label="Add food"><div class="row between fuel-entry-head"><h2>Add food</h2><span class="row fuel-entry-opts"><button class="btn sm ghost" id="chooseFuelDate" data-act="chooseFuelDate" type="button">Choose journal date</button><button class="btn sm ghost" data-act="customizeFuel" type="button">Customize</button></span></div>
+  <div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn pri" data-act="mealText">Estimate</button></div>
   ${favs.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a favorite"><span class="small mute">Favorites</span><div class="fuel-recent-list">${favs.map(f=>
     `<button type="button" class="fuel-chip" data-act="logFavorite" data-name="${esc(f.name)}" aria-label="Log favorite ${esc(f.name)}, ${Math.round(f.cal)} calories"><b>★ ${esc(f.name.length>34?f.name.slice(0,33)+"…":f.name)}<small> · ${Math.round(f.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   ${recent.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
     `<button type="button" class="fuel-chip" data-act="relogFood" data-day="${esc(day)}" data-id="${esc(entry.id||"")}" aria-label="Log ${esc(entry.name)} again, ${Math.round(entry.cal)} calories"><b>${esc(entry.name.length>34?entry.name.slice(0,33)+"…":entry.name)}<small> · ${Math.round(entry.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button><input type="file" accept="image/*" id="labelPhoto" hidden></div>
   <div class="row fuel-utilities"><button class="btn sm ghost" data-premium="savedMeals">${ic("star",16)} Saved meals</button>
   ${RWNutritionReview.mealClipFrame?'<button type="button" class="btn sm ghost" data-act="mealClipFrame">Choose meal clip</button>':""}</div>
-  <p class="small mute" style="margin:0">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
+  <p class="small mute fuel-ai-note">Preview a meal photo on this device before deciding whether to estimate it. Estimates use AI with your consent. If you continue, the photo goes to ${providerLabel()} for this estimate and BeyondRep does not keep it on its server. Review and edit the estimate before saving. Manual entry works offline.</p></section>
   <div id="foodAI"></div>
-  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li"><span class="grow"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num" style="font-size:calc(20px * var(--ts,1))">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span>${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}">Edit</button>`:""}${foodValueRecorded(f,"cal")&&f.id&&window.RWNutrition?.isFavorite?`<button class="btn sm ghost fuel-star" type="button" data-act="favFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-pressed="${RWNutrition.isFavorite(FAVS,f.name)}" aria-label="${RWNutrition.isFavorite(FAVS,f.name)?"Remove":"Add"} ${esc(f.name)} ${RWNutrition.isFavorite(FAVS,f.name)?"from":"to"} favorites">${RWNutrition.isFavorite(FAVS,f.name)?"★":"☆"}</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}">Ate part</button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
+  <section class="card list fuel-journal"><div class="row between"><h2>Food journal</h2><span class="small mute">${journalCal}${items.length} ${items.length === 1 ? "item" : "items"}</span></div>${items.length ? items.map((f, i) => `<div class="li fuel-row"><span class="grow fuel-row-main"><b>${esc(f.name)}</b><span class="small mute">${coachIntakeLabel(f)?esc(coachIntakeLabel(f))+" · ":""}${foodLogFields.slice(1).map(([key,label,short])=>foodValueRecorded(f,key) ? Math.round(foodNum(f[key])) + short : label + " not recorded").join(" · ")}${f.src ? " · " + esc(f.src) : ""}</span></span><span class="num fuel-row-cal${foodValueRecorded(f,"cal")?" has-cal":""}">${foodValueRecorded(f,"cal") ? Math.round(foodNum(f.cal)) : "Calories not recorded"}</span><span class="fuel-row-acts">${RWDB.canCorrectManualFoodEntry?.(f)?`<button class="btn sm ghost" type="button" data-act="editManualFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" data-i="${i}" aria-label="Edit ${esc(f.name)}"><span aria-hidden="true">✎</span></button>`:""}${foodValueRecorded(f,"cal")&&f.id&&window.RWNutrition?.isFavorite?`<button class="btn sm ghost fuel-star" type="button" data-act="favFood" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-pressed="${RWNutrition.isFavorite(FAVS,f.name)}" aria-label="${RWNutrition.isFavorite(FAVS,f.name)?"Remove":"Add"} ${esc(f.name)} ${RWNutrition.isFavorite(FAVS,f.name)?"from":"to"} favorites">${RWNutrition.isFavorite(FAVS,f.name)?"★":"☆"}</button>`:""}${foodValueRecorded(f,"cal")&&f.id?`<button class="btn sm ghost" type="button" data-act="ateFoodPart" data-day="${esc(fuelDate)}" data-id="${esc(f.id)}" aria-label="Ate only part of ${esc(f.name)}"><span aria-hidden="true">½</span></button>`:""}<button class="btn sm ghost" data-act="delFood" data-i="${i}" aria-label="Remove">✕</button></span></div>`).join("") : `<div class="empty">Nothing logged.${fuelDate===ymd()&&(FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length?` <button type="button" class="btn sm" data-act="copyYesterdayFood">Copy yesterday’s ${((n)=>n===1?"food":n+" foods")((FOOD[ymd(addDays(parseYmd(fuelDate),-1))]||[]).length)}</button>`:""}</div>`}</section>
+  ${fuelCardHidden("water")?"":hydrationCard()}
+  ${fastingCard()}
+  ${fuelCardHidden("week")?"":nutritionWeekCard()}
     <details class="card stack fuel-files"><summary>Food log files</summary><p class="small mute">Import a CSV with Date and Calories columns or download a copy of your food log.</p>
       <div class="row"><label class="btn">Import food CSV<input type="file" accept=".csv,text/csv" id="foodCsv" hidden></label><button class="btn" data-act="exportFood">Export food CSV</button></div>
     </details>
