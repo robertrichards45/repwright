@@ -16224,6 +16224,11 @@ async function coachActiveWorkoutTurn(q,text,parsed,{voice=false}={}){
       return post(preview.message),true;
     }
     if(preview.base===Number(m[1]))return post(`${preview.exercise} is already set to ${preview.base} ${units}. Nothing changed.`),true;
+    // A big jump with no lift named ("drop it to 85" while bench is at 180) is more likely about another lift: ask.
+    if(preview.base>0&&Math.abs(Number(m[1])-preview.base)/preview.base>0.3&&!coachToolRun){
+      if(!coachCapture&&cloudCoachUsable()&&await coachCloudInstead(q))return true;
+      return post(`${preview.exercise} is at ${preview.base} ${units}. Did you mean ${m[1]} ${units} for ${preview.exercise}, or another lift? Name the lift and I’ll change it. Nothing changed.`),true;
+    }
     return await offerCoachLoadStep(q,{delta:Math.round((Number(m[1])-preview.base)*100)/100}),true;
   }
   // Sets up or down for one lift today: "add 2 sets to lunges", "take a set off squats".
