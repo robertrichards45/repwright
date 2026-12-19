@@ -45,6 +45,15 @@ has(app, "value: 'beyondrep:' + m.id", "Health delete targets BeyondRep's own sy
   has(wm, "remainingComplicationUserInfoTransfers > 3", "complication budget reserve");
   has(wm, "didReceiveUserInfo", "phone receives taps queued on the watch");
   has(app, "deliverWatchQueue();", "queued watch taps delivered once the web app is ready"); }
+// Live Activity: the attributes type is declared twice (app module and widget extension); ActivityKit pairs them by
+// name, so the fields must match exactly or updates silently stop.
+{ const fields = src => { const m = src.match(/struct BeyondRepWorkoutAttributes: ActivityAttributes \{([\s\S]*?)\n\}/);
+    return m ? m[1].split("\n").map(l => l.replace(/\/\/.*$/, "").trim()).filter(l => l.startsWith("var ")).join(";") : ""; };
+  const mod = fields(read("mobile/modules/beyondrep-live-activity/ios/BeyondRepLiveActivityModule.swift"));
+  const wid = fields(read("mobile/targets/widget/WorkoutActivity.swift"));
+  check(mod.length > 0 && mod === wid, "Live Activity attributes match between the app module and the widget");
+  has(read("mobile/app.config.js"), "NSSupportsLiveActivities: true", "Live Activities declared in Info.plist with the widget");
+  has(read("mobile/targets/widget/index.swift"), "WorkoutLiveActivity()", "Live Activity registered in the widget bundle"); }
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
 has(native, "requiresOnDeviceRecognition: true", "require on-device recognition");
 has(native, "continuous: false", "one-shot recognition");

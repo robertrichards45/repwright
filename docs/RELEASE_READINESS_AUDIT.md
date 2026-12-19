@@ -37,7 +37,8 @@ The authoritative text is in the owner's private checklists. The Checklist 1 rec
 - **RW-35.01 (native entitlements and signed build):** partly addressed. CI now checks the bundle ID, build number, arm64 architecture, that the watch app and complication are embedded, and that each bundle has a privacy manifest. A full signed-entitlement listing still needs the archive's log or the owner's device.
 - **RW-35.02 (iPhone and Watch HR, workout sync, duplicates, lock screen, Live Activities, App Intents):**
   - Built and simulated: workout save with sync identifiers and no duplicates, the watch app, the complication, the widget and Log set.
-  - Genuinely unfinished: Live Activities (a lock-screen workout card) and App Intents (Siri and Shortcuts). The checklist asks to test what's supported; these are new native features, so they were not built without the owner deciding they're wanted.
+  - Live Activities: built after the owner chose them (2026-12-19). Simulated and compiled; not yet seen on a device.
+  - Genuinely unfinished: App Intents (Siri and Shortcuts). This is a new native feature, held for the owner's decision.
 - **RW-P56.05 (reconcile Apple Health, Watch and other data by source IDs):**
   - Done: BeyondRep's own workouts carry the source ID `beyondrep:<id>`, and imported heart rate is labelled as measured.
   - Unfinished: merging workouts recorded by other apps. Blocked on owner scope.

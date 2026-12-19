@@ -24,6 +24,10 @@
     "app-group-write-failed": "The widget's shared storage couldn't be written",
     "workout-changed": "The workout changed before the watch tap arrived",
     "workout-ended": "A watch tap arrived after the workout ended",
+    "live-disabled": "Live Activities are turned off for BeyondRep",
+    "live-unsupported": "This iPhone can't show Live Activities (iOS 16.2 or later is needed)",
+    "live-failed": "iOS refused to show the workout on the Lock Screen",
+    "live-invalid": "The Lock Screen card got a workout it couldn't read",
     "set-not-saved": "The set from the watch couldn't be saved",
   };
   // What the owner can do about it, in the iPhone's own words. Causes with no owner action are left out.
@@ -37,6 +41,7 @@
     "app-group-write-failed": "Install the latest TestFlight build; if it persists, remove and re-add the widget.",
     "no-reply": "Close and reopen BeyondRep, then run the checks again.",
     "some-not-scheduled": "Turn workout reminders off and on again in Settings.",
+    "live-disabled": "iPhone Settings → BeyondRep → turn on Live Activities.",
   };
   const fixText = cause => FIX_TEXT[cause] || "";
   const causeText = cause => CAUSE_TEXT[cause] || (cause ? String(cause) : "Failed");
@@ -127,6 +132,14 @@
         : wd.ok ? row("widget", "Home Screen widget", "pass", "Last update written" + (wd.at ? " " + ago(wd.at, now) : ""), "physical")
         : row("widget", "Home Screen widget", "fail", causeText(wd.cause), "physical", wd.cause));
     }
+
+    // Lock Screen and Dynamic Island card
+    const la = st && st.liveActivity, lr = latest("liveActivity");
+    if (st && st.liveActivity === null) rows.push(row("liveActivity", "Lock Screen workout card", "unverified", "This iPhone build doesn't include it", "physical"));
+    else if (la && la.enabled === false) rows.push(row("liveActivity", "Lock Screen workout card", "fail", causeText("live-disabled"), "physical", "live-disabled"));
+    else if (lr && !lr.ok) rows.push(row("liveActivity", "Lock Screen workout card", "fail", causeText(lr.cause), "physical", lr.cause));
+    else if (lr && lr.ok) rows.push(row("liveActivity", "Lock Screen workout card", "pass", "Last update accepted" + (lr.at ? " " + ago(lr.at, now) : "") + ". Check the Lock Screen to confirm it shows", "physical"));
+    else if (st) rows.push(row("liveActivity", "Lock Screen workout card", "unverified", "Start a workout, then lock the phone to see it", "physical"));
 
     const recent = log.filter(e => e && !e.ok && now - (e.at || 0) < 7 * DAY);
     rows.push(recent.length ? row("errors", "Integration problems this week", "fail", recent.length + " (latest: " + causeText(recent[recent.length - 1].cause) + ")", "automated")

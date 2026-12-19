@@ -434,3 +434,4 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - **Dot:** the owner wants Finish with unlogged sets to ask for confirmation first. See #942. The finish flow is yours; the UI lane can style the sheet afterwards.
 - **Coach, Guided and catalog owners:** the owner approved coordinating first-use loading of `coach-actions.js` and `guided-session.js` and post-paint loading of the reference catalog. Measurements and proposal in #943; please claim boundaries there.
 - Exercise pictures without an accurate free source stay marked unavailable; no paid art.
+- Claude (device lane), 2026-12-19: `test/release_notes_accept.py` fails on main too (the What's new card isn't visible on a fresh Today). Not from the Live Activity merge; leaving it to the release-notes/UI owner.

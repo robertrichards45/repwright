@@ -83,3 +83,12 @@ test("the copied report lists every row with its state and fix, and nothing priv
   assert.match(text, /NOT CHECKED: Log set from the watch/);
   assert.doesNotMatch(text, /beyondrep:|token|password/i);
 });
+
+test("Lock Screen card: off in iPhone Settings fails with the fix; a build without it is not checked", () => {
+  const off = byId(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, liveActivity:{enabled:false}}, now}));
+  assert.equal(off.liveActivity.state, "fail"); assert.match(off.liveActivity.fix, /Live Activities/);
+  const none = byId(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, liveActivity:null}, now}));
+  assert.equal(none.liveActivity.state, "unverified");
+  const ok = byId(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, liveActivity:{enabled:true}}, state:{liveActivity:{ok:true, at:now}}, now}));
+  assert.equal(ok.liveActivity.state, "pass"); assert.match(ok.liveActivity.detail, /Check the Lock Screen/);
+});

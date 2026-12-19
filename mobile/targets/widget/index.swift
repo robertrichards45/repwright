@@ -134,5 +134,6 @@ struct TodayWidget: Widget {
 struct BeyondRepWidgets: WidgetBundle {
   var body: some Widget {
     TodayWidget()
+    WorkoutLiveActivity()
   }
 }

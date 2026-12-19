@@ -276,3 +276,10 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Deleting a finished workout removes it from Apple Health after the Undo window (`deleteWorkout`, flag `healthWorkoutDelete`, kv queue entry `op:"delete"`). Undo cancels it. There's no permission prompt; only BeyondRep's own sync identifier is targeted.
 - CI: the unsigned iPhone and watch compile now runs on any PR touching `mobile/**`. Bridge source checks went from 73 to 79.
 - Tests: `device_recovery_sim_accept` adds the delete and undo scenarios. Simulated and source-checked only.
+
+## Batch 19: Live Activity for the active workout (owner choice, 2026-12-19)
+- Lock Screen and Dynamic Island card showing the workout, exercise, "Set x of y · target", sets done, what's next, and a rest countdown drawn natively (`Text(timerInterval:)`).
+- Widget extension: `targets/widget/WorkoutActivity.swift` (`BeyondRepWorkoutAttributes`, `WorkoutLiveActivity`) registered in the bundle. App module: `modules/beyondrep-live-activity` (`available`, `sync`). `NSSupportsLiveActivities` is added with the widget, so no new App ID or profile is needed.
+- Web: `liveActivityState()` reuses the watch's live state; `pushLiveActivity()` sends only on change, ends on finish or when switched off; the first message after a launch ends any card left by a crash. Settings switch `liveActivity` (default on). Bridge flag `liveActivity`; device-check row; `NATIVE_FEATURES` entry; `nativeUpdateMissing` now treats only a missing flag as an older build.
+- Limit: no push server, so the card updates while BeyondRep runs; the rest countdown runs on its own.
+- Tests: `test/live_activity_accept.py` (12 checks), device-check unit test, and a bridge source check that the two attributes declarations match (82 checks). Simulated and compiled only.
