@@ -2,7 +2,7 @@
 
 Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.test.cjs --write`. Do not edit by hand.
 
-43 application functions: 34 supported, 5 partial, 1 missing, 3 excluded on purpose.
+44 application functions: 35 supported, 5 partial, 1 missing, 3 excluded on purpose.
 
 | Domain | Function | Read | Write | Verify | Undo | How Coach reaches it | Risk | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -30,6 +30,7 @@ Generated from `public/coach-capabilities.js` by `node test/coach-capabilities.t
 | History | Delete a past workout | — | — | — | — | ui | excluded | excluded (irreversible; History screen only) |
 | Nutrition | A day's food diary and totals | yes | — | — | — | read:nutrition | routine | supported |
 | Nutrition | Log food from a description (Coach's estimate, reviewed) | — | yes | yes | yes | tool:food_log | confirm | supported |
+| Nutrition | Restaurant menu nutrition (published values) and what to order | yes | — | — | — | read:restaurant | routine | supported (Chick-fil-A verified; other chains pending) |
 | Nutrition | Log a previously saved portion again | — | yes | yes | yes | command | confirm | supported |
 | Nutrition | Change, remove or move a diary entry | yes | yes | yes | yes | command | confirm | supported |
 | Nutrition | Daily calorie and macro targets | yes | yes | yes | yes | read:nutrition+tool:nutrition_target | confirm | partial (Coach sets and uses them; not yet shown on the Nutrition screen (Dot's area)) |

@@ -13819,6 +13819,60 @@ function mealTimingAnswer(when){
 ${ideas.map(i=>`• ${i.name}: about ${i.cal} kcal, ${i.protein} g protein, ${i.carbs} g carbs`).join("\n")}
 Typical values; your portions may differ.${prefs.diet&&prefs.diet!=="any"||prefs.exclusions?.length||prefs.avoid?" These follow the food choices in your fitness profile.":""}${prefs.exclusions?.length?" Check labels for allergens.":""}`;
 }
+// "What can I order at Chick-fil-A?": ideas from the chain's own published nutrition that fit what's left today and
+// the profile's diet and foods to avoid. Read-only; a chain without published data in BeyondRep is said plainly.
+function restaurantRemaining(){
+  const items=FOOD[ymd()]||[], t=targets(), eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
+  return {cal:t.cal?Math.max(0,t.cal-eaten("cal")):NaN,protein:t.protein?Math.max(0,t.protein-eaten("protein")):NaN};
+}
+function restaurantAnswer(question){
+  const R=window.RWRestaurants;
+  if(question.pending)return `I don’t have published nutrition for ${question.pending} in BeyondRep yet, so I won’t guess. Their official nutrition guide has the numbers; tell me what you’re considering and I can log it as an estimate.`;
+  const prefs=S.profile.foodPreferences||{}, remaining=restaurantRemaining(), r=R.orderIdeas(question.chain,remaining,prefs,3);
+  if(!r)return "I don’t have that restaurant’s published nutrition yet.";
+  const left=[Number.isFinite(remaining.cal)?`${Math.round(remaining.cal).toLocaleString()} calories`:"",Number.isFinite(remaining.protein)?`${Math.round(remaining.protein)} g protein`:""].filter(Boolean).join(" and ");
+  if(!r.ideas.length)return prefs.diet==="vegan"?`I don’t have verified vegan details for ${r.chain.name}’s menu, so I won’t suggest anything. Check their allergen and ingredient guide.`:
+    `Nothing on ${r.chain.name}’s menu in BeyondRep fits your food choices, so I won’t guess. Their nutrition guide lists everything.`;
+  return `At ${r.chain.name}${left?`, with ${left} left today`:""}:${r.overBudget?" nothing fits what’s left, so these are the lightest options.":""}
+${r.ideas.map(x=>`• ${x.parts.map(p=>p.name).join(" + ")}: ${x.cal} kcal, ${x.protein} g protein, ${x.carbs} g carbs, ${x.fat} g fat, ${Math.round(x.sodium).toLocaleString()} mg sodium`).join("\n")}
+Published by ${r.chain.name}, read ${r.chain.retrieved}; sauces and dressings are extra. Confirm allergens with the restaurant. Log any of these from Nutrition → Restaurants.`;
+}
+function restaurantMenuSheet(){
+  const R=window.RWRestaurants, day=fuelDate;
+  const ui=sheet(`<h3>Restaurants</h3><p class="small mute">Nutrition published by each restaurant, with the date BeyondRep read it. Values can change; customizations may differ.</p>
+    <div class="seg" role="group" aria-label="Restaurant">${R.CHAINS.map((c,i)=>`<button type="button" data-chain="${esc(c.id)}" aria-pressed="${i===0}">${esc(c.name)}</button>`).join("")}</div>
+    <label class="f">Search the menu<input type="search" id="rmSearch" autocomplete="off" placeholder="e.g. grilled nuggets"></label>
+    <div id="rmResults" class="stack" aria-live="polite"></div>
+    <p class="small mute">Coming next: ${esc(R.PENDING.slice(0,6).join(", "))} and more. Until then, log those with Manual entry or a description.</p>
+    <button class="btn ghost" type="button" data-act="close">Close</button>`);
+  let chain=R.CHAINS[0].id, rows=[];
+  const draw=()=>{
+    const q=$("#rmSearch",ui).value.trim();
+    rows=q?R.search(q,chain,40):R.CHAINS.find(c=>c.id===chain).items.slice(0,40).map(r=>R.search(r[0],chain,1)[0]).filter(Boolean);
+    const c=R.CHAINS.find(x=>x.id===chain);
+    $("#rmResults",ui).innerHTML=rows.length?rows.map((it,i)=>`<div class="li"><span class="grow"><b>${esc(it.name)}</b><span class="small mute">${esc(it.category)} · ${esc(it.serving)} · ${Math.round(it.protein)}P · ${Math.round(it.carbs)}C · ${Math.round(it.fat)}F · ${Math.round(it.sodium).toLocaleString()} mg sodium</span></span>
+      <span class="num">${Math.round(it.cal)}</span><button type="button" class="btn sm" data-rm-log="${i}" aria-label="Log ${esc(it.name)}">Log</button></div>`).join("")+
+      `<p class="small mute">Source: <a href="${esc(c.source)}" target="_blank" rel="noopener">${esc(c.name)} nutrition</a>, read ${esc(c.retrieved)}.</p>`:
+      `<p class="small mute">No match on ${esc(c.name)}’s menu in BeyondRep.</p>`;
+  };
+  for(const b of $$("[data-chain]",ui))b.onclick=()=>{chain=b.dataset.chain;for(const x of $$("[data-chain]",ui))x.setAttribute("aria-pressed",String(x===b));draw();};
+  $("#rmSearch",ui).oninput=draw;
+  $("#rmResults",ui).onclick=async e=>{
+    const btn=e.target.closest("[data-rm-log]");if(!btn||btn.disabled)return;
+    const it=rows[+btn.dataset.rmLog];if(!it)return;
+    if(route()!=="fuel"||fuelDate!==day){toast("The journal day changed. Open Restaurants again.");return;}
+    const entry={id:uid(),name:`${it.chainName} ${it.name}`.slice(0,120),cal:it.cal,protein:it.protein,carbs:it.carbs,fat:it.fat,sodium:it.sodium,fiber:it.fiber,sugar:it.sugar,
+      src:`${it.chainName} published nutrition (read ${it.retrieved})`};
+    btn.disabled=true;
+    try{
+      FOOD[day]=await RWDB.appendFoodEntries(day,[entry]);
+      const saved=(await RWDB.get("meals",day))?.find?.(x=>x?.id===entry.id);
+      if(!saved){toast("Couldn’t verify that entry. Check your journal.");btn.disabled=false;return;}
+      closeSheet();render();toast(`Logged ${entry.name}`,()=>undoFoodAdds(day,[saved]));
+    }catch{toast("Couldn’t log that. Try again.");btn.disabled=false;}
+  };
+  draw();
+}
 // Undo for one-tap food adds: removes exactly those entries while they are unchanged.
 async function undoFoodAdds(day,entries){
   try{
@@ -14086,7 +14140,7 @@ VIEWS.fuel = () => { if (!S.settings.nutritionOn) return `<div class="card empty
   ${fuelCardHidden("week")?"":nutritionWeekCard()}
   ${fastingCard()}
   <section class="card stack fuel-entry"><h2>Add food</h2><div class="row fuel-estimate"><input type="text" id="mealText" aria-label="Describe a meal" placeholder="Describe it: 2 eggs, toast, black coffee"><button class="btn" data-act="mealText">Estimate</button></div>
-  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button><input type="file" accept="image/*" id="labelPhoto" hidden></div>
+  <div class="fp-tools fuel-tools"><button type="button" class="fp-tool" id="takeMealPhoto">${ic("camera",20)}<b>Take meal photo</b></button><button type="button" class="fp-tool" id="chooseMealPhoto">${ic("image",20)}<b>Choose meal photo</b></button><input type="file" accept="image/*" id="mealPhoto" hidden><input type="file" accept="image/*" id="mealPhotoReplacement" hidden><input type="file" accept="image/*" id="mealPhotoMorePicker" hidden><button class="fp-tool" data-premium="barcode">${ic("sets",20)}<b>Scan barcode</b></button><button class="fp-tool" data-act="manualFood">${ic("plus",20)}<b>Manual entry</b></button><button type="button" class="fp-tool" data-act="readLabel">${ic("image",20)}<b>Read nutrition label</b></button>${window.RWRestaurants?`<button type="button" class="fp-tool" data-act="restaurantMenu">${ic("fuel",20)}<b>Restaurants</b></button>`:""}<input type="file" accept="image/*" id="labelPhoto" hidden></div>
   ${favs.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a favorite"><span class="small mute">Favorites</span><div class="fuel-recent-list">${favs.map(f=>
     `<button type="button" class="fuel-chip" data-act="logFavorite" data-name="${esc(f.name)}" aria-label="Log favorite ${esc(f.name)}, ${Math.round(f.cal)} calories"><b>★ ${esc(f.name.length>34?f.name.slice(0,33)+"…":f.name)}<small> · ${Math.round(f.cal)} kcal</small></b></button>`).join("")}</div></div>`:""}
   ${recent.length&&!fuelCardHidden("recent")?`<div class="fuel-recent" aria-label="Log a recent food again"><span class="small mute">Recent</span><div class="fuel-recent-list">${recent.map(({day,entry})=>
@@ -18446,6 +18500,14 @@ const COACH_READS={
     return {date:day,entries:items.map(f=>({name:f.name,cal:f.cal,protein:f.protein,carbs:f.carbs,fat:f.fat})),totals:Object.fromEntries(Object.entries(tot).map(([k,v])=>[k,Math.round(v)])),
       dailyTargets:S.nutritionTargets||null};
   },
+  restaurant(a){
+    const R=window.RWRestaurants;if(!R)return {error:"restaurant data unavailable"};
+    const chain=R.findChain(String(a?.chain||""));
+    if(!chain)return {error:"no published nutrition in BeyondRep for that restaurant",available:R.CHAINS.map(c=>c.name)};
+    const items=(a?.query?R.search(String(a.query),chain.id,25):chain.items.map(r=>R.search(r[0],chain.id,1)[0]).filter(Boolean)).slice(0,40);
+    return {restaurant:chain.name,source:chain.source,retrieved:chain.retrieved,note:"published values; allergens not included",
+      items:items.map(i=>({name:i.name,category:i.category,serving:i.serving,cal:i.cal,protein:i.protein,carbs:i.carbs,fat:i.fat,sodium:i.sodium,meatless:i.meatless||undefined}))};
+  },
   body(){return {units:S.settings.units,profileWeightLb:S.profile?.weightLb||null,measurements:(Array.isArray(S.body)?S.body:[]).slice(-12)};},
   plan(a){
     const p=prog();if(!p)return {error:"no saved plan"};
@@ -22000,6 +22062,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (nutritionQuestion) { await coachPost(q, nutritionStatusAnswer(nutritionQuestion)); return true; }
   const timingQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWNutrition?.parseMealTimingQuestion?.(q) : null;
   if (timingQuestion) { await coachPost(q, mealTimingAnswer(timingQuestion.when)); return true; }
+  const restaurantQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWRestaurants?.parseRestaurantQuestion?.(q) : null;
+  if (restaurantQuestion) { await coachPost(q, restaurantAnswer(restaurantQuestion)); return true; }
   const liftRevision=coachLiftReviewRevision(q);
   if(liftRevision){await reviseCoachFutureLift(q,liftRevision);return true;}
   const equipmentCap=C.parseEquipmentCap(q);
@@ -27691,6 +27755,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "fuelTrendSpan": fuelTrendSpan=b.dataset.span==="30"?30:7; if(route()==="fuel")render(); break;
+    case "restaurantMenu": if(route()==="fuel"&&window.RWRestaurants)restaurantMenuSheet();break;
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;
     case "waterSettings": if(route()==="fuel"&&window.RWHydration)waterSettingsSheet();break;
     case "relogFood": {
