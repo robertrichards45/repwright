@@ -9,7 +9,7 @@ from pathlib import Path
 BUNDLE = "com.robert.repwright"
 WIDGET = BUNDLE + ".workout-widget"
 WATCH = BUNDLE + ".watchkitapp"
-COMPLICATION = WATCH + ".complication"
+COMPLICATION = WATCH + ".widget"
 APP_GROUP = "group.com.robert.repwright"
 
 

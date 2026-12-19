@@ -6,7 +6,7 @@ module.exports = {
   type: 'watch-widget',
   name: 'BeyondRepComplication',
   displayName: 'BeyondRep',
-  bundleIdentifier: '.watchkitapp.complication',
+  bundleIdentifier: '.watchkitapp.widget',
   deploymentTarget: '10.0',
   colors: {
     $accent: { color: '#D20F2A', darkColor: '#D20F2A' },
