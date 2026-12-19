@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import MediaPlayer
+import MusicKit
 import UIKit
 
 // Like Alice, use the system player; no streaming API key and no external navigation.
@@ -10,8 +11,17 @@ public class BeyondRepMusicModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepMusic")
 
+    // Ask with the media library first; if iPhone answers without showing anything (owner report 2026-12-19: no
+    // pop-up and no Media & Apple Music switch in Settings), ask again through MusicKit, which presents the same
+    // Apple Music permission on current iOS versions.
     AsyncFunction("authorize") { (promise: Promise) in
-      MPMediaLibrary.requestAuthorization { status in promise.resolve(status == .authorized) }
+      MPMediaLibrary.requestAuthorization { status in
+        if status == .authorized { promise.resolve(true); return }
+        Task { @MainActor in
+          let music = await MusicAuthorization.request()
+          promise.resolve(music == .authorized || MPMediaLibrary.authorizationStatus() == .authorized)
+        }
+      }
     }.runOnQueue(.main)
 
     // Why access is missing, so the app can say exactly what to change: "denied" (the person said no; Settings
