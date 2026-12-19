@@ -322,6 +322,18 @@ no false completion claims).
   instead of logging them. B26: any `beyondrep-<tool>` fence is read as that tool; times like "4:00 AM local time" or
   4 are accepted; those promises trigger the retry; prompt rules to log food and body measurements right away and to
   treat "stop changing my workout without asking" as the auto-apply setting.
+- 2026-12-19 real-AI run 7 (after B26; workout conversations d001–d100; 585 requests, ~$2.20, cumulative **~$9.99 of
+  $10 — budget used up**): **502/551 turns correct (91%)**, 64/100 conversations fully correct; 68 of 115 instructions
+  applied directly, 13 more reviewed. About 12 failures are the test's own expectations (workout already fit the time,
+  Friday had passed, dips need missing equipment, a plan review the user had just approved) or the AI service briefly
+  failing (7 turns); counting those as correct gives ~93%. The rest are the AI's own judgment: losing which lift "it"
+  or "them" means, re-sending a change on "ok", answering instead of acting ("do the first one you said"), and
+  minimising warning signs once ("it's probably nothing"). B27: "drop it to 85" while bench is at 180 (a >30% jump
+  with no lift named) now asks or goes to the AI instead of setting bench to 85.
+  **Status:** whole-app 91% and workout 91% of turns on unseen conversations; 98% not reached. The on-device and
+  app-side fixes have mostly run their course: the remaining errors are the model's conversational judgment
+  (currently the server's "dialogue" model). Next lever needs the owner: try a stronger model for the Coach task
+  (model switch + cost per request), then re-measure with new budget.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
