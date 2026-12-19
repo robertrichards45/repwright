@@ -13929,7 +13929,7 @@ async function adaptiveNutritionContext(request){
   const proposal=A.suggest(estimate,{goals:[request.goal],current,age,eligible:true,heightIn:profile.heightIn,today:changedOn,
     lastChangeDate:state.adaptiveNutritionLastChange?.date});
   const receipt={today:request.today,windowDays:request.windowDays,goal:request.goal,eligible:true,dates,fingerprint};
-  return {estimate,proposal,current,receipt,changedOn,expected:RWDB.adaptiveNutritionSnapshot(state,food,dates)};
+  return {estimate,proposal,current,receipt,changedOn,weightUnit:state.settings?.bodyWeightUnit,expected:RWDB.adaptiveNutritionSnapshot(state,food,dates)};
 }
 async function refreshAdaptiveNutrition(){
   const stored=await RWDB.get("kv","state");
@@ -13967,7 +13967,7 @@ async function reviewAdaptiveNutrition(request,action){
   if(action==="remember")return commitAdaptiveNutrition(ctx,null,()=>route()==="fuel"&&S.settings.nutritionOn);
   if(action!=="target"||ctx.proposal.none||ctx.proposal.target!==request.expectedTarget)return {ok:false,message:"Your target or review changed. Review the latest records."};
   const target=ctx.proposal.target;
-  const dialog=sheet(`<h3>Review calorie target</h3><p>${esc(A.describe(ctx.estimate))}</p><dl class="builder-metrics adaptive-target-metrics"><div><dt>Current</dt><dd>${ctx.current?esc(ctx.current.toLocaleString())+" kcal":"Not set"}</dd></div><div><dt>Proposed</dt><dd>${esc(target.toLocaleString())} kcal</dd></div></dl><p>${esc(A.proposalMessage(ctx.proposal))}</p><p class="small mute">Confirm to update your daily calorie target. Protein and the food diary retain their saved values.</p><p role="status" id="adaptiveSaveStatus"></p><div class="row"><button class="btn pri" id="adaptiveSaveTarget">Save calorie target</button><button class="btn" data-act="close">Cancel</button></div>`);
+  const dialog=sheet(`<h3>Review calorie target</h3><p>${esc(A.describe(ctx.estimate,{weightUnit:ctx.weightUnit}))}</p><dl class="builder-metrics adaptive-target-metrics"><div><dt>Current</dt><dd>${ctx.current?esc(ctx.current.toLocaleString())+" kcal":"Not set"}</dd></div><div><dt>Proposed</dt><dd>${esc(target.toLocaleString())} kcal</dd></div></dl><p>${esc(A.proposalMessage(ctx.proposal))}</p><p class="small mute">Confirm to update your daily calorie target. Protein and the food diary retain their saved values.</p><p role="status" id="adaptiveSaveStatus"></p><div class="row"><button class="btn pri" id="adaptiveSaveTarget">Save calorie target</button><button class="btn" data-act="close">Cancel</button></div>`);
   const save=$("#adaptiveSaveTarget",dialog);
   save.onclick=async()=>{
     if(!dialog.isConnected||route()!=="fuel"||save.disabled)return;
@@ -13990,7 +13990,7 @@ async function coachAdaptiveNutrition(q,hit){
     if(!review||!Number.isFinite(ageOfReview)||ageOfReview<0||ageOfReview>7)
       return coachPost(q,"Open Nutrition → Training & nutrition check-in. Choose 21 or 28 days, confirm the days you fully logged and save a review for Coach.");
     const ctx=await adaptiveNutritionContext({...review,completeDates:review.dates});
-    const message=`Review dated ${review.today}, using completed days before that date. ${A.describe(ctx.estimate)}`;
+    const message=`Review dated ${review.today}, using completed days before that date. ${A.describe(ctx.estimate,{weightUnit:ctx.weightUnit})}`;
     if(hit.kind==="burn"||ctx.proposal.none)return coachPost(q,message+(hit.kind==="adjust"?" "+A.proposalMessage(ctx.proposal):""));
     const target=ctx.proposal.target;
     return offerCoachChange(q,{title:"Review a calorie target",scopeLabel:"Nutrition targets",rows:[{label:"Daily calories",before:ctx.current?`${ctx.current} kcal`:"not set",after:`${target} kcal`}],

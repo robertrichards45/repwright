@@ -204,7 +204,7 @@
         section.className="card stack adaptive-nutrition";
         section.setAttribute("aria-label","Adaptive calorie review");
         section.innerHTML=`<h3>Adaptive calorie review</h3>${est.ok?`<div class="adaptive-energy"><span>Estimated daily energy use</span><b>${esc(est.tdee.toLocaleString())} <small>kcal</small></b></div>`:""}
-          <p class="small">${esc(A.describe(est,{showEstimate:!est.ok}))}</p><p class="small">${esc(A.proposalMessage(proposal))}</p>
+          <p class="small">${esc(A.describe(est,{showEstimate:!est.ok,weightUnit:input.settings?.bodyWeightUnit}))}</p><p class="small">${esc(A.proposalMessage(proposal))}</p>
           ${est.ok?`<p class="small mute">Review the evidence and decide whether to save. Applying a target always requires confirmation.</p><div class="row">${proposal.target&&!proposal.none?'<button type="button" class="btn pri" data-adaptive-action="target">Review calorie target</button>':""}<button type="button" class="btn" data-adaptive-action="remember">Save review for Coach</button></div>`:""}<p role="status" data-adaptive-status class="small"></p>`;
         out.appendChild(section);
         for(const button of section.querySelectorAll('[data-adaptive-action]'))button.onclick=async()=>{

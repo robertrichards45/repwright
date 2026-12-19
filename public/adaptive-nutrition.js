@@ -73,7 +73,9 @@
     if(validDay(today)&&validDay(lastChangeDate)&&dayNum(today)-dayNum(lastChangeDate)<7)return {none:"recentChange"};
     const goal = goalOf(goals);
     const height=Number(heightIn);
-    if(goal==="lose"&&(!(height>0)||!(est.latestWeightLb>0)||703*est.latestWeightLb/(height*height)<18.5||est.tdee<1500))return {none:"goal"};
+    // Adult BMI screening categories apply from age 20. Use this solely
+    // as a conservative screening rule for automatic cuts.
+    if(goal==="lose"&&(years<20||!(height>0)||!(est.latestWeightLb>0)||703*est.latestWeightLb/(height*height)<18.5||est.tdee<1500))return {none:"goal"};
     const offset=goal==="lose"?-Math.min(250,Math.round(est.tdee*.1)):goal==="gain"?150:0;
     let target=Math.round((est.tdee+offset)/50)*50;
     const cur = Number(current) > 0 ? Number(current) : 0;
@@ -95,13 +97,15 @@
     return null;
   }
   const limitation="This is a rough estimate from recorded food and a comparable weight trend. Water changes, unrecorded food and changing energy costs can affect it.";
-  function describe(est,{showEstimate=true}={}){
+  function describe(est,{showEstimate=true,weightUnit="lb"}={}){
     if(!est?.ok){
       if(est?.reason==="data")return `Insufficient confirmed records: ${est.loggedDays} complete food days and ${est.weighIns} comparable weigh-ins spanning ${est.spanDays} days. Use a 21- or 28-day review, mark your completed days and record regular scale weights, including the recent week.`;
       if(est?.reason==="fit")return "The recorded intake and weight trend cannot support a reliable estimate. Review the records and any unusual changes before adjusting your target.";
       return "Choose a completed 21- or 28-day review.";
     }
-    return `${showEstimate?`Estimated daily energy use: about ${est.tdee.toLocaleString()} kcal. `:""}Recorded average: ${est.avgIntake.toLocaleString()} kcal over ${est.loggedDays} confirmed days. ${est.weighIns} comparable weights spanning ${est.spanDays} days; estimated weight trend ${est.ratePerWeekLb>0?"+":""}${est.ratePerWeekLb} lb/week. ${est.estimatedEntries?est.estimatedEntries+" food entries were estimates. ":""}${limitation}`;
+    const unit=weightUnit==="kg"?"kg":"lb";
+    const rate=Math.round(est.ratePerWeekLb*(unit==="kg" ? .45359237 : 1)*10)/10;
+    return `${showEstimate?`Estimated daily energy use: about ${est.tdee.toLocaleString()} kcal. `:""}Recorded average: ${est.avgIntake.toLocaleString()} kcal over ${est.loggedDays} confirmed days. ${est.weighIns} comparable weights spanning ${est.spanDays} days; estimated weight trend ${rate>0?"+":""}${rate} ${unit}/week. ${est.estimatedEntries?est.estimatedEntries+" food entries were estimates. ":""}${limitation}`;
   }
   function proposalMessage(suggestion){
     if(suggestion?.target&&!suggestion.none)return `Review a daily target of ${suggestion.target.toLocaleString()} kcal for your ${suggestion.label}.${suggestion.limited?" The proposed change is limited to 200 kcal from your saved target.":""}`;

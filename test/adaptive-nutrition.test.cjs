@@ -22,6 +22,7 @@ test("expenditure = average intake minus weight change at 3,500 kcal per pound",
   assert.equal(e.ratePerWeekLb, -1);
   assert.equal(e.tdee, 2700); // losing 1 lb a week = 500 kcal a day below expenditure
   assert.equal(e.coverage, "more complete");
+  assert.match(A.describe(e,{weightUnit:"kg"}),/-0\.5 kg\/week/);
   const gain = estimate(history({cal:3000, lbPerWeek:0.5}));
   assert.ok(Math.abs(gain.tdee-2750)<=50);
 });
@@ -61,6 +62,7 @@ test("suggestions follow the primary goal, move at most 200 kcal at a time and w
   assert.equal(stepped.target,2200);assert.equal(stepped.change,200);assert.equal(stepped.limited,true);
   assert.equal(A.suggest({...e,tdee:1300},{...opts,goals:["fatloss"]}).none,"goal");
   assert.equal(A.suggest({...e,latestWeightLb:105},{...opts,goals:["fatloss"]}).none,"goal");
+  assert.equal(A.suggest(e,{...opts,age:19,goals:["fatloss"]}).none,"goal");
   assert.equal(A.suggest(e,{...opts,goals:["general"],current:2690}).none,"onTrack");
   assert.equal(A.suggest(e,{...opts,goals:["general"],current:2200,today:TODAY,lastChangeDate:day(3)}).none,"recentChange");
 });
