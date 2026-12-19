@@ -187,9 +187,12 @@
       const n = Number(delta[2]), u = delta[3] ? UNITS[delta[3]] : unit;
       if (n > 0 && n <= 100) return out(down ? "weight_down" : "weight_up", down ? `take ${n} ${u === "kg" ? "kg" : "pounds"} off` : `add ${n} ${u === "kg" ? "kg" : "pounds"}`, {delta:down ? -n : n, unit:u});
     }
-    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|for the next sets?|on the next sets?|for the rest))?$`).exec(t);
+    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|then|please|for the next sets?|on the next sets?|for the rest))*$`).exec(t);
     if (absolute && !question) {
       const w = Number(absolute[1]), u = absolute[2] ? UNITS[absolute[2]] : unit;
+      // "Drop it to 85" right after talking about another lift means that lift.
+      if (w > 0 && w <= 2000 && ctx.focus && ctx.focus !== ctx.current && /\b(?:it|that|them|those)\b/.test(t))
+        return out("weight_named", `change my remaining ${ctx.focus} sets to ${w} ${u}`, {exercise:ctx.focus, weight:w, unit:u});
       if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
     }
     // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.

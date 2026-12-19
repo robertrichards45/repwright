@@ -299,6 +299,22 @@ no false completion claims).
 - B24: "these curls are too light" / "rows feel too heavy" step that lift's unfinished sets on-device (one weight
   step, with Undo), and "still too light" right after changing a lift steps that lift, not the one you're on
   (`coach_matrix_accept` 99/99). Real-AI runs 3–4 had sent these to the AI, which often refused without logged sets.
+- 2026-12-19 real-AI dialogue run 5 (after B24; owner added $5, budget now $10; d001–d100 + a001–a004, 600 requests,
+  ~$2.11, cumulative ~$7.11 of $10): **520/573 turns correct (91%)**, up from 85%; 66/104 conversations fully correct;
+  63 of 119 instructions applied directly, 17 more reviewed first. About a third of the remaining failures are the
+  test's own expectations (the workout already fit "30 min"; Friday had passed; dips need equipment that isn't there)
+  or the AI service briefly failing (5 turns). Real defects fixed in B25:
+  * the AI didn't see the weights set on unfinished sets ("you haven't logged overhead press, so the load isn't
+    recorded") — the workout context now lists them and names the lift being done;
+  * "hm no, I'll stick with upper" didn't decline the waiting review, so the next "ok" applied it;
+  * a lift already underway couldn't be moved ("bench last today") or skipped ("skip it" now finishes it);
+    "ok drop it to 85 then" was read as removing bench (now: 85 lb on the lift being discussed);
+  * the AI's "add" for a removed lift ("put rows back") or for one still there ("add a set to overhead press") failed;
+  * the AI's change set the conversation's lift, so "get rid of them" / "make it 2" after adding face pulls hit other
+    lifts — fixed;
+  * more claim phrasings ("I am updating", "I put bench back first", "Adding X with 2 sets") trigger the retry;
+  * prompt rules: week/plan talk is a plan change even mid-workout; "lighter" means load; "add a set" means sets;
+    answer questions without changes; keep safety advice after warning signs even if the athlete minimises them.
 
 ## Coordination
 - 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
