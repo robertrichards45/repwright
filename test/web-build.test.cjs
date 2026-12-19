@@ -12,3 +12,12 @@ test("the real public folder has a fingerprint",()=>assert.match(webBuildFingerp
 test("minimum iPhone app version accepts only plain version numbers",()=>{
   assert.equal(minNativeVersion("1.6.0"),"1.6.0");assert.equal(minNativeVersion(""),null);assert.equal(minNativeVersion("latest"),null);assert.equal(minNativeVersion("1.6; rm"),null);
 });
+test("the served service worker is named after the web build and lists every app file",()=>{
+  const {stampServiceWorker,appFiles}=require("../web-build");
+  const out=stampServiceWorker('// sw\nconst V = "rw-v999-anything";\nconst SHELL = [];',"abcdef1234567890",["app.js","x.css"]);
+  assert.match(out,/^self\.RW_AUTO_SHELL = \["app\.js","x\.css"\];/);
+  assert.match(out,/const V = "rw-abcdef1234567890";/);assert.doesNotMatch(out,/v999/);
+  assert.equal(stampServiceWorker("const V = \"a\";",null,[]),"const V = \"a\";");
+  const files=appFiles(path.join(__dirname,"..","public"));
+  assert.ok(files.includes("app.js")&&files.includes("index.html")&&!files.includes("sw.js"));
+});

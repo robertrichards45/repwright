@@ -8,7 +8,13 @@ SHELL.push("app-update.js", "nutrition-core.js");
 SHELL.push("coach-intent.js", "coach-capabilities.js", "training-load.js", "exercise-art.js", "diagnostics.js", "workout-intent.js", "builder-quality.js", "builder-history.js", "design-premium.css", "design-forged.css", "boot-guard.js", "forged-launch.js", "forged-intro.html", "brand/fp/impact-concrete.webp");
 // "no-cache" revalidates with the server (ETag): files the page just downloaded come back as 304s instead of a
 // second full download competing with the first launch. Updated files still arrive in full.
-self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(url => new Request(url, {cache:"no-cache"})))).then(() => self.skipWaiting())); });
+// The server adds RW_AUTO_SHELL (every app file in public/) and names the cache after the web build, so nobody
+// edits V or this list by hand for a release. The hand-written SHELL stays for fonts and artwork.
+// SHELL must all arrive (atomic, as before); extra auto-listed files are cached best-effort so one odd file can
+// never stop an update from installing.
+const EXTRA = (Array.isArray(self.RW_AUTO_SHELL) ? self.RW_AUTO_SHELL : []).filter(url => !SHELL.includes(url));
+self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(url => new Request(url, {cache:"no-cache"})))
+  .then(() => Promise.all(EXTRA.map(url => c.add(new Request(url, {cache:"no-cache"})).catch(() => {}))))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== "rw-vendor" && k !== "rw-exercise-art").map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
