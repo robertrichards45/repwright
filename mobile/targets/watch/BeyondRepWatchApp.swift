@@ -1,6 +1,7 @@
 import SwiftUI
 import WatchConnectivity
 import WatchKit
+import WidgetKit
 
 // MARK: - Data from the phone
 // Application context, key "payload", a JSON string. Read-only on the watch:
@@ -59,6 +60,9 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     guard let text = context["payload"] as? String, text.count <= 4000, let data = text.data(using: .utf8),
           let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
     UserDefaults.standard.set(data, forKey: key)
+    // Share with the watch face complication (same App Group) and refresh it.
+    UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
+    WidgetCenter.shared.reloadAllTimelines()
     DispatchQueue.main.async {
       withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
       if self.sentKey != nil && next.live?.key != self.sentKey {
