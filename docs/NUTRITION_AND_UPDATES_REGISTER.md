@@ -159,13 +159,15 @@ through Settings backup.
 - Favorites: a star on each journal food saves a copy of its recorded values (kv `foodFavorites`, up to 30, in
   backups). Favorites show above Recent on today's journal for one-tap logging with Undo; recents skip favorites.
 
-Evidence: `npm test` 1,118 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+- Trends: the Last 7 days card switches to 30 days (same rules: recorded days only, today still counting).
+
+Evidence: `npm test` 1,119 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
 ## Outstanding backlog (priority order)
 
-2. Monthly view and macro-split trends (the 7-day card is done).
+2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
 4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
 5. Before-and-after meal photos (Ate part covers the amount eaten without AI; photos only if still wanted).
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).

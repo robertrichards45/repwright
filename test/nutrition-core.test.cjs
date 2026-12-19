@@ -112,3 +112,9 @@ test("favorites: toggle by name, copy recorded values only, newest first, capped
   let many=[];for(let i=0;i<35;i++)many=N.toggleFavorite(many,{name:"F"+i,cal:i},"x"+i);
   assert.equal(many.length,30);assert.equal(many[0].name,"F34");
 });
+
+test("trend spans 30 days when asked and only 7 or 30",()=>{
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,30).days.length,30);
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,12).days.length,7);
+  assert.equal(N.weekTrend({},"2026-12-18",{},null,0,30).days[0].day,"2026-11-19");
+});

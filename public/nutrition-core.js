@@ -359,9 +359,9 @@
 
   // The last 7 days ending yesterday plus today, from recorded amounts only. A day with nothing logged is "not
   // logged", never zero eaten. Averages use logged days; target hits count only days with that nutrient recorded.
-  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0) {
-    const days = [];
-    for (let i = 6; i >= 0; i--) {
+  function weekTrend(food, today, targets = {}, waterMlByDay = null, waterTarget = 0, span = 7) {
+    const days = [], n = span === 30 ? 30 : 7;
+    for (let i = n - 1; i >= 0; i--) {
       const day = new Date(Date.parse(today + "T00:00:00Z") - i * 86400e3).toISOString().slice(0, 10);
       const rows = Array.isArray(food?.[day]) ? food[day].filter(r => r && typeof r === "object") : [];
       const sum = k => { const known = rows.filter(r => typeof r[k] === "number" && Number.isFinite(r[k]) && r[k] >= 0); return known.length ? known.reduce((t, r) => t + r[k], 0) : null; };

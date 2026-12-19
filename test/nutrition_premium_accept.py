@@ -124,7 +124,13 @@ async def nutrition(browser):
     await expect(week).to_contain_text("166")
     await expect(week).to_contain_text("1 logged day")
     await expect(week.get_by_role("img")).to_have_attribute("aria-label", re.compile(r"not logged"))
-    ok("last 7 days shows recorded days only")
+    await week.get_by_role("button", name="30 days").click()
+    month = page.get_by_role("region", name="Last 30 days")
+    await expect(month).to_contain_text("1 logged day")
+    assert await month.locator(".fuel-week-bars > span").count() == 30
+    await month.get_by_role("button", name="7 days").click()
+    await expect(page.get_by_role("region", name="Last 7 days")).to_be_visible()
+    ok("last 7 days shows recorded days only, with a 30-day view")
 
     # A barcode label's fiber, sugar and sodium are shown for the amount and saved with the entry.
     await page.locator("[data-premium=barcode]").click()

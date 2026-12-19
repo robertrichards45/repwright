@@ -13852,11 +13852,12 @@ function customizeFuelSheet(){
   };
 }
 /* ---- This week: calories and protein from recorded days, water days, for the 7 days ending on the journal day. ---- */
+let fuelTrendSpan=7;
 function nutritionWeekCard(){
   const NC=window.RWNutrition, H=window.RWHydration;
   if(!NC?.weekTrend)return "";
   const t=targets(), waterByDay=H?Object.fromEntries(Object.keys(H.clean(WATER).days).map(d=>[d,H.total(WATER,d)])):null;
-  const w=NC.weekTrend(FOOD,fuelDate,t,waterByDay,H?H.targetOf(WATER):0);
+  const w=NC.weekTrend(FOOD,fuelDate,t,waterByDay,H?H.targetOf(WATER):0,fuelTrendSpan);
   if(!w.loggedDays&&!w.days.some(d=>d.logged))return "";
   const peak=Math.max(t.cal||0,...w.days.map(d=>d.cal||0),1);
   const facts=[
@@ -13865,10 +13866,12 @@ function nutritionWeekCard(){
     w.calInRange!=null&&w.loggedDays?`<div><strong>${w.calInRange}/${w.loggedDays}</strong><span>days within 10% of calories</span></div>`:"",
     w.waterHit!=null&&Object.keys(waterByDay||{}).length?`<div><strong>${w.waterHit}/${w.pastDays}</strong><span>days at water target</span></div>`:""].join("");
   const label=w.days.map(d=>`${fmtDate(parseYmd(d.day))}: ${d.logged?(d.cal!=null?Math.round(d.cal)+" kcal":"calories not recorded"):"not logged"}`).join(", ");
-  return `<section class="card stack fuel-week" aria-label="Last 7 days">
-    <div class="row between"><h2>Last 7 days</h2><span class="small mute">Recorded amounts only${w.days.at(-1).today?"; today still counting":""}</span></div>
-    <div class="fuel-week-bars" role="img" aria-label="${esc(label)}">${t.cal?`<i class="fuel-week-goal" style="bottom:calc(22px + (100% - 24px) * ${(t.cal/peak).toFixed(3)})" title="Calorie goal"></i>`:""}
-      ${w.days.map(d=>`<span class="${d.logged?"":"unlogged"}${d.today?" today":""}"><i class="${d.cal!=null?"":"none"}" style="height:${d.cal!=null?Math.max(3,Math.round(d.cal/peak*100)):2}%"></i><b>${esc(parseYmd(d.day).toLocaleDateString(undefined,{weekday:"narrow"}))}</b></span>`).join("")}</div>
+  const span=fuelTrendSpan, month=span===30;
+  return `<section class="card stack fuel-week" aria-label="Last ${span} days">
+    <div class="row between"><h2>Last ${span} days</h2><div class="seg" role="group" aria-label="Trend length">${[7,30].map(n=>`<button type="button" data-act="fuelTrendSpan" data-span="${n}" aria-pressed="${n===span}">${n} days</button>`).join("")}</div></div>
+    <p class="small mute" style="margin:0">Recorded amounts only${w.days.at(-1).today?"; today still counting":""}.</p>
+    <div class="fuel-week-bars${month?" month":""}" role="img" aria-label="${esc(label)}">${t.cal?`<i class="fuel-week-goal" style="bottom:calc(22px + (100% - 24px) * ${(t.cal/peak).toFixed(3)})" title="Calorie goal"></i>`:""}
+      ${w.days.map((d,i)=>`<span class="${d.logged?"":"unlogged"}${d.today?" today":""}"><i class="${d.cal!=null?"":"none"}" style="height:${d.cal!=null?Math.max(3,Math.round(d.cal/peak*100)):2}%"></i><b>${esc(month?(i%5===4||d.today?String(parseYmd(d.day).getDate()):""):parseYmd(d.day).toLocaleDateString(undefined,{weekday:"narrow"}))}</b></span>`).join("")}</div>
     ${facts?`<div class="fuel-week-facts">${facts}</div>`:""}
     <p class="small mute">Days with nothing logged aren’t counted as zero. These are patterns to review, not medical conclusions.</p>
   </section>`;
@@ -27504,6 +27507,7 @@ document.addEventListener("click", async e => {
       }catch{toast("Couldn’t log that food. Try again.");if(b.isConnected)b.disabled=false;}
       break;
     }
+    case "fuelTrendSpan": fuelTrendSpan=b.dataset.span==="30"?30:7; if(route()==="fuel")render(); break;
     case "customizeFuel": if(route()==="fuel")customizeFuelSheet();break;
     case "waterSettings": if(route()==="fuel"&&window.RWHydration)waterSettingsSheet();break;
     case "relogFood": {
