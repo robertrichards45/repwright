@@ -19,7 +19,7 @@ final class WorkoutTracker: NSObject, ObservableObject {
   private var startedAt = Date.distantPast
   private var lastSent = Date.distantPast
 
-  static var enabled: Bool {
+  nonisolated static var enabled: Bool {
     (Bundle.main.object(forInfoDictionaryKey: "BeyondRepWorkoutSessions") as? Bool) == true && HKHealthStore.isHealthDataAvailable()
   }
 
