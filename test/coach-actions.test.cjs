@@ -1901,6 +1901,15 @@ test("a typed body measurement parses only one named reading with its own unit",
     assert.deepEqual(C.parseExerciseOrder("move curls to the end of Friday's workout"), {exercise:"curls", where:"last", dow:5, scope:null});
     assert.deepEqual(C.parseExerciseOrder("make curls the last exercise every week"), {exercise:"curls", where:"last", dow:null, scope:"program"});
   });
+  test("a set, rep or weight change on one named weekday keeps the weekday, so the app can ask next one or every one", () => {
+    assert.deepEqual(C.parseRelativeLoad("add a set of curls on Monday"), {exercise:"curls", setDelta:1, scope:null, dow:1});
+    assert.deepEqual(C.parseRelativeLoad("add 2 sets to curls in my Monday workout"), {exercise:"curls", setDelta:2, scope:null, dow:1});
+    assert.deepEqual(C.parseRelativeLoad("add 2 reps to bench on Friday's workout"), {exercise:"bench", repDelta:2, scope:null, dow:5});
+    assert.deepEqual(C.parseRelativeLoad("add 10 lb to bench on next Monday"), {exercise:"bench", delta:10, unit:"lb", scope:null, dow:1});
+    assert.equal(C.parseRelativeLoad("add 2 sets to bench every Friday").scope, "program");
+    assert.equal(C.parseRelativeLoad("add 2 sets to bench on Monday next time"), null);
+    assert.deepEqual(C.parseSetTargetChange("add a set to curls in my Monday workout"), {action:"add", warmup:false, exercise:"curls", changes:{}, scope:"date"});
+  });
   test("renaming a planned day renames it every week; a logged workout or a food is left to its own editor", () => {
     assert.deepEqual(C.parseDayRename("rename my Monday workout to Push Day"), {dow:1, name:"Push Day"});
     assert.deepEqual(C.parseDayRename("call my friday workout leg day"), {dow:5, name:"Leg Day"});
