@@ -76,9 +76,15 @@ async def peer_disable_clears_native_schedule(pw):
     await page.bring_to_front()
     await page.evaluate("()=>window.dispatchEvent(new Event('focus'))")
     await page.wait_for_function("n=>reminderSchedules.length>n&&reminderSchedules.at(-1).length===0",arg=initial,timeout=4000)
-    await page.evaluate("()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'))}")
-    assert await page.evaluate("()=>reminderSchedules.filter(items=>!items.length).length")==1
-    assert not await page.evaluate("()=>reminderSchedules.at(-1).length")
+    await page.evaluate("()=>window.dispatchEvent(new Event('focus'))")
+    # An ordinary focus refresh must not cancel the same schedule twice.
+    assert await page.evaluate("n=>reminderSchedules.slice(n).filter(items=>!items.length).length",initial)==1
+    # The device recovery path deliberately resends the current schedule so
+    # a restarted shell can recover it. It must never resurrect the old one.
+    cleared=await page.evaluate("()=>reminderSchedules.length")
+    await page.evaluate("()=>window.dispatchEvent(new Event('rw-health-resume'))")
+    await page.wait_for_function("n=>reminderSchedules.length>n",arg=cleared)
+    assert await page.evaluate("n=>reminderSchedules.slice(n).map(items=>items.length)",cleared)==[0]
     await browser.close()
     print("PASS peer reminder disable clears iPhone schedule once, without a reload")
 

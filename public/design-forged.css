@@ -110,3 +110,29 @@
   .thumbbar.train-dock .train-dock-tools>.num{flex:1 1 100%}
   .thumbbar.train-dock #timer .t{font-size:calc(30px * var(--ts,1))}
 }
+
+/* UI-21 · Light theme: photo heroes (Build, Plan studio) inherited the light-mode dark-ink heading gradient, so the
+   title was dark-on-dark over the photograph. Headings on photo heroes always use the silver-on-dark treatment. */
+main .studio-hero h1:not(:has(*)),main .studio-hero h2{background:linear-gradient(180deg,#ffffff 20%,#c3c8cf);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* UI-22 · Empty states: the generic red blob above "No workouts yet" and similar messages becomes the BeyondRep
+   barbell mark in a silver ring, the same icon language as the tab bar. */
+.empty::before{background:light-dark(linear-gradient(180deg,#f6f7f8,#e7e9ec),linear-gradient(180deg,#22252a,#16181b));
+  box-shadow:inset 0 1px 0 light-dark(#fff,rgba(255,255,255,.06)),0 0 0 4px light-dark(rgba(194,13,38,.06),rgba(226,24,52,.08))}
+.empty::before{grid-row:1;grid-column:1}
+.empty::after{content:"";grid-row:1;grid-column:1;align-self:center;justify-self:center;width:22px;height:22px;background:var(--pv-acc-text,var(--acc));
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* UI-23 · Confirmation sheets: the closing row of actions (e.g. Discard / Keep going) had buttons sized to their
+   labels. A final row of two or three buttons now splits the width evenly, like an iOS action sheet. */
+.sheet>.row:last-child:has(>.btn.pri):not(:has(>:nth-child(4))){display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+.sheet>.row:last-child:has(>.btn.pri):not(:has(>:nth-child(4)))>.btn{width:100%;justify-content:center}
+:root[data-ts-large] .sheet>.row:last-child:has(>.btn.pri){grid-auto-flow:row}
+
+/* UI-24 · Charts speak one language: Consistency was all crimson, Weekly volume all silver and Training load silver
+   with a crimson current week. Every weekly bar chart now uses the Training load scheme: brushed-silver past weeks,
+   crimson for the current week, the same rounded caps and a hairline baseline. */
+.bars{border-bottom:1px solid var(--pv-hair,var(--line))}
+.bars .b .bv{background:linear-gradient(180deg,light-dark(#9aa0a8,#5b616b),light-dark(#c9ced6,#2b2f36))!important;border-radius:6px 6px 2px 2px}
+.bars .b:last-child .bv{background:linear-gradient(180deg,#ff4a60,#8a0618)!important}

@@ -29,7 +29,9 @@ async def main():
             n = len(await msgs()); await pg.wait_for_timeout(1200)
             assert len(await msgs()) == n, "an unchanged schedule is not re-sent"
             # Logging a workout today removes today's reminder.
-            await pg.evaluate("""async()=>{const t=Date.now();await RWDB.put('sessions','done1',{id:'done1',name:'Quick',start:t-600000,end:t-60000,setCount:1,volumeLb:100,source:'repwright',
+            await pg.evaluate("""async()=>{const now=Date.now(),mid=new Date(new Date().setHours(0,0,0,0)).getTime();
+              // Keep the logged workout inside today's local date even just after midnight.
+              const t=Math.max(now,mid+600500);await RWDB.put('sessions','done1',{id:'done1',name:'Quick',start:t-600000,end:t-60000,setCount:1,volumeLb:100,source:'repwright',
               exercises:[{exId:'barbell-bench-press',name:'Barbell bench press',kind:'strength',sets:[{t:'n',w:'100',u:'lb',r:'5',done:true,at:t-300000}]}]});}""")
             await pg.reload(); await pg.wait_for_function("()=>!!window.__rw?.state.S"); await pg.wait_for_timeout(800)
             after = (await msgs())[-1]["items"]

@@ -11,6 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.robert.repwright",
+      "privacyManifests": { "NSPrivacyAccessedAPITypes": [{ "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPITypeReasons": ["CA92.1", "1C8F.1"] }] },
       "buildNumber": "11",
       "infoPlist": {
         "CFBundleDisplayName": "BeyondRep",
