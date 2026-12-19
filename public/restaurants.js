@@ -87,10 +87,42 @@
       ["Zesty Apple Cider Vinaigrette","Dressings","56 g",230,19,16,0,450,0,14,"v"],
       ["Creamy Salsa Dressing","Dressings","57 g",290,31,2,1,630,0,1,"v"],
     ]},
+    {id:"taco-bell", name:"Taco Bell", aliases:["tacobell", "taco bell"],
+      source:"https://www.tacobell.com/nutrition/info", retrieved:"2026-12-19", items:[
+      ["Crunchy Taco", "Tacos", "1 taco", 170, 9, 13, 7, 310, 3, 0, "m"],
+      ["Crunchy Taco Supreme", "Tacos", "1 taco", 190, 10, 16, 8, 320, 3, 1, "m"],
+      ["Soft Taco - Beef", "Tacos", "1 taco", 180, 8, 18, 9, 500, 3, 1, "m"],
+      ["Soft Taco - Chicken", "Tacos", "1 taco", 160, 5, 16, 12, 510, 1, 1, "m"],
+      ["Cantina Chicken Soft Taco", "Tacos", "1 taco", 210, 10, 19, 12, 530, 3, 2, "m"],
+      ["Cantina Chicken Crispy Taco", "Tacos", "1 taco", 270, 15, 19, 15, 520, 4, 0, "m"],
+      ["Crispy Chicken Taco - Avocado Ranch", "Tacos", "1 taco", 260, 12, 27, 11, 680, 3, 2, "m"],
+      ["Chalupa Supreme - Beef", "Specialties", "1 chalupa", 350, 20, 32, 12, 570, 4, 3, "m"],
+      ["Black Bean Chalupa Supreme", "Specialties", "1 chalupa", 340, 17, 36, 10, 450, 7, 4, "v"],
+      ["Crunchwrap Supreme", "Specialties", "1 crunchwrap", 530, 20, 74, 15, 1210, 6, 6, "m"],
+      ["Black Bean Crunchwrap Supreme", "Specialties", "1 crunchwrap", 520, 17, 78, 13, 1090, 8, 6, "v"],
+      ["Crispy Chicken Crunchwrap", "Specialties", "1 crunchwrap", 670, 35, 62, 26, 1610, 6, 3, "m"],
+      ["Mexican Pizza", "Specialties", "1 pizza", 530, 27, 51, 19, 1000, 8, 3, "m"],
+      ["Veggie Mexican Pizza", "Specialties", "1 pizza", 460, 23, 48, 14, 740, 7, 3, "v"],
+      ["Tajin Cheesy Gordita Crunch", "Specialties", "1 item", 460, 22, 45, 19, 1150, 6, 7, "m"],
+      ["Bean Burrito", "Burritos", "1 burrito", 360, 10, 54, 13, 1080, 8, 3, "v"],
+      ["Burrito Supreme - Beef", "Burritos", "1 burrito", 390, 14, 52, 16, 1160, 8, 4, "m"],
+      ["Burrito Supreme - Chicken", "Burritos", "1 burrito", 370, 11, 49, 19, 1170, 6, 4, "m"],
+      ["Cantina Chicken Burrito", "Burritos", "1 burrito", 530, 28, 44, 24, 1190, 5, 4, "m"],
+      ["Chicken Enchilada Burrito", "Burritos", "1 burrito", 370, 11, 50, 18, 1150, 4, 3, "m"],
+      ["Crispy Chicken Burrito - Creamy Chipotle Sauce", "Burritos", "1 burrito", 640, 33, 61, 23, 1450, 6, 4, "m"],
+      ["Cantina Chicken Bowl", "Bowls", "1 bowl", 580, 29, 55, 26, 1320, 11, 4, "m"],
+      ["Butter Chicken Quesadilla", "Quesadillas", "1 quesadilla", 510, 25, 46, 25, 1280, 4, 5, "m"],
+      ["Birria Dipping Quesadilla", "Quesadillas", "1 quesadilla", 520, 24, 50, 26, 1410, 5, 5, "m"],
+      ["Crispy Chicken Strips - 2 piece", "Chicken", "2 strips", 230, 11, 19, 14, 710, 3, 0, "m"],
+      ["Crispy Chicken Strips - 4 piece", "Chicken", "4 strips", 460, 22, 39, 28, 1420, 5, 0, "m"],
+      ["Nachos BellGrande - Beef", "Nachos", "1 order", 730, 38, 81, 17, 1180, 13, 4, "m"],
+      ["Black Beans & Rice", "Sides", "1 side", 160, 4.5, 25, 4, 370, 5, 0, "v"],
+      ["Black Beans", "Sides", "1 side", 50, 1.5, 7, 3, 140, 4, 0, "v"],
+      ["Cinnamon Twists", "Sweets", "1 order", 170, 6, 27, 2, 150, 0, 11, "v"],
+    ]},
   ];
   // Restaurants the owner asked for whose published values haven't been added yet: answered honestly, not guessed.
-  const PENDING = ["McDonald's","Subway","Wendy's","Taco Bell","Chipotle","Starbucks","Burger King","Popeyes","Panera Bread",
-    "Panda Express","Texas Roadhouse","Olive Garden","Buffalo Wild Wings","Dunkin'"];
+  const PENDING = ["McDonald's","Subway","Wendy's","Chipotle","Starbucks","Burger King","Popeyes","Panera Bread","Panda Express","Texas Roadhouse","Olive Garden","Buffalo Wild Wings","Dunkin'"];
 
   const norm = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[®™’'.]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
   const FIELDS = ["cal","fat","carbs","protein","sodium","fiber","sugar"];
@@ -135,7 +167,9 @@
     const c = CHAINS.find(x => x.id === chainId);
     if (!c) return null;
     const items = c.items.map(r => toItem(c, r)).filter(i => allowed(i, prefs));
-    const mains = items.filter(i => !i.sharing && (i.category === "Entrées" || i.category === "Salads" || (i.category === "Breakfast" && i.protein >= 10)));
+    // Everything that is not a side, sweet, drink or condiment is a main; breakfast counts only with real protein.
+    const NOT_MAIN = /^(sides|sweets|desserts|treats|drinks|beverages|sauces|dressings|condiments|extras)$/i;
+    const mains = items.filter(i => !i.sharing && !NOT_MAIN.test(i.category) && (i.category !== "Breakfast" || i.protein >= 10));
     const sides = items.filter(i => i.category === "Sides" && i.cal <= 200);
     const room = Number.isFinite(remaining.cal) && remaining.cal > 0 ? remaining.cal : null;
     const needProtein = Number.isFinite(remaining.protein) ? remaining.protein : null;

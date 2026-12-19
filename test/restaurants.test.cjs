@@ -24,6 +24,15 @@ test("order ideas fit the calories left, never suggest sharing sizes, and respec
   assert.equal(R.orderIdeas("chick-fil-a",{cal:50},{}).overBudget,true);
   assert.equal(R.orderIdeas("nowhere",{},{}),null);
 });
+test("Taco Bell rows match the official table and vegetarian ideas use only (V) items",()=>{
+  const c=R.CHAINS.find(x=>x.id==="taco-bell");assert.ok(c&&c.items.length>=30);
+  assert.equal(c.source,"https://www.tacobell.com/nutrition/info");assert.equal(c.retrieved,"2026-12-19");
+  const cw=R.search("taco bell crunchwrap supreme").find(i=>i.name==="Crunchwrap Supreme");
+  assert.deepEqual([cw.cal,cw.fat,cw.carbs,cw.protein,cw.sodium],[530,20,74,15,1210]);
+  const veg=R.orderIdeas("taco-bell",{cal:700},{diet:"vegetarian"});
+  assert.ok(veg.ideas.length&&veg.ideas.every(x=>x.parts.every(p=>p.meatless)));
+  assert.deepEqual(R.parseRestaurantQuestion("what should I get at Taco Bell"),{chain:"taco-bell"});
+});
 test("Coach restaurant questions: known chain, a chain not added yet, or nothing",()=>{
   assert.deepEqual(R.parseRestaurantQuestion("What can I order at Chick-fil-A?"),{chain:"chick-fil-a"});
   assert.deepEqual(R.parseRestaurantQuestion("what should I eat at McDonald's"),{pending:"McDonald's"});
