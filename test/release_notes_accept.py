@@ -19,6 +19,11 @@ async def main():
         await expect(page.get_by_role("region",name="Get started")).to_be_visible()
         await expect(notice).to_have_count(0)
         await page.reload()
+        # A missing banner before boot is not proof that this fresh install
+        # has completed its no-announcement path. Otherwise the ongoing boot
+        # can write its "seen" marker over the existing-install fixture below.
+        await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+        await expect(page.get_by_role("region",name="Get started")).to_be_visible()
         await expect(notice).to_have_count(0)
         # An existing install (saved state) that hasn't seen this release still gets the announcement.
         await page.evaluate("""async()=>{await RWDB.put('kv','state',JSON.parse(JSON.stringify(window.__rw.state.S)));

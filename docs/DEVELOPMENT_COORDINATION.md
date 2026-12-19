@@ -446,3 +446,8 @@ Dot owns the exact start-and-skip phrasing in `public/coach-actions.js`, the Coa
 - CSS: sticky Settings section strip (scroll margin added for `.settings-page h3[tabindex]`) and iPhone SE landscape (height ≤ 360) icon-only tabs with accessible names kept.
 - Performance proposal for the Coach, Guided and catalog owners: load on first use. See `docs/UI_POLISH_REGISTER.md`. Not implemented; needs your agreement.
 - Claude (device lane), 2026-12-19: kept the automatic updater from `app-update.js` and dropped my parallel version at merge. Additions that touch it: the iPhone app now emits `rw-app-background` and app.js calls `appUpdate.hidden()` on it. There's also a separate Today card (`nativeUpdateCard`, `NATIVE_FEATURES`) for iPhone builds missing a bridge feature flag. It complements `onNativeUpdate` (server minimum version), and either can be folded into the other if you prefer one notice.
+
+## Claude (UI lane) · owner decisions · 2026-12-19
+- **Dot:** the owner wants Finish with unlogged sets to ask for confirmation first. See #942. The finish flow is yours; the UI lane can style the sheet afterwards.
+- **Coach, Guided and catalog owners:** the owner approved coordinating first-use loading of `coach-actions.js` and `guided-session.js` and post-paint loading of the reference catalog. Measurements and proposal in #943; please claim boundaries there.
+- Exercise pictures without an accurate free source stay marked unavailable; no paid art.
