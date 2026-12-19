@@ -350,6 +350,7 @@ struct EmptyStateView: View {
 
 struct TodayView: View {
   @EnvironmentObject var link: PhoneLink
+  @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
   let today: WatchToday
   let updated: Double?
   var canStart: Bool { link.payload?.canStart == true }
@@ -383,6 +384,10 @@ struct TodayView: View {
         }
         if canStart {
           StartWorkoutButton().padding(.top, 2)
+          Toggle("Assisted rep suggestions", isOn: $assistedRepCounting)
+            .font(.system(size: 12, design: .rounded))
+            .tint(Color.brCrimson)
+            .accessibilityHint("Uses local wrist motion and never logs a set automatically")
         } else {
           Text("Start your workout on your iPhone. Your sets and rest show up here.")
             .font(.system(size: 12, design: .rounded))
@@ -451,8 +456,11 @@ struct LogSetButton: View {
 
 struct LiveNowView: View {
   @EnvironmentObject var link: PhoneLink
+  @Environment(\.scenePhase) private var scenePhase
   let live: WatchLive
   let updated: Double?
+  @AppStorage("watchAssistedRepCounting") private var assistedRepCounting = false
+  @StateObject private var repMotion = RepMotionCapture()
 
   var body: some View {
     let now = Date().timeIntervalSince1970
@@ -498,6 +506,18 @@ struct LiveNowView: View {
               .lineLimit(1)
               .minimumScaleFactor(0.6)
           }
+          if assistedRepCounting {
+            HStack(spacing: 4) {
+              Image(systemName: repMotion.supported ? "waveform.path.ecg" : "hand.tap")
+              Text(repMotion.supported ? "Suggested reps \(repMotion.suggestedReps)" : "Manual confirmation")
+              if repMotion.confidence > 0 { Text("\(Int(repMotion.confidence * 100))%") }
+            }
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(repMotion.supported ? Color.brEmber : Color.brMuted)
+            .accessibilityLabel(repMotion.supported
+              ? "Suggested reps \(repMotion.suggestedReps), confidence \(Int(repMotion.confidence * 100)) percent"
+              : "Manual rep confirmation")
+          }
           if live.canLog == true, let setKey = live.key {
             LogSetButton(setKey: setKey).padding(.top, 2)
           }
@@ -510,6 +530,23 @@ struct LiveNowView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .onAppear {
+      if assistedRepCounting, let exercise = live.exercise { repMotion.start(for: exercise) }
+    }
+    .onChange(of: live.exercise) { _, exercise in
+      if assistedRepCounting, let exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
+    }
+    .onChange(of: assistedRepCounting) { _, enabled in
+      if enabled, let exercise = live.exercise { repMotion.start(for: exercise) } else { repMotion.stop() }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active, assistedRepCounting, let exercise = live.exercise {
+        repMotion.start(for: exercise)
+      } else if phase != .active {
+        repMotion.stop()
+      }
+    }
+    .onDisappear { repMotion.stop() }
   }
 }
 

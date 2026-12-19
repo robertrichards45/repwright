@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
-const read = file => fs.readFileSync(path.join(root, file), "utf8");
+// Keep source invariants identical on Windows checkouts (Git may materialize CRLF).
+const read = file => fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
 const cfg = JSON.parse(read("mobile/app.json")).expo;
 const app = read("mobile/App.tsx"), native = read("mobile/guided-native.ts");
 const guide = read("public/guided-session.js"), web = read("public/app.js");
