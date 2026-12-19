@@ -26,6 +26,7 @@ How to record:
 - [ ] Swap the current exercise or change its weight on the iPhone, then tap Log set on the watch before it updates: nothing is logged against the new exercise or weight.
 - [ ] Airplane mode on the iPhone (or walk out of range), then tap Log set on the watch: it shows **Queued**. Turn airplane mode off and open BeyondRep: the set logs once, with a message.
 - [ ] Queue a tap, then log that set on the iPhone yourself: when the queued tap arrives, nothing extra is logged.
+- [ ] Lock the iPhone (keep it nearby) and tap Log set on the watch: within about 8 seconds the watch says "Saved on your iPhone. It logs when you open BeyondRep." Unlock and open BeyondRep: the set logs once.
 - [ ] The rest ring counts down after a logged set.
 - [ ] Force-quit BeyondRep mid-workout and reopen it: the workout is intact and the watch returns to the right set.
 - [ ] Owner checks: the Apple Watch connection, watch updates and Log set rows show Pass.
