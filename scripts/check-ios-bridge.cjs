@@ -57,6 +57,10 @@ has(app, "value: 'beyondrep:' + m.id", "Health delete targets BeyondRep's own sy
   check(mod.length > 0 && mod === wid, "Live Activity attributes match between the app module and the widget");
   has(read("mobile/app.config.js"), "NSSupportsLiveActivities: true", "Live Activities declared in Info.plist with the widget");
   has(read("mobile/targets/widget/index.swift"), "WorkoutLiveActivity()", "Live Activity registered in the widget bundle"); }
+// Health import: read-only, never re-imports BeyondRep's own workouts, bounded window.
+has(app, "requestAuthorization({ toRead: ['HKWorkoutTypeIdentifier', 'HKQuantityTypeIdentifierHeartRate'] })", "Health import asks only to read workouts and heart rate");
+has(app, "if (sync.startsWith('beyondrep:') || bundle === 'com.robert.repwright') continue;", "Health import skips BeyondRep's own workouts");
+has(app, "to - from > 400 * 864e5", "Health import window is bounded");
 has(native, "supportsOnDeviceRecognition()", "check on-device recognition support");
 has(native, "requiresOnDeviceRecognition: true", "require on-device recognition");
 has(native, "continuous: false", "one-shot recognition");

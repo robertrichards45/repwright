@@ -1270,6 +1270,7 @@ const INTEGRATION_EXPECT = {"watch.update":"Watch shows the latest workout", "wa
   "widget.update":"Widget shows the latest workout", "reminders.schedule":"Reminder notifications scheduled",
   "health.save":"Workout saved to Apple Health", "health.delete":"Deleted workout removed from Apple Health",
   "liveActivity":"Workout shown on the Lock Screen",
+  "health.import":"Workouts from other apps read from Apple Health",
   "notification.test":"Test notification scheduled"};
 const INTEGRATION_CODE = {"watch.update":"watch.update_failed", "widget.update":"widget.update_failed", "health.save":"health.save_failed",
   "reminders.schedule":"notifications.schedule_failed"};
@@ -1311,6 +1312,7 @@ function resyncDeviceIntegrations() {
   if (window.RW_NATIVE?.liveActivity) pushLiveActivity();
   if (window.RW_NATIVE?.workoutReminders) syncNativeWorkoutReminders();
   void retryHealthSaves();
+  void importHealthWorkouts();
 }
 window.addEventListener("rw-health-resume", resyncDeviceIntegrations);
 // The iPhone app says it went to the background: a safe moment for the automatic updater (app-update.js).
@@ -1320,10 +1322,12 @@ let deviceIntegrationsStarted = false;
 function render() {
   if (!deviceIntegrationsStarted && appLoaded && window.RW_NATIVE) {
     deviceIntegrationsStarted = true; setTimeout(() => void retryHealthSaves(), 3000);
+    setTimeout(() => void importHealthWorkouts(), 4000);
     if (watchHeld.length) setTimeout(async () => { for (const d of watchHeld.splice(0)) await handleWatchAction(d); }, 0);
   }
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.liveActivity) Promise.resolve().then(pushLiveActivity);
+  if (appLoaded && S.settings.healthImport === true && window.RW_NATIVE?.healthWorkoutImport) Promise.resolve().then(() => importHealthWorkouts());
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
   if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
@@ -1394,7 +1398,7 @@ function workoutReminderDue(now=new Date()){
   if(!workoutReminders?.settings?.enabled||typeof RWWorkoutReminders==="undefined")return null;
   return RWWorkoutReminders.decide(workoutReminders,now,{active:!!ACTIVE,paused:!!S.pause,
     isRest:d=>S.dayOverrides?.[d]?.type==="rest",isPlanned:plannedReminderDate,
-    starts:SESS.filter(s=>s?.dateOnly!==true).map(s=>s?.start),
+    starts:SESS.filter(s=>s?.dateOnly!==true&&s?.source!=="health").map(s=>s?.start),
     completedDates:SESS.filter(s=>s?.dateOnly===true).map(s=>s.recordedDate)});
 }
 // Phone notifications for workout reminders: the iPhone app schedules the next two weeks of reminder
@@ -1404,7 +1408,7 @@ function nativeWorkoutReminders(now = new Date()) {
   if (typeof RWWorkoutReminders === "undefined" || !workoutReminders?.settings?.enabled) return [];
   const list = RWWorkoutReminders.upcoming(workoutReminders, now, {days:14, paused:!!S.pause,
     isRest:d => S.dayOverrides?.[d]?.type === "rest", isPlanned:plannedReminderDate,
-    starts:SESS.filter(s => s?.dateOnly !== true).map(s => s?.start),
+    starts:SESS.filter(s => s?.dateOnly !== true && s?.source !== "health").map(s => s?.start),
     completedDates:SESS.filter(s => s?.dateOnly === true).map(s => s.recordedDate)});
   const body = (RWWorkoutReminders.message?.(workoutReminders.settings.tone, S.voiceStyle) || "Your workout window is open.") + " A rest day is okay too.";
   const p = prog();
@@ -8217,6 +8221,57 @@ function healthDeleteAttempt(item) {
   const timer = setTimeout(() => finish(null), 30000);
   native({type:"deleteWorkout", id:item.id});
 }
+// ---- Workouts from other apps, read from Apple Health (owner choice, Dec 19) ----
+// Off until the person turns it on in Settings. Reads on launch, on return to the app (at most every 10
+// minutes) and on Import now; adds new workouts to history (see health-import.js for the rules).
+let healthImporting = false, healthImportLast = 0;
+const healthImportSeen = async () => { try { const v = await RWDB.get("kv", "healthImportSeen"); return Array.isArray(v) ? v : []; } catch { return []; } };
+async function rememberHealthImportDeleted(s) {
+  const uuid = s?.imported?.uuid; if (!uuid) return;
+  const seen = await healthImportSeen();
+  if (!seen.includes(uuid)) await RWDB.put("kv", "healthImportSeen", [...seen, uuid].slice(-3000)).catch(() => {});
+}
+async function forgetHealthImportDeleted(s) {
+  const uuid = s?.imported?.uuid; if (!uuid) return;
+  await RWDB.put("kv", "healthImportSeen", (await healthImportSeen()).filter(x => x !== uuid)).catch(() => {});
+}
+function readHealthWorkouts(from, to) {
+  const request = "hi" + Math.random().toString(36).slice(2, 10);
+  return new Promise(resolve => {
+    const done = v => { window.removeEventListener("rw-health-workouts", on); clearTimeout(t); resolve(v); };
+    const on = e => { if (e.detail?.request === request) done(e.detail); };
+    const t = setTimeout(() => done({error:"no-reply", cause:"no-reply"}), 45000);
+    window.addEventListener("rw-health-workouts", on);
+    native({type:"importWorkouts", request, from, to});
+  });
+}
+async function importHealthWorkouts(manual = false) {
+  const H = window.RWHealthImport;
+  // Not during a workout: it isn't in history yet, so a watch workout recorded alongside it couldn't be matched.
+  if (!H || !window.RW_NATIVE?.healthWorkoutImport || S.settings.healthImport !== true || healthImporting || ACTIVE) return null;
+  if (!manual && Date.now() - healthImportLast < 10 * 6e4) return null;
+  healthImporting = true; healthImportLast = Date.now();
+  try {
+    const state = await RWDB.get("kv", "healthImportState").catch(() => null);
+    const now = Date.now(), win = H.window(state, now);
+    let from = win.from, added = [], pages = 0, failed = null;
+    while (pages++ < 5) {
+      const r = await readHealthWorkouts(from, win.to);
+      if (r?.error) { failed = r.cause || "failed"; break; }
+      const result = H.plan(r.workouts || [], SESS, await healthImportSeen(), {units:S.settings.units});
+      for (const sess of result.add) { await saveSession(sess); SESS.push(sess); added.push(sess); }
+      const last = (r.workouts || []).at(-1);
+      if (!r.more || !last) break;
+      from = last.start + 1;
+    }
+    if (added.length) SESS.sort((x, y) => y.start - x.start);
+    integrationResult({op:"health.import", ok:!failed, ...(failed ? {cause:failed} : {})});
+    if (!failed) await RWDB.put("kv", "healthImportState", {to:win.to, at:Date.now(), added:added.length}).catch(() => {});
+    if (added.length) { render(); toast(`Added ${added.length} workout${added.length === 1 ? "" : "s"} from Apple Health.`); }
+    else if (manual) toast(failed ? "Couldn't read Apple Health. Check BeyondRep's Health permissions." : "No new workouts from other apps.");
+    return {added:added.length, failed};
+  } finally { healthImporting = false; }
+}
 let healthRetrying = false;
 async function retryHealthSaves() {
   if (healthRetrying || S.settings.saveWorkoutsToHealth !== true || !window.RW_NATIVE?.healthWorkoutSave) return;
@@ -12461,6 +12516,8 @@ VIEWS.settings = () => { const st = S.settings; const tg = (k, l) => `<label cla
         ? "This installed BeyondRep build" + (window.RW_NATIVE.version ? " (" + esc(window.RW_NATIVE.version) + ")" : "") + " needs an update. Install BeyondRep 1.4.1 HealthKit or later to enable this setting."
         : "Open the installed BeyondRep HealthKit app on your iPhone to enable this setting."}</p>
     ${window.RW_NATIVE?.liveActivity ? `<label class="switch"><input type="checkbox" data-set="liveActivity" ${st.liveActivity !== false ? "checked" : ""}> Show the active workout on the Lock Screen and in the Dynamic Island</label>` : ""}
+    ${window.RW_NATIVE?.healthWorkoutImport ? `<label class="switch"><input type="checkbox" data-set="healthImport" ${st.healthImport === true ? "checked" : ""}> Add workouts from other apps (Apple Workout, Strava and others) from Apple Health to your history, so Coach sees all your training</label>
+    ${st.healthImport === true ? `<div class="row wrap" style="gap:.5rem;align-items:center"><button class="btn sm" data-act="healthImportNow">Import now</button><span class="small mute">Workouts BeyondRep saved itself, and ones recorded during a BeyondRep workout, are skipped.</span></div>` : ""}` : ""}
     <label class="switch"><input type="checkbox" data-set="saveWorkoutsToHealth" ${st.saveWorkoutsToHealth === true ? "checked" : ""} ${window.RW_NATIVE?.healthWorkoutSave ? "" : "disabled"}> Save finished workouts to Apple Health</label>
     <p class="small mute" style="margin:0">${window.RW_NATIVE?.healthWorkoutSave ? "Each workout you finish appears in Apple Health and Fitness and counts toward your Activity rings. Only the workout type and its start and end times are saved." : "Needs the latest installed BeyondRep iPhone app."}</p>
   </div>
@@ -26943,6 +27000,7 @@ document.addEventListener("click", async e => {
     case "quickIssue": quickIssueSheet(); break;
     case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
+    case "healthImportNow": await importHealthWorkouts(true); break;
     case "deviceChecksCopy": {
       const r = RWDeviceChecks.evaluate({native:window.RW_NATIVE || null, status:deviceChecks.status, statusError:deviceChecks.statusError,
         log:deviceChecks.log, state:integrationState, queue:deviceChecks.queue, backend:deviceChecks.backend, web:WEB_BUILD});
@@ -27518,7 +27576,7 @@ document.addEventListener("click", async e => {
     case "shareDay": shareTextSheet("Daily workout recap", "", b.dataset.date || trainingDay()); break;
     case "shareRecord": { const r = progressMilestones().recent[+b.dataset.i]; if (r) shareTextSheet("Share this record", RWRecords.shareText(r)); break; }
     case "copyText": { const s = SESS.find(x => x.id === b.dataset.id); if (s) shareTextSheet(s.name, sessionText(s)); break; }
-    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); queueHealthDelete(s.id); go("history"); toast("Session deleted", async () => { cancelHealthDelete(s.id); SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
+    case "delSession": { const s = SESS.find(x => x.id === b.dataset.id); overallFeedbackDrafts.delete(b.dataset.id); SESS = SESS.filter(x => x !== s); await RWDB.del("sessions", s.id); if (s.source === "health") rememberHealthImportDeleted(s); else queueHealthDelete(s.id); go("history"); toast("Session deleted", async () => { if (s.source === "health") forgetHealthImportDeleted(s); else cancelHealthDelete(s.id); SESS.push(s); SESS.sort((x, y) => y.start - x.start); await saveSession(s); render(); }); break; }
     case "mcPlay": void modelCheckPlay(+b.dataset.i, b.dataset.engine === "replacement" ? "replacement" : "current"); break;
     case "mcAsk": void modelCheckAsk(+b.dataset.i); break;
     case "mcPick": {
