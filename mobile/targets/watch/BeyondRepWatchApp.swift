@@ -48,6 +48,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
   @Published var sentKey: String?
   @Published var notice: String?
+  @Published private(set) var phoneReachable = false
   // A tap saved on the watch while the phone was out of reach; delivered by transferUserInfo when it's back.
   @Published var queuedKey: String?
   private var receivedKey: String?
@@ -62,6 +63,17 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
       let session = WCSession.default
       session.delegate = self
       session.activate()
+      phoneReachable = session.isReachable
+    }
+  }
+
+  var connectionLabel: String {
+    guard WCSession.isSupported() else { return "WatchConnectivity unavailable" }
+    switch WCSession.default.activationState {
+    case .activated: return phoneReachable ? "iPhone connected" : "iPhone not in range"
+    case .inactive: return "Connecting to iPhone…"
+    case .notActivated: return "Open BeyondRep on iPhone"
+    @unknown default: return "Checking iPhone connection…"
     }
   }
 
@@ -195,7 +207,12 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+    DispatchQueue.main.async { self.phoneReachable = session.isReachable }
     if activationState == .activated && !session.receivedApplicationContext.isEmpty { apply(session.receivedApplicationContext) }
+  }
+
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    DispatchQueue.main.async { self.phoneReachable = session.isReachable }
   }
 
   func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
@@ -301,6 +318,22 @@ struct UpdatedFooter: View {
       .font(.system(size: 10, design: .rounded))
       .foregroundStyle(Color.brMuted)
     }
+  }
+}
+
+struct PhoneConnectionBadge: View {
+  @EnvironmentObject var link: PhoneLink
+  var body: some View {
+    HStack(spacing: 4) {
+      Circle()
+        .fill(link.phoneReachable ? Color.green : Color.orange)
+        .frame(width: 6, height: 6)
+      Text(link.connectionLabel)
+    }
+    .font(.system(size: 10, design: .rounded))
+    .foregroundStyle(Color.brMuted)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(link.connectionLabel)
   }
 }
 
@@ -415,6 +448,7 @@ struct TodayView: View {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
         HeartRateLabel()
+        PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -554,6 +588,7 @@ struct LiveNowView: View {
           Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
         }
         HeartRateLabel()
+        PhoneConnectionBadge()
         UpdatedFooter(updated: updated)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
