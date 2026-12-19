@@ -3815,6 +3815,13 @@
       return {from:preference[2].trim(), to:preference[1].trim(), scope:scopeOf(t)};
     }
     const [from, to] = /instead of/.test(m[0]) ? [m[2], m[1]] : [m[1], m[2]];
+    // "…with incline bench every week", "…with leg press on Fridays", "…every Friday": the plan in every week,
+    // on that weekday when one is named; the tail isn't part of the exercise name.
+    const tail = / (?:(every|each) week|(?:on |every |each )?(sun|mon|tues|wednes|thurs|fri|satur)days|(?:every|each) (sun|mon|tues|wednes|thurs|fri|satur)day)$/.exec(to.trim());
+    if (tail && !/\b(?:today|tomorrow|this|next)\b/.test(t)) {
+      const dow = tail[2] || tail[3];
+      return {from:from.trim(), to:to.trim().slice(0, tail.index).trim(), scope:"program", ...(dow ? {dow:["sun","mon","tues","wednes","thurs","fri","satur"].indexOf(dow)} : {})};
+    }
     return {from:from.trim(), to:to.trim(), scope:scopeOf(t)};
   }
   function parseEquipmentCap(text) {
