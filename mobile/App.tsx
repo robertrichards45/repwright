@@ -15,7 +15,7 @@ import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
 import { nativeLiveActivityAvailable, syncLiveActivity, liveActivityEnabled } from './live-activity-native';
 import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending } from './watch-native';
-import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects } from '@kingstinct/react-native-healthkit';
+import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor, deleteObjects, queryWorkoutSamples } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
 const APP_URL: string = (Constants.expoConfig?.extra as any)?.appUrl;
@@ -112,7 +112,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, healthWorkoutDelete: true, healthWorkoutImport: true, liveActivity: ${JSON.stringify(LIVE_ACTIVITY)}, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, openSettings: true, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -254,6 +254,48 @@ export default function App() {
         } catch {
           emitGuided('rw-native-result', { op: 'widget.update', ok: false, cause: 'app-group-write-failed' });
         }
+        return;
+      }
+      // Workouts recorded by other apps (Apple Workout, Strava, a gym's app...) read from Apple Health so BeyondRep's
+      // history, Coach and event prep see all training. BeyondRep's own workouts are skipped. Only summary numbers
+      // leave HealthKit: type, times, distance, energy, average heart rate and the source app's name.
+      if (m.type === 'importWorkouts') {
+        if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
+        const request = typeof m.request === 'string' ? m.request.slice(0, 40) : '';
+        const from = Number(m.from), to = Number(m.to);
+        const send = (value: object) => emitGuided('rw-health-workouts', { request, ...value });
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > 400 * 864e5) { send({ error: 'invalid', cause: 'invalid' }); return; }
+        try {
+          if (!(await isHealthDataAvailable())) { send({ error: 'unavailable', cause: 'unavailable' }); return; }
+          await requestAuthorization({ toRead: ['HKWorkoutTypeIdentifier', 'HKQuantityTypeIdentifierHeartRate'] });
+          const found = await queryWorkoutSamples({ filter: { date: { startDate: new Date(from), endDate: new Date(to) } }, limit: 200, ascending: true });
+          const out: object[] = [];
+          for (const w of found as any[]) {
+            const sync = String(w.metadata?.HKMetadataKeySyncIdentifier ?? '');
+            const bundle = String(w.sourceRevision?.source?.bundleIdentifier ?? '');
+            if (sync.startsWith('beyondrep:') || bundle === 'com.robert.repwright') continue;
+            const q = (x: any, to: 'km' | 'kcal' | 's') => {
+              if (!x || !Number.isFinite(x.quantity)) return null;
+              const u = String(x.unit || '').toLowerCase();
+              if (to === 'km') return u === 'm' ? x.quantity / 1000 : u === 'km' ? x.quantity : u === 'mi' ? x.quantity * 1.609344 : u === 'yd' ? x.quantity * 0.0009144 : null;
+              if (to === 'kcal') return u === 'kcal' || u === 'cal' ? x.quantity : u === 'kj' ? x.quantity / 4.184 : null;
+              return u === 's' ? x.quantity : u === 'min' ? x.quantity * 60 : u === 'hr' || u === 'h' ? x.quantity * 3600 : null;
+            };
+            let hr: number | null = null;
+            try {
+              const stat: any = await w.getStatistic('HKQuantityTypeIdentifierHeartRate', 'count/min');
+              const avg = stat?.averageQuantity?.quantity;
+              if (Number.isFinite(avg) && avg > 30 && avg < 230) hr = Math.round(avg);
+            } catch {}
+            const start = new Date(w.startDate).getTime(), end = new Date(w.endDate).getTime();
+            if (!(end > start)) continue;
+            out.push({ uuid: String(w.uuid), type: Number(w.workoutActivityType) || 0, start, end,
+              seconds: q(w.duration, 's') ?? Math.round((end - start) / 1000), km: q(w.totalDistance, 'km'), kcal: q(w.totalEnergyBurned, 'kcal'),
+              hr, indoor: w.metadata?.HKIndoorWorkout === true || w.metadata?.HKIndoorWorkout === 1,
+              app: String(w.sourceRevision?.source?.name ?? '').slice(0, 40) });
+          }
+          send({ workouts: out, more: found.length >= 200 });
+        } catch { send({ error: 'failed', cause: 'failed' }); }
         return;
       }
       // A workout deleted in BeyondRep is removed from Apple Health too. HealthKit only lets an app delete what it

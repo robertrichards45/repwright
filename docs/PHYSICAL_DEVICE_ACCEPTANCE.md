@@ -44,6 +44,16 @@ How to record:
 - [ ] Delete a finished workout in BeyondRep (History → workout → Delete) and wait 10 seconds: it disappears from Health → Workouts. Delete another and tap Undo: it stays in both.
 - [ ] Heart rate import (if you use it): it's labelled as measured, not typed in.
 
+## 4b. Workouts from other apps (Apple Health import)
+- [ ] Settings → turn on "Add workouts from other apps…". Health asks to read Workouts and Heart Rate; allow both.
+- [ ] Workouts from the last 90 days recorded by other apps (Apple Workout, Strava…) appear in History as "Run · Strava" and so on, with time, distance and heart rate.
+- [ ] A workout you recorded on the watch with Apple Workout *during* a BeyondRep workout does not appear twice.
+- [ ] Workouts BeyondRep saved to Health itself don't come back as imports.
+- [ ] Record a short walk with Apple Workout, open BeyondRep (or tap Import now): it appears once.
+- [ ] Delete an imported workout: it doesn't come back on the next import, and it stays in the Health app.
+- [ ] Ask Coach "how was my training this week?": it mentions the imported workouts.
+- [ ] A walk from another app on a planned lifting day doesn't silence that day's workout reminder.
+
 ## 5. Home Screen and Lock Screen widget
 - [ ] The widget shows the next planned workout and this week's count. During a workout it shows that workout as "Now"; after finishing, the week count goes up and the next workout appears.
 - [ ] Owner checks: the Home Screen widget row shows Pass.
