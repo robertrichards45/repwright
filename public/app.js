@@ -10760,6 +10760,21 @@ const PATTERN_NOTES = {
   olympic:{breath:"Breathe in and brace before each rep.",tempo:"Explosive and technical.",safety:["Learn the technique with a qualified coach and an empty bar first."]},
   mobility:{breath:"Breathe slowly and relax further on each breath out.",tempo:"Hold 20–45 seconds or move slowly.",safety:["Stretch to mild tension, never pain."]}
 };
+// Guide readback never guesses a unit for a legacy or damaged weight.
+function guideRecordedWeight(set) {
+  const value = typeof set.w === "number" || (typeof set.w === "string" && set.w.trim()) ? Number(set.w) : NaN;
+  return Number.isFinite(value) && value >= 0 && ["lb","kg"].includes(set.u) ? value : null;
+}
+function guideSetReadback(row,unit) {
+  const set = row.top, weight = guideRecordedWeight(set), reps = set.r || "—";
+  if (weight > 0) {
+    const basisLabel = {each:" per dumbbell",total:" total",unknown:" (entry mode unknown)"}[row.basis] || "";
+    const convention = row.assisted ? " assistance" : basisLabel;
+    return `${fmtW(weight,set.u)} × ${reps} · ${unit}${convention}`;
+  }
+  const hasUnusableLoad = weight === null && hasEnteredLoad(set) && !(/^0(?:\.0+)?$/.test(String(set.w).trim()));
+  return `${reps} reps${hasUnusableLoad ? " · load unavailable" : ""}`;
+}
 // The athlete's own record on one exercise: how often, how recently, and the top set of recent sessions.
 function exerciseHistory(exId) {
   const rows = [];
@@ -10772,8 +10787,14 @@ function exerciseHistory(exId) {
       const done = (e.sets || []).filter(z => z.done && z.t !== "w");
       if (!done.length) continue;
       let top = null;
-      for (const z of done) { const v = z.w && z.r ? e1rm(toLb(+z.w, z.u), +z.r) : 0; if (!top || v > top.v || (!top.v && +z.r > +top.z.r)) top = {v, z}; }
-      rows.push({start: s.start, day, sid: s.id, sets: done.length, top: top.z, e1: top.v});
+      for (const z of done) {
+        const weight = guideRecordedWeight(z), reps = Number(z.r);
+        const estimate = weight > 0 && Number.isSafeInteger(reps) && reps > 0 ? e1rm(toLb(weight,z.u),reps) : 0;
+        const v = Number.isFinite(estimate) ? estimate : 0;
+        if (!top || v > top.v || (!top.v && reps > +top.z.r)) top = {v, z};
+      }
+      rows.push({start: s.start, day, sid: s.id, sets: done.length, top: top.z,
+        basis: recordedLoadBasis(e), assisted: !!e.assisted});
     }
   }
   rows.sort((a, b) => b.day - a.day || b.start - a.start);
@@ -10804,7 +10825,7 @@ function exerciseHistorySection(x) {
   return `<section class="card exercise-guide-section ex-history"><h3>Your history</h3>
     <div class="ex-history-stats"><div><b>${rows.length}</b><span>Sessions</span></div><div><b>${rows.reduce((t, r) => t + r.sets, 0)}</b><span>Working sets</span></div><div><b>${esc(fmtDate(rows[0].day).replace(/^\w+, /, ""))}</b><span>Last logged</span></div></div>
     ${charts}
-    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${r.top.w ? `${esc(fmtW(r.top.w, r.top.u))} × ${esc(r.top.r)}` : `${esc(r.top.r || "—")} reps`}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
+    <ol class="ex-history-list">${rows.slice(0, 5).map(r => `<li><span>${esc(fmtDate(r.day))}</span><b>${esc(guideSetReadback(r,unit))}</b><span class="small mute">${r.sets} set${r.sets === 1 ? "" : "s"}</span></li>`).join("")}</ol></section>`;
 }
 const guideWorkoutContext=new WeakMap();
 function activeWrittenGuideContext(button){
