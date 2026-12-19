@@ -1,0 +1,108 @@
+# Nutrition experience and automatic updates register
+
+Owner: Claude (nutrition-specific components and the automatic update path). This register follows the
+owner's "Premium Nutrition Experience and Automatic Application Updates" directive. It records completed work,
+open tasks, known issues, test evidence and the exact next action. It contains no credentials or personal data.
+
+Coordination: AI Coach architecture stays with its owners. Nutrition reaches Coach through the existing shared
+diary (`RWDB` meals store) and the existing Coach food handlers; this lane adds no separate Coach. Guided,
+native audio, capture and Watch remain with Dot. Shared edits in this batch are listed under "Shared files".
+
+## Batch 1 · 2026-12-18 · branch `claude/nutrition-premium-autoupdate`
+
+### Automatic application updates (directive §15–17)
+
+How it works:
+
+- The server reports a content fingerprint of the web app's own code, styles and pages as `web` in `/api/health`
+  (`web-build.js`), and an optional oldest compatible iPhone app version as `minNative` (`RW_MIN_NATIVE_VERSION`).
+- `public/app-update.js` checks when BeyondRep opens, when it comes back to the screen (at most once a minute) and
+  every 30 minutes while open. It also calls `registration.update()` for the service worker.
+- A different fingerprint, or a new service worker taking control, marks an update available. Before reloading
+  without a service worker (the iPhone app's web view), it confirms the server still reports that build and serves
+  the app page and `app.js` successfully.
+- It activates only when nothing is protected: no active workout, open sheet or dialog (this covers live Coach
+  calls), Coach request or pending Coach confirmation, voice capture, speech, playing media, food estimate, unsaved
+  typing or camera. Moments: as the app returns to the screen, while it is hidden, or after 45 s without input on
+  screen; never in the first 8 s after launch.
+- Loop guard: at most two automatic attempts per target build, two minutes apart, then six hours without trying.
+  After the reload the record is cleared when the target was reached.
+- The reload keeps the screen (hash) and scroll position and skips the launch intro. Data stays in IndexedDB and
+  local storage.
+- Settings → Reload app update stays as manual recovery. The previous "Reload from Settings" toast is gone.
+- Native binaries are never claimed as updated. When `minNative` is set and the shell is older, a single notice
+  points to TestFlight or the App Store.
+
+### Nutrition (directive §3–5, §14)
+
+- `public/nutrition-core.js`: on-device food understanding. About 100 common foods with typical values (calories,
+  protein, carbs, fat, fiber), amounts in number words, fractions, sizes, grams, ounces, cups, spoons, fluid ounces,
+  cans and slices. Multi-food descriptions split on commas, "and", "with" and "plus". Mixed dishes ("chicken
+  sandwich", "mac and cheese") and unknown foods are returned as unresolved, never guessed. Defaults and preparation
+  (cooking fat not counted) are listed as assumptions.
+- Typed meals made only of table foods are estimated instantly on the device: no AI request, no cost, works
+  offline. Anything else uses the existing AI estimate. If that fails, recognized foods are still offered with
+  the rest named. Every estimate goes through the existing review-before-save step. Source: "food table estimate
+  (reviewed)".
+- Premium dashboard: calorie ring with kcal left (or over), protein ring against its goal, and calorie split by
+  macro from recorded amounts. Without goals it shows kcal eaten and a link to set goals. Existing totals, goal
+  bars and "Not recorded" behavior are unchanged.
+- Recent foods: one tap logs a food from the last 21 days to today, verified by reading it back. Foods already
+  logged today are not offered.
+
+### Shared files touched
+
+- `public/app.js`: health hook in `checkServer`, controller start-up replacing the update toast, Help and Settings
+  copy, local estimate before the AI call in `estimateFoodDraft`, dashboard and recent foods in `VIEWS.fuel`, the
+  `relogFood` action.
+- `public/forged-launch.js`: one condition, so an automatic update reload doesn't replay the intro.
+- `public/index.html`, `public/sw.js` (cache `rw-v446-autoupdate`, two new shell files), `server.js` (health
+  fields), `public/design-premium.css` (nutrition section at the end), `package.json`, `full-browser.yml`.
+
+### Test evidence (this batch)
+
+| Kind | Result |
+| --- | --- |
+| Unit, mocked (`npm test`, 1,097 tests incl. new `app-update`, `web-build`, `nutrition-core`) | Pass |
+| Automated browser, mocked/offline, local server: `nutrition_premium_accept.py` (new: on-device estimate, dashboard, re-log, update waits for typing and sheet, reloads at safe moment, same screen, no intro, no loop) | Pass |
+| Automated browser: `accept.py`, `intro_startup_accept.py`, `accessibility_accept.py` (axe skipped locally), `coach_food_log_accept.py`, `coach_manual_food_sync_accept.py`, `reviewed_food_entry_db_accept.py` | Pass |
+| Automated browser: `nutrition_accept.py` stops at line 853 and `nutrition_review_accept.py` at line 785 | Same failures on unmodified `main` (Coach hypothetical portion wording; barcode photo decode in this environment). Not caused by this batch. |
+| Real-AI tests | Not run (no paid AI without approval) |
+| Deployed (Railway) verification | Not yet |
+| Physical iPhone / TestFlight | Not yet |
+
+### Physical-device verification still required
+
+1. Installed iPhone app: leave BeyondRep open, deploy a web change, switch away and back. It should reload once
+   onto the new build without pressing anything, on the same screen.
+2. The same during an active workout, an open Coach conversation and with text typed in Nutrition: no reload
+   until finished.
+3. Airplane mode during an available update: no reload and no error screen; reload happens after reconnecting.
+4. Nutrition dashboard rings and recent-food chips in light and dark themes at the largest text size.
+
+### Known issues and limits
+
+- A screen whose script fills form fields after drawing counts as "unsaved typing" and delays the update until
+  the person leaves it.
+- The local table holds typical values, not package data. Fiber is calculated but not stored or shown yet.
+- No restaurant data, barcode cache, hydration or fasting work in this batch.
+- WKWebView usually runs without a service worker; there the fingerprint path is the update mechanism.
+
+## Outstanding backlog (priority order)
+
+1. Fiber, sugar and sodium stored per entry and shown on the dashboard where recorded; dashboard customization.
+2. Hydration: quick water logging, bottle sizes, daily target, history.
+3. Saved meals, favorites and copying a previous day from the Nutrition screen (Coach already copies yesterday).
+4. Weekly and monthly trends with adherence and protein consistency (extend `nutrition-review.js`).
+5. Barcode result caching and duplicate-request prevention; label photo scanning.
+6. Fasting timer with night-shift rollover and safety safeguards.
+7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
+8. Meal planning upgrades: grocery list, substitutions, pantry recipes.
+9. Coach integration review with the Coach owners: "how much protein do I have left" and "what should I eat
+   after this workout" answered from the shared diary and targets.
+
+## Exact next action
+
+Merge batch 1 after hosted CI, deploy to Railway and confirm `/api/health` reports `web`. Then start backlog
+item 1 (store fiber, sugar and sodium from the local table and from reviewed estimates, show them on the
+dashboard), followed by hydration.
