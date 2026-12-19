@@ -3,11 +3,13 @@
 import { requireOptionalNativeModule } from 'expo';
 
 export type WatchStatus = { supported: boolean; activated?: boolean; paired: boolean; installed: boolean; reachable?: boolean };
-type WatchModule = { update(json: string): boolean; status(): WatchStatus;
-  addListener(name: 'onWatchAction', listener: (event: { action?: unknown; key?: unknown }) => void): { remove(): void } };
+type WatchModule = { update(json: string): boolean; status(): WatchStatus; takePending?(): unknown;
+  addListener(name: 'onWatchAction' | 'onWatchActionsPending', listener: (event: { action?: unknown; key?: unknown }) => void): { remove(): void } };
 const watch = requireOptionalNativeModule<WatchModule>('BeyondRepWatch');
 export const nativeWatchAvailable = !!watch;
 
+// Exercise uid : set id, plus an optional fingerprint of what the watch shows (see watchSetKey in app.js).
+const WATCH_KEY = /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}(:[a-z0-9]{1,13})?$/;
 const text = (v: unknown, n: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined;
 const num = (v: unknown, max = 10000) => Number.isFinite(v) && (v as number) >= 0 && (v as number) < max ? Math.round(v as number) : undefined;
 
@@ -24,7 +26,7 @@ export function watchPayload(message: unknown): string | null {
       done: num(t.done), planned: num(t.planned), active: t.active === true } : undefined,
     live: l && text(l.exercise, 60) ? { workout: text(l.workout, 60), exercise: text(l.exercise, 60), set: num(l.set, 100), sets: num(l.sets, 100),
       target: text(l.target, 60), restEnd, restStart,
-      key: typeof l.key === 'string' && /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
+      key: typeof l.key === 'string' && WATCH_KEY.test(l.key) ? l.key : undefined, canLog: l.canLog === true && typeof l.key === 'string',
       next: text(l.next, 60), completed: num(l.completed, 1000), total: num(l.total, 1000) } : undefined,
     updated: now,
   };
@@ -43,9 +45,28 @@ export function sendToWatch(message: unknown): boolean {
 export function onWatchAction(listener: (action: { action: 'logSet'; key: string }) => void): () => void {
   if (!watch?.addListener) return () => {};
   const sub = watch.addListener('onWatchAction', event => {
-    if (event?.action === 'logSet' && typeof event.key === 'string' && /^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/.test(event.key))
+    if (event?.action === 'logSet' && typeof event.key === 'string' && WATCH_KEY.test(event.key))
       listener({ action: 'logSet', key: event.key });
   });
+  return () => sub.remove();
+}
+
+const KEY = WATCH_KEY;
+export type QueuedWatchAction = { action: 'logSet'; key: string; at: number };
+// Taps the watch queued while the phone was out of reach (oldest first). Taking them clears the phone's copy.
+export function takePendingWatchActions(): QueuedWatchAction[] {
+  if (!watch?.takePending) return [];
+  let raw: unknown;
+  try { raw = watch.takePending(); } catch { return []; }
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((x: any) => x?.action === 'logSet' && typeof x.key === 'string' && KEY.test(x.key)
+    ? [{ action: 'logSet' as const, key: x.key, at: Number.isFinite(x.at) ? Math.round(x.at) : Date.now() }] : [])
+    .sort((a, b) => a.at - b.at);
+}
+export const watchQueueAvailable = !!watch?.takePending;
+export function onWatchActionsPending(listener: () => void): () => void {
+  if (!watch?.addListener) return () => {};
+  const sub = watch.addListener('onWatchActionsPending', () => listener());
   return () => sub.remove();
 }
 

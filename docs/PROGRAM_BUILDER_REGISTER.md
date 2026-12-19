@@ -255,3 +255,18 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Audit: `docs/TESTFLIGHT_READINESS_AUDIT.md`, including which items need a native build and the physical checks still open.
 - Tests: `test/device-checks.test.cjs` (10), `test/device_integration_sim_accept.py` (25 simulated scenarios). Fixed a midnight flake in `workout_reminder_notifications_accept.py`. `data-coverage` lists both new records as device-only.
 - Verification: automated and simulated only. Nothing in this batch has been seen on a device yet.
+
+## Batch 16: watch taps while the phone is away, Health retry versions (2026-12-19)
+- Watch Log set no longer fails when the phone is out of reach. The tap is queued with `transferUserInfo`, stored by the phone module until the web app asks (`takePending`), and held by the web app if it arrives before the workout loads. Late taps that no longer apply are explained on screen.
+- Health retries send `version: tries + 1` (HKMetadataKeySyncVersion). A late "saved" reply clears the queue.
+- Watch privacy manifest: no separate file needed. Expo already copies the iPhone app's manifest into the watch app; the unsigned compile now checks every bundle (PR #934).
+- Tests: `test/device_recovery_sim_accept.py` (14 checks). The weight-leak check in `device_integration_sim_accept.py` now looks for weight data, not a bare number that a timestamp can contain.
+- Verification: simulated, plus an unsigned compile on PR #934. Not seen on a device.
+
+## Batch 17: command integrity, automatic updates, release audit (2026-12-19)
+- Watch set keys carry a fingerprint of what the watch showed (exercise, weight, unit, reps), on builds with `watchKeyV2`. A swap keeps the exercise and set IDs, so before this a tap queued before a swap or a weight change could log values the watch never showed. Found and proven by `test/watch_command_fuzz_accept.py`, which fails without the fingerprint (round 9: tapped at 120 lb, logged at 125 lb).
+- Automatic web updates: the other session's `app-update.js` landed at the same time, so my version was dropped at merge to avoid two updaters. Kept: the iPhone app sends `rw-app-background`, and app.js passes it to `appUpdate.hidden()`.
+- iPhone build update notice on Today (`NATIVE_FEATURES`), with dismissal stored per gap (`test/native_update_notice_accept.py`).
+- One workout across every channel: `test/device_sync_accept.py`.
+- Docs: `docs/RELEASE_READINESS_AUDIT.md` (verdict: not ready for commercial release; requirements review) and `docs/PHYSICAL_DEVICE_ACCEPTANCE.md`.
+- CI verify prints and checks privacy manifests in all four bundles (PR #934).

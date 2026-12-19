@@ -15,6 +15,7 @@ const DEVICE_ONLY = {
   incidents: "this device's error journal (exported separately from Settings)",
   ownerKey: "owner access secret; never put in a backup file; the owner enters it again on a new device",
   integrationLog: "this phone's watch, widget, notification and Health results for the owner's device checks; describes this device only",
+  nativeUpdateSeen: "which iPhone-build update notice this device dismissed; a new device should see it again",
   healthSaveQueue: "Apple Health saves waiting to retry on this phone; Health on a new phone gets workouts from that phone's saves",
 };
 const STORES_IN_BACKUP = new Set(["kv", "programs", "sessions", "meals"]);

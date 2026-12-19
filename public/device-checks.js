@@ -23,10 +23,24 @@
     "no-reply": "The iPhone app didn't answer in time",
     "app-group-write-failed": "The widget's shared storage couldn't be written",
     "workout-changed": "The workout changed before the watch tap arrived",
+    "workout-ended": "A watch tap arrived after the workout ended",
     "set-not-saved": "The set from the watch couldn't be saved",
   };
+  // What the owner can do about it, in the iPhone's own words. Causes with no owner action are left out.
+  const FIX_TEXT = {
+    "not-paired": "Pair the watch in the iPhone's Watch app.",
+    "watch-app-not-installed": "In the iPhone's Watch app, scroll to BeyondRep and tap Install.",
+    "session-inactive": "Open BeyondRep on the watch once.",
+    "module-missing": "Install the latest TestFlight build.",
+    "notifications-denied": "iPhone Settings → BeyondRep → Notifications → Allow Notifications.",
+    "denied": "Health app → your picture → Apps → BeyondRep → turn on Workouts.",
+    "app-group-write-failed": "Install the latest TestFlight build; if it persists, remove and re-add the widget.",
+    "no-reply": "Close and reopen BeyondRep, then run the checks again.",
+    "some-not-scheduled": "Turn workout reminders off and on again in Settings.",
+  };
+  const fixText = cause => FIX_TEXT[cause] || "";
   const causeText = cause => CAUSE_TEXT[cause] || (cause ? String(cause) : "Failed");
-  const row = (id, label, state, detail, how) => ({id, label, state, detail, how});
+  const row = (id, label, state, detail, how, cause) => ({id, label, state, detail, how, ...(state === "fail" && fixText(cause) ? {fix:fixText(cause)} : {})});
   const lastFor = (log, op) => { for (let i = log.length - 1; i >= 0; i--) if (log[i] && log[i].op === op) return log[i]; return null; };
   const ago = (at, now) => {
     const m = Math.round((now - at) / 6e4);
@@ -57,7 +71,7 @@
     rows.push(row("app", "App versions", "pass", "iPhone app " + (st && st.version || native.version || "unknown") + (st && st.build ? " (build " + st.build + ")" : "") + " · web " + (input.web || "?"), "automated"));
     if (!st) {
       const why = input.statusError || (native.deviceChecks ? "The iPhone app didn't answer" : "This iPhone build is too old to report device checks; install the latest TestFlight build");
-      rows.push(row("status", "Device report", native.deviceChecks ? "fail" : "unverified", why, "physical"));
+      rows.push(row("status", "Device report", native.deviceChecks ? "fail" : "unverified", why, "physical", native.deviceChecks ? "no-reply" : "module-missing"));
     }
 
     // Apple Watch
@@ -65,12 +79,12 @@
     if (st && !st.watchApp) rows.push(row("watch", "Apple Watch connection", "unverified", "This iPhone build doesn't include the watch app", "physical"));
     else if (w) {
       const bad = !w.supported ? "unsupported" : w.activated === false ? "session-inactive" : !w.paired ? "not-paired" : !w.installed ? "watch-app-not-installed" : null;
-      rows.push(bad ? row("watch", "Apple Watch connection", "fail", causeText(bad), "physical")
+      rows.push(bad ? row("watch", "Apple Watch connection", "fail", causeText(bad), "physical", bad)
         : row("watch", "Apple Watch connection", "pass", "Paired, watch app installed" + (w.reachable ? ", watch app open now" : ""), "physical"));
     } else if (st) rows.push(row("watch", "Apple Watch connection", "unverified", "The watch link didn't report", "physical"));
     rows.push(!watchOp ? row("watchSend", "Watch updates", "unverified", "No watch update sent yet. Start a workout, then check again", "physical")
       : watchOp.ok ? row("watchSend", "Watch updates", "pass", "Last update delivered" + (watchOp.at ? " " + ago(watchOp.at, now) : ""), "physical")
-      : row("watchSend", "Watch updates", "fail", causeText(watchOp.cause), "physical"));
+      : row("watchSend", "Watch updates", "fail", causeText(watchOp.cause), "physical", watchOp.cause));
     const cmd = latest("watch.command");
     rows.push(!cmd ? row("watchCommand", "Log set from the watch", "unverified", "Not tried yet. Tap Log set on the watch during a workout", "physical")
       : cmd.ok ? row("watchCommand", "Log set from the watch", "pass", "Last set from the watch was saved" + (cmd.at ? " " + ago(cmd.at, now) : ""), "physical")
@@ -81,11 +95,11 @@
     if (h) {
       rows.push(!h.available ? row("health", "Apple Health workout saving", "fail", causeText("unavailable"), "physical")
         : h.workoutWrite === "allowed" ? row("health", "Apple Health workout saving", "pass", "Permission is on", "physical")
-        : h.workoutWrite === "denied" ? row("health", "Apple Health workout saving", "fail", causeText("denied"), "physical")
+        : h.workoutWrite === "denied" ? row("health", "Apple Health workout saving", "fail", causeText("denied"), "physical", "denied")
         : row("health", "Apple Health workout saving", "unverified", "Permission hasn't been asked yet. Turn on Save workouts to Apple Health in Settings", "physical"));
     }
     const hs = latest("health.save");
-    if (queue.length) rows.push(row("healthQueue", "Workouts waiting for Apple Health", "fail", queue.length + " waiting, will retry automatically" + (queue[0] && queue[0].cause ? " (" + causeText(queue[0].cause) + ")" : ""), "automated"));
+    if (queue.length) rows.push(row("healthQueue", "Workouts waiting for Apple Health", "fail", queue.length + " waiting, will retry automatically" + (queue[0] && queue[0].cause ? " (" + causeText(queue[0].cause) + ")" : ""), "automated", queue[0] && queue[0].cause));
     else rows.push(!hs ? row("healthQueue", "Workouts saved to Apple Health", "unverified", "No workout saved yet", "physical")
       : hs.ok ? row("healthQueue", "Workouts saved to Apple Health", "pass", "Last save worked, nothing waiting", "physical")
       : row("healthQueue", "Workouts saved to Apple Health", "fail", causeText(hs.cause), "physical"));
@@ -95,7 +109,7 @@
     if (n) {
       const allowed = n.status === "granted";
       rows.push(allowed ? row("notifications", "Notification permission", "pass", "Allowed", "physical")
-        : n.status === "denied" ? row("notifications", "Notification permission", "fail", causeText("notifications-denied"), "physical")
+        : n.status === "denied" ? row("notifications", "Notification permission", "fail", causeText("notifications-denied"), "physical", "notifications-denied")
         : row("notifications", "Notification permission", "unverified", "Not asked yet. Send a test notification to ask", "physical"));
       rows.push(n.reminders > 0 ? row("reminders", "Workout reminders", "pass", n.reminders + " scheduled" + (n.nextReminderAt ? ", next " + new Date(n.nextReminderAt).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : ""), "physical")
         : row("reminders", "Workout reminders", allowed ? "unverified" : "fail", allowed ? "None scheduled. Turn on reminders and plan a workout" : "Can't schedule until notifications are allowed", "physical"));
@@ -103,7 +117,7 @@
     const test = latest("notification.test");
     rows.push(!test ? row("testNotification", "Test notification", "unverified", "Not sent. Tap Send test notification; it should arrive in 5 seconds", "physical")
       : test.ok ? row("testNotification", "Test notification", "unverified", "Scheduled " + (test.at ? ago(test.at, now) : "") + ". Did it arrive? Only you can confirm that", "physical")
-      : row("testNotification", "Test notification", "fail", causeText(test.cause), "physical"));
+      : row("testNotification", "Test notification", "fail", causeText(test.cause), "physical", test.cause));
 
     // Widget
     if (st && !st.widget) rows.push(row("widget", "Home Screen widget", "unverified", "This iPhone build doesn't include the widget", "physical"));
@@ -111,7 +125,7 @@
       const wd = latest("widget.update");
       rows.push(!wd ? row("widget", "Home Screen widget", "unverified", "No widget update yet", "physical")
         : wd.ok ? row("widget", "Home Screen widget", "pass", "Last update written" + (wd.at ? " " + ago(wd.at, now) : ""), "physical")
-        : row("widget", "Home Screen widget", "fail", causeText(wd.cause), "physical"));
+        : row("widget", "Home Screen widget", "fail", causeText(wd.cause), "physical", wd.cause));
     }
 
     const recent = log.filter(e => e && !e.ok && now - (e.at || 0) < 7 * DAY);
@@ -124,5 +138,11 @@
     rows.forEach(r => { c[r.state] = (c[r.state] || 0) + 1; });
     return c;
   }
-  return {evaluate, causeText, summarize};
+  // Plain-text report to paste to a developer: states and causes only, no health values, workouts or keys.
+  function report(result, meta) {
+    const label = {pass:"PASS", fail:"FAIL", unverified:"NOT CHECKED"};
+    const head = ["BeyondRep iPhone & Watch checks", meta && meta.when ? "When: " + meta.when : "", meta && meta.versions ? "Versions: " + meta.versions : ""].filter(Boolean);
+    return head.concat(result.rows.map(r => `${label[r.state]}: ${r.label}: ${r.detail}${r.fix ? " Fix: " + r.fix : ""} [${r.how}]`)).join("\n");
+  }
+  return {evaluate, causeText, fixText, summarize, report};
 });

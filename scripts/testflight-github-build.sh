@@ -49,6 +49,10 @@ case "$mode" in
   verify)
     prepare
     workspace_and_scheme
+    # Privacy manifests: list every project reference so a manifest added twice to one target is easy to spot.
+    echo '--- PrivacyInfo.xcprivacy references in the Xcode project ---'
+    grep -n 'PrivacyInfo.xcprivacy' "$IOS_PROJECT/project.pbxproj" || true
+    find ios -name PrivacyInfo.xcprivacy -not -path '*/Pods/*' -print || true
     # No -sdk override: an embedded watchOS app must build with its own SDK (same as the signed archive).
     if ! xcodebuild -workspace "$IOS_WORKSPACE" -scheme "$IOS_SCHEME" -configuration Release \
       -destination 'generic/platform=iOS' -derivedDataPath "$output/unsigned" \
@@ -62,6 +66,14 @@ case "$mode" in
     [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$expected" ]]
     exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
     xcrun lipo "$app/$exe" -verify_arch arm64
+    # Every bundle we ship carries a privacy manifest (App Store review requires one per bundle that uses
+    # UserDefaults or other required-reason APIs).
+    for bundle in "$app" "$app"/PlugIns/*.appex "$app"/Watch/*.app "$app"/Watch/*.app/PlugIns/*.appex; do
+      [[ -d "$bundle" ]] || continue
+      label=${bundle#$app/}; [[ "$bundle" == "$app" ]] && label="$IOS_SCHEME.app"
+      if [[ -f "$bundle/PrivacyInfo.xcprivacy" ]]; then echo "Privacy manifest present: $label"
+      else echo "::warning::No privacy manifest in $label"; fi
+    done
     if [[ "${BEYONDREP_WATCH:-}" == "1" ]]; then
       [[ -d "$app/Watch/BeyondRepWatch.app" ]] || { echo "::error::The Apple Watch app was not embedded."; ls -la "$app"; exit 1; }
       echo 'Apple Watch app compiled and embedded.'

@@ -67,3 +67,19 @@ test("the report never carries health values or credentials", () => {
   const text = JSON.stringify(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, health:{available:true, workoutWrite:"allowed", steps:9000}}, now}));
   assert.doesNotMatch(text, /9000|key|token|password/i);
 });
+
+test("failures say what to do, passes and not-checked rows don't", () => {
+  const m = byId(C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, watch:{supported:true, activated:true, paired:false, installed:false},
+    health:{available:true, workoutWrite:"denied"}, notifications:{status:"denied", reminders:0}}, now}));
+  assert.match(m.watch.fix, /Watch app/); assert.match(m.health.fix, /Health app/); assert.match(m.notifications.fix, /Settings/);
+  assert.equal(m.backend.fix, undefined); assert.equal(m.watchSend.fix, undefined);
+});
+
+test("the copied report lists every row with its state and fix, and nothing private", () => {
+  const r = C.evaluate({native:{deviceChecks:true}, status:{...goodStatus, health:{available:true, workoutWrite:"denied"}}, backend:{ok:true}, now});
+  const text = C.report(r, {when:"Dec 19", versions:"web 55, iPhone app 1.6"});
+  assert.equal(text.split("\n").length, 3 + r.rows.length);
+  assert.match(text, /FAIL: Apple Health workout saving: .* Fix: Health app/);
+  assert.match(text, /NOT CHECKED: Log set from the watch/);
+  assert.doesNotMatch(text, /beyondrep:|token|password/i);
+});
