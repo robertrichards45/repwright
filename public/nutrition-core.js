@@ -569,6 +569,68 @@
       fits:raw >= .6 && raw <= 1.6, direction:raw > 1.6 ? "add" : raw < .6 ? "remove" : null};
   }
 
-  const api = {scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
+  // ---- Meal slots (Breakfast, Lunch, Dinner, Snacks), kept apart from the food entries themselves ----
+  // Stored as {v:1, days:{"YYYY-MM-DD":{entryId:"breakfast"|"lunch"|"dinner"|"snack"|""}}}; "" means not sorted.
+  const MEAL_SLOTS = [["breakfast", "Breakfast"], ["lunch", "Lunch"], ["dinner", "Dinner"], ["snack", "Snacks"]];
+  const SLOT_KEYS = new Set(MEAL_SLOTS.map(([k]) => k));
+  const validDay = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  function mealForHour(hour) {
+    const h = Number(hour);
+    if (!Number.isFinite(h)) return "snack";
+    if (h >= 4 && h < 11) return "breakfast";
+    if (h >= 11 && h < 16) return "lunch";
+    if (h >= 16 && h < 21) return "dinner";
+    return "snack";
+  }
+  function cleanMealMap(value, today, keepDays = 400) {
+    const out = {v:1, days:{}};
+    const days = value && typeof value === "object" && value.days && typeof value.days === "object" ? value.days : {};
+    const cutoff = validDay(today) ? new Date(new Date(today + "T12:00:00").getTime() - keepDays * 864e5).toISOString().slice(0, 10) : "";
+    for (const [day, map] of Object.entries(days)) {
+      if (!validDay(day) || (cutoff && day < cutoff) || !map || typeof map !== "object") continue;
+      const clean = {};
+      for (const [id, slot] of Object.entries(map)) if (typeof id === "string" && id && id.length <= 80 && (slot === "" || SLOT_KEYS.has(slot))) clean[id] = slot;
+      if (Object.keys(clean).length) out.days[day] = clean;
+    }
+    return out;
+  }
+  // Give newly logged foods on today a meal: the meal the person chose to add to, otherwise the one for the time of
+  // day. The first time a day is seen, foods already there stay "not sorted" (they were logged before slots existed).
+  // Foods on other days are never sorted automatically. Returns {map, changed}.
+  function assignMeals(value, day, ids, {today, hour, pending} = {}) {
+    const map = cleanMealMap(value, today);
+    const list = (ids || []).filter(id => typeof id === "string" && id);
+    if (!validDay(day) || day !== today || !list.length) return {map, changed:false};
+    const firstSight = value == null || !value.days;
+    const current = {...(map.days[day] || {})};
+    let changed = false;
+    const slot = SLOT_KEYS.has(pending) ? pending : mealForHour(hour);
+    for (const id of list) {
+      if (Object.prototype.hasOwnProperty.call(current, id)) continue;
+      current[id] = firstSight ? "" : slot; changed = true;
+    }
+    if (changed) map.days[day] = current;
+    return {map, changed:changed || firstSight};
+  }
+  function setMeal(value, day, id, slot, today) {
+    const map = cleanMealMap(value, today);
+    if (!validDay(day) || typeof id !== "string" || !id || !(slot === "" || SLOT_KEYS.has(slot))) return map;
+    map.days[day] = {...(map.days[day] || {}), [id]: slot};
+    return map;
+  }
+  // Group a day's foods for display, keeping each food's position in the day list (actions use it).
+  function groupByMeal(items, value, day, {showEmpty = false} = {}) {
+    const slots = value?.days?.[day] || {};
+    const groups = MEAL_SLOTS.map(([key, label]) => ({key, label, rows:[]})), other = {key:"", label:"Not sorted", rows:[]};
+    (items || []).forEach((f, i) => {
+      const slot = f && typeof f.id === "string" ? slots[f.id] : undefined;
+      (groups.find(g => g.key === slot) || other).rows.push({f, i});
+    });
+    const total = (rows, k) => Math.round(rows.reduce((a, {f}) => a + (Number.isFinite(Number(f?.[k])) && f?.[k] !== null && f?.[k] !== "" ? Number(f[k]) : 0), 0));
+    return [...groups, other].filter(g => g.rows.length || (showEmpty && g.key))
+      .map(g => ({...g, cal:total(g.rows, "cal"), protein:total(g.rows, "protein")}));
+  }
+
+  const api = {MEAL_SLOTS, mealForHour, cleanMealMap, assignMeals, setMeal, groupByMeal, scaleDay, mealEstimate, cleanFavorites, toggleFavorite, isFavorite, parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, groceryList, groceryText, mealIdeas, parseMealTimingQuestion, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

@@ -107,6 +107,7 @@ jobs:
             test/new_user_calm_accept.py \
             test/nutrition_accept.py \
             test/nutrition_premium_accept.py \
+            test/nutrition_meals_accept.py \
             test/premium.py \
             test/problem_report_accept.py \
             test/private_feedback_csv_accept.py \

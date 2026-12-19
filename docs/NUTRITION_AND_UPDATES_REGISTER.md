@@ -173,6 +173,39 @@ Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_pre
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
+### Nutrition screen redesign, pass 1 (branch claude/nutrition-premium-ui)
+
+Display only: no saved field, data key or action changed.
+- Totals card: when a calorie goal is set, a Goal − Food = Left strip under the ring; macro tiles colour-matched to
+  the split bar (protein amber, carbs blue, fat purple); carbs and fat show their share of calories; goals use
+  thousands separators.
+- Add food moved directly under the totals (was below water, fasting and the week chart). Estimate is the primary
+  button, favorites and recent foods come first, and the five tools are one scrollable row of pills. The AI photo
+  disclosure stays visible before any photo is taken, as a compact note.
+- Food journal: header shows the day's calories; each row is name and macros with calories on the right, and the
+  actions (edit, favorite, ate part, remove) are quiet 44 px icon buttons with their full spoken labels.
+- Water, fasting and the 7/30-day trend now follow the journal.
+
+### Nutrition pass 2: meals, detail, search, copy (same branch)
+
+- Journal by meal: Breakfast, Lunch, Dinner and Snacks with calorie and protein subtotals; today always shows all four
+  with "+ Add". New foods on today go to the meal chosen with "+ Add" (once), otherwise by time of day (4–11 breakfast,
+  11–16 lunch, 16–21 dinner, else snacks). Foods logged before sorting existed show as "Not sorted". Any food can be
+  moved (⇅). Past days are never sorted automatically.
+- Data: sorting lives in its own kv key `foodMeals` ({v:1, days:{day:{entryId:slot}}}, 400 days kept), written in
+  one transaction (RWDB.updateFoodMeals). Food entries are unchanged. `foodMeals` is in the Settings backup
+  (BACKUP_DEVICE_LISTS, data-coverage test) and restores with it.
+- Food detail sheet (tap a food name): every recorded amount, source, macro split, share of calorie and protein goals,
+  servings stepper 0.25–10 that scales all recorded amounts together (existing scaleFoodEntry and exact-match
+  replace), with Undo; unrecorded amounts stay unrecorded. Rows show "1.5× serving" when scaled.
+- Live search in the Add food box: own diary first ("logged before"), then the typical food table ("typical");
+  one tap logs with Undo.
+- Past days: "Copy to today" on each meal copies it into the same meal on today, keeping every recorded value.
+- Tests: unit (meal slots, groupByMeal, data coverage) and test/nutrition_meals_accept.py (added to the acceptance
+  workflow). Not physically verified.
+- Tests: npm test; nutrition_premium, nutrition, nutrition_review and coach_manual_food_sync browser suites, plus 29
+  other food-related suites. Not physically verified.
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
