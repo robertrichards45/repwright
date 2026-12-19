@@ -11,6 +11,7 @@ const APP_GROUP = 'group.com.robert.repwright';
 // any build whose watch app references HealthKit without them (ITMS-90683), even when the feature is off.
 // They grant nothing by themselves. Only BEYONDREP_WATCH_HEALTH=1 (watch profile includes HealthKit) turns on the
 // watch workout sessions (BeyondRepWorkoutSessions) and their background mode. Generated at prebuild, not in git.
+// Since 2026-12-19 the watch profile includes HealthKit, so TestFlight uploads build with watch workout sessions on.
 function watchInfoPlist(health) {
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const session = health ? `
