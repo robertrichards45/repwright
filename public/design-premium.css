@@ -648,3 +648,41 @@ details.plan-locks[open]>summary{color:inherit}
 .fuel-v2 .fuel-row-acts .btn:hover{color:var(--ink);background:light-dark(rgba(20,21,24,.05),rgba(255,255,255,.06))}
 .fuel-v2 .fuel-row-acts .fuel-star[aria-pressed="true"]{color:light-dark(#9a6a00,#f2b544)}
 .fuel-v2 .fuel-ai-note{margin:0;padding:10px 12px;border-radius:var(--r-sm);background:light-dark(rgba(20,21,24,.03),rgba(255,255,255,.03));border:1px solid var(--pv-hair);line-height:1.45}
+/* Meal sections */
+.fuel-v2 .fuel-meal{display:grid;padding-top:6px}
+.fuel-v2 .fuel-meal+.fuel-meal{margin-top:6px;border-top:1px solid var(--pv-hair)}
+.fuel-v2 .fuel-meal-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px;padding:10px 0 2px}
+.fuel-v2 .fuel-meal-head h3{margin:0;font:700 calc(15px * var(--ts,1))/1.2 var(--ft);letter-spacing:.02em}
+.fuel-v2 .fuel-meal-head>span{grid-column:1;grid-row:2}
+.fuel-v2 .fuel-meal-add{grid-column:2;grid-row:1/span 2;min-height:44px;color:var(--pv-acc-text);border-color:transparent;background:none;font-weight:700}
+.fuel-v2 .fuel-meal[data-meal="none"] .fuel-meal-head h3{color:var(--pv-mute2)}
+.fuel-v2 .fuel-meal .fuel-row:last-child{border-bottom:0}
+.fuel-v2 .fuel-adding{display:inline-flex;align-items:center;gap:2px;padding:2px 2px 2px 12px;border-radius:999px;font-size:calc(13px * var(--ts,1));font-weight:700;color:var(--pv-acc-text);background:color-mix(in srgb,var(--acc) 14%,transparent);border:1px solid color-mix(in srgb,var(--acc) 35%,transparent)}
+.fuel-v2 .fuel-adding .btn{min-height:44px;min-width:44px;padding:0;border:0;background:none;color:inherit}
+.fuel-move{gap:8px}.fuel-move .btn{min-height:48px;justify-content:flex-start}
+.fuel-v2 .fuel-entry{scroll-margin-top:96px}
+/* Food detail sheet */
+.fuel-v2 .fuel-row-name{all:unset;cursor:pointer;display:block;min-height:24px;border-radius:6px}
+.fuel-v2 .fuel-row-name:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+.fuel-v2 .fuel-row-name b{font-size:calc(15px * var(--ts,1));font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.fuel-v2 .fuel-row-name:hover b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--pv-mute2)}
+.fuel-servings{display:grid;grid-template-columns:1fr 48px 64px 48px;align-items:center;gap:6px;margin:12px 0 4px}
+.fuel-servings span{font-weight:700}
+.fuel-servings .btn{min-height:48px;padding:0;font-size:calc(22px * var(--ts,1))}
+.fuel-servings output{text-align:center;font:700 calc(22px * var(--ts,1))/1 var(--ft);font-variant-numeric:tabular-nums}
+.fuel-nf{display:grid;border-top:3px solid currentColor;border-bottom:3px solid currentColor;padding:4px 0;margin:8px 0}
+.fuel-nf-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--pv-hair)}
+.fuel-nf-row:last-child{border-bottom:0}
+.fuel-nf-row b{font-variant-numeric:tabular-nums;text-align:right}
+.fuel-nf-row small{grid-column:1/-1;color:var(--pv-mute2);font-size:calc(12px * var(--ts,1))}
+.fuel-nf-row.big span,.fuel-nf-row.big b{font:800 calc(20px * var(--ts,1))/1.1 var(--ft)}
+.fuel-detail-acts{flex-wrap:wrap;gap:8px}
+/* Live food search */
+.fuel-suggest{display:grid;border:1px solid var(--pv-hair);border-radius:var(--r-sm);overflow:hidden;background:light-dark(#fff,rgba(255,255,255,.03))}
+.fuel-suggest-item{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:2px 10px;align-items:center;min-height:56px;padding:8px 12px;border-bottom:1px solid var(--pv-hair)}
+.fuel-suggest-item:last-child{border-bottom:0}
+.fuel-suggest-item:hover,.fuel-suggest-item:focus-visible{background:light-dark(rgba(20,21,24,.04),rgba(255,255,255,.05))}
+.fuel-suggest-item:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.fuel-suggest-item b{font-weight:600;font-size:calc(14.5px * var(--ts,1));overflow-wrap:anywhere}
+.fuel-suggest-item span{grid-column:1;font-size:calc(12px * var(--ts,1));color:var(--pv-mute2)}
+.fuel-suggest-item i{grid-column:2;grid-row:1/span 2;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-style:normal;font-weight:700;color:var(--pv-acc-text);background:color-mix(in srgb,var(--acc) 14%,transparent)}

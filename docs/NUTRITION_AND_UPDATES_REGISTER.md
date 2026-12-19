@@ -185,8 +185,24 @@ Display only: no saved field, data key or action changed.
 - Food journal: header shows the day's calories; each row is name and macros with calories on the right, and the
   actions (edit, favorite, ate part, remove) are quiet 44 px icon buttons with their full spoken labels.
 - Water, fasting and the 7/30-day trend now follow the journal.
-- Next pass (needs a data change and the migration gate): group the journal by meal (breakfast, lunch, dinner,
-  snacks), which needs a meal or time field on new entries.
+
+### Nutrition pass 2: meals, detail, search, copy (same branch)
+
+- Journal by meal: Breakfast, Lunch, Dinner and Snacks with calorie and protein subtotals; today always shows all four
+  with "+ Add". New foods on today go to the meal chosen with "+ Add" (once), otherwise by time of day (4–11 breakfast,
+  11–16 lunch, 16–21 dinner, else snacks). Foods logged before sorting existed show as "Not sorted". Any food can be
+  moved (⇅). Past days are never sorted automatically.
+- Data: sorting lives in its own kv key `foodMeals` ({v:1, days:{day:{entryId:slot}}}, 400 days kept), written in
+  one transaction (RWDB.updateFoodMeals). Food entries are unchanged. `foodMeals` is in the Settings backup
+  (BACKUP_DEVICE_LISTS, data-coverage test) and restores with it.
+- Food detail sheet (tap a food name): every recorded amount, source, macro split, share of calorie and protein goals,
+  servings stepper 0.25–10 that scales all recorded amounts together (existing scaleFoodEntry and exact-match
+  replace), with Undo; unrecorded amounts stay unrecorded. Rows show "1.5× serving" when scaled.
+- Live search in the Add food box: own diary first ("logged before"), then the typical food table ("typical");
+  one tap logs with Undo.
+- Past days: "Copy to today" on each meal copies it into the same meal on today, keeping every recorded value.
+- Tests: unit (meal slots, groupByMeal, data coverage) and test/nutrition_meals_accept.py (added to the acceptance
+  workflow). Not physically verified.
 - Tests: npm test; nutrition_premium, nutrition, nutrition_review and coach_manual_food_sync browser suites, plus 29
   other food-related suites. Not physically verified.
 

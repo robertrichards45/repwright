@@ -133,3 +133,23 @@ test("scaling a day toward the calorie target stays within 0.6 to 1.6 and says w
   assert.equal(N.scaleDay({cal:3000,protein:150},1500).direction,"remove");
   assert.equal(N.scaleDay(null,2000),null);assert.equal(N.scaleDay({cal:1500,protein:1},0),null);
 });
+test("meal slots: time of day, first sight leaves old foods unsorted, new foods get the chosen or current meal",()=>{
+  assert.deepEqual([3,4,10,11,15,16,20,21].map(N.mealForHour),["snack","breakfast","breakfast","lunch","lunch","dinner","dinner","snack"]);
+  const d="2026-12-19";
+  let r=N.assignMeals(null,d,["a","b"],{today:d,hour:8});
+  assert.equal(r.changed,true);assert.deepEqual(r.map.days[d],{a:"",b:""});
+  r=N.assignMeals(r.map,d,["a","b","c"],{today:d,hour:12});assert.equal(r.map.days[d].c,"lunch");assert.equal(r.map.days[d].a,"");
+  r=N.assignMeals(r.map,d,["a","b","c","e"],{today:d,hour:12,pending:"breakfast"});assert.equal(r.map.days[d].e,"breakfast");
+  assert.equal(N.assignMeals(r.map,d,["a","b","c","e"],{today:d,hour:12}).changed,false);
+  const past=N.assignMeals(r.map,"2026-12-18",["x"],{today:d,hour:12});assert.equal(past.changed,false);assert.equal(past.map.days["2026-12-18"],undefined);
+  const moved=N.setMeal(r.map,d,"a","dinner",d);assert.equal(moved.days[d].a,"dinner");
+  assert.deepEqual(N.setMeal(r.map,d,"a","brunch",d).days[d].a,"");
+  assert.deepEqual(N.cleanMealMap({days:{"2020-01-01":{a:"lunch"},bad:{a:"lunch"},[d]:{a:"lunch",b:"nope"}}},d).days,{[d]:{a:"lunch"}});
+});
+test("groupByMeal keeps each food's day position, subtotals each meal and can show empty meals",()=>{
+  const d="2026-12-19",items=[{id:"a",cal:100,protein:10},{id:"b",cal:200,protein:5},{id:"c",cal:50,protein:null},{name:"no id",cal:20}];
+  const map={v:1,days:{[d]:{a:"breakfast",b:"lunch",c:"breakfast"}}};
+  const g=N.groupByMeal(items,map,d);
+  assert.deepEqual(g.map(x=>[x.key,x.rows.map(r=>r.i),x.cal,x.protein]),[["breakfast",[0,2],150,10],["lunch",[1],200,5],["",[3],20,0]]);
+  assert.deepEqual(N.groupByMeal([],map,d,{showEmpty:true}).map(x=>x.key),["breakfast","lunch","dinner","snack"]);
+});
