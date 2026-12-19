@@ -213,6 +213,16 @@ async def nutrition(browser):
     await expect(page.get_by_role("button", name=re.compile(r"Log favorite"))).to_have_count(0)
     ok("favorites star, one-tap log and unstar")
 
+    # Restaurants: Chick-fil-A's published values, searched and logged with source and date.
+    await page.get_by_role("button", name="Restaurants").click()
+    await page.locator("#rmSearch").fill("grilled nuggets")
+    await expect(page.locator("#rmResults")).to_contain_text("read 2026-12-18")
+    await page.locator("#rmResults").get_by_role("button", name="Log Grilled Nuggets, 8 ct").click()
+    await expect(page.get_by_text("Chick-fil-A Grilled Nuggets, 8 ct", exact=True)).to_be_visible()
+    row = (await page.evaluate("() => RWDB.get('meals','2026-12-18')"))[-1]
+    assert (row["cal"], row["protein"], row["sodium"], row["src"]) == (130, 25, 440, "Chick-fil-A published nutrition (read 2026-12-18)"), row
+    ok("restaurant menu search logs published values with source and date")
+
     # Customize: hiding water and the week card removes them; turning them back on restores them.
     await page.get_by_role("button", name="Customize", exact=True).click()
     await page.locator("#sheet input[name=water]").uncheck()
@@ -250,6 +260,11 @@ async def nutrition(browser):
     text = await reply.inner_text()
     assert not re.search(r"chicken|tuna|salmon|yogurt|cottage|shake", text, re.I), text
     await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {protein:160}; }")
+    reply = await ask("What can I order at Chick-fil-A?")
+    await expect(reply).to_contain_text("Published by Chick-fil-A, read 2026-12-18")
+    await expect(reply).to_contain_text("Confirm allergens with the restaurant")
+    reply = await ask("what should I eat at McDonald's")
+    await expect(reply).to_contain_text("I don’t have published nutrition for McDonald")
     assert await page.evaluate("() => RWDB.get('meals','2026-12-18')") == before
     assert posts == [], posts
     ok("Coach answers protein left, calories eaten and water from the device without changing anything")
