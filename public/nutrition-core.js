@@ -405,6 +405,30 @@
     return out;
   }
 
-  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, table:T, key};
+  // Nutrition label photo: the AI reads the printed panel; this keeps only values that are printed and possible.
+  // Per serving as printed. Anything missing stays missing; the person reviews every number before saving.
+  const LABEL_FIELDS = [["cal","calories",3000],["protein","protein_g",300],["carbs","carbs_g",500],["fat","fat_g",300],
+    ["fiber","fiber_g",150],["sugar","sugar_g",500],["sodium","sodium_mg",20000]];
+  function labelFromAi(json) {
+    if (!json || typeof json !== "object") return null;
+    const per = {};
+    for (const [k, field, max] of LABEL_FIELDS) {
+      const v = typeof json[field] === "number" ? json[field] : typeof json[field] === "string" && /^\d+(?:\.\d+)?$/.test(json[field].trim()) ? Number(json[field]) : NaN;
+      if (Number.isFinite(v) && v >= 0 && v <= max) per[k] = Math.round(v * 10) / 10;
+    }
+    if (per.cal == null) return null;                                   // no calories read: not a usable label
+    if (per.sugar != null && per.carbs != null && per.sugar > per.carbs + 1) delete per.sugar;
+    if (per.fiber != null && per.carbs != null && per.fiber > per.carbs + 1) delete per.fiber;
+    const text = v => typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, 80) : "";
+    const macroCal = (per.protein || 0) * 4 + (per.carbs || 0) * 4 + (per.fat || 0) * 9;
+    const mismatch = per.protein != null && per.carbs != null && per.fat != null && per.cal > 20 && Math.abs(macroCal - per.cal) > Math.max(40, per.cal * .25);
+    return {name:text(json.name), serving:text(json.serving), per, mismatch};
+  }
+  function scaleLabel(per, servings) {
+    if (!Number.isFinite(servings) || servings <= 0 || servings > 20) return null;
+    return Object.fromEntries(Object.entries(per).map(([k, v]) => [k, k === "sodium" || k === "cal" ? Math.round(v * servings) : Math.round(v * servings * 10) / 10]));
+  }
+
+  const api = {parseMeal, segments, ring, macroSplit, recentFoods, parseNutritionQuestion, weekTrend, searchFoods, labelFromAi, scaleLabel, table:T, key};
   if (typeof module === "object" && module.exports) module.exports = api; else root.RWNutrition = api;
 })(typeof window === "undefined" ? globalThis : window);

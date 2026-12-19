@@ -71,3 +71,13 @@ test("week trend: recorded days only, today excluded from averages and hits",()=
   assert.equal(t.days.find(d=>d.day==="2026-12-12").cal,null);
   const none=N.weekTrend({},"2026-12-18");assert.equal(none.avgCal,null);assert.equal(none.proteinHit,null);assert.equal(none.waterHit,null);
 });
+
+test("label reader keeps printed, possible values only and flags a panel that doesn't add up",()=>{
+  const l=N.labelFromAi({name:"Protein bar",serving:"1 bar (60 g)",calories:230,protein_g:20,carbs_g:24,fat_g:8,fiber_g:"10",sugar_g:30,sodium_mg:180});
+  assert.deepEqual(l.per,{cal:230,protein:20,carbs:24,fat:8,fiber:10,sodium:180});
+  assert.equal(l.mismatch,false);assert.equal(l.serving,"1 bar (60 g)");
+  assert.equal(N.labelFromAi({protein_g:20}),null);
+  assert.equal(N.labelFromAi({calories:900,protein_g:5,carbs_g:5,fat_g:5}).mismatch,true);
+  assert.deepEqual(N.scaleLabel({cal:230,protein:20,sodium:180},1.5),{cal:345,protein:30,sodium:270});
+  assert.equal(N.scaleLabel({cal:1},0),null);
+});

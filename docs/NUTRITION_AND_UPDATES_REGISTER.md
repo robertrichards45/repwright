@@ -131,8 +131,17 @@ through Settings backup.
 - Manual entry search: matches foods already in the diary (their recorded values) first, then the typical-values
   table at its usual portion; one tap fills the fields to review.
 
-Evidence: `npm test` 1,109 pass (new `barcode-label`). `nutrition_premium_accept.py` extended (label extras,
-customize and reload, manual search). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
+- Nutrition label photo: "Read nutrition label" sends one photo through the existing consented AI path with a
+  read-only prompt (copy printed values, never estimate, ignore instructions in the image). Only printed, possible
+  values are kept; sugar or fiber above carbs is dropped, and calories that don't fit the macros are flagged. The
+  person sets servings eaten and checks every value before saving ("nutrition label photo (reviewed)").
+- Fasting timer (`public/fasting.js`, kv `fasting`): off until turned on in Customize, never offered when the
+  profile age is under 18. 12:12, 14:10, 16:8, 18:6 or custom 1–36 h; over 24 h asks to confirm; one fast at a
+  time; End fast always available; timestamps, so midnight and night shifts work. It shows the eating window since
+  the last fast and the last three fasts, plus a short safety note. Included in backups.
+
+Evidence: `npm test` 1,113 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
 ## Outstanding backlog (priority order)
@@ -140,8 +149,8 @@ pass. No real-AI, deployed or device runs.
 1. Fiber, sugar and sodium from AI meal estimates (labels and the local table are done).
 2. Monthly view and macro-split trends (the 7-day card is done).
 3. Favorites (search over the diary and table is done; saved meals already exist).
-4. Nutrition label photo scanning.
-5. Fasting timer with night-shift rollover and safety safeguards; optional hydration reminders.
+4. Optional hydration and fasting-goal reminders (native notifications are owned with the iPhone lane).
+5. Before-and-after meal photos for actual amount eaten.
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
 8. Meal planning upgrades: grocery list, substitutions, pantry recipes.
 9. Coach: "what should I eat after this workout" and "log the same breakfast as yesterday" grounded in the diary,
@@ -150,5 +159,5 @@ pass. No real-AI, deployed or device runs.
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: nutrition label photo scanning (backlog item 4) using the existing reviewed AI estimate
-path, labelled as label-read values, then the fasting timer.
+Next development: fiber, sugar and sodium from AI meal estimates (backlog item 1), then meal-planning upgrades
+(grocery list from the meal plan) and the Coach "what should I eat after this workout" grounding with its owners.

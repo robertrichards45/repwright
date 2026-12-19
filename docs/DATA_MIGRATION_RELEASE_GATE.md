@@ -36,7 +36,7 @@ fails when a new saved key, store or browser-storage key appears without a decis
 | Nutrition log | Yes | Added by day; days already on the phone stay |
 | Body measurements | Yes | Merged by date and field; conflicting local values stay |
 | Profile, Coach memory, favorites, kept-out exercises, custom exercises, settings | Yes | Restored when "Restore your profile…" is on. **On a new install (no workouts, plans or meals) it's on by default** |
-| Coach conversation, workout reminders, body check-in reminder, water log | Yes (conversation: last 400 messages) | Restored only onto a phone that has none, so two conversations or schedules never mix |
+| Coach conversation, workout reminders, body check-in reminder, water log, fasting history | Yes (conversation: last 400 messages) | Restored only onto a phone that has none, so two conversations or schedules never mix |
 | Fitness tests, gym presets, workout targets, reminder presets | Yes | Merged with conflict rules |
 | Progress photos | Separate encrypted photo backup | Exported and imported from Progress photos → Photo backup |
 | Camera Coach clips | No (device-only media) | The person saves any clips they want before switching |
