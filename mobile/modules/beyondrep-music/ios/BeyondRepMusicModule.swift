@@ -14,6 +14,18 @@ public class BeyondRepMusicModule: Module {
       MPMediaLibrary.requestAuthorization { status in promise.resolve(status == .authorized) }
     }.runOnQueue(.main)
 
+    // Why access is missing, so the app can say exactly what to change: "denied" (the person said no; Settings
+    // switch), "restricted" (Screen Time or device limits), "notDetermined" (never asked), "authorized".
+    Function("authorizationStatus") { () -> String in
+      switch MPMediaLibrary.authorizationStatus() {
+      case .authorized: return "authorized"
+      case .denied: return "denied"
+      case .restricted: return "restricted"
+      case .notDetermined: return "notDetermined"
+      @unknown default: return "unknown"
+      }
+    }
+
     AsyncFunction("command") { (action: String, kind: String, term: String) -> [String: Any] in
       guard MPMediaLibrary.authorizationStatus() == .authorized else {
         return ["ok": false, "reason": "permission"]
