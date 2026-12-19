@@ -65,6 +65,11 @@ def inspect_ipa(ipa, config, *, require_distribution_signature=True):
         for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSHealthShareUsageDescription",
                     "NSHealthUpdateUsageDescription", "NSSpeechRecognitionUsageDescription", "NSPhotoLibraryUsageDescription"):
             require(isinstance(info.get(key), str) and bool(info[key].strip()), "Missing " + key)
+        # The embedded watch app needs its own Health purpose strings when it links HealthKit (ITMS-90683).
+        for watch_plist in [n for n in names if n.startswith(root + "/Watch/") and n.endswith(".app/Info.plist") and n.count("/") == 4]:
+            watch_info = plistlib.loads(archive.read(watch_plist))
+            for key in ("NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"):
+                require(isinstance(watch_info.get(key), str) and bool(watch_info[key].strip()), "Watch app missing " + key)
         exe = info.get("CFBundleExecutable", "")
         require(isinstance(exe, str) and exe and "/" not in exe and "\\" not in exe and exe not in (".", ".."), "Invalid executable name")
         require(root + "/" + exe in names, "Missing executable")
