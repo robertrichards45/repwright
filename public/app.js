@@ -12147,7 +12147,7 @@ function deviceChecksCard() {
     log:deviceChecks.log, state:integrationState, queue:deviceChecks.queue, backend:deviceChecks.backend, web:WEB_BUILD});
   const label = {pass:"Pass", fail:"Fail", unverified:"Not checked"}, color = {pass:"var(--ok, #3fb67c)", fail:"var(--warn)", unverified:"var(--mute, #888)"};
   const how = {automated:"checked by the app", physical:"needs your iPhone or watch"};
-  const rows = r.rows.map(x => `<li class="device-check" data-check="${esc(x.id)}" data-state="${x.state}"><span class="device-check-state" style="color:${color[x.state]};font-weight:700;min-width:6.5em;display:inline-block">${label[x.state]}</span><span><b>${esc(x.label)}</b><br><span class="small mute">${esc(x.detail)} · ${how[x.how] || ""}</span></span></li>`).join("");
+  const rows = r.rows.map(x => `<li class="device-check" data-check="${esc(x.id)}" data-state="${x.state}"><span class="device-check-state" style="color:${color[x.state]};font-weight:700;min-width:6.5em;display:inline-block">${label[x.state]}</span><span><b>${esc(x.label)}</b><br><span class="small mute">${esc(x.detail)} · ${how[x.how] || ""}</span>${x.fix ? `<br><span class="small" data-fix>What to do: ${esc(x.fix)}</span>` : ""}</span></li>`).join("");
   const n = r.summary, recent = deviceChecks.log.slice(-5).reverse();
   return `<section class="card stack" id="deviceChecks" aria-label="iPhone and Apple Watch checks">
     <div class="row between"><h2>iPhone & Watch checks</h2><span class="small mute">${n.pass} pass · ${n.fail} fail · ${n.unverified} not checked</span></div>
@@ -12158,6 +12158,7 @@ function deviceChecksCard() {
       ${window.RW_NATIVE?.deviceChecks ? `<button class="btn sm" data-act="deviceTestNotification">Send test notification</button>` : ""}
       ${window.RW_NATIVE?.watch ? `<button class="btn sm" data-act="deviceWatchResend">Resend to watch</button>` : ""}
       ${deviceChecks.queue.length ? `<button class="btn sm" data-act="deviceHealthRetry">Retry Apple Health now</button>` : ""}
+      ${deviceChecks.at ? `<button class="btn sm ghost" data-act="deviceChecksCopy">Copy report</button>` : ""}
     </div>
     ${recent.length ? `<details><summary class="small">Recent integration events</summary><ul class="small" style="margin:.4rem 0 0;padding-left:1.1rem">${recent.map(e => `<li>${esc(new Date(e.at).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}))}: ${esc(e.expected || e.op)}: ${e.ok ? (e.recovered ? "recovered" : "working") : esc(C.causeText(e.cause))}</li>`).join("")}</ul></details>` : ""}
   </section>`;
@@ -26412,6 +26413,15 @@ document.addEventListener("click", async e => {
     case "quickIssue": quickIssueSheet(); break;
     case "ownerRefresh": await ownerLoad(); toast("Refreshed."); break;
     case "deviceChecksRun": await runDeviceChecks(); break;
+    case "deviceChecksCopy": {
+      const r = RWDeviceChecks.evaluate({native:window.RW_NATIVE || null, status:deviceChecks.status, statusError:deviceChecks.statusError,
+        log:deviceChecks.log, state:integrationState, queue:deviceChecks.queue, backend:deviceChecks.backend, web:WEB_BUILD});
+      const text = RWDeviceChecks.report(r, {when:new Date(deviceChecks.at).toLocaleString(),
+        versions:`web ${WEB_BUILD}${window.RW_NATIVE?.version ? ", iPhone app " + window.RW_NATIVE.version : ""}`});
+      try { await navigator.clipboard.writeText(text); toast("Report copied. Paste it to Claude."); }
+      catch { sheet(`<h3>Device check report</h3><textarea readonly rows="12" style="width:100%">${esc(text)}</textarea><button class="btn" data-act="close">Done</button>`); }
+      break;
+    }
     case "dismissNativeUpdate": {
       nativeUpdateSeen = nativeUpdateMissing().map(f => f.flag).join(",");
       await RWDB.put("kv", "nativeUpdateSeen", nativeUpdateSeen).catch(() => {});
