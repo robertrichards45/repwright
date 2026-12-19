@@ -44,6 +44,38 @@ async function scheduleRest(seconds: number, title: string) {
     trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.round(seconds) },
   });
 }
+// Workout reminders as phone notifications, so they arrive when BeyondRep is closed. The web app sends the
+// next two weeks of reminder times whenever the schedule changes; earlier reminders are replaced, never doubled.
+const REMINDER_PREFIX = 'workout-reminder-';
+async function scheduleWorkoutReminders(items: unknown) {
+  if (!Array.isArray(items)) return;
+  const now = Date.now();
+  const clean = items.slice(0, 20).flatMap(item => {
+    const i = item as { id?: unknown; at?: unknown; title?: unknown; body?: unknown };
+    if (typeof i?.id !== 'string' || !/^workout-reminder-\d{4}-\d{2}-\d{2}$/.test(i.id)) return [];
+    if (typeof i.at !== 'number' || !Number.isFinite(i.at) || i.at <= now + 5000 || i.at > now + 20 * 86400e3) return [];
+    return [{ id: i.id, at: i.at, title: typeof i.title === 'string' ? i.title.slice(0, 80) : 'Workout time',
+      body: typeof i.body === 'string' ? i.body.slice(0, 200) : 'Your workout window is open.' }];
+  });
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const n of scheduled) if (n.identifier.startsWith(REMINDER_PREFIX)) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+  } catch { /* nothing scheduled yet */ }
+  if (!clean.length) return;
+  const perm = await Notifications.getPermissionsAsync();
+  let ok = perm.granted;
+  if (!ok && perm.canAskAgain) ok = (await Notifications.requestPermissionsAsync()).granted;
+  if (!ok) return;
+  for (const r of clean) {
+    try {
+      await Notifications.scheduleNotificationAsync({
+        identifier: r.id,
+        content: { title: r.title, body: r.body, sound: true, data: { url: 'repwright://today' } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(r.at) },
+      });
+    } catch { /* skip one bad entry, keep the rest */ }
+  }
+}
 async function cancelRest() {
   if (restNotificationId) { try { await Notifications.cancelScheduledNotificationAsync(restNotificationId); } catch {} restNotificationId = null; }
 }
@@ -51,7 +83,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -89,6 +121,11 @@ export default function App() {
       checkIn();
     };
     const urls = Linking.addEventListener('url', event => link(event.url));
+    // Tapping a workout reminder opens Today.
+    const tapped = Notifications.addNotificationResponseReceivedListener(response => {
+      const url = response.notification.request.content.data?.url;
+      if (typeof url === 'string') link(url);
+    });
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
@@ -96,7 +133,7 @@ export default function App() {
       } else stopGuidedNative();
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); appState.remove(); stopGuidedNative(); };
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); appState.remove(); stopGuidedNative(); };
   }, [checkIn, emitGuided]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
@@ -255,6 +292,7 @@ export default function App() {
           break;
         case 'restStart': await scheduleRest(Number(m.seconds) || 0, String(m.title || '')); break;
         case 'restCancel': await cancelRest(); break;
+        case 'workoutReminders': if (e.nativeEvent.url?.split('#')[0] === APP_URL) await scheduleWorkoutReminders(m.items); break;
         case 'shareText':
           if (e.nativeEvent.url?.split('#')[0] === APP_URL && typeof m.message === 'string' && m.message.length <= 100000) {
             await Share.share({message:m.message}, {subject:String(m.title || 'BeyondRep').slice(0,160)});

@@ -1117,6 +1117,7 @@ function pushWatchSummary() {
 function render() {
   if (window.RW_NATIVE?.widget) Promise.resolve().then(pushWidgetSummary);
   if (window.RW_NATIVE?.watch) Promise.resolve().then(pushWatchSummary);
+  if (window.RW_NATIVE?.workoutReminders) Promise.resolve().then(syncNativeWorkoutReminders);
   // A pre-boot hash or connection event must not expose editable defaults.
   // Normal startup renders the current hash once the stored state is loaded.
   if(!appLoaded&&route()==="settings")return;
@@ -1188,6 +1189,36 @@ function workoutReminderDue(now=new Date()){
     starts:SESS.filter(s=>s?.dateOnly!==true).map(s=>s?.start),
     completedDates:SESS.filter(s=>s?.dateOnly===true).map(s=>s.recordedDate)});
 }
+// Phone notifications for workout reminders: the iPhone app schedules the next two weeks of reminder
+// times so they arrive even when BeyondRep is closed. Re-sent only when the schedule changes.
+let lastNativeReminders = "";
+function nativeWorkoutReminders(now = new Date()) {
+  if (typeof RWWorkoutReminders === "undefined" || !workoutReminders?.settings?.enabled) return [];
+  const list = RWWorkoutReminders.upcoming(workoutReminders, now, {days:14, paused:!!S.pause,
+    isRest:d => S.dayOverrides?.[d]?.type === "rest", isPlanned:plannedReminderDate,
+    starts:SESS.filter(s => s?.dateOnly !== true).map(s => s?.start),
+    completedDates:SESS.filter(s => s?.dateOnly === true).map(s => s.recordedDate)});
+  const body = (RWWorkoutReminders.message?.(workoutReminders.settings.tone, S.voiceStyle) || "Your workout window is open.") + " A rest day is okay too.";
+  const p = prog();
+  return list.map(x => {
+    let name = "";
+    try {
+      const d = new Date(x.at), override = S.dayOverrides?.[x.date];
+      const day = p && (override?.type === "moved" ? dayFor(p, override.wk, override.dow) : dayFor(p, programWeekAt(d), d.getDay()));
+      name = day?.name || "";
+    } catch {}
+    return {id:"workout-reminder-" + x.date, at:x.at, title:name ? `Workout time: ${name}` : "Workout time", body};
+  });
+}
+function syncNativeWorkoutReminders() {
+  if (!window.RW_NATIVE?.workoutReminders || !appLoaded) return;
+  try {
+    const items = nativeWorkoutReminders(), text = JSON.stringify(items);
+    if (text === lastNativeReminders) return;
+    lastNativeReminders = text;
+    native({type:"workoutReminders", items});
+  } catch {}
+}
 function workoutReminderCard(due){
   if(!due)return "";
   const message=RWWorkoutReminders.message?.(workoutReminders?.settings?.tone,S.voiceStyle)||"Train when it fits.";
@@ -1220,7 +1251,9 @@ function workoutReminderSettings(){
   try{if(workoutReminders?.settings)c=RWWorkoutReminders.normalize(workoutReminders.settings);}catch{}
   const opt=(v,n,sel)=>`<option value="${esc(v)}"${v===sel?" selected":""}>${esc(n)}</option>`;
   return `<section id="workoutReminderSettings" class="card stack" aria-label="Workout reminder settings"><h3>Workout reminders</h3>
-    <p class="small mute">Optional card on Today only. It never sends background alerts or makes up missed workouts. Use local time; a cutoff earlier than the start runs into the next morning.</p>
+    <p class="small mute">${window.RW_NATIVE?.workoutReminders
+      ? "On this iPhone, reminders arrive as notifications at the start of your window, even when BeyondRep is closed, plus a card on Today. Nothing is sent once you've trained that day or skipped the window. Open BeyondRep at least every two weeks to keep them scheduled."
+      : "Optional card on Today only. It never sends background alerts or makes up missed workouts."} Use local time; a cutoff earlier than the start runs into the next morning.</p>
     <label class="switch"><input type="checkbox" id="workoutReminderEnabled"${c.enabled?" checked":""}> Show workout reminders on this device</label>
     ${RWWorkoutReminders.toneOptions ? `<label class="f">Reminder tone<select id="workoutReminderTone">${Object.entries(RWWorkoutReminders.toneOptions).map(([v,n])=>opt(v,n,c.tone||"coach")).join("")}</select></label>
     <p class="small mute" id="workoutReminderTonePreview" aria-live="polite">${esc(RWWorkoutReminders.message(c.tone,S.voiceStyle))}</p>` : ""}
