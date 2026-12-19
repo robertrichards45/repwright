@@ -173,6 +173,14 @@ Evidence: `npm test` 1,121 pass (new `barcode-label`, `fasting`). `nutrition_pre
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
+### Meal plan: swaps and meal prep (branch claude/meal-swaps-prep)
+
+- Each planned meal lists up to two swaps: meals from the person's own filtered list (diet, allergens, foods to
+  avoid) closest in estimated calories and protein. Meals with no estimate, or far off (combined difference over
+  60%), are never offered.
+- Meals that repeat in the plan get a Meal prep card: cook once for N meals, refrigerate portions 3–4 days or freeze.
+- Tests: unit (mealSwaps, prepPlan) and browser (swap line shown, never names the same meal). Not physically verified.
+
 ## Outstanding backlog (priority order)
 
 2. Macro-split trend over time (7- and 30-day calorie, protein and water views are done).
