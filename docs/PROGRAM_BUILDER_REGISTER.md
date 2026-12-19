@@ -303,3 +303,4 @@ Directive: Continuous Development, priorities 1, 2 and 7 (first batch).
 - Build: the watch HealthKit entitlement and Info.plist keys only with `BEYONDREP_WATCH_HEALTH=1`. The upload sets it when the watch profile contains HealthKit; the profile check requires it then; the unsigned compile always builds it. Bridge checks: 95.
 - Owner step needed before it reaches the watch: enable HealthKit on App ID `com.robert.repwright.watchkitapp`, regenerate "BeyondRep Watch TestFlight", update `IOS_WATCH_PROVISIONING_PROFILE_BASE64`.
 - Tests: `test/watch_health_accept.py` (17). Simulated only.
+- 2026-12-19 17:10 ET: owner step done. HealthKit enabled on the watch App ID, "BeyondRep Watch TestFlight" regenerated (contains com.apple.developer.healthkit), and the secret updated by Robert. Next upload builds with watch workout sessions on.
