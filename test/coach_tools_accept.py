@@ -54,7 +54,8 @@ async def main():
         second = calls[-1]["messages"][-1]["content"]
         assert "APP DATA" in second and "Greek yogurt" in second and '"protein":15' in second.replace(" ", ""), second[:400]
         assert "15 g of protein" in r and "beyondrep-tools" not in r, r
-        print("  ok a read tool returns this device's data to the AI, which answers from it in one extra round")
+        assert calls[n0]["tier"] == "standard" and calls[n0 + 1]["tier"] == "standard", (calls[n0].get("tier"), calls[n0 + 1].get("tier"))
+        print("  ok a read tool returns this device's data to the AI, which answers from it in one extra round (economical model)")
 
         r = await say("I had 2 eggs and toast for breakfast",
                       "Nice. I've logged your breakfast.\n" + TOOLS([{"tool":"food_log","meal":"breakfast","date":"today","items":[
@@ -95,6 +96,7 @@ async def main():
                                           {"tool":"setting","key":"restDefault","value":120},
                                           {"tool":"nutrition_target","protein":180}]))
         assert "Log this snack" in r and (await state())["rest"] == 90, r
+        assert calls[-1]["tier"] == "strong", "several instructions at once go to the stronger model"
         r = await say("yes")
         assert "Coffee with milk" in await meals() and "Change Default rest to 120 s?" in r, r
         r = await say("yes")
@@ -155,6 +157,11 @@ async def main():
         assert "Change Vibration to Off?" in r, r
         await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(500)
         print("  ok invented tool fences, loose time formats and 'I will enable…' promises still end in the right reviewed setting")
+
+        r = await say("I had a banana", "Logging it.\n```beyondrep-tools\n{\"food_log\":{\"meal\":\"snack\",\"items\":[{\"name\":\"Banana\",\"cal\":105}]}}\n```")
+        assert "Log this snack" in r, r
+        await page.locator("[data-act=coachChangeCancel]").last.click(); await page.wait_for_timeout(500)
+        print("  ok a tool written as a key ({\"food_log\":{…}}) is read the same way")
 
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
         assert (await state())["rest"] == 120 and "Nothing changed" in r, r

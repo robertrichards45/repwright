@@ -1,0 +1,75 @@
+# Physical-device acceptance: iPhone, Apple Watch, Apple Health, widget, notifications
+
+One checklist for Robert, written 2026-12-19 (Claude). Everything here has passed automated or simulated tests;
+this is where it's checked on real hardware. Coach, voice and camera checks stay in
+`docs/testflight-device-acceptance.md` (Gates A–U).
+
+How to record:
+- Mark each line **Pass**, **Fail** (with what happened) or **Skipped**, and send the results to Claude.
+- Owner Center → **iPhone & Watch checks** shows most results without reading logs. Take a screenshot of it at the start and at the end.
+
+## 0. Before you start
+- [ ] Install the latest TestFlight build (TestFlight → BeyondRep → Update). Settings shows the web build and the iPhone app version.
+- [ ] Owner Center → iPhone & Watch checks → **Run checks**. Expected: no "too old to report" row; every row is Pass or Not checked.
+
+## 1. Updates and data
+- [ ] Updating over the previous build keeps workouts, plans, settings and the Coach name (Gate C).
+- [ ] Today shows no "Update the BeyondRep iPhone app" card on the newest build.
+- [ ] With no workout running, leave the app for a minute and come back. If a web update was published meanwhile, you should see "BeyondRep was updated to the latest version." and you should never have to tap Reload app update.
+- [ ] Start a workout, leave the app and come back: nothing reloads mid-workout.
+
+## 2. Apple Watch
+- [ ] The watch app opens and shows today's plan (Today page).
+- [ ] Start a workout on the iPhone: within a few seconds the watch Live page shows the exercise, set x of y, weight × reps, and what's next.
+- [ ] Tap **Log set** on the watch: the iPhone logs that set at the shown weight and reps, and the watch moves to the next set.
+- [ ] Tap Log set twice quickly: only one set is logged.
+- [ ] Swap the current exercise or change its weight on the iPhone, then tap Log set on the watch before it updates: nothing is logged against the new exercise or weight.
+- [ ] Airplane mode on the iPhone (or walk out of range), then tap Log set on the watch: it shows **Queued**. Turn airplane mode off and open BeyondRep: the set logs once, with a message.
+- [ ] Queue a tap, then log that set on the iPhone yourself: when the queued tap arrives, nothing extra is logged.
+- [ ] The rest ring counts down after a logged set.
+- [ ] Force-quit BeyondRep mid-workout and reopen it: the workout is intact and the watch returns to the right set.
+- [ ] Owner checks: the Apple Watch connection, watch updates and Log set rows show Pass.
+
+## 3. Watch face complication
+- [ ] Add a BeyondRep complication (circular, rectangular, inline or corner) to a watch face.
+- [ ] It shows the week ring when idle, the set gauge during a workout, and the rest countdown after a set.
+
+## 4. Apple Health
+- [ ] Settings → turn on Save finished workouts to Apple Health; allow it in the Health prompt.
+- [ ] Finish a workout: it appears once in Health → Workouts (and in Fitness rings) with the right start and end time.
+- [ ] Turn off BeyondRep's workout permission in the Health app and finish a workout: BeyondRep says it couldn't save and will retry. Owner checks show Health permission Fail and one workout waiting.
+- [ ] Turn the permission back on and reopen BeyondRep: the waiting workout appears in Health once, not twice.
+- [ ] Heart rate import (if you use it): it's labelled as measured, not typed in.
+
+## 5. Home Screen and Lock Screen widget
+- [ ] The widget shows the next planned workout and this week's count. During a workout it shows that workout as "Now"; after finishing, the week count goes up and the next workout appears.
+- [ ] Owner checks: the Home Screen widget row shows Pass.
+
+## 6. Notifications and reminders
+- [ ] Owner checks → **Send test notification**, then lock the phone: it arrives within about 5 seconds.
+- [ ] Settings → Workout reminders on, with a window starting a few minutes from now: the reminder arrives, and tapping it opens Today.
+- [ ] Log a workout that day: that day's reminder doesn't arrive.
+- [ ] Turn notifications off for BeyondRep in iPhone Settings: owner checks show Notification permission Fail with the plain reason.
+
+## 7. Offline and recovery
+- [ ] After one online launch, turn on airplane mode and open BeyondRep: Today and a workout work.
+- [ ] Mid-workout airplane mode, log sets, turn it off, reopen: the watch and widget catch up, and nothing is duplicated.
+- [ ] Restart the iPhone mid-workout: the workout resumes.
+
+## 8. Accessibility (quick pass)
+- [ ] VoiceOver on: Today, a workout's set logging and Owner checks read sensibly.
+- [ ] Larger Text (Settings → Display) at a large size: no cut-off buttons on Today or in a workout.
+- [ ] The watch app with VoiceOver: Log set is announced with its hint.
+
+## Record
+| Section | Result | Notes |
+|---|---|---|
+| 0 | | |
+| 1 | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+| 5 | | |
+| 6 | | |
+| 7 | | |
+| 8 | | |

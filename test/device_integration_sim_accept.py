@@ -142,7 +142,10 @@ async def main():
             for code in ("health.save_failed", "watch.update_failed", "notifications.denied"):
                 check(code in events, f"diagnostic {code} recorded")
             blob = json.dumps(queued) + json.dumps(sent)
-            check("w-h1" not in blob and KEY not in blob and "185" not in blob, "diagnostics hold no workout ids, weights or keys")
+            # A bare "185" can appear inside a timestamp or random id, so look for weight data itself.
+            import re
+            weights = re.search(r'"(w|weight|r|reps|load)"\s*:|185 ?lb', blob)
+            check("w-h1" not in blob and KEY not in blob and not weights, "diagnostics hold no workout ids, weights or keys")
 
             # 8. Owner iPhone & Watch checks from the fake phone's report.
             await pg.evaluate("""()=>{window.fake.notif='ok';window.fake.status={version:'1.4.0',build:'34',watchApp:true,widget:true,
@@ -158,7 +161,8 @@ async def main():
             await expect(card.locator('[data-check="backend"]')).to_have_attribute("data-state", "pass")
             await expect(card.locator('[data-check="watchCommand"]')).to_have_attribute("data-state", "pass")
             await expect(card.locator('[data-check="testNotification"]')).to_have_attribute("data-state", "unverified")
-            check(True, "the owner sees pass / fail / not checked for the watch, Health, reminders and server")
+            await expect(card.locator('[data-check="watch"] [data-fix]')).to_contain_text("Install")
+            check(True, "the owner sees pass / fail / not checked for the watch, Health, reminders and server, and what to do about a failure")
             await card.locator('[data-act="deviceTestNotification"]').click()
             await expect(pg.locator('#deviceChecks [data-check="testNotification"]')).to_contain_text("Did it arrive", timeout=10000)
             check(await sends("testNotification") == 1, "Send test notification asks the phone once and stays not checked until the owner sees it")

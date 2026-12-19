@@ -41,3 +41,11 @@ test("rate limits are not retried on another model; no override means exactly on
   await P.completeForFeature(openai, "dialogue", {messages:[{role:"user", content:"x"}], maxTokens:5}, once, {});
   assert.strictEqual(calls, 1);
 });
+
+test("the Coach's strong dialogue role uses its own override, otherwise the dialogue model", () => {
+  const openai = {name:"openai", model:"gpt-4.1-mini"};
+  assert.strictEqual(P.modelFor(openai, "dialogue-strong", {}), "gpt-4.1-mini");
+  assert.strictEqual(P.modelFor(openai, "dialogue-strong", {OPENAI_MODEL_DIALOGUE:"gpt-4.1"}), "gpt-4.1");
+  assert.strictEqual(P.modelFor(openai, "dialogue-strong", {OPENAI_MODEL_DIALOGUE:"gpt-4.1-mini", OPENAI_MODEL_DIALOGUE_STRONG:"gpt-4.1"}), "gpt-4.1");
+  assert.strictEqual(P.modelFor(openai, "dialogue", {OPENAI_MODEL_DIALOGUE_STRONG:"gpt-4.1"}), "gpt-4.1-mini");
+});

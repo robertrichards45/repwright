@@ -13,7 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { outdoorRunCommand } from './run-native';
 import { nativeMusicAvailable, nativeMusicCommand } from './music-native';
-import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause } from './watch-native';
+import { nativeWatchAvailable, sendToWatch, onWatchAction, watchStatus, watchSendCause, takePendingWatchActions, onWatchActionsPending } from './watch-native';
 import { isHealthDataAvailable, requestAuthorization, queryQuantitySamples, saveWorkoutSample, WorkoutActivityType, authorizationStatusFor } from '@kingstinct/react-native-healthkit';
 import { listenOnce, playGuidedCue, stopGuidedNative, stopGuidedPlayback, listenForCoachWake, stopCoachWake, requestCoachWakePermission } from './guided-native';
 
@@ -108,7 +108,7 @@ async function cancelRest() {
 // react-native-webview's class typings don't line up with React 19.3's; runtime is unaffected.
 const WV: any = WebView;
 
-const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
+const BRIDGE = `window.RW_NATIVE = { platform: 'ios', alice: true, guidedCoach: true, coachWake: true, heartRateImport: true, healthWorkoutSave: true, widget: ${JSON.stringify(WIDGET)}, watch: ${JSON.stringify(WATCH)}, heartRateAuto: true, workoutReminders: true, deviceChecks: true, watchKeyV2: true, textShare: true, outdoorRun: true, appleMusic: ${JSON.stringify(nativeMusicAvailable)}, version: ${JSON.stringify(VERSION)} }; if (location.origin === ${JSON.stringify(APP_ORIGIN)} && ${JSON.stringify(APP_PASS)}) window.RW_NATIVE.appPass = ${JSON.stringify(APP_PASS)}; window.dispatchEvent(new Event('rw-native')); true;`;
 
 export default function App() {
   const ref = useRef<any>(null);
@@ -123,6 +123,11 @@ export default function App() {
   const emitGuided = useCallback((name: string, value?: object) => {
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(name)}, {detail:${JSON.stringify(value ?? null)}})); true;`);
   }, []);
+  // Queued watch taps, oldest first, marked so the web app can say what happened to a late one.
+  const deliverWatchQueue = useCallback(() => {
+    if (!WATCH || !ready.current) return;
+    for (const a of takePendingWatchActions()) emitGuided('rw-watch-action', { ...a, queued: true });
+  }, [emitGuided]);
   const checkIn = useCallback(() => {
     if (!ready.current || AppState.currentState !== 'active') return;
     if (pendingToday.current && ref.current) {
@@ -148,6 +153,8 @@ export default function App() {
     const urls = Linking.addEventListener('url', event => link(event.url));
     // "Log set" from the Apple Watch goes to the web app, which logs it only if it is still the set the watch showed.
     const stopWatch = WATCH ? onWatchAction(action => { if (ready.current) emitGuided('rw-watch-action', action); }) : () => {};
+    // Taps the watch queued while the phone was out of reach wait in the module until the web app is ready.
+    const stopWatchQueue = WATCH ? onWatchActionsPending(() => deliverWatchQueue()) : () => {};
     // Tapping a workout reminder opens Today.
     const tapped = Notifications.addNotificationResponseReceivedListener(response => {
       const url = response.notification.request.content.data?.url;
@@ -156,12 +163,14 @@ export default function App() {
     const appState = AppState.addEventListener('change', state => {
       if (state === 'active') {
         checkIn();
-        if (ready.current) emitGuided('rw-health-resume');
+        if (ready.current) { emitGuided('rw-health-resume'); deliverWatchQueue(); }
       } else stopGuidedNative();
+      // Lets the web app apply a waiting update while it's out of sight (never during a workout).
+      if (state === 'background' && ready.current) emitGuided('rw-app-background');
     });
     void Linking.getInitialURL().then(link).catch(() => {});
-    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); appState.remove(); stopGuidedNative(); };
-  }, [checkIn, emitGuided]);
+    return () => { mounted = false; ready.current = false; urls.remove(); tapped.remove(); stopWatch(); stopWatchQueue(); appState.remove(); stopGuidedNative(); };
+  }, [checkIn, emitGuided, deliverWatchQueue]);
 
   const onMessage = useCallback(async (e: WebViewMessageEvent) => {
     let m: any; try { m = JSON.parse(e.nativeEvent.data); } catch { return; }
@@ -196,7 +205,7 @@ export default function App() {
       }
       if (['guidedReady', 'guidedListen', 'guidedCue', 'guidedStop', 'guidedStopCue'].includes(m.type)) {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL) return;
-        if (m.type === 'guidedReady') { ready.current = true; checkIn(); }
+        if (m.type === 'guidedReady') { ready.current = true; checkIn(); deliverWatchQueue(); }
         if (m.type === 'guidedListen') {
           if (!ready.current || AppState.currentState !== 'active' || typeof m.id !== 'string' || m.id.length > 100) return;
           await listenOnce(result => { if (ready.current) emitGuided('rw-guided-result', { ...result, id: m.id }); }, m.source === 'wake');
@@ -236,6 +245,9 @@ export default function App() {
       if (m.type === 'saveWorkout') {
         if (e.nativeEvent.url?.split('#')[0] !== APP_URL || typeof m.id !== 'string' || !/^[a-z0-9:_-]{1,100}$/i.test(m.id)) return;
         const send = (value: object) => emitGuided('rw-health-save', { id: m.id, ...value });
+        // A retry uses a higher sync version, so if the first save did land (and only its reply was lost) the
+        // retry replaces that record instead of being refused or duplicated.
+        const syncVersion = Number.isInteger(m.version) && m.version >= 1 && m.version <= 20 ? m.version : 1;
         const start = Number(m.start), end = Number(m.end);
         if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end <= start || end > Date.now() + 60000 || end - start > 12 * 3600000) {
           send({ error: 'That workout has no valid time range.', cause: 'invalid' });
@@ -246,7 +258,7 @@ export default function App() {
           await requestAuthorization({ toShare: ['HKWorkoutTypeIdentifier'] });
           const type = m.kind === 'cardio' ? WorkoutActivityType.mixedCardio : WorkoutActivityType.traditionalStrengthTraining;
           await saveWorkoutSample(type, [], new Date(start), new Date(end), undefined, {
-            HKMetadataKeySyncIdentifier: 'beyondrep:' + m.id, HKMetadataKeySyncVersion: 1,
+            HKMetadataKeySyncIdentifier: 'beyondrep:' + m.id, HKMetadataKeySyncVersion: syncVersion,
             HKMetadataKeyWorkoutBrandName: 'BeyondRep',
           });
           send({ saved: true });

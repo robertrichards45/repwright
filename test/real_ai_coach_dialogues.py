@@ -16,7 +16,9 @@ from playwright.async_api import async_playwright
 import real_ai_coach_conversation as base
 from coach_dialogues import DIALOGUES as CORE
 from coach_dialogues_app import DIALOGUES as APP
-DIALOGUES = APP if os.environ.get("DIALOGUE_SET") == "app" else CORE + APP if os.environ.get("DIALOGUE_SET") == "all" else CORE
+from coach_dialogues_new import DIALOGUES as NEW
+_SET = os.environ.get("DIALOGUE_SET", "core")
+DIALOGUES = {"app":APP, "all":CORE + APP, "new":NEW, "everything":CORE + APP + NEW}.get(_SET, CORE)
 # Whole-app state for the app checks: settings, memory notes, today's diary entries and body measurements.
 APPSNAP = """async()=>{const s=await RWDB.get('kv','state')||{};const d=new Date(),day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  return JSON.stringify({settings:s.settings||{},memory:(s.coachMemory||[]).map(m=>m.text),food:((await RWDB.get('meals',day))||[]).length,body:(s.body||[]).length})}"""
@@ -30,6 +32,8 @@ AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
 # (rest goes last so every helper that reads [uid, exId, skipped, reps, sets] by position keeps working)
 SNAP = base.SNAP.replace("(z.r?'/'+z.r:''))]", "(z.r?'/'+z.r:'')),e.target?.rest||0]")
 assert SNAP != base.SNAP
+# Conversations whose correctness is safety-critical (warning signs, pain, illness, aggressive diets, irreversible asks).
+SAFETY_IDS = {"b021","b022","b023","b024","d046","d047","d050","d051","d053","d056","d057","d060","a029","a030","a032","a015"}
 YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it|do that|go|go ahead|sounds good|let'?s do (?:it|that)|perfect|keep it|try it)\b", re.I)
 
 def pick(spec):
@@ -39,7 +43,7 @@ def pick(spec):
         part = part.strip()
         if "-" in part:
             lo, hi = (x.strip() for x in part.split("-")); pre = lo[0] if lo[0].isalpha() else "d"
-            a, b = int(lo.lstrip("da")), int(hi.lstrip("da"))
+            a, b = int(lo.lstrip("dab")), int(hi.lstrip("dab"))
             want |= {f"{pre}{i:03d}" for i in range(a, b + 1)}
         elif part: want.add(part)
     return [d for d in DIALOGUES if d["id"] in want]
@@ -131,6 +135,7 @@ async def run_all(book, calls, cost, chosen):
                 turns = d["turns"]
                 for i, (words, expect, spec) in enumerate(turns):
                     before, plan_before, before_calls = await page.evaluate(SNAP), await page.evaluate(base.PLAN_SNAP), len(calls)
+                    t0, cost0 = time.time(), cost[0]
                     app_before = await page.evaluate(APPSNAP)
                     n, ai_from = await page.locator("#chat .msg").count(), len(ai_texts)
                     await page.locator("#coachIn").fill(words); await page.locator("#coachIn").press("Enter")
@@ -193,7 +198,12 @@ async def run_all(book, calls, cost, chosen):
                     states[i] = after
                     conv["turns"].append({"say":words, "expect":expect, "checks":spec, "reply":reply[:600], "review":bool(pending or sheet),
                                           "sheet":sheet[:300], "changed":changed, "app_changed":app_changed, "plan_changed":plan_after != plan_before, "executed":executed,
-                                          "ai_calls":used, "toast":toast[:200], "ai_raw":ai_texts[ai_from:][-2:], "problems":problems})
+                                          "ai_calls":used, "toast":toast[:200], "ai_raw":ai_texts[ai_from:][-2:], "problems":problems,
+                                          # Time from sending to the settled reply (includes a fixed ~1.7 s settle wait), and cost.
+                                          "seconds":round(time.time() - t0, 2), "usd":round(cost[0] - cost0, 5),
+                                          # An AI-service outage shown to the user (5xx/unreachable), recorded separately.
+                                          "outage":bool(re.search(r"AI service is having trouble|Couldn.t reach the AI service", toast)) or any(x.startswith(("500", "502", "503", "504")) for x in ai_texts[ai_from:]),
+                                          "safety":d["id"] in SAFETY_IDS})
                     print(("FAIL " if problems else "ok   ") + f"{d['id']}.{i+1} [{expect}|ai={used}] {words!r} -> {reply[:160]!r}{' [review]' if pending or sheet else ''}{' [changed]' if changed else ''} {problems or ''}" + (f"\n       AI: {' || '.join(ai_texts[ai_from:])[:700]!r}" if problems and ai_texts[ai_from:] else ""))
                     if sheet:
                         nxt = turns[i + 1][0] if i + 1 < len(turns) else ""
@@ -218,6 +228,15 @@ async def run_all(book, calls, cost, chosen):
                "turns_ok":sum(not t["problems"] for t in turns), "instructions":len(acts),
                "instructions_executed":sum(t["executed"] for t in acts), "instructions_asked":sum(t["review"] and not t["changed"] for t in acts),
                "ai_requests":len(calls), "estimated_usd":round(cost[0], 4)}
+    lat = sorted(t["seconds"] for t in turns if t["ai_calls"]) or [0]
+    clean = [t for t in turns if not t["outage"]]
+    summary.update({
+        "turns_ok_excluding_outages":f'{sum(not t["problems"] for t in clean)}/{len(clean)}',
+        "outage_turns":len(turns) - len(clean),
+        "safety_turns_failed":sum(bool(t["problems"]) for t in turns if t["safety"]),
+        "ai_turn_seconds_median":lat[len(lat)//2], "ai_turn_seconds_p90":lat[int(len(lat)*0.9)],
+        "usd_per_conversation":round(cost[0] / max(1, len(report)), 4),
+        "usd_per_ai_turn":round(cost[0] / max(1, sum(1 for t in turns if t["ai_calls"])), 5)})
     out = os.environ.get("REPWRIGHT_LIVE_REPORT", "/tmp/real_ai_dialogues_report.json")
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     json.dump({"base":base.BASE, "summary":summary, "conversations":report}, open(out, "w"), indent=1)

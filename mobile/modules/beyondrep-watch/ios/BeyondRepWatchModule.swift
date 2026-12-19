@@ -7,6 +7,25 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
   static let shared = BeyondRepWatchLink()
   weak var module: BeyondRepWatchModule?
   private var pending: String?
+  // Watch taps queued with transferUserInfo can arrive before the web app is ready (or while the phone app is
+  // in the background), so they wait here, saved to disk, until the web app asks for them.
+  private let queueKey = "beyondrep.watchActions"
+  private let lock = NSLock()
+
+  func takePending() -> [[String: Any]] {
+    lock.lock(); defer { lock.unlock() }
+    let list = UserDefaults.standard.array(forKey: queueKey) as? [[String: Any]] ?? []
+    UserDefaults.standard.removeObject(forKey: queueKey)
+    return list
+  }
+  private func enqueue(_ item: [String: Any]) {
+    lock.lock()
+    var list = UserDefaults.standard.array(forKey: queueKey) as? [[String: Any]] ?? []
+    list.append(item)
+    UserDefaults.standard.set(Array(list.suffix(20)), forKey: queueKey)
+    lock.unlock()
+    DispatchQueue.main.async { self.module?.sendEvent("onWatchActionsPending", [:]) }
+  }
 
   func start() {
     guard WCSession.isSupported() else { return }
@@ -41,6 +60,13 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
           let key = message["key"] as? String, key.count <= 130 else { return }
     DispatchQueue.main.async { self.module?.sendEvent("onWatchAction", ["action": action, "key": key]) }
   }
+  // A tap the watch queued while the phone was out of reach.
+  func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+    guard let action = userInfo["action"] as? String, action == "logSet",
+          let key = userInfo["key"] as? String, key.count <= 130 else { return }
+    let at = userInfo["at"] as? Double ?? Date().timeIntervalSince1970 * 1000
+    enqueue(["action": action, "key": key, "at": at])
+  }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 }
@@ -48,7 +74,7 @@ final class BeyondRepWatchLink: NSObject, WCSessionDelegate {
 public class BeyondRepWatchModule: Module {
   public func definition() -> ModuleDefinition {
     Name("BeyondRepWatch")
-    Events("onWatchAction")
+    Events("onWatchAction", "onWatchActionsPending")
     OnCreate {
       BeyondRepWatchLink.shared.module = self
       BeyondRepWatchLink.shared.start()
@@ -58,5 +84,6 @@ public class BeyondRepWatchModule: Module {
       return BeyondRepWatchLink.shared.send(json)
     }
     Function("status") { () -> [String: Bool] in BeyondRepWatchLink.shared.status() }
+    Function("takePending") { () -> [[String: Any]] in BeyondRepWatchLink.shared.takePending() }
   }
 }
