@@ -23084,11 +23084,13 @@ async function coachReplace(q, request, scope) {
   if (scope === "current" && inActive) return offerActiveSwap(q, inActive, to, `You asked for ${to.n} instead of ${from.n}.`,typedCurrent);
   if (!p) return coachPost(q, "You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
   const target = coachPlanTarget(scope, q);
+  // "…on Fridays", "…every Friday": that weekday in every week of the program.
+  if (scope === "program" && Number.isInteger(request.dow)) Object.assign(target, {dow:request.dow, label:`Every ${DOWL[request.dow]} in this program`});
   const plan = RWCoachActions.planReplace(p, {fromId:from.id, toId:to.id, scope:target.scope, currentWeek:curWeek(), week:target.week, dow:target.dow}, lib);
   if (plan.invalid && target.dow != null) {
     const day = blockFor(p, target.week)?.days.find(d => d.dow === target.dow);
     const elsewhere = [...new Set((blockFor(p, target.week)?.days || []).filter(d => d.items.some(i => i.exId === from.id)).map(d => `${d.name} (${DOWL[d.dow]})`))];
-    return coachPost(q, day ? `${coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
+    return coachPost(q, day ? `${scope === "program" && Number.isInteger(request.dow) ? `Your ${DOWL[request.dow]} workout` : coachDayLabel(target.label)} is ${day.name}, which doesn’t include ${from.n}.${elsewhere.length ? ` ${from.n} is in ${elsewhere.join(" and ")}; say “swap ${from.n.toLowerCase()} for ${to.n.toLowerCase()} on ${elsewhere[0].replace(/ \(.*$/, "")}” to change it there.` : ""} Nothing changed.` : scope === "program" && Number.isInteger(request.dow) ? `There’s no workout planned on ${DOWL[request.dow]}s in this program. Nothing changed.` : `There’s no workout planned for ${target.label.replace(/ only.*$/, "").toLowerCase()}. Nothing changed.`);
   }
   return offerProgramPlan(q, plan, {title:`Replace ${from.n} with ${to.n}`, label:target.label, major:target.scope !== "week",
     reason:`Sets and reps stay the same. The ${from.n} weight isn’t copied because ${to.n} loads differently; your first session finds a starting weight.`,
