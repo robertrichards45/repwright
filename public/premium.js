@@ -3073,7 +3073,12 @@ window.RWPremium = (() => {
     }
     function appleMusicMessage(result,action){
       if(!result?.ok)return ({
-        permission:"Allow Apple Music access in Workout music first.",
+        // iPhone asks only once. After a "Don't Allow" (or with Screen Time limits) it never asks again, so the switch
+        // has to be turned on in iPhone Settings.
+        permission:action==="authorize"?"iPhone didn’t allow BeyondRep to use Apple Music, and it won’t ask again from here. Open iPhone Settings → Apps → BeyondRep and turn on Media & Apple Music, then come back and tap Play music.":
+          "BeyondRep doesn’t have Apple Music access yet. Tap Allow Apple Music access; if nothing pops up, turn on Media & Apple Music in iPhone Settings → Apps → BeyondRep.",
+        restricted:"iPhone limits are blocking Apple Music for apps. Open Settings → Screen Time → Content & Privacy Restrictions → Media & Apple Music and choose Allow. If Screen Time is off, open Settings → Apps → Music and turn on Show Apple Music.",
+        "not-asked":"iPhone didn’t show the Apple Music permission. Close BeyondRep completely, reopen it and tap Allow Apple Music access again.",
         "not-in-library":"That music is not in your Apple Music library. Search or add it in Apple Music if you want.",
         "empty-library":"Your Apple Music library has no songs available.",
         "empty-queue":"Apple Music has no queue to resume. Start your playlist in Music once, then come back and tap Play.",
@@ -3235,6 +3240,7 @@ window.RWPremium = (() => {
           <div class="list" id="rwPlaylistList" hidden></div>
         </div>
         <button class="btn" id="rwAppleAuthorize">Allow Apple Music access</button>
+        ${window.RW_NATIVE?.openSettings===true?`<button class="btn" id="rwAppleSettings" hidden>Open iPhone Settings</button>`:""}
         <p class="small mute" id="rwAppleStatus" role="status" aria-live="polite"></p>
         <details><summary>Find different music</summary>
         <label class="f">Find music<input id="rwAppleTerm" type="search" maxlength="120" placeholder="Song, artist, album or playlist"></label>
@@ -3267,6 +3273,8 @@ window.RWPremium = (() => {
                 if(musicPlayer&&!musicPlayer.paused)pauseWorkoutFile();
               }
               appleStatus.textContent=appleMusicMessage(result,action);
+              const settingsButton=$("#rwAppleSettings",dialog);
+              if(settingsButton)settingsButton.hidden=!["permission","restricted"].includes(result?.reason);
             }
           }finally{
             pending=false;
@@ -3274,6 +3282,8 @@ window.RWPremium = (() => {
           }
         };
         authorizer.onclick=()=>run("authorize");
+        const settingsButton=$("#rwAppleSettings",dialog);
+        if(settingsButton)settingsButton.onclick=()=>{try{window.ReactNativeWebView?.postMessage(JSON.stringify({type:"openSettings"}));}catch{}};
         // Now playing, like a music app: cover, song, position you can drag, play/pause, previous/next, shuffle,
         // repeat and your playlists. Refreshes every 2 seconds while this sheet is open.
         const player=$("#rwNowPlaying",dialog), seek=$("#rwNowSeek",dialog), clock=t=>{t=Math.max(0,Math.round(Number(t)||0));return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;};
