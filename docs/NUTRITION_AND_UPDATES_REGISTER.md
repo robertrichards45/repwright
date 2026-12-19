@@ -145,7 +145,13 @@ through Settings backup.
 - Meal planner: every outline (new or saved) includes a grocery list, with each ingredient once, grouped by
   aisle, how many meals use it, check-off boxes and Copy list. No amounts are invented.
 
-Evidence: `npm test` 1,114 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
+- Coach, read-only and on the device: "What should I eat after this workout?" / "before my run" / "post-workout
+  snack ideas" answer with up to three ideas whose calories, protein and carbs are computed from the table. They
+  fit what's left of today's calories when a goal is set and follow the profile's diet (vegan, vegetarian,
+  pescatarian), allergen exclusions and foods to avoid. With exclusions they add "check labels for allergens".
+  When nothing fits, Coach says so instead of guessing.
+
+Evidence: `npm test` 1,115 pass (new `barcode-label`, `fasting`). `nutrition_premium_accept.py` extended (label extras,
 customize and reload, manual search, label photo with mocked AI, fasting across midnight and the under-18 rule). `nutrition_accept`, `premium`, `accessibility`, `coach_food_log`, `accept`
 pass. No real-AI, deployed or device runs.
 
@@ -157,11 +163,11 @@ pass. No real-AI, deployed or device runs.
 5. Before-and-after meal photos for actual amount eaten.
 7. Restaurant search with official nutrition data (needs a data source; no paid service without owner approval).
 8. Meal planning: portions and macros per meal, ingredient substitutions (grocery list and pantry ideas exist).
-9. Coach: "what should I eat after this workout" and "log the same breakfast as yesterday" grounded in the diary,
-   targets and today's workout, with the Coach owners.
+9. Coach: "log the same breakfast as yesterday" (meal-level copy) with the Coach owners; workout-specific fuel
+   amounts by training duration and intensity.
 
 ## Exact next action
 
 Merge #927 (batch 1) after hosted CI, then batch 2. Deploy to Railway and confirm `/api/health` reports `web`.
-Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then the Coach "what should
-I eat after this workout" answer grounded in remaining targets and today's workout, with the Coach owners.
+Next development: merge the stack (#927 → #929 → #930), deploy, run the device checks. Then before-and-after meal
+photos for the amount actually eaten, and per-meal portions in the meal planner.

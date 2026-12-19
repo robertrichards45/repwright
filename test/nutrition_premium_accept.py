@@ -199,6 +199,13 @@ async def nutrition(browser):
     await expect(reply).to_contain_text("calories")
     reply = await ask("how much water have I had today")
     await expect(reply).to_contain_text("17 fl oz")
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {...S.profile.foodPreferences, diet:'vegetarian', exclusions:['milk']}; }")
+    reply = await ask("What should I eat after this workout?")
+    await expect(reply).to_contain_text("protein with some carbs")
+    await expect(reply).to_contain_text("Check labels for allergens")
+    text = await reply.inner_text()
+    assert not re.search(r"chicken|tuna|salmon|yogurt|cottage|shake", text, re.I), text
+    await page.evaluate("() => { const S = window.__rw.state.S; S.profile.foodPreferences = {protein:160}; }")
     assert await page.evaluate("() => RWDB.get('meals','2026-12-18')") == before
     assert posts == [], posts
     ok("Coach answers protein left, calories eaten and water from the device without changing anything")

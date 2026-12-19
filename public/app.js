@@ -13714,6 +13714,22 @@ function nutritionStatusAnswer({kind,nutrient}){
     :`${amount(target-sum)}${nutrient==="cal"?"":" of "+label} left to reach your target of ${amount(target)}. You’ve logged ${amount(sum)} today.`;
   return status+partial;
 }
+// "What should I eat after this workout?": ideas computed from the typical-values table that fit what's left of
+// today's calories, respecting the diet, exclusions and foods to avoid in the fitness profile. Read-only.
+function mealTimingAnswer(when){
+  const day=ymd(), items=FOOD[day]||[], t=targets(), prefs=S.profile.foodPreferences||{};
+  const eaten=k=>items.reduce((sum,f)=>sum+(foodValueRecorded(f,k)?foodNum(f[k]):0),0);
+  const remaining={cal:t.cal?Math.max(0,t.cal-eaten("cal")):NaN,protein:t.protein?Math.max(0,t.protein-eaten("protein")):NaN};
+  const {ideas,overBudget}=RWNutrition.mealIdeas(when,remaining,prefs,3);
+  const workout=ACTIVE?"your workout in progress":SESS.find(x=>!x.completionOnly&&Number.isFinite(x.start)&&ymd(new Date(x.start))===day)?"today’s workout":"";
+  const lead=when==="pre"?"Before training, something light with easy carbs and not much fat, 1 to 3 hours ahead, usually sits best.":
+    "After training, protein with some carbs helps recovery.";
+  const left=[Number.isFinite(remaining.cal)?`${Math.round(remaining.cal).toLocaleString()} calories`:"",Number.isFinite(remaining.protein)?`${Math.round(remaining.protein)} g of protein`:""].filter(Boolean).join(" and ");
+  if(!ideas.length)return `${lead} None of my simple ideas fit the diet and foods to avoid in your fitness profile, so I won’t guess. Ask me with the foods you have and I’ll work from those.`;
+  return `${lead}${left?` You have ${left} left today${workout?` with ${workout}`:""}.`:""}${overBudget?" These go over what’s left of your calories; the smallest are listed first.":""}
+${ideas.map(i=>`• ${i.name}: about ${i.cal} kcal, ${i.protein} g protein, ${i.carbs} g carbs`).join("\n")}
+Typical values; your portions may differ.${prefs.diet&&prefs.diet!=="any"||prefs.exclusions?.length||prefs.avoid?" These follow the food choices in your fitness profile.":""}${prefs.exclusions?.length?" Check labels for allergens.":""}`;
+}
 // Undo for one-tap food adds: removes exactly those entries while they are unchanged.
 async function undoFoodAdds(day,entries){
   try{
@@ -21833,6 +21849,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if (wholeDiary?.whole && wholeDiary.scope === "food") { await coachBulkRemovalAnswer(q, wholeDiary); return true; }
   const nutritionQuestion = stage !== "answers" ? window.RWNutrition?.parseNutritionQuestion(q) : null;
   if (nutritionQuestion) { await coachPost(q, nutritionStatusAnswer(nutritionQuestion)); return true; }
+  const timingQuestion = stage !== "answers" && S.settings.nutritionOn ? window.RWNutrition?.parseMealTimingQuestion?.(q) : null;
+  if (timingQuestion) { await coachPost(q, mealTimingAnswer(timingQuestion.when)); return true; }
   const liftRevision=coachLiftReviewRevision(q);
   if(liftRevision){await reviseCoachFutureLift(q,liftRevision);return true;}
   const equipmentCap=C.parseEquipmentCap(q);

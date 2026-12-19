@@ -88,3 +88,17 @@ test("grocery list: each ingredient once per meal, counted across meals, grouped
   assert.deepEqual(flat.spinach,["Produce",2]);assert.deepEqual(flat["olive oil"],["Pantry",2]);assert.deepEqual(flat.lentils,["Beans, nuts and seeds",1]);
   assert.match(N.groceryText(g),/- spinach \(2 meals\)/);assert.deepEqual(N.groceryList([]),[]);
 });
+
+test("meal ideas: computed totals, fit the calories left, and respect diet, exclusions and foods to avoid",()=>{
+  const post=N.mealIdeas("post",{cal:800,protein:60},{});
+  assert.equal(post.ideas.length,3);assert.ok(post.ideas.every(i=>i.cal<=900&&i.protein>0));
+  const vegan=N.mealIdeas("post",{cal:900},{diet:"vegan",exclusions:["soy"]}).ideas.map(i=>i.name);
+  assert.deepEqual(vegan,["Black beans and rice"]);
+  const pre=N.mealIdeas("pre",{cal:300},{exclusions:["peanuts","gluten"]}).ideas.map(i=>i.name);
+  assert.ok(!pre.some(n=>/peanut|oat|bagel|toast/i.test(n)),pre);
+  assert.ok(!N.mealIdeas("post",{},{avoid:"chicken, eggs"}).ideas.some(i=>/chicken|egg/i.test(i.name)));
+  const tight=N.mealIdeas("post",{cal:50},{});assert.equal(tight.overBudget,true);
+  assert.deepEqual(N.parseMealTimingQuestion("What should I eat after this workout?"),{when:"post"});
+  assert.deepEqual(N.parseMealTimingQuestion("what should i eat before my run"),{when:"pre"});
+  assert.equal(N.parseMealTimingQuestion("what should I eat"),null);
+});
