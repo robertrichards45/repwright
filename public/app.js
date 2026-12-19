@@ -22111,19 +22111,8 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(pastSet){await coachHistory(q,pastSet);return true;}
   if(setTarget&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(setTarget.scope))){await coachSetTarget(q,setTarget);return true;}
   let listChange=C.parseExerciseListChange(q);
-  if(listChange?.dayName){
-    // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
-    const hit=coachPlanDayByName(listChange.dayName);
-    if(!hit){
-      const names=prog()?[...new Set((blockFor(prog(),curWeek())?.days||[]).map(d=>d.name))]:[];
-      await coachPost(q,prog()?`I couldn’t find a day called “${listChange.dayName}” in your plan.${names.length?` Your days are ${names.join(", ")}.`:""} Which one did you mean? Nothing changed.`
-        :"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
-      return true;
-    }
-    if(hit.ambiguous){await coachPost(q,`More than one day matches “${listChange.dayName}”: ${hit.ambiguous.map(d=>`${d.name} (${DOWL[d.dow]})`).join(", ")}. Which one? Nothing changed.`);return true;}
-    const {dayName,...rest}=listChange;
-    listChange={...rest,dow:hit.dow,scope:"program"};
-  }
+  // "Remove lateral raises from Upper A": the plan day is named, so it's that day in every week unless said otherwise.
+  if(listChange?.dayName&&!(listChange=await coachNamedPlanDay(q,listChange)))return true;
   // With a workout open, "get rid of the lunges" or "take lunges out of today" means the workout being done now.
   if(listChange&&ACTIVE&&listChange.action==="remove"&&!listChange.plan&&(listChange.scope==null||listChange.scope==="current")){
     if(await coachActiveRemove(q,listChange))return true;
@@ -22131,7 +22120,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(listChange&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(listChange.scope))){await coachExerciseList(q,listChange);return true;}
   const move=C.parseExerciseMove(q);
   if(move&&(!ACTIVE||["week","phase","program"].includes(move.scope))){await coachExerciseMove(q,move);return true;}
-  const order=C.parseExerciseOrder(q);
+  let order=C.parseExerciseOrder(q);
+  // "Put squats first on my leg day": that plan day in every week.
+  if(order?.dayName&&!(order=await coachNamedPlanDay(q,order)))return true;
   if(order&&(!ACTIVE||["tomorrow","date","week","phase","program"].includes(order.scope))){await coachExerciseOrder(q,order);return true;}
   let scopedRx=C.parseScopedPrescription(q,{units:S.settings.units});
   // During a workout, "make back squat 4 sets" with no day means today's workout when that lift is in it.
@@ -22402,7 +22393,9 @@ async function coachChangeTurnInner(q, stage = "all") {
   if(bulkCardio){await coachBulkCardioSplit(q,bulkCardio);return true;}
   const cardio = C.parseCardioSplit(q)||C.parseCardioSection(q);
   if (cardio) { await coachCardioSection(q, cardio); return true; }
-  const replace = C.parseReplace(q);
+  let replace = C.parseReplace(q);
+  // "Swap lunges for goblet squats on my leg day": that plan day in every week.
+  if (replace?.dayName && !(replace = await coachNamedPlanDay(q, replace))) return true;
   if (replace) { await coachReplace(q, replace, replace.scope); return true; }
   const remaining = ACTIVE && !coachAskingOnly(q) && C.parseRemaining(q);
   if (remaining) { await coachRemaining(q, remaining); return true; }
@@ -23195,6 +23188,20 @@ async function coachExerciseList(q,request){
     confirm:`${title} in ${plan.count||0} planned ${plan.count===1?"workout":"workouts"} (${scopeInSentence(label)}). Should I save it? Earlier versions stay in Edit history.`});
 }
 // A plan day said by name ("Upper A", "push day"): an exact name first, then the start of a name, then the kind of day.
+// A request that names a plan day ("Upper A", "my leg day") gets that day's weekday, in every week unless it says otherwise.
+// Returns null once it has answered: no such day, more than one, or no program.
+async function coachNamedPlanDay(q,request){
+  const hit=coachPlanDayByName(request.dayName);
+  if(!hit){
+    const names=prog()?[...new Set((blockFor(prog(),curWeek())?.days||[]).map(d=>d.name))]:[];
+    await coachPost(q,prog()?`I couldn’t find a day called “${request.dayName}” in your plan.${names.length?` Your days are ${names.join(", ")}.`:""} Which one did you mean? Nothing changed.`
+      :"You don’t have a saved program to change yet. Start one in Plan, or ask me to build one.");
+    return null;
+  }
+  if(hit.ambiguous){await coachPost(q,`More than one day matches “${request.dayName}”: ${hit.ambiguous.map(d=>`${d.name} (${DOWL[d.dow]})`).join(", ")}. Which one? Nothing changed.`);return null;}
+  const {dayName,...rest}=request;
+  return {...rest,dow:hit.dow,scope:rest.scope||"program"};
+}
 function coachPlanDayByName(words){
   const p=prog(); if(!p)return null;
   const days=blockFor(p,curWeek())?.days||[], norm=v=>RWCoachActions.normalize(String(v||"")).replace(/\s(?:workouts?|sessions?|days?)$/,"").trim();
