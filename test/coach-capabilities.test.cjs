@@ -29,7 +29,7 @@ test("registry entries are well-formed and unique", () => {
 test("read and action tools named by the registry exist in the app", () => {
   for (const c of R.LIST) for (const m of c.via.matchAll(/read:(\w+)/g)) {
     assert.ok(R.READ_TOOLS[m[1]], `${c.id}: read tool ${m[1]} described`);
-    assert.match(app, new RegExp(`\\n  ${m[1]}\\(`), `${c.id}: COACH_READS.${m[1]} implemented`);
+    assert.match(app, new RegExp(`\\n  (?:async )?${m[1]}\\(`), `${c.id}: COACH_READS.${m[1]} implemented`);
   }
   for (const c of R.LIST) for (const m of c.via.matchAll(/tool:(\w+)/g)) assert.match(app, new RegExp(`c\\.tool==="${m[1]}"`), `${c.id}: action tool ${m[1]} handled`);
   assert.match(R.prompt(), /beyondrep-tools/);

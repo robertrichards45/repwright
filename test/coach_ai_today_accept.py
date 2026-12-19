@@ -95,6 +95,34 @@ async def main():
         assert await st() == before, "a question that starts with 'ok' never confirms a waiting change"
         print("  ok 'ok, which is better…?' is a question, not a yes")
 
+        await fresh()
+        before = await st()
+        await say("what's my best row ever?", "Your best row is 100 lb. You could push it today.\n" + BLOCK([{"op":"prescribe","exercise":"Seated cable row","load":"110 lb"}]))
+        assert await st() == before, "a question never changes the workout on its own"
+        if await page.locator("#sheet").count(): await page.locator("#sheet [data-act=close]").first.click()
+        print("  ok a question's change block is reviewed, never applied on its own")
+
+        await fresh()
+        await say("drop curls", None)
+        s = json.loads(await st()); assert ex(s, C)[1] != "", s
+        await say("ok my elbows are fine, put my curls back", "Back in they go.\n" + BLOCK([{"op":"add","exercise":"Dumbbell curl","sets":3,"reps":"12"}]))
+        s = json.loads(await st()); assert ex(s, C)[1] == "" and len(sets(s, C)) == 3, s
+        await say("throw one more set on rows for me", "One more set.\n" + BLOCK([{"op":"add","exercise":"Seated cable row","sets":1}]))
+        s = json.loads(await st()); assert len(sets(s, R)) == 4, s
+        print("  ok the AI's add for a removed lift puts it back; for a lift still here it adds the sets")
+        await say("I'll finish bench at the end today", "Bench goes last.\n" + BLOCK([{"op":"move","exercise":"Barbell bench press","position":"last"}]))
+        s = json.loads(await st()); assert s["ex"][-1][0] == B, s["ex"]
+        assert "remainingLoads" in calls[-1]["system"], "the AI sees the weights set on unfinished sets"
+        print("  ok a lift already underway can be moved; the AI sees the unfinished sets' weights")
+
+        r = await say("remember that I hate lunges")
+        assert await page.locator("[data-act=coachChangeConfirm]").count() >= 1, r
+        await say("hm no, I'll stick with what we have", "No problem.")
+        await say("ok")
+        mem = await page.evaluate("async()=>(await RWDB.get('kv','state')).coachMemory||[]")
+        assert not any("lunges" in m["text"] for m in mem), mem
+        print("  ok 'hm no, I'll stick with upper' declines the waiting change")
+
         n0 = len(calls)
         r = await say("can you change my plan?")
         assert len(calls) == n0 and "What should change" in r, r

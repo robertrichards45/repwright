@@ -27,7 +27,9 @@ APPSEED = """async()=>{const s=await RWDB.get('kv','state');s.settings.nutrition
 
 AI_PATH = re.compile(r"/api/(?:ai|voice|live-coach|guided-voice)\b")
 # Like the conversation suite's snapshot, plus each lift's rest target, so rest changes count as changes.
-SNAP = base.SNAP.replace("e.target?.reps||''", "e.target?.reps||'',e.target?.rest||0")
+# (rest goes last so every helper that reads [uid, exId, skipped, reps, sets] by position keeps working)
+SNAP = base.SNAP.replace("(z.r?'/'+z.r:''))]", "(z.r?'/'+z.r:'')),e.target?.rest||0]")
+assert SNAP != base.SNAP
 YES = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it|do that|go|go ahead|sounds good|let'?s do (?:it|that)|perfect|keep it|try it)\b", re.I)
 
 def pick(spec):

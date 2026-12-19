@@ -1,0 +1,444 @@
+import SwiftUI
+import WatchConnectivity
+import WatchKit
+import WidgetKit
+
+// MARK: - Data from the phone
+// Application context, key "payload", a JSON string. Read-only on the watch:
+// the phone stays the single place where workouts are logged and saved.
+struct WatchToday: Codable {
+  var name: String?
+  var when: String?
+  var minutes: Int?
+  var exercises: Int?
+  var done: Int?
+  var planned: Int?
+  var active: Bool?
+}
+
+struct WatchLive: Codable {
+  var workout: String?
+  var exercise: String?
+  var set: Int?
+  var sets: Int?
+  var target: String?
+  var restEnd: Double?
+  var restStart: Double?
+  var key: String?
+  var canLog: Bool?
+  var next: String?
+  var completed: Int?
+  var total: Int?
+}
+
+struct WatchPayload: Codable {
+  var today: WatchToday?
+  var live: WatchLive?
+  var updated: Double?
+}
+
+final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
+  @Published var payload: WatchPayload?
+  // The set key a "Log set" tap was sent for; cleared when the phone's next update moves past it.
+  @Published var sentKey: String?
+  @Published var notice: String?
+  private let key = "beyondrep.payload"
+
+  override init() {
+    super.init()
+    if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode(WatchPayload.self, from: data) {
+      payload = saved
+    }
+    if WCSession.isSupported() {
+      let session = WCSession.default
+      session.delegate = self
+      session.activate()
+    }
+  }
+
+  private func apply(_ context: [String: Any]) {
+    guard let text = context["payload"] as? String, text.count <= 4000, let data = text.data(using: .utf8),
+          let next = try? JSONDecoder().decode(WatchPayload.self, from: data) else { return }
+    UserDefaults.standard.set(data, forKey: key)
+    // Share with the watch face complication (same App Group) and refresh it.
+    UserDefaults(suiteName: "group.com.robert.repwright")?.set(data, forKey: "watchPayload")
+    WidgetCenter.shared.reloadAllTimelines()
+    DispatchQueue.main.async {
+      withAnimation(.easeInOut(duration: 0.3)) { self.payload = next }
+      if self.sentKey != nil && next.live?.key != self.sentKey {
+        self.sentKey = nil
+        self.notice = nil
+        WKInterfaceDevice.current().play(.success)
+      }
+    }
+  }
+
+  // Ask the phone to log the set the watch is showing. The phone checks it is still that set.
+  func logSet(_ setKey: String) {
+    guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+    guard WCSession.default.isReachable else {
+      notice = "Open BeyondRep on your iPhone to log from your watch."
+      WKInterfaceDevice.current().play(.failure)
+      return
+    }
+    sentKey = setKey
+    notice = nil
+    WKInterfaceDevice.current().play(.click)
+    WCSession.default.sendMessage(["action": "logSet", "key": setKey], replyHandler: nil) { _ in
+      DispatchQueue.main.async {
+        if self.sentKey == setKey {
+          self.sentKey = nil
+          self.notice = "Couldn't reach your iPhone. Log it there."
+          WKInterfaceDevice.current().play(.failure)
+        }
+      }
+    }
+    // If the phone doesn't confirm within a few seconds, let the athlete try again.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+      if self.sentKey == setKey { self.sentKey = nil; self.notice = "No answer from your iPhone yet. Check it there." }
+    }
+  }
+
+  func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+    if activationState == .activated && !session.receivedApplicationContext.isEmpty { apply(session.receivedApplicationContext) }
+  }
+
+  func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+    apply(applicationContext)
+  }
+}
+
+// MARK: - BeyondRep look
+
+extension Color {
+  static let brCrimson = Color(red: 0.82, green: 0.06, blue: 0.16)
+  static let brEmber = Color(red: 1.0, green: 0.36, blue: 0.24)
+  static let brInk = Color(red: 0.04, green: 0.04, blue: 0.05)
+  static let brMuted = Color.white.opacity(0.62)
+}
+
+// A ShapeStyle, so it can be the tab view's container background (watchOS 10).
+let brandGradient = LinearGradient(colors: [Color.brCrimson.opacity(0.55), Color.brInk, Color.brInk], startPoint: .top, endPoint: .bottom)
+
+struct Kicker: View {
+  let text: String
+  var body: some View {
+    Text(text.uppercased())
+      .font(.system(size: 11, weight: .heavy, design: .rounded))
+      .tracking(1.2)
+      .foregroundStyle(Color.brEmber)
+      .lineLimit(1)
+  }
+}
+
+struct Ring: View {
+  let fraction: Double
+  var lineWidth: CGFloat = 7
+  var body: some View {
+    let f = max(0.001, min(1, fraction))
+    ZStack {
+      Circle().stroke(Color.white.opacity(0.13), lineWidth: lineWidth)
+      Circle()
+        .trim(from: 0, to: f)
+        .stroke(AngularGradient(colors: [Color.brCrimson, Color.brEmber], center: .center,
+                                startAngle: .degrees(0), endAngle: .degrees(360 * f)),
+                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+        .rotationEffect(.degrees(-90))
+    }
+  }
+}
+
+struct Chip: View {
+  let icon: String
+  let text: String
+  var body: some View {
+    HStack(spacing: 4) {
+      Image(systemName: icon).font(.system(size: 10, weight: .bold))
+      Text(text).font(.system(size: 12, weight: .semibold, design: .rounded))
+    }
+    .foregroundStyle(.white)
+    .padding(.horizontal, 8)
+    .padding(.vertical, 4)
+    .background(Capsule().fill(Color.white.opacity(0.13)))
+  }
+}
+
+struct SetDots: View {
+  let set: Int
+  let sets: Int
+  var body: some View {
+    let count = max(1, min(sets, 12))
+    HStack(spacing: 3) {
+      ForEach(0..<count, id: \.self) { i in
+        Capsule()
+          .fill(i < set - 1 ? Color.brCrimson : (i == set - 1 ? Color.white : Color.white.opacity(0.18)))
+          .frame(height: 5)
+      }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
+struct UpdatedFooter: View {
+  let updated: Double?
+  var body: some View {
+    if let updated, updated > 0 {
+      HStack(spacing: 3) {
+        Image(systemName: "iphone").font(.system(size: 9))
+        Text("Updated ")
+        Text(Date(timeIntervalSince1970: updated / 1000), style: .time)
+      }
+      .font(.system(size: 10, design: .rounded))
+      .foregroundStyle(Color.brMuted)
+    }
+  }
+}
+
+// MARK: - App
+
+@main
+struct BeyondRepWatchApp: App {
+  @StateObject private var link = PhoneLink()
+  var body: some Scene {
+    WindowGroup {
+      ContentView().environmentObject(link)
+    }
+  }
+}
+
+struct ContentView: View {
+  @EnvironmentObject var link: PhoneLink
+
+  var body: some View {
+    let payload = link.payload
+    TabView {
+      if let live = payload?.live, live.exercise != nil {
+        LiveNowView(live: live, updated: payload?.updated)
+          .containerBackground(brandGradient, for: .tabView)
+        LiveProgressView(live: live, today: payload?.today)
+          .containerBackground(brandGradient, for: .tabView)
+      } else if let today = payload?.today {
+        TodayView(today: today, updated: payload?.updated)
+          .containerBackground(brandGradient, for: .tabView)
+      } else {
+        EmptyStateView()
+          .containerBackground(brandGradient, for: .tabView)
+      }
+    }
+    .tabViewStyle(.verticalPage)
+  }
+}
+
+// MARK: - Screens
+
+struct EmptyStateView: View {
+  var body: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "figure.strengthtraining.traditional")
+        .font(.system(size: 40, weight: .semibold))
+        .foregroundStyle(LinearGradient(colors: [Color.brEmber, Color.brCrimson], startPoint: .top, endPoint: .bottom))
+      Text("BeyondRep").font(.system(.headline, design: .rounded).weight(.heavy))
+      Text("Open BeyondRep on your iPhone to send today's workout here.")
+        .font(.system(size: 13, design: .rounded))
+        .foregroundStyle(Color.brMuted)
+        .multilineTextAlignment(.center)
+    }
+    .padding(.horizontal, 6)
+  }
+}
+
+struct TodayView: View {
+  let today: WatchToday
+  let updated: Double?
+
+  var body: some View {
+    let done = today.done ?? 0, planned = today.planned ?? 0
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        Kicker(text: today.when ?? "Today")
+        Text(today.name ?? "No workout")
+          .font(.system(.title3, design: .rounded).weight(.bold))
+          .lineLimit(2)
+          .minimumScaleFactor(0.7)
+        HStack(spacing: 12) {
+          ZStack {
+            Ring(fraction: planned > 0 ? Double(done) / Double(planned) : (done > 0 ? 1 : 0), lineWidth: 7)
+            VStack(spacing: 0) {
+              Text(planned > 0 ? "\(done)/\(planned)" : "\(done)")
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+              Text("WEEK").font(.system(size: 8, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+            }
+          }
+          .frame(width: 58, height: 58)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(planned > 0 ? "\(done) of \(planned) workouts this week" : "\(done) workouts this week")
+          VStack(alignment: .leading, spacing: 5) {
+            if let minutes = today.minutes, minutes > 0 { Chip(icon: "clock.fill", text: "\(minutes) min") }
+            if let count = today.exercises, count > 0 { Chip(icon: "dumbbell.fill", text: "\(count) exercises") }
+          }
+        }
+        Text("Start your workout on your iPhone. Your sets and rest show up here.")
+          .font(.system(size: 12, design: .rounded))
+          .foregroundStyle(Color.brMuted)
+          .fixedSize(horizontal: false, vertical: true)
+        UpdatedFooter(updated: updated)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+struct RestCountdown: View {
+  let start: Date
+  let end: Date
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { context in
+      let total = max(1, end.timeIntervalSince(start))
+      let left = max(0, end.timeIntervalSince(context.date))
+      ZStack {
+        Ring(fraction: left / total, lineWidth: 9)
+          .animation(.linear(duration: 1), value: left)
+        VStack(spacing: 0) {
+          Text("REST").font(.system(size: 10, weight: .heavy, design: .rounded)).tracking(1).foregroundStyle(Color.brEmber)
+          if end > context.date {
+            Text(timerInterval: context.date...end, countsDown: true)
+              .font(.system(size: 26, weight: .bold, design: .rounded))
+              .monospacedDigit()
+              .multilineTextAlignment(.center)
+          } else {
+            Text("Go").font(.system(size: 26, weight: .heavy, design: .rounded))
+          }
+        }
+      }
+    }
+  }
+}
+
+struct LogSetButton: View {
+  @EnvironmentObject var link: PhoneLink
+  let setKey: String
+  var body: some View {
+    let sending = link.sentKey == setKey
+    Button {
+      link.logSet(setKey)
+    } label: {
+      HStack(spacing: 6) {
+        if sending { ProgressView().tint(.white).frame(width: 16, height: 16) } else { Image(systemName: "checkmark") }
+        Text(sending ? "Logging…" : "Log set").font(.system(.body, design: .rounded).weight(.bold))
+      }
+      .frame(maxWidth: .infinity)
+    }
+    .tint(Color.brCrimson)
+    .buttonStyle(.borderedProminent)
+    .buttonBorderShape(.capsule)
+    .disabled(sending)
+    .accessibilityHint("Logs this set on your iPhone with the planned weight and reps")
+  }
+}
+
+struct LiveNowView: View {
+  @EnvironmentObject var link: PhoneLink
+  let live: WatchLive
+  let updated: Double?
+
+  var body: some View {
+    let now = Date().timeIntervalSince1970
+    let resting = (live.restEnd ?? 0) / 1000 > now
+    let finished = live.set == nil
+    ScrollView {
+      VStack(alignment: .leading, spacing: 7) {
+        Kicker(text: live.workout ?? "Workout")
+        Text(live.exercise ?? "")
+          .font(.system(.headline, design: .rounded).weight(.bold))
+          .lineLimit(2)
+          .minimumScaleFactor(0.75)
+        if finished {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(Color.brEmber)
+            Text("Finish and save on your iPhone.").font(.system(size: 13, design: .rounded)).foregroundStyle(Color.brMuted)
+          }
+        } else if resting, let endMs = live.restEnd {
+          let end = Date(timeIntervalSince1970: endMs / 1000)
+          let start = Date(timeIntervalSince1970: (live.restStart ?? (endMs - 90_000)) / 1000)
+          RestCountdown(start: start, end: end)
+            .frame(width: 92, height: 92)
+            .frame(maxWidth: .infinity)
+          if let set = live.set, let sets = live.sets {
+            Text("Up next: set \(set) of \(sets)\(live.target.map { " · " + $0 } ?? "")")
+              .font(.system(size: 12, weight: .semibold, design: .rounded))
+              .foregroundStyle(Color.brMuted)
+              .lineLimit(2)
+          }
+        } else {
+          if let set = live.set, let sets = live.sets {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+              Text("SET").font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Color.brMuted)
+              Text("\(set)").font(.system(size: 30, weight: .heavy, design: .rounded)).monospacedDigit()
+              Text("/ \(sets)").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+            }
+            SetDots(set: set, sets: sets)
+          }
+          if let target = live.target, !target.isEmpty {
+            Text(target)
+              .font(.system(.title3, design: .rounded).weight(.semibold))
+              .foregroundStyle(Color.brEmber)
+              .lineLimit(1)
+              .minimumScaleFactor(0.6)
+          }
+          if live.canLog == true, let setKey = live.key {
+            LogSetButton(setKey: setKey).padding(.top, 2)
+          }
+        }
+        if let notice = link.notice {
+          Text(notice).font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brEmber).fixedSize(horizontal: false, vertical: true)
+        }
+        UpdatedFooter(updated: updated)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+}
+
+struct LiveProgressView: View {
+  let live: WatchLive
+  let today: WatchToday?
+
+  var body: some View {
+    let completed = live.completed ?? 0, total = live.total ?? 0
+    VStack(alignment: .leading, spacing: 8) {
+      Kicker(text: "Progress")
+      HStack(spacing: 12) {
+        ZStack {
+          Ring(fraction: total > 0 ? Double(completed) / Double(total) : 0, lineWidth: 8)
+          VStack(spacing: 0) {
+            Text(total > 0 ? "\(Int((Double(completed) / Double(total) * 100).rounded()))%" : "–")
+              .font(.system(size: 17, weight: .heavy, design: .rounded))
+              .monospacedDigit()
+            Text("SETS").font(.system(size: 8, weight: .bold, design: .rounded)).foregroundStyle(Color.brMuted)
+          }
+        }
+        .frame(width: 64, height: 64)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(completed) of \(total) sets done")
+        VStack(alignment: .leading, spacing: 2) {
+          Text("\(completed) of \(total)").font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
+          Text("sets done").font(.system(size: 12, design: .rounded)).foregroundStyle(Color.brMuted)
+        }
+      }
+      if let next = live.next, !next.isEmpty {
+        HStack(spacing: 6) {
+          Image(systemName: "arrow.forward.circle.fill").foregroundStyle(Color.brEmber)
+          VStack(alignment: .leading, spacing: 0) {
+            Text("NEXT").font(.system(size: 9, weight: .heavy, design: .rounded)).foregroundStyle(Color.brMuted)
+            Text(next).font(.system(size: 13, weight: .semibold, design: .rounded)).lineLimit(1)
+          }
+        }
+      }
+      if let done = today?.done, let planned = today?.planned, planned > 0 {
+        Chip(icon: "calendar", text: "Week \(done)/\(planned)")
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}

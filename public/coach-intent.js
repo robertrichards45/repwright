@@ -158,7 +158,7 @@
     sm = /^(?:skip|cancel|drop|miss) (?:my |the |this week'?s? )?(?:(leg|legs|lower|lower body|upper|upper body|push|pull|chest|back|arm|arms|cardio|shoulder|shoulders) day|(?:workout|session) on (monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: this week)?$/.exec(t);
     if (sm) return out("skip_day", null, {action:"skip_day", kind:sm[1] || null, day:sm[2] || null});
     // "I missed yesterday's workout, reschedule it" / "make up my missed workout".
-    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)/.test(t))
+    if (/\b(?:missed|skipped)\b.*\b(?:workout|session|training)\b.*\b(?:reschedule|make (?:it )?up|move|do (?:it )?(?:today|tomorrow)|fit (?:it )?in)\b|^(?:reschedule|make up) (?:my |the )?(?:missed|skipped) (?:workout|session)|^i (?:missed|skipped) (?:my |the |yesterday(?:'s| is|s)? )?(?:workout|session|training)(?: yesterday| on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?$/.test(t))
       return out("missed", null, {action:"missed"});
     // "Change my split to push pull legs": a new plan, built in the Builder.
     sm = /^(?:change|switch|move|make) (?:my |the )?(?:split|program|plan|training)(?: split)? (?:to|into) (?:an? )?(push pull legs|ppl|upper lower|upper\/lower|full body|bro split|body part split)(?: split)?$/.exec(t);
@@ -187,9 +187,12 @@
       const n = Number(delta[2]), u = delta[3] ? UNITS[delta[3]] : unit;
       if (n > 0 && n <= 100) return out(down ? "weight_down" : "weight_up", down ? `take ${n} ${u === "kg" ? "kg" : "pounds"} off` : `add ${n} ${u === "kg" ? "kg" : "pounds"}`, {delta:down ? -n : n, unit:u});
     }
-    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|for the next sets?|on the next sets?|for the rest))?$`).exec(t);
+    const absolute = new RegExp(`^(?:let us |i will |i am going to |i want to |i will just |just )?(?:change|set|make|put|use|go with|load|do|bump|drop|move|switch)(?: (?:it|that|the weight|the load|the bar|my weight|weight|load))?(?: (?:up|down))? (?:to|at|with)? ?(\\d{2,4}(?:\\.\\d{1,2})?) ?${WEIGHT_UNIT}?(?: (?:instead|now|today|then|please|for the next sets?|on the next sets?|for the rest))*$`).exec(t);
     if (absolute && !question) {
       const w = Number(absolute[1]), u = absolute[2] ? UNITS[absolute[2]] : unit;
+      // "Drop it to 85" right after talking about another lift means that lift.
+      if (w > 0 && w <= 2000 && ctx.focus && ctx.focus !== ctx.current && /\b(?:it|that|them|those)\b/.test(t))
+        return out("weight_named", `change my remaining ${ctx.focus} sets to ${w} ${u}`, {exercise:ctx.focus, weight:w, unit:u});
       if (w > 0 && w <= 2000) return out("weight_set", `change the weight to ${w}${u !== unit ? " " + u : ""}`, {weight:w, unit:u});
     }
     // A feeling about a different lift than the one you're on ("rows feel too light") isn't about the current set.
@@ -197,6 +200,14 @@
     // light" right after changing curls): the AI trainer resolves those from the conversation.
     const namedHere = exerciseIn(t, ctx), elsewhere = !!namedHere && namedHere !== ctx.current
       || /\b\d{2,4}\b/.test(t) || (!namedHere && !!ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t));
+    // A feeling about another named lift ("these curls are too light"), or "still too light" right after changing one,
+    // steps that lift's unfinished sets — unless a number is given (the AI resolves those).
+    const heavyWords = /\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|too much weight)\b/, lightWords = /\b(?:too easy|way too easy|really easy|super easy|too light|felt light|feel light|feels light|could do more)\b/;
+    const stepTarget = /\b\d{2,4}\b/.test(t) || question ? null : namedHere && namedHere !== ctx.current ? namedHere
+      : !namedHere && ctx.focus && ctx.focus !== ctx.current && /\b(?:still|again|those|them|these)\b/.test(t) ? ctx.focus : null;
+    // Only a short, single statement is handled here; anything longer is a conversation for the AI trainer.
+    if (stepTarget && ctx.active && t.split(" ").length <= 7 && !/\b(?:and|but|so|because)\b/.test(t) && (heavyWords.test(t) || lightWords.test(t)))
+      return out("weight_step", null, {action:"weight_step", exercise:stepTarget, heavier:!heavyWords.test(t)});
     if (/\b(?:too heavy|way too heavy|really heavy|super heavy|crushing me|too hard|could not finish|struggled|barely got|grind(?:ing)?|that was brutal|too much weight)\b/.test(t) && !question && !elsewhere)
       return out("weight_feel", "that was too heavy", {heavier:false});
     if (/\b(?:too easy|way too easy|really easy|super easy|too light|felt light|easy peasy|could do more|had more in the tank|piece of cake|that was nothing)\b/.test(t) && !question && !elsewhere)

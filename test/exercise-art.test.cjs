@@ -66,6 +66,24 @@ test("one-sided and two-sided variants never share a picture (issue #794)", () =
   assert.equal(art.map["Horizontal leg press (machine)"], "leg-press");
 });
 
+test("pictures whose movement is one-sided only illustrate one-sided exercises, and the reverse (UI audit 2026-12-18)", () => {
+  // These folders show one arm or one leg working even though the folder name doesn't say so.
+  const oneSidedArt = new Set(["landmine-press", "tricep-kickback", "concentration-curl", "meadows-row", "cable-kickback",
+    "cable-standing-hip-abduction", "cable-standing-hip-adduction", "standing-leg-curl"]);
+  const twoSidedArt = new Set(["leg-extension", "cable-curl", "cable-fly", "lateral-raise", "cable-front-raise", "front-raise"]);
+  // Catalog exercises that are one-sided by their guide ("handle in the far hand", "ankle strap on", "pressing arm").
+  const oneSidedName = /\b(?:single[- ](?:arm|leg)|one[- ](?:arm|leg)|suitcase|kroc|meadows|half-kneeling landmine|concentration|bayesian|lean-away|ankle strap|kickback|hip (?:ab|ad)duction|leg curl attachment)\b/i;
+  for (const [name, slug] of Object.entries(art.map)) {
+    if (oneSidedArt.has(slug)) assert.ok(oneSidedName.test(name), `${name} is two-sided but shows the one-sided ${slug}`);
+    if (twoSidedArt.has(slug)) assert.ok(!oneSidedName.test(name), `${name} is one-sided but shows the two-sided ${slug}`);
+  }
+  for (const name of ["Landmine press (standing, two hands)", "Leg extension (cable or ankle strap)", "Cable lateral raise",
+    "Lean-away cable lateral raise", "Bayesian cable curl"])
+    assert.equal(art.map[name], undefined, `${name} must show no picture rather than the other-sided movement`);
+  assert.equal(art.map["Half-kneeling landmine press"], "landmine-press");
+  assert.equal(art.map["Leg extension (machine)"], "leg-extension");
+});
+
 test("small previews use exact matches only; the detail view labels a close match", () => {
   const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
   assert.match(app, /const exerciseArt = x => exerciseArtAny\(x\) && !window\.RW_EXERCISE_ART\?\.similar\?\.\[x\.n\]/);

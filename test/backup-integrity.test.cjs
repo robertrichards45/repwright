@@ -141,3 +141,40 @@ test('meal overlap keeps local entries and adds only distinct precise IDs',()=>{
     assert.equal(mergeMealDay(ambiguous,incoming),null);
   }
 });
+
+test('restore refuses invalid dated meal buckets and duplicate meal identities before preview',async()=>{
+  for(const meals of [
+    {'2026-02-29':[{id:'a'}]},
+    {'2026-12-32':[]},
+    {'2026-12-07':{id:'not-a-list'}},
+    {'2026-12-07':[{id:'duplicate',cal:50},{id:'duplicate',cal:60}]},
+  ]){
+    const source={...record(),meals};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid meal log entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const compatible={...record(),meals:{'2028-02-29':[{id:'same'},{name:'Older'}],
+    '2028-03-01':[{id:'same'},{name:'Another older row'}],olderMetadata:'ignored'}};
+  assert.equal(await verify(compatible,digest),'legacy');
+  assert.equal(await verify(await add(compatible,digest),digest),'checked');
+});
+
+test('restore rejects unreadable saved plan phases before offering a write',async()=>{
+  const valid={weeks:[1],days:[{dow:0,items:[{ex:'Legacy exercise'}]},{dow:2,items:[]}]};
+  for(const phase of [null,[],{days:[]},{weeks:[1],days:null},
+      {weeks:[1],days:[null]},{weeks:[1],days:[{items:'not rows'}]},
+      {weeks:[1],days:[{items:[null]}]}]){
+    const source={...record(),programs:[{id:'readable',blocks:[valid]},{id:'damaged',blocks:[valid,phase]}]};
+    for(const backup of [source,await add(source,digest)]){
+      const before=JSON.stringify(backup);
+      await assert.rejects(verify(backup,digest),/invalid plan entries. No records changed/);
+      assert.equal(JSON.stringify(backup),before);
+    }
+  }
+  const older={...record(),programs:[{id:'legacy',blocks:[valid,{weeks:[2],days:[]}]}]};
+  assert.equal(await verify(older,digest),'legacy');
+  assert.equal(await verify(await add(older,digest),digest),'checked');
+});

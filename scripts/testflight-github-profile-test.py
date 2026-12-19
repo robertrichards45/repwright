@@ -71,6 +71,53 @@ class GithubSigningPolicy(unittest.TestCase):
             with self.subTest(widget=widget), self.assertRaises(ValueError):
                 module.export_policy(app, self.team, self.now, widget)
 
+    def watch(self, **changes):
+        base = {
+            "UUID": "5e6f7a8b-1111-4b4e-976a-cf17662766c8", "ExpirationDate": dt.datetime(2027, 1, 1), "TeamIdentifier": [self.team],
+            "Entitlements": {"application-identifier": self.team + "." + module.WATCH},
+        }
+        return {**base, **changes}
+
+    def test_watch_profile_is_mapped_with_or_without_the_widget(self):
+        policy = module.export_policy(self.profile, self.team, self.now, None, self.watch())
+        self.assertEqual(policy["provisioningProfiles"], {module.BUNDLE: self.profile["UUID"], module.WATCH: self.watch()["UUID"]})
+        app = {**self.profile, "Entitlements": {**self.profile["Entitlements"], "com.apple.security.application-groups": [module.APP_GROUP]}}
+        both = module.export_policy(app, self.team, self.now, self.widget(), self.watch())
+        self.assertEqual(set(both["provisioningProfiles"]), {module.BUNDLE, module.WIDGET, module.WATCH})
+
+    def test_refuses_mismatched_watch_signing(self):
+        for watch in [
+            self.watch(Entitlements={"application-identifier": self.team + "." + module.BUNDLE}),
+            self.watch(TeamIdentifier=["ZZZ999ZZ99"]), self.watch(ProvisionedDevices=["x"]),
+            self.watch(Entitlements={"application-identifier": self.team + "." + module.WATCH, "get-task-allow": True}),
+            self.watch(ExpirationDate=self.now), self.watch(UUID="bad"),
+        ]:
+            with self.subTest(watch=watch), self.assertRaises(ValueError):
+                module.export_policy(self.profile, self.team, self.now, None, watch)
+
+    def complication(self, **changes):
+        base = {
+            "UUID": "9a8b7c6d-2222-4b4e-976a-cf17662766c8", "ExpirationDate": dt.datetime(2027, 1, 1), "TeamIdentifier": [self.team],
+            "Entitlements": {"application-identifier": self.team + "." + module.COMPLICATION,
+                             "com.apple.security.application-groups": [module.APP_GROUP]},
+        }
+        return {**base, **changes}
+
+    def test_complication_needs_watch_with_app_group(self):
+        watch = self.watch(Entitlements={"application-identifier": self.team + "." + module.WATCH,
+                                         "com.apple.security.application-groups": [module.APP_GROUP]})
+        policy = module.export_policy(self.profile, self.team, self.now, None, watch, self.complication())
+        self.assertEqual(policy["provisioningProfiles"][module.COMPLICATION], self.complication()["UUID"])
+        with self.assertRaises(ValueError):
+            module.export_policy(self.profile, self.team, self.now, None, None, self.complication())
+        with self.assertRaises(ValueError):
+            module.export_policy(self.profile, self.team, self.now, None, self.watch(), self.complication())  # watch lacks group
+        for bad in [self.complication(Entitlements={"application-identifier": self.team + "." + module.COMPLICATION}),
+                    self.complication(Entitlements={"application-identifier": self.team + "." + module.WATCH, "com.apple.security.application-groups": [module.APP_GROUP]}),
+                    self.complication(ProvisionedDevices=["x"]), self.complication(UUID="bad"), self.complication(ExpirationDate=self.now)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                module.export_policy(self.profile, self.team, self.now, None, watch, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

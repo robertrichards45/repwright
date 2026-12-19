@@ -263,8 +263,71 @@ no false completion claims).
   `coach_tools_accept` (mocked AI); `TEST_AI_DAILY_REQUESTS` raised to 600 with owner approval (test credential only;
   $5 cumulative budget unchanged). New held-out conversations for whole-app control: `test/coach_dialogues_app.py`
   (a001–a040, committed before any run; nutrition, settings, memory, body, history, plan, multi-action, safety).
+- B21: several app actions in one message are queued — each review waits for its own yes ("log a coffee, set my rest
+  to 2 minutes and aim me at 180 g protein" = three reviews in turn). New: daily nutrition targets (reviewed, read back,
+  undoable; part of the diary the AI reads) and a fitness-test read. Registry: 38 functions (29 supported), 1 missing (reminder
+  changes — waiting on Dot), 5 partial, 3 excluded.
+- 2026-12-18 real-AI dialogue run 3 (all 140 conversations started; 520 requests, ~$1.51, cumulative ~$3.55 of $5): a
+  harness bug (rest added in the middle of the snapshot) ended 83 conversations at their first set or load check, so
+  only 370 turns ran: 312/370 correct (84%), 41/98 instructions executed. Fixed the harness (rest goes last). Real
+  findings for whole-app control: the AI often (a) wrote tool calls in a ```json fence or as a bare JSON line, (b) used
+  the change block for settings, (c) said "your weight is recorded" / "logged" / "starting a timer" without any action,
+  (d) answered diary questions without reading the diary, (e) asked for exact food weights instead of estimating,
+  (f) moved a plan day with today-workout operations, (g) applied a today change for a plan follow-up or a question.
+- B22 (fixes): tool calls are read from any fence or a bare JSON line (never shown raw); settings-scoped change blocks
+  become setting calls; passive and progressive claims trigger one retry that asks for the right block (change or
+  tools); Coach always sees today's and yesterday's diary, targets, body summary and key settings; tool rules (questions
+  never get a block, estimate food portions, schedule moves are commands, plan follow-ups stay in the plan); new command
+  families move / skip / swap a day and start a rest timer; "I missed my workout yesterday" is recognized; the command
+  tool runs as a typed request and counts review sheets; `coach_tool_commands_accept` checks that every command the
+  registry advertises (17) is handled on the device; on-device "couldn't match …" replies hand over to the AI.
+  Food names reach the AI only when the question is about eating (otherwise only daily totals), keeping workout prompts free of diary contents (`mixed_coach_recovery_accept`).
+  Spent ~$3.55 of $5: about $1.45 left for the measurement run.
+- 2026-12-19 real-AI dialogue run 4 (after B22; a001–a040 + d001–d030; 385 requests, ~$1.29, cumulative **~$4.84 of
+  $5 — budget used up**): 288/339 turns correct (85%); workout conversations 143/167 (86%), whole-app conversations
+  145/172 (84%); app-state checks after a yes 10/21. Remaining failure patterns: the AI still says "I'll remember",
+  "noted your weight", "logging a banana" without the block (the block arrives one turn late), puts several tool lines
+  in one ```json fence, asks for food portions/brands, treats "switch everything to kilograms" as converting loads,
+  sends a workout change in answer to a question; a queued command after a confirmation was skipped (busy).
+- B23 (fixes, mocked-AI tests only — no budget left to re-measure): several tool lines in one fence; queued commands
+  run after a confirmation; more claim phrasings trigger the retry; food named without numbers takes them from the
+  latest diary entry of that name; workout-day times like "4 am" and "kilograms" are normalized; a question's change
+  block is always reviewed, never auto-applied; prompt rules for units, auto-apply and memory requests.
+  **Status: 98% not reached (85% of turns in the last real-AI run). More real-AI budget is needed to measure B23.**
+- 2026-12-19 01:27 UTC: one more dispatch spent the last ~$0.16 (48 requests, d001–d009, before B23 was deployed);
+  the ledger now reads ~$5.00 of $5 and the harness refuses further paid runs until the owner raises the budget.
+- B24: "these curls are too light" / "rows feel too heavy" step that lift's unfinished sets on-device (one weight
+  step, with Undo), and "still too light" right after changing a lift steps that lift, not the one you're on
+  (`coach_matrix_accept` 99/99). Real-AI runs 3–4 had sent these to the AI, which often refused without logged sets.
+- 2026-12-19 real-AI dialogue run 5 (after B24; owner added $5, budget now $10; d001–d100 + a001–a004, 600 requests,
+  ~$2.11, cumulative ~$7.11 of $10): **520/573 turns correct (91%)**, up from 85%; 66/104 conversations fully correct;
+  63 of 119 instructions applied directly, 17 more reviewed first. About a third of the remaining failures are the
+  test's own expectations (the workout already fit "30 min"; Friday had passed; dips need equipment that isn't there)
+  or the AI service briefly failing (5 turns). Real defects fixed in B25:
+  * the AI didn't see the weights set on unfinished sets ("you haven't logged overhead press, so the load isn't
+    recorded") — the workout context now lists them and names the lift being done;
+  * "hm no, I'll stick with upper" didn't decline the waiting review, so the next "ok" applied it;
+  * a lift already underway couldn't be moved ("bench last today") or skipped ("skip it" now finishes it);
+    "ok drop it to 85 then" was read as removing bench (now: 85 lb on the lift being discussed);
+  * the AI's "add" for a removed lift ("put rows back") or for one still there ("add a set to overhead press") failed;
+  * the AI's change set the conversation's lift, so "get rid of them" / "make it 2" after adding face pulls hit other
+    lifts — fixed;
+  * more claim phrasings ("I am updating", "I put bench back first", "Adding X with 2 sets") trigger the retry;
+  * prompt rules: week/plan talk is a plan change even mid-workout; "lighter" means load; "add a set" means sets;
+    answer questions without changes; keep safety advice after warning signs even if the athlete minimises them.
 
 ## Coordination
+- 2026-12-18 whole-app tools (B20–B21). Requests to other agents, so Coach doesn't duplicate their work:
+  * **Dot (reminders):** Coach can read workout reminders but not change them. Please expose one verified writer
+    (for example `saveWorkoutReminderSettings(expected, next)` → `{saved, settings}` with compare-and-put), and Coach will
+    wrap it as a reviewed, undoable tool. Until then the registry lists `reminders.edit` as missing.
+  * **Dot (nutrition screen):** Coach now saves daily nutrition targets in `S.nutritionTargets` (`{cal, protein, carbs,
+    fat}`, any subset). Showing them on the Nutrition screen is yours if you want it; Coach only reads/writes the state.
+  * **Dot (Live / Guided voice):** app tools run on typed Coach. Live voice should hand off app actions to typed Coach's
+    review (the same as plan changes today) rather than re-implementing them.
+  * **Other Coach agent (plan phrases, `coach-edit-next*`):** the AI can now call your on-device plan commands through
+    the `command` tool; adding an `example` line to `public/coach-capabilities.js` for each new command family lets the
+    AI use it without new routing.
 - 2026-12-18 PR audit: #895, #896, #899 merged (other agent's whole-plan prescriptions). Open: #900 (sets on future
   workouts, other agent — not touched), #898 (QA: trusted-device access replacing the passcode — overlaps the build-key
   route shipped 96553ad; whoever merges second must keep both: the iPhone build key for TestFlight installs, trusted

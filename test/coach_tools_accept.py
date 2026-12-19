@@ -29,7 +29,9 @@ async def main():
         await page.evaluate(SEED, True)
         today = await page.evaluate("()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}")
         await page.evaluate("""async(day)=>{const s=await RWDB.get('kv','state');Object.assign(s.settings,{aiConsent:true,aiConsentProvider:'openai',nutritionOn:true,restDefault:90});
-          s.coachMemory=[];await RWDB.put('kv','state',s);await RWDB.put('meals',day,[{id:'f1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);}""", today)
+          s.coachMemory=[];await RWDB.put('kv','state',s);await RWDB.put('meals',day,[{id:'f1',name:'Greek yogurt',cal:150,protein:15,carbs:8,fat:4}]);
+          const y=new Date(Date.now()-864e5),yd=y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');
+          await RWDB.put('meals',yd,[{id:'o1',name:'Oatmeal',cal:300,protein:10,carbs:54,fat:5}]);}""", today)
         await page.goto(BASE+"/#today"); await page.reload(); await page.wait_for_function(READY)
         await page.goto(BASE+"/#coach"); await page.locator("#coachIn").wait_for()
         async def say(words, ai_text=None):
@@ -88,8 +90,61 @@ async def main():
         assert len(calls) == n0 + 1 and "couldn’t do “book a massage on friday at 5pm”" in r, (len(calls) - n0, r)
         print("  ok a command the app doesn't know is reported as not done and never goes back to the AI")
 
+        r = await say("log a coffee with milk, set my rest to 2 minutes and aim me at 180 grams of protein a day",
+                      "On it.\n" + TOOLS([{"tool":"food_log","meal":"snack","items":[{"name":"Coffee with milk","cal":40,"protein":2,"carbs":4,"fat":2}]},
+                                          {"tool":"setting","key":"restDefault","value":120},
+                                          {"tool":"nutrition_target","protein":180}]))
+        assert "Log this snack" in r and (await state())["rest"] == 90, r
+        r = await say("yes")
+        assert "Coffee with milk" in await meals() and "Change Default rest to 120 s?" in r, r
+        r = await say("yes")
+        assert (await state())["rest"] == 120 and "Save daily targets of protein 180 g?" in r, r
+        await say("yes")
+        t = await page.evaluate("async()=>(await RWDB.get('kv','state')).nutritionTargets")
+        assert t == {"protein":180}, t
+        print("  ok three actions in one message are reviewed one at a time; each 'yes' answers one review")
+        n0 = len(calls)
+        r = await say("how am I doing against my protein goal?",
+                      ["Checking.\n" + TOOLS([{"tool":"read","name":"nutrition","args":{"date":"today"}}]), "You're at 17 g of your 180 g target."])
+        assert '"dailyTargets":{"protein":180}' in calls[-1]["messages"][-1]["content"].replace(" ", ""), calls[-1]["messages"][-1]["content"][:300]
+        print("  ok saved targets are part of the diary the AI reads")
+
+        r = await say("turn on rpe please", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n```')
+        assert "Change Show RPE to On?" in r and "```" not in r and '"tool"' not in r, r
+        await say("no")
+        r = await say("turn off vibration", 'Okay.\n{"tool":"setting","key":"vibrate","value":false}')
+        assert "Change Vibration to Off?" in r and '"tool"' not in r, r
+        await say("no")
+        r = await say("make my default rest 100 seconds", 'Here.\n```beyondrep-change\n{"title":"Rest","scope":"settings","operations":[{"op":"replace","from":"restDefault","to":"restDefault","value":100}]}\n```')
+        assert "Change Default rest to 100 s?" in r, r
+        await say("no")
+        print("  ok tool calls in a json fence, a bare JSON line or a settings-scoped change block are all understood")
+        n0 = len(calls)
+        r = await say("weighed in at 198 this morning", ["Thanks, your weight is recorded as 198 pounds today.",
+                      "Logging it.\n" + TOOLS([{"tool":"command","text":"I weighed 198 pounds today"}])])
+        assert len(calls) == n0 + 2 and "is recorded" not in r and "198" in r and "Save it?" in r, r
+        await say("no")
+        print("  ok a reply that says something was recorded is asked once more for the block, and the app runs it")
+
+        r = await say("noted, also remember I train mornings and turn on rpe", 'Sure.\n```json\n{"tool":"setting","key":"showRpe","value":true}\n{"tool":"command","text":"remember that I train mornings"}\n```')
+        assert "Change Show RPE to On?" in r and "```" not in r, r
+        r = await say("yes")
+        assert "Save “I train mornings” to Coach memory?" in r, ("a queued command runs after a confirmation", r)
+        await say("yes")
+        assert any("mornings" in m for m in (await state())["memory"]), await state()
+        print("  ok several calls in one json fence are queued; a queued command runs after the previous yes")
+        r = await say("put yesterday's oatmeal in for today", 'Here.\n' + TOOLS([{"tool":"food_log","meal":"breakfast","items":[{"name":"Oatmeal"}]}]))
+        assert "about 300 kcal" in r, ("an item named without numbers takes them from the diary", r)
+        await say("no")
+        print("  ok food named without numbers takes them from the latest diary entry of that name")
+        n0 = len(calls)
+        r = await say("weighed 199 today", ["Noted your weight at 199 pounds.", "Logging.\n" + TOOLS([{"tool":"command","text":"I weighed 199 pounds today"}])])
+        assert len(calls) == n0 + 2 and "Save it?" in r, r
+        await say("no")
+        print("  ok 'noted your weight' without a block is asked once more for it")
+
         r = await say("set my rest to 2 seconds", "Done.\n" + TOOLS([{"tool":"setting","key":"restDefault","value":2}]))
-        assert (await state())["rest"] == 90 and "Nothing changed" in r, r
+        assert (await state())["rest"] == 120 and "Nothing changed" in r, r
         print("  ok an out-of-range setting is refused by the app")
         assert not errors, errors
     print("PASS Coach app tools: reads, food logging, settings and on-device commands, all verified by the app")

@@ -51,8 +51,41 @@ async def completed_history_accept(pw):
     await browser.close()
 
 
+async def peer_disable_clears_native_schedule(pw):
+    browser=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
+    ctx=await browser.new_context(timezone_id="UTC",service_workers="block")
+    await ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE+"/") and "/api/" not in r.request.url else r.abort())
+    now=datetime(2026,12,7,12,0,tzinfo=timezone.utc)
+    page=await ctx.new_page()
+    await page.add_init_script("""window.RW_NATIVE={platform:'ios',workoutReminders:true};window.reminderSchedules=[];
+        window.ReactNativeWebView={postMessage:raw=>{const item=JSON.parse(raw);if(item.type==='workoutReminders')reminderSchedules.push(item.items)}};""")
+    await page.clock.set_fixed_time(now)
+    await page.goto(BASE+"/#today")
+    await page.wait_for_function("()=>window.__brLaunch?.isReady()")
+    await page.evaluate("""()=>RWDB.put('kv','workoutReminders',{settings:{enabled:true,mode:'custom',days:[0,1,2,3,4,5,6],
+        start:'18:00',end:'22:00',quietFrom:'',quietUntil:'',snoozeMinutes:30,maxSnoozes:2,tone:'direct'},action:null})""")
+    await page.reload()
+    await page.wait_for_function("()=>reminderSchedules.at(-1)?.length>0")
+    initial=await page.evaluate("()=>reminderSchedules.length")
+    peer=await ctx.new_page()
+    await peer.clock.set_fixed_time(now)
+    await peer.goto(BASE+"/#settings")
+    await peer.locator("#workoutReminderEnabled").uncheck()
+    await peer.get_by_role("button",name="Save workout reminders").click()
+    await expect(peer.locator(".toast")).to_contain_text("settings saved")
+    await page.bring_to_front()
+    await page.evaluate("()=>window.dispatchEvent(new Event('focus'))")
+    await page.wait_for_function("n=>reminderSchedules.length>n&&reminderSchedules.at(-1).length===0",arg=initial,timeout=4000)
+    await page.evaluate("()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'))}")
+    assert await page.evaluate("()=>reminderSchedules.filter(items=>!items.length).length")==1
+    assert not await page.evaluate("()=>reminderSchedules.at(-1).length")
+    await browser.close()
+    print("PASS peer reminder disable clears iPhone schedule once, without a reload")
+
+
 async def main():
     async with async_playwright() as pw:
+        await peer_disable_clears_native_schedule(pw)
         await completed_history_accept(pw)
         b=await pw.chromium.launch(executable_path=os.environ.get("REPWRIGHT_CHROMIUM"))
         ctx=await b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="UTC")
